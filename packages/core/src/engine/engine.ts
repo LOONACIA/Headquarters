@@ -21,6 +21,7 @@ import {
   gitAsync,
   gitRaw,
   headCommit,
+  removeUntracked,
   removeWorktree,
   showFileAt,
   statusLines,
@@ -954,7 +955,7 @@ export class Engine {
     if (changed.length > 0) {
       gitRaw(wt, ['reset', '-q', '--', '.headquarters']);
       git(wt, 'checkout', appCommit, '--', '.headquarters');
-      gitRaw(wt, ['clean', '-fdq', '--', '.headquarters']);
+      removeUntracked(wt, ['.headquarters']);
       this.emit(run.id, { type: 'integrity.violation', kind: 'protected_files', detail: `보호 파일을 되돌렸습니다: ${changed.map((l) => l.slice(3)).join(', ')}` });
     }
     return { protectedFilesModified: changed.length > 0, agentCommitted };

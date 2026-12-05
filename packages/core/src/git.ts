@@ -1,6 +1,8 @@
 // git 호출 (설계 9절). 모든 호출에 긴 경로와 한글 경로 설정을 넣는다.
 // 커밋 작성자는 사용자의 git 설정을 그대로 쓴다 (결정 35).
 import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import path from 'node:path';
 import { cleanEnv, spawnLines } from './proc.js';
 
 const BASE_ARGS = ['-c', 'core.longpaths=true', '-c', 'core.quotepath=false'];
@@ -105,9 +107,24 @@ export function addWorktreeDetached(repo: string, worktree: string, commit: stri
   git(repo, 'worktree', 'add', '--detach', worktree, commit);
 }
 
+/**
+ * worktree를 지운다. Windows의 `git worktree remove --force`(2.45 확인)는 정션(디렉터리 링크)을 따라가
+ * worktree 바깥의 파일까지 지운다. 설치 명령이 만든 node_modules 링크가 바깥을 가리킬 수 있으므로
+ * Node의 rmSync(링크 자체만 지움)로 지우고 git에는 기록만 정리하게 한다.
+ */
 export function removeWorktree(repo: string, worktree: string): void {
-  const r = gitRaw(repo, ['worktree', 'remove', '--force', worktree]);
-  if (r.code !== 0) gitRaw(repo, ['worktree', 'prune']);
+  rmSync(worktree, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  gitRaw(repo, ['worktree', 'prune']);
+}
+
+/** 추적하지 않는 파일과 폴더를 지운다. `git clean -fd`와 같지만 링크를 따라가지 않는다 (removeWorktree 참고) */
+export function removeUntracked(cwd: string, paths: readonly string[]): string[] {
+  const r = gitRaw(cwd, ['ls-files', '--others', '--exclude-standard', '--directory', '-z', '--', ...paths]);
+  if (r.code !== 0) throw new Error(`git ls-files 실패: ${r.stderr.trim()}`);
+  const entries = r.stdout.split('\0').filter(Boolean);
+  // 끝의 /를 떼야 링크 자체를 지운다 (붙이면 링크가 가리키는 폴더로 풀릴 수 있음)
+  for (const e of entries) rmSync(path.join(cwd, e.replace(/\/+$/, '')), { recursive: true, force: true });
+  return entries;
 }
 
 /** 변경이 있으면 모두 스테이징하고 커밋해 새 HEAD를 돌려준다. 변경이 없으면 null. */
