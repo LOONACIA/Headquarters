@@ -11,7 +11,7 @@ const FORWARD: Record<RunStatus, readonly RunStatus[]> = {
   awaiting_final_approval: ['completing'],
   completing: ['done', 'awaiting_final_approval'],
   // 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝)
-  escalated: ['implementing', 'verifying', 'designing', 'awaiting_final_approval'],
+  escalated: ['implementing', 'checking', 'verifying', 'designing', 'awaiting_final_approval', 'completing'],
   // 재개하면 멈췄던 상태로 돌아간다
   paused_usage_limit: ['designing', 'implementing', 'checking', 'verifying', 'completing'],
   done: [],

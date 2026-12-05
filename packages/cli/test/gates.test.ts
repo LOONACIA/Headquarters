@@ -1,7 +1,8 @@
+import { writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { appPaths, Engine, parseProjectConfig, Store, type DesignOutput, type Run } from '@hq/core';
+import { appPaths, Engine, parseProjectConfig, Store, type DesignOutput, type ImplementOutput, type Run, type VerifyOutput } from '@hq/core';
 import { FakeAdapter, makeTempRepo, type TempRepo } from '@hq/core/testing';
 import { handleGate, type GateIO } from '../src/gates.js';
 
@@ -100,5 +101,64 @@ describe('터미널 설계 결재', () => {
     expect(await handleGate(engine, run, 'design', {}, { ...s.io, interactive: false })).toBe('later');
     expect(await handleGate(engine, run, 'design', { autoApproveDesign: true }, { ...s.io, interactive: false })).toBe('submitted');
     expect(store.pendingDecision(run.id, 'design', 1)?.decision).toEqual({ action: 'approve' });
+  });
+});
+
+async function atEscalation(): Promise<{ engine: Engine; store: Store; run: Run }> {
+  const t = makeTempRepo({ 'a.txt': 'a\n' });
+  const store = Store.open(path.join(t.hqHome, 'hq.db'));
+  cleanups.push(() => {
+    store.close();
+    t.cleanup();
+  });
+  store.insertProject({ id: 'p', name: 'p', repoPath: t.repo, defaultBranch: 'main', config: parseProjectConfig({ maxImplRetries: 0 }) });
+  const verdict: VerifyOutput = {
+    results: [{ id: 'AC-1', verdict: 'fail', defect: 'implementation', reason: '합계가 틀림', evidence: [] }],
+    notes: '',
+  };
+  const engine = new Engine({
+    store,
+    paths: appPaths(t.hqHome),
+    adapters: {
+      'claude-code': new FakeAdapter('claude-code', () => ({ structured: DESIGN })),
+      codex: new FakeAdapter('codex', () => ({
+        structured: { summary: '', filesChanged: [], testsAdded: [], commandsRun: [], criteria: [], concerns: [] } satisfies ImplementOutput,
+        act: (req) => writeFileSync(path.join(req.cwd, 'b.txt'), 'b\n'),
+      })),
+      antigravity: new FakeAdapter('antigravity', () => ({ structured: verdict })),
+    },
+    isAlive: (pid) => pid === process.pid,
+  });
+  const created = engine.createRun('p', '수량 세기');
+  await engine.advance(created.id);
+  engine.submitDecision(created.id, 'design', { action: 'approve' });
+  const r = await engine.advance(created.id);
+  expect(r.status).toBe('escalated');
+  return { engine, store, run: store.getRun(created.id) as Run };
+}
+
+describe('터미널 길드장 호출', () => {
+  it('고를 수 있는 행동만 보여 주고, 재설계는 메모를 받는다', async () => {
+    const { engine, store, run } = await atEscalation();
+    const s = scripted(['x', 's', 'd', '음수는 0으로']);
+    expect(await handleGate(engine, run, 'escalation', {}, s.io)).toBe('submitted');
+    const text = s.text();
+    expect(text).toContain('이유: 검증을 통과하지 못함');
+    expect(text).toContain('✗ AC-1');
+    expect(text).toContain('[i] 구현 재시도  [v] 재검증  [d] 재설계 (메모)  [f] 최종 결재로  [c] 취소  [q] 나중에');
+    expect(text).not.toContain('[s]');
+    expect(text).toContain('i, v, d, f, c, q 중에서 고르세요');
+    expect(store.pendingDecision(run.id, 'escalation', run.implAttempt)?.decision).toEqual({ action: 'redesign', feedback: '음수는 0으로' });
+  });
+
+  it('구현 재시도는 메모 없이 바로 저장하고, 취소는 한 번 더 확인한다', async () => {
+    const { engine, store, run } = await atEscalation();
+    expect(await handleGate(engine, run, 'escalation', {}, scripted(['i']).io)).toBe('submitted');
+    expect(store.pendingDecision(run.id, 'escalation', run.implAttempt)?.decision).toEqual({ action: 'retry_implement' });
+
+    const other = await atEscalation();
+    const s = scripted(['c', 'n', 'q']);
+    expect(await handleGate(other.engine, other.run, 'escalation', {}, s.io)).toBe('later');
+    expect(other.store.pendingDecision(other.run.id, 'escalation', other.run.implAttempt)).toBeUndefined();
   });
 });

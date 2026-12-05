@@ -2,9 +2,9 @@
 // - advance(runId)는 게이트, 일시정지, 종료 상태에 닿을 때까지 단계를 실행하고 돌아온다.
 // - 게이트 결정은 decisions 테이블에 저장되는 입력값이다. CLI와 ③ 데스크톱 앱이 같은 경로를 쓴다.
 // - 단계 실행기는 멱등이다. 중단된 단계는 같은 회차로 다시 실행한다.
-// M2 범위: 정상 경로. 검사 실패, 검증 실패, blocked는 사람에게 넘긴다 (M3에서 route() 연결).
+// - 검사 실패, 검증 fail·blocked는 route()로 구현 재시도, 재검증, 재설계, 사람에게 넘김 중 하나로 보낸다 (설계 3.2절).
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import { DEFAULT_AGENT_MODELS, FULL_ISOLATION, type AgentAccess, type AgentActivity, type AgentAdapter, type AgentEvent, type AgentRole, type AgentRunResult } from '../agent.js';
@@ -23,6 +23,7 @@ import {
   showFileAt,
   statusLines,
 } from '../git.js';
+import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
 import type { AppPaths } from '../paths.js';
 import {
   agentJsonSchema,
@@ -33,12 +34,13 @@ import {
   type Criterion,
   type DesignOutput,
   type ImplementOutput,
+  type VerifyResult,
 } from '../schemas.js';
 import { runShellCommand } from '../shell.js';
-import type { Run, RunPatch, Stage, Store } from '../store.js';
+import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, Store } from '../store.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
-import { designPrompt, implementPrompt, verifyPrompt, type CheckSummary, type Guideline } from './prompts.js';
-import { countVerdicts, normalizeResults } from './route.js';
+import { designPrompt, implementPrompt, verifyPrompt, type BaselineFailure, type Guideline, type RetryInput } from './prompts.js';
+import { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision } from './route.js';
 
 // ---------- 게이트 결정 ----------
 export type DesignDecision =
@@ -46,7 +48,31 @@ export type DesignDecision =
   | { action: 'revise'; answers: Record<string, string>; feedback: string }
   | { action: 'cancel' };
 export type FinalDecision = { action: 'merge' } | { action: 'cancel' };
-export type EscalationDecision = { action: 'cancel' };
+export interface EscalationGateInfo {
+  kind: EscalationInfo['kind'];
+  from: RunStatus | null;
+  options: EscalationAction[];
+  /** 이번 구현 회차에서 실패한 검사 */
+  checks: { name: string; exitCode: number | null; newFailures: string[]; logFile: string }[];
+  /** 마지막 검증 보고서 */
+  report?: { results: VerifyResult[]; round: number };
+  implRetries: number;
+  maxImplRetries: number;
+  designReturns: number;
+  maxDesignReturns: number;
+}
+
+/** 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝) */
+export const ESCALATION_ACTIONS = ['retry_implement', 'reverify', 'redesign', 'final', 'retry_stage', 'cancel'] as const;
+export type EscalationAction = (typeof ESCALATION_ACTIONS)[number];
+export type EscalationDecision =
+  | { action: 'retry_implement' }
+  | { action: 'reverify' }
+  /** 메모는 설계자에게 수정 요청으로 간다 (구현 재시도에는 메모를 두지 않음) */
+  | { action: 'redesign'; feedback?: string }
+  | { action: 'final' }
+  | { action: 'retry_stage' }
+  | { action: 'cancel' };
 export type GateDecision = DesignDecision | FinalDecision | EscalationDecision;
 
 export interface AdvanceResult {
@@ -82,6 +108,10 @@ export const LEASE_STALE_MS = 30_000;
 const HEARTBEAT_MS = 5_000;
 /** 같은 단계의 인프라·에이전트 오류는 1회 자동 재시도 (설계 3.1절) */
 const MAX_STAGE_FAILURES = 2;
+/** 설계 복귀 최대 횟수 (설계 3.1절) */
+export const MAX_DESIGN_RETURNS = 1;
+/** 검사 로그에서 실패 항목을 찾을 때 읽는 끝부분 */
+const CHECK_LOG_SCAN_BYTES = 2 * 1024 * 1024;
 const AGENT_IMAGES: Record<string, string> = { 'claude-code': 'claude.exe', codex: 'node.exe', antigravity: 'agy.exe' };
 
 type AgentOutcome<T> =
@@ -116,6 +146,24 @@ function localDate(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 }
+
+/** 큰 로그 파일의 끝부분만 읽는다 */
+function readTail(file: string, bytes: number): string {
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, bytes);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    return buf.toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const trimTail = (s: string, n: number) => (s.length > n ? s.slice(-n) : s);
+/** 검사 결과에 남기는 출력 끝부분 (구현 재시도 프롬프트에 넣음) */
+const RETRY_TAIL_CHARS = 4_000;
 
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, ' ').trim();
@@ -184,6 +232,10 @@ export class Engine {
     const run = this.#mustRun(runId);
     const expected = gateOf(run.status);
     if (expected !== gate) throw new Error(`지금은 ${gate} 결정을 받을 수 없습니다 (상태: ${run.status})`);
+    if (gate === 'escalation') {
+      const allowed = this.escalationOptions(runId);
+      if (!allowed.includes(decision.action as EscalationAction)) throw new Error(`지금 고를 수 없는 행동입니다: ${decision.action} (가능: ${allowed.join(', ')})`);
+    }
     this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
   }
 
@@ -279,6 +331,7 @@ export class Engine {
   #move(run: Run, to: RunStatus, patch: RunPatch = {}, reason?: string): Run {
     assertTransition(run.status, to);
     const next = this.store.transition(run.id, run.status, to, {
+      ...(run.status === 'escalated' ? { escalation: null } : {}),
       ...patch,
       statusReason: reason ?? null,
       ...(isTerminal(to) ? { finishedAt: new Date(this.#now()).toISOString() } : {}),
@@ -289,8 +342,8 @@ export class Engine {
     return next;
   }
 
-  #escalate(run: Run, reason: string): AdvanceResult {
-    const next = this.#move(run, 'escalated', {}, reason);
+  #escalate(run: Run, reason: string, kind: EscalationInfo['kind']): AdvanceResult {
+    const next = this.#move(run, 'escalated', { escalation: { from: run.status, kind } }, reason);
     return { runId: run.id, status: next.status, gate: 'escalation', reason };
   }
 
@@ -315,12 +368,12 @@ export class Engine {
   #stageFailed(run: Run, stage: Stage, message: string): AdvanceResult | undefined {
     this.store.endStage(stage.id, 'failed', 'error', { detail: message });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'error', detail: message });
-    const failures = this.store.countStages(run.id, stage.kind, stage.round, 'failed');
+    const failures = this.store.countStageErrors(run.id, stage.kind, stage.round, run.stageFloor);
     if (failures < MAX_STAGE_FAILURES) {
       this.#log(run.id, 'warn', `${stage.kind} 단계 오류, 한 번 더 시도합니다: ${message}`);
       return undefined;
     }
-    return this.#escalate(run, `${stage.kind} 단계가 ${failures}번 실패했습니다: ${message}`);
+    return this.#escalate(run, `${stage.kind} 단계가 ${failures}번 실패했습니다: ${message}`, 'stage_error');
   }
 
   #interrupted(run: Run, stage: Stage): AdvanceResult {
@@ -372,13 +425,21 @@ export class Engine {
     const round = run.designRound;
     const stage = this.#startStage(run, 'design', round, 'design');
     const previous = round > 1 ? (this.store.lastSucceededStage(run.id, 'design', round - 1)?.output as DesignOutput | undefined) : undefined;
-    const revise = round > 1 ? this.#lastDecision(run.id, 'design', round - 1) : undefined;
+    const last = round > 1 ? this.#lastDecision(run.id, 'design', round - 1) : undefined;
+    const revise = last?.action === 'revise' ? last : undefined;
+    // 검증의 스펙 결함이나 길드장 메모로 다시 설계할 때 (승인할 때까지 유지)
+    const input = run.stageInput.design;
+    const feedback = [revise?.feedback ?? '', input?.feedback ?? ''].filter((f) => f.trim()).join('\n\n');
     const prompt = designPrompt({
       goal: run.goal,
       guidelines: this.#guidelines(run),
       checks: run.config.checks,
       e2eAvailable: run.config.devServer !== null,
-      ...(previous && revise?.action === 'revise' ? { revision: { previous, answers: revise.answers, feedback: revise.feedback } } : {}),
+      ...(previous ? { previous } : {}),
+      ...(revise ? { answers: revise.answers } : {}),
+      ...(feedback ? { feedback } : {}),
+      ...(input?.specDefects.length ? { specDefects: input.specDefects } : {}),
+      implemented: run.implAttempt > 0,
     });
     const r = await this.#runAgent(run, stage, 'design', prompt, DesignOutputSchema, 'read-only', signal);
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
@@ -434,7 +495,7 @@ export class Engine {
 
   #approveDesign(run: Run, slugOverride: string | undefined): AdvanceResult | undefined {
     const design = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
-    if (!design) return this.#escalate(run, '승인할 설계 출력이 없습니다');
+    if (!design) return this.#escalate(run, '승인할 설계 출력이 없습니다', 'stage_error');
     const wt = this.#worktree(run);
     let { branch, runDir, slug } = run;
     if (!branch || !runDir) {
@@ -461,7 +522,17 @@ export class Engine {
     writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(acceptance, null, 2)}\n`);
     const first = run.lastAppCommit === run.baseCommit;
     const commit = commitPaths(wt, [runDir], `hq: ${first ? 'spec approved' : 'spec revised'} (run ${run.id})`) ?? headCommit(wt);
-    this.#move(run, 'implementing', { slug, branch, runDir, lastAppCommit: commit });
+    // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
+    const respec = run.implAttempt > 0;
+    const stageInput: StageInput = respec ? { implement: { kind: 'respec' } } : {};
+    this.#move(run, 'implementing', {
+      slug,
+      branch,
+      runDir,
+      lastAppCommit: commit,
+      stageInput,
+      ...(respec ? { implRetries: 0, implSessionId: null } : {}),
+    });
     this.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', ref: `${runDir}/spec.md` });
     return undefined;
   }
@@ -473,12 +544,21 @@ export class Engine {
       if (stop !== 'done') return stop;
       run = this.#mustRun(run.id);
     }
-    const last = this.store.listStages(run.id).filter((s) => s.kind === 'implement').at(-1);
+    if (run.implAttempt === 0) {
+      const stop = await this.#baseline(run, signal);
+      if (stop !== 'done') return stop;
+      run = this.#mustRun(run.id);
+    }
+    const last = this.store.lastStage(run.id, 'implement');
     // 이전 구현이 성공했거나 처음이면 새 회차, 중단·실패한 회차는 같은 번호로 이어 간다
     const newAttempt = run.implAttempt === 0 || !last || last.round !== run.implAttempt || last.status === 'succeeded';
     if (newAttempt) run = this.store.updateRun(run.id, { implAttempt: run.implAttempt + 1 });
     const attempt = run.implAttempt;
-    const continueSession = !newAttempt && run.implSessionId !== null;
+    const input = run.stageInput.implement;
+    const retry = input && input.kind !== 'respec' ? this.#retryInput(input) : undefined;
+    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도: Codex 자기 스레드(설계 6절). 설계 복귀 뒤: 새 스레드
+    const mode = !newAttempt && run.implSessionId ? 'continue' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
+    const resumeSessionId = (mode === 'continue' || mode === 'retry') && run.implSessionId ? run.implSessionId : undefined;
     const stage = this.#startStage(run, 'implement', attempt, 'implement');
     const spec = this.#approvedSpec(run);
     const prompt = implementPrompt({
@@ -487,9 +567,11 @@ export class Engine {
       checks: run.config.checks,
       guidelines: this.#guidelines(run),
       runDir: run.runDir as string,
-      mode: continueSession ? 'continue' : 'new',
+      mode,
+      ...(retry ? { retry } : {}),
+      baselineFailures: this.#baselineFailures(run),
     });
-    const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, continueSession ? (run.implSessionId as string) : undefined);
+    const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, resumeSessionId);
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
@@ -499,12 +581,68 @@ export class Engine {
     const commit = commitAll(this.#worktree(run), `hq: implement attempt ${attempt} (run ${run.id})`, { exclude: run.setupExcludes });
     if (!commit) this.#log(run.id, 'warn', `구현 ${attempt}회차에서 바뀐 파일이 없습니다`);
     this.store.tx(() => {
-      const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, ...(r.result.sessionId ? { implSessionId: r.result.sessionId } : {}) });
+      const { implement: _done, ...rest } = run.stageInput;
+      const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(r.result.sessionId ? { implSessionId: r.result.sessionId } : {}) });
       this.#endStage(run, stage, 'ok', { ...r.data, integrity, commit } satisfies ImplementOutput & Record<string, unknown>);
       this.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.implement, to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
       this.#move(next, 'checking');
     });
     return undefined;
+  }
+
+  #retryInput(input: Exclude<ImplementInput, { kind: 'respec' }>): RetryInput {
+    return input.kind === 'checks' ? { kind: 'checks', checks: input.checks } : { kind: 'verify', failures: input.failures };
+  }
+
+  #baselineKey(run: Run): [string, string, string] {
+    return [run.projectId, run.baseCommit as string, checksConfigHash(run.config.setupCommand, run.config.checks)];
+  }
+
+  /** 기준선: 첫 구현 직전에 base 상태에서 검사를 한 번 돌린다. 같은 base와 같은 검사 설정이면 재사용 (설계 7.1절) */
+  async #baseline(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined | 'done'> {
+    if (run.config.checks.length === 0) return 'done';
+    const key = this.#baselineKey(run);
+    if (this.store.getBaseline(...key)) {
+      if (!this.store.lastSucceededStage(run.id, 'baseline')) {
+        const stage = this.#startStage(run, 'baseline', 0);
+        this.#endStage(run, stage, 'cached', { cached: true });
+      }
+      return 'done';
+    }
+    const stage = this.#startStage(run, 'baseline', 0);
+    const outcomes: CheckOutcome[] = [];
+    for (const c of run.config.checks) {
+      const o = await this.#runCheck(run, c.name, c.command, `baseline-${c.name}.log`, signal);
+      if (o === 'cancelled') return this.#interrupted(run, stage);
+      outcomes.push(o);
+      this.emit(run.id, { type: 'check.result', name: c.name, passed: o.exitCode === 0 && !o.timedOut, exitCode: o.exitCode, durationMs: o.durationMs, baseline: true });
+    }
+    this.store.putBaseline(...key, run.id, outcomes.map((o) => ({ ...o, tail: trimTail(o.tail, 2000) })));
+    const failing = outcomes.filter((o) => o.exitCode !== 0 || o.timedOut);
+    if (failing.length) this.#log(run.id, 'info', `기준선에서 이미 실패하는 검사: ${failing.map((o) => `${o.name}(${o.failures.length ? `${o.failures.length}개 항목` : '항목 해석 못함'})`).join(', ')}`);
+    this.#endStage(run, stage, failing.length ? 'failing' : 'ok', outcomes.map(({ tail: _t, ...o }) => o));
+    return 'done';
+  }
+
+  #baselineFailures(run: Run): BaselineFailure[] {
+    if (!run.baseCommit) return [];
+    const baseline = this.store.getBaseline(...this.#baselineKey(run)) ?? [];
+    return baseline.filter((b) => b.exitCode !== 0 || b.timedOut).map((b) => ({ name: b.name, failures: b.failures, unparsed: !b.parsed }));
+  }
+
+  async #runCheck(run: Run, name: string, command: string, logName: string, signal: AbortSignal | undefined): Promise<CheckOutcome | 'cancelled'> {
+    const wt = this.#worktree(run);
+    const r = await runShellCommand({
+      command,
+      cwd: wt,
+      logFile: path.join(this.paths.run(run.id).checks, logName),
+      timeoutMs: run.config.timeouts.checkSec * 1000,
+      ...(signal ? { signal } : {}),
+    });
+    if (r.cancelled) return 'cancelled';
+    const full = existsSync(r.logFile) ? readTail(r.logFile, CHECK_LOG_SCAN_BYTES) : r.tail;
+    const { failures, parsed } = r.exitCode === 0 ? { failures: [], parsed: false } : extractFailures(full, wt);
+    return { name, command, exitCode: r.exitCode, timedOut: r.timedOut, failures, parsed, tail: r.tail, durationMs: r.durationMs, logFile: r.logFile };
   }
 
   /** 설치 명령 (worktree에는 의존성이 없음, 설계 7.1절) */
@@ -564,26 +702,32 @@ export class Engine {
   async #checks(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
     const round = run.implAttempt;
     const stage = this.#startStage(run, 'checks', round);
-    const results: (CheckSummary & { durationMs: number; logFile: string })[] = [];
+    const baseline = this.store.getBaseline(...this.#baselineKey(run));
+    if (!baseline && run.config.checks.length) this.#log(run.id, 'warn', '기준선이 없어 종료 코드로만 판정합니다');
+    const results: CheckVerdict[] = [];
     for (const c of run.config.checks) {
-      const r = await runShellCommand({
-        command: c.command,
-        cwd: this.#worktree(run),
-        logFile: path.join(this.paths.run(run.id).checks, `a${round}-${c.name}.log`),
-        timeoutMs: run.config.timeouts.checkSec * 1000,
-        ...(signal ? { signal } : {}),
+      const o = await this.#runCheck(run, c.name, c.command, `a${round}-${c.name}.log`, signal);
+      if (o === 'cancelled') return this.#interrupted(run, stage);
+      const v = judgeCheck(o, baseline?.find((b) => b.name === c.name));
+      results.push({ ...v, tail: trimTail(v.tail, RETRY_TAIL_CHARS) });
+      this.emit(run.id, {
+        type: 'check.result',
+        name: c.name,
+        passed: v.passed,
+        exitCode: v.exitCode,
+        durationMs: v.durationMs,
+        newFailures: v.newFailures.length,
+        ...(v.baselineFailed ? { baselineFailed: true } : {}),
       });
-      if (r.cancelled) return this.#interrupted(run, stage);
-      const passed = r.exitCode === 0;
-      results.push({ name: c.name, command: c.command, exitCode: r.exitCode, passed, tail: r.tail.slice(-2000), durationMs: r.durationMs, logFile: r.logFile });
-      this.emit(run.id, { type: 'check.result', name: c.name, passed, exitCode: r.exitCode, durationMs: r.durationMs });
+      if (v.warning) this.#log(run.id, 'warn', `검사 ${c.name}: ${v.warning}`);
     }
     const failed = results.filter((r) => !r.passed);
     this.store.endStage(stage.id, failed.length ? 'failed' : 'succeeded', failed.length ? 'fail' : 'pass', { output: results });
     this.emit(run.id, { type: 'stage.ended', stage: 'checks', round, outcome: failed.length ? 'fail' : 'pass' });
     if (failed.length) {
-      // M3: routeChecksFailure로 구현 재시도
-      return this.#escalate(run, `정해진 검사 실패: ${failed.map((f) => `${f.name}(종료 코드 ${f.exitCode})`).join(', ')}`);
+      // 검사가 실패하면 검증 없이 바로 구현 재시도 (설계 7.1절)
+      const decision = routeChecksFailure(run.implRetries, run.config.maxImplRetries, failed.map((f) => f.name));
+      return this.store.tx(() => this.#applyRoute(run, decision, { kind: 'checks', checks: failed }));
     }
     this.store.tx(() => {
       this.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: run.config.roles.verify, artifact: 'check_result' });
@@ -598,7 +742,8 @@ export class Engine {
     const stage = this.#startStage(run, 'verify', round, 'verify');
     const wt = this.#worktree(run);
     const spec = this.#approvedSpec(run);
-    const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckSummary[] | undefined) ?? [];
+    const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckVerdict[] | undefined) ?? [];
+    const previouslyBlocked = run.stageInput.verify?.blocked ?? [];
     const diff = diffForReview(wt, run.baseCommit as string);
     const before = new Set(this.#untrackedAndModified(wt));
     const prompt = verifyPrompt({
@@ -609,6 +754,7 @@ export class Engine {
       diffTruncated: diff.truncated,
       diffStat: diff.stat,
       guidelines: this.#guidelines(run),
+      ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
     });
     const r = await this.#runAgent(run, stage, 'verify', prompt, VerifyOutputSchema, 'read-only', signal);
     const verifierModifiedFiles = this.#restoreAfterVerify(run, round, before);
@@ -620,16 +766,33 @@ export class Engine {
     const counts = countVerdicts(results);
     const implStage = this.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
     const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
+    const decision = route({
+      checksPassed: checks.every((c) => c.passed),
+      results,
+      reverifiedThisAttempt: run.reverifiedAttempt === run.implAttempt,
+      designReturns: run.designReturns,
+      maxDesignReturns: MAX_DESIGN_RETURNS,
+      implRetries: run.implRetries,
+      maxImplRetries: run.config.maxImplRetries,
+    });
     const report = {
       runId: run.id,
       round,
       attempt: run.implAttempt,
       verdict: counts.fail ? 'fail' : counts.blocked ? 'blocked' : 'pass',
-      checks: checks.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode, newFailures: [] as string[] })),
+      checks: checks.map((c) => ({
+        name: c.name,
+        command: c.command,
+        exitCode: c.exitCode,
+        newFailures: c.newFailures,
+        ...(c.baselineFailed ? { baselineFailed: true } : {}),
+        ...(c.warning ? { warning: c.warning } : {}),
+      })),
       results,
       notes: r.data.notes,
       integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles },
       verifier: { agent: run.config.roles.verify, model: r.result.meta.model ?? null },
+      next: decision.action,
     };
     const reportPath = `${run.runDir}/report-${round}.json`;
     writeFileSync(path.join(wt, reportPath), `${JSON.stringify(report, null, 2)}\n`);
@@ -638,15 +801,66 @@ export class Engine {
       const next = this.store.updateRun(run.id, { lastAppCommit: commit });
       this.#endStage(next, stage, report.verdict, report);
       this.emit(run.id, { type: 'verify.result', round, ...counts });
-      if (report.verdict === 'pass') {
-        this.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.verify, to: 'guild-master', artifact: 'report', ref: reportPath });
-        this.#move(next, 'awaiting_final_approval');
+      return this.#applyRoute(next, decision, { kind: 'verify', results, reportPath });
+    });
+  }
+
+  /**
+   * 라우팅 결과를 상태로 옮긴다 (설계 3.2절). 트랜잭션 안에서 부른다.
+   * 다음 단계에 넘길 입력(실패 항목, 스펙 결함, blocked 이유)은 stage_input에 둔다.
+   */
+  #applyRoute(
+    run: Run,
+    decision: RouteDecision,
+    source: { kind: 'checks'; checks: CheckVerdict[] } | { kind: 'verify'; results: VerifyResult[]; reportPath: string },
+  ): AdvanceResult | undefined {
+    const roles = run.config.roles;
+    const { verify: _v, ...rest } = run.stageInput;
+    switch (decision.action) {
+      case 'final':
+        this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', ...(source.kind === 'verify' ? { ref: source.reportPath } : {}) });
+        this.#move(run, 'awaiting_final_approval', { stageInput: rest });
+        return undefined;
+      case 'reverify': {
+        const blocked = source.kind === 'verify' ? source.results.filter((x) => x.verdict === 'blocked').map((x) => ({ id: x.id, reason: x.reason })) : [];
+        this.#log(run.id, 'info', `판단할 수 없는 기준(${decision.blocked.join(', ')})이 있어 검증을 한 번 더 합니다`);
+        this.#move(run, 'verifying', { verifyRound: run.verifyRound + 1, reverifiedAttempt: run.implAttempt, stageInput: { ...rest, verify: { blocked } } });
         return undefined;
       }
-      // M3: route()로 재검증·재설계·구현 재시도
-      const failing = results.filter((x) => x.verdict !== 'pass').map((x) => `${x.id}(${x.verdict}${x.defect !== 'none' ? `/${x.defect}` : ''})`);
-      return this.#escalate(next, `검증 ${round}회차 통과하지 못함: ${failing.join(', ')}`);
-    });
+      case 'redesign': {
+        const specDefects = source.kind === 'verify' ? source.results.filter((x) => x.verdict === 'fail' && x.defect === 'spec') : [];
+        this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.design, artifact: 'report', ...(source.kind === 'verify' ? { ref: source.reportPath } : {}) });
+        this.#move(
+          run,
+          'designing',
+          { designRound: run.designRound + 1, designReturns: run.designReturns + 1, stageInput: { ...rest, design: { specDefects, feedback: '' } } },
+          `스펙 결함: ${decision.specDefects.join(', ')}`,
+        );
+        return undefined;
+      }
+      case 'retry_implement': {
+        const implement: ImplementInput =
+          source.kind === 'checks'
+            ? { kind: 'checks', checks: source.checks }
+            : { kind: 'verify', failures: source.results.filter((x) => x.verdict === 'fail' && x.defect === 'implementation') };
+        this.emit(run.id, {
+          type: 'artifact.handoff',
+          from: source.kind === 'checks' ? 'checks' : roles.verify,
+          to: roles.implement,
+          artifact: source.kind === 'checks' ? 'check_result' : 'report',
+          ...(source.kind === 'verify' ? { ref: source.reportPath } : {}),
+        });
+        this.#move(
+          run,
+          'implementing',
+          { implRetries: run.implRetries + 1, stageInput: { ...rest, implement } },
+          `구현 재시도 ${run.implRetries + 1}/${run.config.maxImplRetries}: ${decision.failures.join(', ')}`,
+        );
+        return undefined;
+      }
+      case 'escalate':
+        return this.#escalate(run, decision.reason, source.kind);
+    }
   }
 
   #untrackedAndModified(wt: string): string[] {
@@ -710,7 +924,8 @@ export class Engine {
       gitRaw(repo, ['merge', '--abort']);
       const reason = `머지 실패: ${oneLine(merge.stdout + merge.stderr, 300)}`;
       this.store.endStage(stage.id, 'failed', 'conflict', { detail: reason });
-      return this.#escalate(run, reason);
+      this.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'conflict', detail: reason });
+      return this.#escalate(run, reason, 'merge');
     }
     const mergeCommit = headCommit(repo);
     if (run.worktreePath) removeWorktree(repo, run.worktreePath);
@@ -726,7 +941,91 @@ export class Engine {
     this.store.consumeDecision(pending.id);
     const d = pending.decision as EscalationDecision;
     this.emit(run.id, { type: 'gate.decided', gate: 'escalation', round: run.implAttempt, action: d.action });
-    return this.#cancel(run, '사람에게 넘긴 실행을 취소');
+    if (d.action === 'cancel') return this.#cancel(run, '사람에게 넘긴 실행을 취소');
+    // 사람이 다시 시킨 단계는 오류 자동 재시도를 처음부터 센다
+    const floor = this.store.lastStage(run.id)?.id ?? 0;
+    const { verify: _v, implement: _i, design: _d, ...rest } = run.stageInput;
+    const lastChecks = this.store.lastStage(run.id, 'checks');
+    const report = this.#lastReport(run);
+    switch (d.action) {
+      case 'retry_stage': {
+        // 게이트에서 넘어왔으면(승인할 설계가 없음) 그 앞 단계부터
+        const from = run.escalation?.from ?? 'implementing';
+        const target = from === 'awaiting_design_approval' ? 'designing' : from === 'awaiting_final_approval' ? 'completing' : from;
+        this.#move(run, target, { stageFloor: floor }, '사람이 같은 단계를 다시 시킴');
+        return undefined;
+      }
+      case 'retry_implement': {
+        const failedChecks = lastChecks?.round === run.implAttempt && lastChecks.status === 'failed' ? ((lastChecks.output as CheckVerdict[]).filter((c) => !c.passed)) : [];
+        const implement: ImplementInput = failedChecks.length
+          ? { kind: 'checks', checks: failedChecks }
+          : // 사람이 시킨 재시도: fail 항목은 결함 종류와 상관없이 넘긴다. blocked는 넘기지 않는다 (설계 6절)
+            { kind: 'verify', failures: (report?.results ?? []).filter((x) => x.verdict === 'fail') };
+        this.#move(run, 'implementing', { implRetries: run.implRetries + 1, stageFloor: floor, stageInput: { ...rest, implement } }, '사람이 구현 재시도를 시킴');
+        return undefined;
+      }
+      case 'reverify': {
+        const blocked = (report?.results ?? []).filter((x) => x.verdict === 'blocked').map((x) => ({ id: x.id, reason: x.reason }));
+        this.#move(run, 'verifying', { verifyRound: run.verifyRound + 1, reverifiedAttempt: run.implAttempt, stageFloor: floor, stageInput: { ...rest, ...(blocked.length ? { verify: { blocked } } : {}) } }, '사람이 재검증을 시킴');
+        return undefined;
+      }
+      case 'redesign': {
+        const specDefects = (report?.results ?? []).filter((x) => x.verdict === 'fail' && x.defect === 'spec');
+        this.#move(
+          run,
+          'designing',
+          { designRound: run.designRound + 1, designReturns: run.designReturns + 1, stageFloor: floor, stageInput: { ...rest, design: { specDefects, feedback: d.feedback?.trim() ?? '' } } },
+          '사람이 재설계를 시킴',
+        );
+        return undefined;
+      }
+      case 'final':
+        this.#move(run, 'awaiting_final_approval', { stageInput: rest }, '사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태)');
+        return undefined;
+    }
+  }
+
+  #lastReport(run: Run): { results: VerifyResult[]; round: number } | undefined {
+    const st = this.store.lastSucceededStage(run.id, 'verify');
+    return st && st.round > 0 ? { results: (st.output as { results: VerifyResult[] }).results, round: st.round } : undefined;
+  }
+
+  /** 길드장 호출 화면에 보여 줄 것 */
+  escalationForGate(runId: string): EscalationGateInfo {
+    const run = this.#mustRun(runId);
+    const lastChecks = this.store.lastStage(run.id, 'checks');
+    const checks =
+      lastChecks?.round === run.implAttempt && lastChecks.status === 'failed'
+        ? (lastChecks.output as CheckVerdict[]).filter((c) => !c.passed).map((c) => ({ name: c.name, exitCode: c.exitCode, newFailures: c.newFailures, logFile: c.logFile }))
+        : [];
+    const report = this.#lastReport(run);
+    return {
+      kind: run.escalation?.kind ?? 'stage_error',
+      from: run.escalation?.from ?? null,
+      options: this.escalationOptions(runId),
+      checks,
+      ...(report ? { report } : {}),
+      implRetries: run.implRetries,
+      maxImplRetries: run.config.maxImplRetries,
+      designReturns: run.designReturns,
+      maxDesignReturns: MAX_DESIGN_RETURNS,
+    };
+  }
+
+  /** 사람에게 넘긴 실행에서 지금 고를 수 있는 행동 */
+  escalationOptions(runId: string): EscalationAction[] {
+    const run = this.#mustRun(runId);
+    if (run.status !== 'escalated') return [];
+    const kind = run.escalation?.kind ?? 'stage_error';
+    const out: EscalationAction[] = [];
+    const routed = kind === 'checks' || kind === 'verify';
+    if (kind === 'stage_error' || kind === 'merge') out.push('retry_stage');
+    if (routed) out.push('retry_implement');
+    if (kind === 'verify') out.push('reverify');
+    if (run.branch && kind !== 'merge') out.push('redesign');
+    if (routed) out.push('final');
+    out.push('cancel');
+    return out;
   }
 
   // ---------- 에이전트 실행 ----------
@@ -918,7 +1217,7 @@ export class Engine {
     const head = headCommit(wt);
     const files = git(wt, 'diff', '--name-only', `${base}..HEAD`).split('\n').filter(Boolean);
     const risky = files.filter((f) => /(^|\/)\.env($|\.)|(^|\/)(dist|build|out|node_modules|\.next|coverage)\/|\.(pem|key|pfx|p12)$/i.test(f));
-    const report = this.store.lastSucceededStage(runId, 'verify', run.verifyRound)?.output;
+    const report = this.store.lastSucceededStage(runId, 'verify')?.output;
     return { branch: run.branch ?? '', base, head, commits: Number(git(wt, 'rev-list', '--count', `${base}..HEAD`)), stat: git(wt, 'diff', '--stat', `${base}..HEAD`), report, risky };
   }
 

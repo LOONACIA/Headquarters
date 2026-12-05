@@ -1,8 +1,9 @@
 // 실제 세 CLI로 샘플 저장소를 끝까지 돌려 보는 스모크 점검 (②계획 테스트 전략 5).
 // 한글 경로에 샘플을 만들고, 별도 HQ_HOME에서 hq run → (다른 프로세스) hq log --follow → 머지까지 확인한다.
 //
-// usage: node scripts/smoke.mjs [--kill-during-implement] [--keep] [--goal "<목표>"]
+// usage: node scripts/smoke.mjs [--kill-during-implement] [--known-failure] [--keep] [--goal "<목표>"]
 //   --kill-during-implement  Codex가 일을 시작하면 hq 프로세스 트리를 강제 종료하고 hq resume으로 마무리
+//   --known-failure          처음부터 실패하는 테스트가 있는 샘플. 그 실패를 결함으로 보지 않고 머지까지 가는지 확인
 //   --keep                   끝나도 임시 폴더를 남김 (실패하면 항상 남김)
 // 종료 코드: 0 통과, 1 실패, 2 준비 실패
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
-  options: { 'kill-during-implement': { type: 'boolean' }, keep: { type: 'boolean' }, goal: { type: 'string' } },
+  options: { 'kill-during-implement': { type: 'boolean' }, 'known-failure': { type: 'boolean' }, keep: { type: 'boolean' }, goal: { type: 'string' } },
 });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HQ = path.join(ROOT, 'packages', 'cli', 'dist', 'main.js');
@@ -68,7 +69,9 @@ function processIds(image) {
 
 // ---------- 준비 ----------
 log(`작업 폴더 ${work}`);
-const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo], { encoding: 'utf8' });
+const KNOWN = values['known-failure'];
+const KNOWN_NAME = 'coupon: 10% 할인 쿠폰';
+const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo, ...(KNOWN ? ['--known-failure'] : [])], { encoding: 'utf8' });
 if (made.status !== 0) {
   console.error(made.stderr);
   process.exit(2);
@@ -150,8 +153,25 @@ check(report?.verdict === 'pass', `report-1.json verdict pass (${report?.verdict
 check(git('status', '--porcelain') === '', '대상 저장소가 깨끗함');
 check(!existsSync(end.worktreePath ?? ''), 'worktree 정리됨');
 check(git('branch', '--list', 'hq/*') === '', '머지한 브랜치 정리됨');
-const test = spawnSync('npm.cmd', ['test'], { cwd: repo, encoding: 'utf8', shell: true });
-check(test.status === 0, '머지 뒤 main에서 npm test 통과');
+if (KNOWN) {
+  // 기준선 실패는 그대로 남고, 새 실패는 없어야 한다
+  const tap = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], { cwd: repo, encoding: 'utf8' });
+  const notOk = tap.stdout.split('\n').filter((l) => /^\s*not ok \d+ - /.test(l) && !/\.js$/.test(l.trim()));
+  check(notOk.length === 1 && notOk[0].includes(KNOWN_NAME), `머지 뒤 main에서 실패는 기준선 테스트 하나뿐 (${notOk.map((l) => l.trim()).join(' | ') || '없음'})`);
+} else {
+  const test = spawnSync('npm.cmd', ['test'], { cwd: repo, encoding: 'utf8', shell: true });
+  check(test.status === 0, '머지 뒤 main에서 npm test 통과');
+}
+if (KNOWN) {
+  console.log('\n기준선 비교');
+  check(followText.includes('기준선 test') && followText.includes('작업 전부터 실패'), 'log --follow에 기준선 검사 실패가 보임');
+  check(followText.includes('기준선의 실패뿐이라 통과로 봄'), '검사가 기준선 실패만 있어 통과로 판정됨');
+  const rc = report?.checks?.[0];
+  check(rc?.baselineFailed === true && Array.isArray(rc?.newFailures) && rc.newFailures.length === 0, `report의 검사: baselineFailed, 새 실패 없음 (${JSON.stringify(rc)})`);
+  const checkStages = stages.filter((s) => s.kind === 'checks');
+  const knownBlamed = checkStages.some((s) => (s.output ?? []).some?.((c) => (c.newFailures ?? []).some((f) => f.includes(KNOWN_NAME))));
+  check(!knownBlamed, `어느 검사 회차에서도 기준선 테스트를 새 실패로 보지 않음 (검사 ${checkStages.length}회, 구현 재시도 ${end.implRetries})`);
+}
 if (killed) check(attempts.some((a) => a.agent === 'codex' && a.resumedSession && a.outcome === 'ok'), '재개한 구현이 같은 Codex 세션을 이어 감');
 
 console.log('\n에이전트 실행');

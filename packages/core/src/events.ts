@@ -19,7 +19,7 @@ export const RUN_STATUSES = [
 ] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
-export type StageKind = 'prepare' | 'design' | 'setup' | 'implement' | 'checks' | 'verify' | 'complete';
+export type StageKind = 'prepare' | 'design' | 'setup' | 'baseline' | 'implement' | 'checks' | 'verify' | 'complete';
 export type GateKind = 'design' | 'final' | 'escalation';
 export type ArtifactKind = 'spec' | 'build' | 'check_result' | 'e2e_tests' | 'report';
 
@@ -32,7 +32,20 @@ export type HqEvent =
   | { type: 'artifact.handoff'; from: string; to: string; artifact: ArtifactKind; ref?: string }
   | { type: 'gate.waiting'; gate: GateKind; round: number; reason?: string }
   | { type: 'gate.decided'; gate: GateKind; round: number; action: string }
-  | { type: 'check.result'; name: string; passed: boolean; exitCode: number | null; durationMs: number }
+  | {
+      type: 'check.result';
+      name: string;
+      /** 새 실패가 없으면 true (기준선 검사에서는 종료 코드 0) */
+      passed: boolean;
+      exitCode: number | null;
+      durationMs: number;
+      /** 기준선 검사 (구현 전 base 상태) */
+      baseline?: boolean;
+      /** 기준선에 없던 실패 개수 */
+      newFailures?: number;
+      /** 작업 전부터 실패하던 검사 */
+      baselineFailed?: boolean;
+    }
   | { type: 'verify.result'; round: number; pass: number; fail: number; blocked: number }
   | { type: 'limit.paused'; agent: string; resetAt?: number }
   | { type: 'limit.resumed'; agent?: string }

@@ -8,6 +8,8 @@ export interface Guideline {
 
 /** 저장소 지침 파일 한 개당 최대 크기 */
 export const GUIDELINE_MAX_CHARS = 20_000;
+/** 구현 재시도 때 검사 하나당 넘기는 출력 끝부분 */
+export const RETRY_OUTPUT_CHARS = 3_000;
 
 function guidelinesSection(guidelines: readonly Guideline[]): string {
   if (guidelines.length === 0) return '';
@@ -18,13 +20,27 @@ function guidelinesSection(guidelines: readonly Guideline[]): string {
   return `## 저장소 지침\n\n대상 저장소에 있는 지침 파일입니다. 따르세요.\n\n${parts.join('\n\n')}\n\n`;
 }
 
-function checksSection(checks: readonly CheckConfig[]): string {
+function checksSection(checks: readonly CheckConfig[], baselineFailures: readonly BaselineFailure[] = []): string {
   if (checks.length === 0) return '## 정해진 검사\n\n(등록된 검사 없음)\n\n';
-  return `## 정해진 검사\n\n앱이 구현 뒤에 아래 명령을 실행해 통과 여부를 확인합니다.\n\n${checks.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}\n\n`;
+  let s = `## 정해진 검사\n\n앱이 구현 뒤에 아래 명령을 실행해 통과 여부를 확인합니다.\n\n${checks.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}\n\n`;
+  const known = baselineFailures.filter((b) => b.failures.length || b.unparsed);
+  if (known.length) {
+    s += `### 작업 전부터 실패하던 항목 (기준선)\n\n아래는 구현 전 base 커밋에서 이미 실패하던 항목입니다. 앱은 새로 생긴 실패만 결함으로 봅니다. 명세에 없으면 고치지 마세요.\n\n`;
+    for (const b of known) s += `- ${b.name}: ${b.unparsed ? '(종료 코드로만 실패, 항목을 알아볼 수 없음)' : b.failures.join(', ')}\n`;
+    s += '\n';
+  }
+  return s;
 }
 
 function criteriaList(criteria: readonly Criterion[]): string {
   return criteria.map((c) => `- ${c.id} [${c.verify}] ${c.desc}`).join('\n');
+}
+
+export interface BaselineFailure {
+  name: string;
+  failures: string[];
+  /** 실패했지만 항목을 알아보지 못함 */
+  unparsed: boolean;
 }
 
 // ---------- 설계 ----------
@@ -34,10 +50,16 @@ export interface DesignPromptInput {
   checks: readonly CheckConfig[];
   /** 개발 서버가 설정된 프로젝트만 e2e 기준을 쓸 수 있다 */
   e2eAvailable: boolean;
-  /** 게이트에서 답변이나 수정 요청을 받아 다시 설계할 때 */
-  revision?: { previous: DesignOutput; answers: Readonly<Record<string, string>>; feedback: string };
-  /** 검증에서 스펙 결함이 나와 설계로 돌아왔을 때 */
+  /** 다시 설계할 때 직전 설계 */
+  previous?: DesignOutput;
+  /** 설계 게이트에서 받은 열린 질문 답변 */
+  answers?: Readonly<Record<string, string>>;
+  /** 설계 게이트의 수정 요청이나 길드장 메모 */
+  feedback?: string;
+  /** 검증에서 나온 스펙 결함 */
   specDefects?: readonly VerifyResult[];
+  /** 작업 사본에 이전 명세로 만든 구현이 있음 */
+  implemented?: boolean;
 }
 
 export function designPrompt(i: DesignPromptInput): string {
@@ -54,36 +76,30 @@ ${i.goal.trim()}
 
 ${guidelinesSection(i.guidelines)}${checksSection(i.checks)}`;
 
-  if (i.revision) {
-    const answers = Object.entries(i.revision.answers).filter(([, v]) => v.trim());
-    p += `## 이전 설계에 대한 사람의 답변과 수정 요청
+  if (i.previous) {
+    const answers = Object.entries(i.answers ?? {}).filter(([, v]) => v.trim());
+    p += `## 다시 설계하기
 
-이전에 작성한 설계입니다. 아래 답변과 수정 요청을 반영해 다시 작성하세요. **완료 기준 ID(AC-n)는 같은 기준이면 그대로 유지하세요.**
+이전에 작성한 설계를 아래 내용에 맞게 고쳐 다시 작성하세요. **완료 기준 ID(AC-n)는 같은 기준이면 그대로 유지하세요.**
 답변이 없는 열린 질문은 제안안대로 정한 것으로 보고, 더 묻지 마세요.
-
+${i.implemented ? '\n작업 사본에는 이전 명세로 만든 구현이 이미 들어 있습니다. 구현 담당이 그 코드를 새 명세에 맞게 고칩니다. 명세를 쓸 때 참고만 하세요.\n' : ''}
 ### 이전 spec
 
-${i.revision.previous.specMarkdown.trim()}
+${i.previous.specMarkdown.trim()}
 
 ### 이전 완료 기준
 
-${criteriaList(i.revision.previous.criteria)}
-
-### 열린 질문에 대한 답변
-
-${answers.length ? answers.map(([id, v]) => `- ${id}: ${v.trim()}`).join('\n') : '(없음)'}
-
-### 수정 요청
-
-${i.revision.feedback.trim() || '(없음)'}
+${criteriaList(i.previous.criteria)}
 
 `;
+    if (answers.length) p += `### 열린 질문에 대한 답변\n\n${answers.map(([id, v]) => `- ${id}: ${v.trim()}`).join('\n')}\n\n`;
+    if (i.feedback?.trim()) p += `### 사람의 수정 요청\n\n${i.feedback.trim()}\n\n`;
   }
 
   if (i.specDefects?.length) {
-    p += `## 검증에서 나온 스펙 결함
+    p += `### 검증에서 나온 스펙 결함
 
-구현을 검증했더니 아래 기준이 명세 자체의 문제로 판정되었습니다. 명세를 고치세요. 기준 ID는 유지하세요.
+구현을 검증했더니 아래 기준이 명세 자체의 문제(모순, 실현 불가, 모호함)로 판정되었습니다. 명세를 고치세요. 기준 ID는 유지하세요.
 
 ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
 
@@ -102,6 +118,17 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
 }
 
 // ---------- 구현 ----------
+export interface RetryCheck {
+  name: string;
+  command: string;
+  exitCode: number | null;
+  newFailures: string[];
+  tail: string;
+}
+
+/** 구현 재시도 때 넘기는 것: 실패한 검사 출력 또는 fail/implementation 항목 (blocked와 report 전체는 넘기지 않음) */
+export type RetryInput = { kind: 'checks'; checks: readonly RetryCheck[] } | { kind: 'verify'; failures: readonly VerifyResult[] };
+
 export interface ImplementPromptInput {
   specMarkdown: string;
   criteria: readonly Criterion[];
@@ -109,8 +136,15 @@ export interface ImplementPromptInput {
   guidelines: readonly Guideline[];
   /** 저장소 기준 run 폴더 (.headquarters/runs/…) */
   runDir: string;
-  /** 'new' 첫 구현, 'continue' 중단된 구현을 같은 세션에서 이어 감 */
-  mode: 'new' | 'continue';
+  /**
+   * - new: 첫 구현
+   * - continue: 중단된 구현을 같은 세션에서 이어 감
+   * - retry: 검사나 검증을 통과하지 못해 같은 세션에서 고침
+   * - respec: 설계 복귀로 명세가 바뀜. 새 세션, 이전 구현은 작업 폴더에 있음
+   */
+  mode: 'new' | 'continue' | 'retry' | 'respec';
+  retry?: RetryInput;
+  baselineFailures?: readonly BaselineFailure[];
 }
 
 export const IMPLEMENT_RULES = `- \`.headquarters/\` 폴더는 읽기만 하고 절대 수정하거나 지우지 마세요. 명세와 검증 기록이 들어 있습니다.
@@ -121,18 +155,60 @@ export const IMPLEMENT_RULES = `- \`.headquarters/\` 폴더는 읽기만 하고 
 - git이 "dubious ownership" 오류를 내면 \`git -c safe.directory=* <명령>\`으로 실행하세요.
 - 명세에 없는 기능을 더하지 마세요. 명세가 모호하면 가장 단순한 해석을 따르고 concerns에 적으세요.`;
 
+function retrySection(retry: RetryInput): string {
+  if (retry.kind === 'checks') {
+    const parts = retry.checks.map((c) => {
+      const tail = c.tail.length > RETRY_OUTPUT_CHARS ? `…${c.tail.slice(-RETRY_OUTPUT_CHARS)}` : c.tail;
+      return `### ${c.name} (\`${c.command}\`, 종료 코드 ${c.exitCode})
+
+새로 생긴 실패:
+${c.newFailures.map((f) => `- ${f}`).join('\n')}
+
+출력 끝부분:
+
+\`\`\`
+${tail.trim()}
+\`\`\``;
+    });
+    return `## 고쳐야 할 문제: 정해진 검사 실패
+
+앱이 정해진 검사를 실행했더니 아래 검사가 실패했습니다.
+
+${parts.join('\n\n')}
+
+`;
+  }
+  if (retry.failures.length === 0) {
+    return `## 고쳐야 할 문제: 다시 확인
+
+사람이 구현을 다시 맡겼습니다. 명세와 완료 기준을 처음부터 다시 확인하고, 빠졌거나 테스트로 확인되지 않는 부분을 고치세요.
+
+`;
+  }
+  return `## 고쳐야 할 문제: 검증 결과
+
+검증 담당이 아래 완료 기준을 만족하지 않는다고 판정했습니다. 판정 이유를 보고 구현을 고치세요.
+
+${retry.failures.map((f) => `- ${f.id}: ${f.reason}${f.evidence.length ? `\n  근거: ${f.evidence.join(', ')}` : ''}`).join('\n')}
+
+`;
+}
+
 export function implementPrompt(i: ImplementPromptInput): string {
-  const head =
-    i.mode === 'continue'
-      ? '이전 작업이 중단되었습니다. 지금까지 한 변경은 작업 폴더에 그대로 있습니다. 아래 명세를 다시 확인하고 남은 작업을 마무리하세요.'
-      : '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요.';
-  return `${head}
+  const head: Record<ImplementPromptInput['mode'], string> = {
+    new: '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요.',
+    continue: '이전 작업이 중단되었습니다. 지금까지 한 변경은 작업 폴더에 그대로 있습니다. 아래 명세를 다시 확인하고 남은 작업을 마무리하세요.',
+    retry: '이전 구현이 아직 통과하지 못했습니다. 아래 "고쳐야 할 문제"를 해결하세요. 지금까지 한 변경은 작업 폴더에 그대로 있습니다.',
+    respec:
+      '당신은 구현 담당입니다. 명세가 바뀌었습니다. 작업 폴더에는 이전 명세로 만든 구현이 이미 들어 있습니다. 아래의 새 명세에 맞게 코드와 테스트를 고치세요. 새 명세에 없는 이전 동작은 정리하세요.',
+  };
+  return `${head[i.mode]}
 
 ## 규칙
 
 ${IMPLEMENT_RULES}
 
-## 명세 (${i.runDir}/spec.md)
+${i.retry ? retrySection(i.retry) : ''}## 명세 (${i.runDir}/spec.md)
 
 ${i.specMarkdown.trim()}
 
@@ -140,7 +216,7 @@ ${i.specMarkdown.trim()}
 
 ${criteriaList(i.criteria)}
 
-${checksSection(i.checks)}${guidelinesSection(i.guidelines)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${guidelinesSection(i.guidelines)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
@@ -159,6 +235,10 @@ export interface CheckSummary {
   exitCode: number | null;
   passed: boolean;
   tail: string;
+  /** 작업 전(base)에도 실패하던 검사 */
+  baselineFailed?: boolean;
+  newFailures?: string[];
+  warning?: string;
 }
 
 export interface VerifyPromptInput {
@@ -169,12 +249,29 @@ export interface VerifyPromptInput {
   diffTruncated: boolean;
   diffStat: string;
   guidelines: readonly Guideline[];
+  /** blocked 재검증: 직전 회차에서 판단하지 못한 기준과 이유 */
+  previouslyBlocked?: readonly { id: string; reason: string }[];
+}
+
+function checkLine(c: CheckSummary): string {
+  if (c.passed && c.baselineFailed && c.exitCode !== 0) {
+    return `- ${c.name} (\`${c.command}\`): 통과로 봄. 종료 코드 ${c.exitCode}이지만 작업 전부터 실패하던 항목만 실패함${c.warning ? ` (${c.warning})` : ''}`;
+  }
+  if (c.passed) return `- ${c.name} (\`${c.command}\`): 통과`;
+  return `- ${c.name} (\`${c.command}\`): 실패 (종료 코드 ${c.exitCode})`;
 }
 
 export function verifyPrompt(i: VerifyPromptInput): string {
-  const checks = i.checks.length
-    ? i.checks.map((c) => `- ${c.name} (\`${c.command}\`): ${c.passed ? '통과' : `실패 (종료 코드 ${c.exitCode})`}`).join('\n')
-    : '(등록된 검사 없음)';
+  const checks = i.checks.length ? i.checks.map(checkLine).join('\n') : '(등록된 검사 없음)';
+  const blocked = i.previouslyBlocked?.length
+    ? `## 다시 확인할 기준
+
+직전 검증에서 아래 기준은 판단할 수 없음(blocked)으로 나왔습니다. 이유를 참고해 이번에는 판단할 수 있는지 특히 주의해서 확인하세요. 그래도 판단할 수 없으면 blocked로 두고 이유를 구체적으로 적으세요.
+
+${i.previouslyBlocked.map((b) => `- ${b.id}: ${b.reason}`).join('\n')}
+
+`
+    : '';
   return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 구현이 완료 기준을 만족하는지 판정하세요.
 **파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
 
@@ -190,7 +287,7 @@ ${criteriaList(i.criteria)}
 
 ${checks}
 
-${guidelinesSection(i.guidelines)}## 변경 사항 (base..HEAD, \`.headquarters/\`와 lockfile 제외)
+${blocked}${guidelinesSection(i.guidelines)}## 변경 사항 (base..HEAD, \`.headquarters/\`와 lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}

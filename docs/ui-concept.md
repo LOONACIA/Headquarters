@@ -109,7 +109,7 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 | 의뢰 등록 | 게시판에 의뢰서 붙이기 | `createRun` |
 | 설계 결재 | 집무실 책상의 의뢰서: 질문마다 제안안 확인 또는 답변, 승인 도장 또는 수정 요청 | `submitDecision(design)` |
 | 최종 결재 | 감정서와 diff 확인, 보상 수령(로컬 머지) 또는 납품(PR) | `submitDecision(final)` |
-| 호출 응답 | 구현 재시도, 재검증, 재설계, 최종으로, 철회 중 선택 | `submitDecision(escalation)` |
+| 호출 응답 | 구현 재시도, 재검증, 재설계(메모 가능), 최종으로, 같은 단계 다시, 철회 중 넘긴 이유에 맞는 것만 선택 | `escalationForGate`, `submitDecision(escalation)` |
 | 의뢰 철회 | 의뢰서 찢기 | `cancel` |
 | 자세히 보기 | 캐릭터나 아이템 클릭 → 로그, diff, 스크린샷, 감정서 패널 | 조회 |
 
@@ -128,7 +128,7 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 | `agent.message` | agent, text(약 200자) | 말풍선 |
 | `artifact.handoff` | from, to, artifact, ref | 아이템 들고 이동 |
 | `gate.waiting` / `gate.decided` | gate, round | 결재 대기 표시 |
-| `check.result` | name, passed, newFailures | 시험장 깃발 |
+| `check.result` | name, passed, exitCode, newFailures(개수), baseline, baselineFailed | 시험장 깃발 (기준선은 "사전 점검") |
 | `verify.result` | pass, fail, blocked 개수 | 감정서 도장 |
 | `limit.paused` / `limit.resumed` | agent, resetAt | 여관 |
 | `integrity.violation` | kind | 경고 표시 (예: 길드원이 의뢰서를 몰래 고침) |
@@ -141,6 +141,11 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 - 에이전트의 마지막 구조화 출력(JSON)은 말풍선(`agent.message`)으로 보내지 않고 `agent.activity`의 `reporting`("결과 보고")으로 보낸다.
 - 길드장(사람)은 이벤트에서 `guild-master`로 나타난다. 예: 설계가 끝나면 `artifact.handoff` spec claude-code → guild-master, 승인하면 guild-master → codex.
 - 화면 쪽 리스너에서 오류가 나도 엔진은 멈추지 않는다.
+
+②에서 정한 세부 (M3):
+- 기준선 검사는 `stage.started` stage `baseline`과 `check.result` baseline=true로 온다. 같은 base로 이미 돌린 적이 있으면 outcome `cached`로 바로 끝난다.
+- 정해진 검사가 실패하면 `artifact.handoff` check_result checks → codex(시험 결과표를 공방으로), 검증이 구현 결함이면 report antigravity → codex, 스펙 결함이면 report antigravity → claude-code가 온다. blocked 재검증은 handoff 없이 `run.status` verifying → verifying(감정소에서 한 번 더)으로 온다.
+- 호출(escalated) 화면은 `engine.escalationForGate(runId)`로 넘긴 이유, 고를 수 있는 행동, 실패한 검사의 새 실패 항목, 마지막 감정서를 한 번에 받는다.
 
 ## 9. 그림 제작 방식 (③)
 

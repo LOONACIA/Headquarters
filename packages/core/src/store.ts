@@ -3,8 +3,9 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { AgentUsage } from './agent.js';
+import type { CheckOutcome, CheckVerdict } from './checks.js';
 import type { GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from './events.js';
-import { parseProjectConfig, type ProjectConfig } from './schemas.js';
+import { parseProjectConfig, type ProjectConfig, type VerifyResult } from './schemas.js';
 
 const MIGRATIONS: string[] = [
   `
@@ -106,6 +107,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX decisions_run ON decisions(run_id, gate, round);
   `,
+  // M3: 라우팅 입력, 사람에게 넘긴 이유, blocked 재검증 표시, 기준선 캐시
+  `
+  ALTER TABLE runs ADD COLUMN escalation_json TEXT;
+  ALTER TABLE runs ADD COLUMN stage_input_json TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE runs ADD COLUMN reverified_attempt INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN stage_floor INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE check_baselines (
+    project_id TEXT NOT NULL,
+    base_commit TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    results_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, base_commit, config_hash)
+  );
+  `,
 ];
 
 export interface Project {
@@ -116,6 +133,28 @@ export interface Project {
   config: ProjectConfig;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 사람에게 넘긴 이유. 고를 수 있는 행동을 정할 때 쓴다 */
+export interface EscalationInfo {
+  /** 넘기기 직전 상태 */
+  from: RunStatus;
+  /** stage_error: 같은 단계 오류 반복, checks/verify: 라우팅, merge: 머지 충돌 */
+  kind: 'stage_error' | 'checks' | 'verify' | 'merge';
+}
+
+/** 구현 재시도 때 Codex에게 넘기는 것 (실패한 검사 출력이나 fail/implementation 항목만, 설계 6절) */
+export type ImplementInput =
+  | { kind: 'checks'; checks: CheckVerdict[] }
+  | { kind: 'verify'; failures: VerifyResult[] }
+  /** 설계 복귀 뒤 새 스레드로, 남아 있는 코드를 새 명세에 맞춤 */
+  | { kind: 'respec' };
+
+/** 다음 단계에 넘길 입력. 단계가 성공하면 지운다 */
+export interface StageInput {
+  implement?: ImplementInput;
+  design?: { specDefects: VerifyResult[]; feedback: string };
+  verify?: { blocked: { id: string; reason: string }[] };
 }
 
 export interface Run {
@@ -145,6 +184,12 @@ export interface Run {
   setupExcludes: string[];
   /** 실행을 시작할 때의 프로젝트 설정 사본 */
   config: ProjectConfig;
+  escalation: EscalationInfo | null;
+  stageInput: StageInput;
+  /** blocked 재검증을 한 구현 회차 (이번 구현에 대해 한 번만) */
+  reverifiedAttempt: number;
+  /** 단계 오류 자동 재시도를 셀 때 이 ID 이후의 단계만 센다 (사람이 다시 시키면 올라감) */
+  stageFloor: number;
   ownerPid: number | null;
   heartbeatAt: number | null;
   createdAt: string;
@@ -220,7 +265,12 @@ const RUN_COLUMNS: Record<string, string> = {
   ownerPid: 'owner_pid',
   heartbeatAt: 'heartbeat_at',
   finishedAt: 'finished_at',
+  escalation: 'escalation_json',
+  stageInput: 'stage_input_json',
+  reverifiedAttempt: 'reverified_attempt',
+  stageFloor: 'stage_floor',
 };
+const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
 
 const nowIso = () => new Date().toISOString();
@@ -252,6 +302,10 @@ function toRun(r: Row): Run {
     setupDone: r.setup_done === 1,
     setupExcludes: (parse(r.setup_excludes_json) as string[] | null) ?? [],
     config: parseProjectConfig(parse(r.config_json)),
+    escalation: (parse(r.escalation_json) as EscalationInfo | null) ?? null,
+    stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
+    reverifiedAttempt: r.reverified_attempt as number,
+    stageFloor: r.stage_floor as number,
     ownerPid: (r.owner_pid as number | null) ?? null,
     heartbeatAt: (r.heartbeat_at as number | null) ?? null,
     createdAt: r.created_at as string,
@@ -418,7 +472,7 @@ export class Store {
       const col = RUN_COLUMNS[k];
       if (!col) throw new Error(`알 수 없는 runs 필드: ${k}`);
       sets.push(`${col} = ?`);
-      values.push(k === 'setupExcludes' ? JSON.stringify(v) : k === 'setupDone' ? (v ? 1 : 0) : v);
+      values.push(JSON_COLUMNS.has(k) ? (v === null ? null : JSON.stringify(v)) : k === 'setupDone' ? (v ? 1 : 0) : v);
     }
     sets.push('updated_at = ?');
     values.push(nowIso(), id);
@@ -466,9 +520,33 @@ export class Store {
     return r && toStage(r);
   }
 
-  countStages(runId: string, kind: StageKind, round: number, status: StageStatus): number {
-    const r = this.db.prepare('SELECT count(*) n FROM stages WHERE run_id = ? AND kind = ? AND round = ? AND status = ?').get(runId, kind, round, status) as Row;
+  /** 같은 단계·회차에서 오류로 끝난 횟수 (afterId 이후만) */
+  countStageErrors(runId: string, kind: StageKind, round: number, afterId = 0): number {
+    const r = this.db
+      .prepare("SELECT count(*) n FROM stages WHERE run_id = ? AND kind = ? AND round = ? AND status = 'failed' AND outcome = 'error' AND id > ?")
+      .get(runId, kind, round, afterId) as Row;
     return r.n as number;
+  }
+
+  lastStage(runId: string, kind?: StageKind): Stage | undefined {
+    const r = (
+      kind
+        ? this.db.prepare('SELECT * FROM stages WHERE run_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(runId, kind)
+        : this.db.prepare('SELECT * FROM stages WHERE run_id = ? ORDER BY id DESC LIMIT 1').get(runId)
+    ) as Row | undefined;
+    return r && toStage(r);
+  }
+
+  // ---------- 기준선 캐시 (project + base_commit + config_hash) ----------
+  getBaseline(projectId: string, baseCommit: string, configHash: string): CheckOutcome[] | undefined {
+    const r = this.db.prepare('SELECT results_json FROM check_baselines WHERE project_id = ? AND base_commit = ? AND config_hash = ?').get(projectId, baseCommit, configHash) as Row | undefined;
+    return r ? (JSON.parse(r.results_json as string) as CheckOutcome[]) : undefined;
+  }
+
+  putBaseline(projectId: string, baseCommit: string, configHash: string, runId: string, results: CheckOutcome[]): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO check_baselines (project_id, base_commit, config_hash, run_id, results_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(projectId, baseCommit, configHash, runId, JSON.stringify(results), nowIso());
   }
 
   // ---------- attempts ----------

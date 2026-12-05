@@ -1,12 +1,15 @@
 // 실제 실행 확인용 샘플 저장소(장바구니 모듈)를 만든다. 한글 경로 처리도 함께 확인한다.
-// usage: node scripts/make-sample-repo.mjs <만들 폴더>
+// usage: node scripts/make-sample-repo.mjs <만들 폴더> [--known-failure]
+//   --known-failure  처음부터 실패하는 테스트를 하나 넣는다 (기준선 비교 확인용)
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 
-const target = process.argv[2];
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'known-failure': { type: 'boolean' } } });
+const target = positionals[0];
 if (!target) {
-  console.error('usage: node scripts/make-sample-repo.mjs <만들 폴더>');
+  console.error('usage: node scripts/make-sample-repo.mjs <만들 폴더> [--known-failure]');
   process.exit(2);
 }
 const repo = path.resolve(target);
@@ -57,6 +60,20 @@ test('same sku merges qty', () => {
 });
 `,
 };
+
+/** 기준선에서 이미 실패하는 테스트: 아직 없는 쿠폰 기능 */
+const KNOWN_FAILURE = 'coupon: 10% 할인 쿠폰 (아직 구현 안 됨)';
+if (values['known-failure']) {
+  files['test/coupon.test.js'] = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as cart from '../src/cart.js';
+
+// 쿠폰은 다음 분기 작업이다. 지금은 실패하는 게 맞다.
+test('${KNOWN_FAILURE}', () => {
+  assert.equal(typeof cart.applyCoupon, 'function', 'applyCoupon이 아직 없음');
+});
+`;
+}
 
 const git = (...args) => execFileSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
 

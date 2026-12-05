@@ -5,6 +5,7 @@ const STAGE_LABEL: Record<StageKind, string> = {
   prepare: '준비',
   design: '설계',
   setup: '설치',
+  baseline: '기준선 검사',
   implement: '구현',
   checks: '정해진 검사',
   verify: '검증',
@@ -36,8 +37,10 @@ export function describeEvent(e: HqEvent): string | undefined {
     case 'stage.started':
       return `▶ ${STAGE_LABEL[e.stage]} 시작${e.round ? ` (${e.round}회차)` : ''}${e.agent ? ` — ${e.agent}` : ''}`;
     case 'stage.ended': {
-      const mark = ['ok', 'pass', 'merged'].includes(e.outcome) ? '✓' : e.outcome === 'interrupted' ? '⏹' : '✗';
-      return `${mark} ${STAGE_LABEL[e.stage]} 끝: ${e.outcome}${e.detail ? ` — ${e.detail}` : ''}`;
+      // 기준선 실패(failing)와 캐시 재사용(cached)은 오류가 아니라 사전 점검 결과
+      const mark = ['ok', 'pass', 'merged', 'cached'].includes(e.outcome) ? '✓' : e.outcome === 'interrupted' ? '⏹' : e.outcome === 'failing' ? '·' : '✗';
+      const label = e.stage === 'baseline' && e.outcome === 'failing' ? 'failing (작업 전부터 실패, 새 실패만 결함으로 봄)' : e.outcome;
+      return `${mark} ${STAGE_LABEL[e.stage]} 끝: ${label}${e.detail ? ` — ${e.detail}` : ''}`;
     }
     case 'agent.activity':
       return `  ${e.agent.padEnd(11)} ${e.activity.padEnd(9)} ${e.detail ?? ''}`.trimEnd();
@@ -49,8 +52,12 @@ export function describeEvent(e: HqEvent): string | undefined {
       return `⏳ ${GATE_LABEL[e.gate]} 대기${e.reason ? ` — ${e.reason}` : ''}`;
     case 'gate.decided':
       return `✔ ${GATE_LABEL[e.gate]}: ${e.action}`;
-    case 'check.result':
-      return `${e.passed ? '✓' : '✗'} 검사 ${e.name}: 종료 코드 ${e.exitCode} (${(e.durationMs / 1000).toFixed(1)}초)`;
+    case 'check.result': {
+      const time = `${(e.durationMs / 1000).toFixed(1)}초`;
+      if (e.baseline) return `${e.passed ? '✓' : '·'} 기준선 ${e.name}: 종료 코드 ${e.exitCode} (${time})${e.passed ? '' : ' — 작업 전부터 실패'}`;
+      const extra = e.passed && e.baselineFailed && e.exitCode !== 0 ? ' — 기준선의 실패뿐이라 통과로 봄' : !e.passed && e.newFailures ? ` — 새 실패 ${e.newFailures}개` : '';
+      return `${e.passed ? '✓' : '✗'} 검사 ${e.name}: 종료 코드 ${e.exitCode} (${time})${extra}`;
+    }
     case 'verify.result':
       return `⚖ 검증 ${e.round}회차: pass ${e.pass}, fail ${e.fail}, blocked ${e.blocked}`;
     case 'limit.paused':

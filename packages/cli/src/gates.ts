@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface, type Interface } from 'node:readline/promises';
-import type { DesignDecision, Engine, GateKind, Run, VerifyResult } from '@hq/core';
+import type { DesignDecision, Engine, EscalationAction, EscalationGateInfo, GateKind, Run, VerifyResult } from '@hq/core';
 import { openEditor } from './context.js';
 import { displayWidth, padDisplay } from './commands/doctor.js';
 
@@ -196,19 +196,69 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
   }
 }
 
+/** 길드장 호출에서 고르는 행동: 키와 설명 */
+const ESCALATION_MENU: Record<EscalationAction, { key: string; label: string }> = {
+  retry_stage: { key: 's', label: '같은 단계 다시' },
+  retry_implement: { key: 'i', label: '구현 재시도' },
+  reverify: { key: 'v', label: '재검증' },
+  redesign: { key: 'd', label: '재설계 (메모)' },
+  final: { key: 'f', label: '최종 결재로' },
+  cancel: { key: 'c', label: '취소' },
+};
+
+const ESCALATION_KIND: Record<EscalationGateInfo['kind'], string> = {
+  stage_error: '단계 오류가 반복됨',
+  checks: '정해진 검사를 통과하지 못함',
+  verify: '검증을 통과하지 못함',
+  merge: '머지하지 못함',
+};
+
 async function escalationGate(engine: Engine, run: Run, rl: Interface, say: Say): Promise<GateAnswer> {
+  const info = engine.escalationForGate(run.id);
   say(rule(`길드장 호출 · run ${run.id}`));
-  say(`이유: ${run.statusReason ?? '(없음)'}`);
-  if (run.worktreePath) say(`worktree: ${run.worktreePath}`);
+  say(`의뢰: ${run.goal}`);
+  say(`이유: ${ESCALATION_KIND[info.kind]}${run.statusReason ? ` — ${run.statusReason}` : ''}`);
+  say(`구현 재시도 ${info.implRetries}/${info.maxImplRetries}, 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`);
+  if (info.checks.length) {
+    say('\n실패한 검사');
+    for (const c of info.checks) {
+      say(`  ✗ ${c.name} (종료 코드 ${c.exitCode})${c.newFailures.length ? '' : `  로그: ${c.logFile}`}`);
+      for (const f of c.newFailures.slice(0, 8)) say(`      ${f}`);
+      if (c.newFailures.length > 8) say(`      …외 ${c.newFailures.length - 8}개`);
+    }
+  }
+  if (info.kind === 'verify' && info.report) {
+    say(`\n감정서 (검증 ${info.report.round}회차)`);
+    for (const r of info.report.results) {
+      const mark = r.verdict === 'pass' ? '✓' : r.verdict === 'blocked' ? '?' : '✗';
+      say(`  ${mark} ${r.id.padEnd(5)} ${(r.verdict + (r.defect !== 'none' ? `/${r.defect}` : '')).padEnd(20)} ${r.reason}`);
+    }
+  }
+  if (run.worktreePath) say(`\nworktree: ${run.worktreePath}`);
   say(`기록: hq status ${run.id}, hq log ${run.id}`);
-  say('\n(M3에서 재시도·재검증·재설계를 고를 수 있게 됩니다)');
-  say('[c] 취소  [q] 나중에');
+  const menu = info.options.map((a) => ({ action: a, ...ESCALATION_MENU[a] }));
+  say(`\n${[...menu.map((m) => `[${m.key}] ${m.label}`), '[q] 나중에'].join('  ')}`);
   for (;;) {
     const c = (await ask(rl, '> ')).toLowerCase();
-    if (c === 'c') {
+    if (c === 'q') return 'later';
+    const picked = menu.find((m) => m.key === c);
+    if (!picked) {
+      say(`${[...menu.map((m) => m.key), 'q'].join(', ')} 중에서 고르세요`);
+      continue;
+    }
+    if (picked.action === 'cancel') {
+      if ((await ask(rl, '의뢰를 철회(취소)할까요? 브랜치는 남습니다 (y/N) ')).toLowerCase() !== 'y') continue;
       engine.submitDecision(run.id, 'escalation', { action: 'cancel' });
       return 'submitted';
     }
-    if (c === 'q') return 'later';
+    if (picked.action === 'redesign') {
+      // 메모는 설계자에게 수정 요청으로 간다 (구현 재시도에는 메모를 받지 않음)
+      const gateDir = engine.paths.run(run.id).gate;
+      const feedback = await askLong(rl, '설계자에게 줄 메모 (Enter=없음, !=편집기): ', path.join(gateDir, `escalation-redesign-a${run.implAttempt}.md`), `재설계 메모 (run ${run.id})`);
+      engine.submitDecision(run.id, 'escalation', feedback ? { action: 'redesign', feedback } : { action: 'redesign' });
+      return 'submitted';
+    }
+    engine.submitDecision(run.id, 'escalation', { action: picked.action });
+    return 'submitted';
   }
 }
