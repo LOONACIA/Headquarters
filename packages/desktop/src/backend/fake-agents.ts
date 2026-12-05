@@ -3,6 +3,8 @@
 // 목표에 다음 낱말이 있으면 화면 점검용 상황을 만든다 (구현 단계, 의뢰마다 처음 몇 번만):
 //   [휴식]  도른의 첫 구현이 사용 한도에 걸림(4초 뒤 재개) → 여관에서 쉬다가 자동으로 이어 감
 //   [호출]  도른의 구현이 두 번 오류 → 자동 재시도 1회 뒤 길드장 호출 → "같은 단계 다시"로 이어 감
+//   [불합격] 미라의 첫 감정에서 AC-2가 구현 결함으로 불합격 → 도른이 같은 세션으로 다시 구현 → 2회차 감정 합격
+//   [복귀]  미라의 첫 감정에서 AC-2가 명세 결함 → 엘린이 다시 설계(AC-2가 바뀜) → 설계 결재 → 다시 구현 → 합격
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentAdapter, DesignOutput, ImplementOutput, SoloOutput, VerifyOutput } from '@hq/core';
@@ -23,14 +25,17 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     scenario.set(req.cwd, sc);
     return sc;
   };
+  // 의뢰(worktree)마다 감정 호출 횟수
+  const verifyCalls = new Map<string, number>();
   const design = (prompt: string): DesignOutput => {
     const goal = goalOf(prompt);
+    const respec = prompt.includes('### 검증에서 나온 스펙 결함');
     return {
       slug: 'fake-request',
       specMarkdown: `# 가짜 의뢰서\n\n## 목표\n\n${goal}\n\n## 할 일\n\n- \`hq-fake.md\`에 의뢰 내용을 적는다.\n`,
       criteria: [
         { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review' },
-        { id: 'AC-2', desc: '파일에 의뢰 내용이 들어 있다', verify: 'review' },
+        { id: 'AC-2', desc: respec ? '파일에 의뢰 목표 문장이 그대로 들어 있다' : '파일에 의뢰 내용이 들어 있다', verify: 'review' },
         // 다시 설계할 때 답변이 있으면 기준이 하나 는다 (화면의 "새 기준" 표시를 점검)
         ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '길드장의 답변을 반영한다', verify: 'review' as const }] : []),
       ],
@@ -53,10 +58,24 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     concerns: [],
   };
   const solo: SoloOutput = { summary: 'hq-fake.md를 만들었습니다', filesChanged: ['hq-fake.md'], testsAdded: [], commandsRun: [], concerns: [] };
-  const verify = (prompt: string): VerifyOutput => ({
-    results: [...new Set(prompt.match(/AC-\d+/g) ?? ['AC-1'])].map((id) => ({ id, verdict: 'pass' as const, defect: 'none' as const, reason: '파일을 확인했습니다', evidence: ['hq-fake.md'] })),
-    notes: '',
-  });
+  const verify = (cwd: string, prompt: string): { out: VerifyOutput; message: string } => {
+    const n = (verifyCalls.get(cwd) ?? 0) + 1;
+    verifyCalls.set(cwd, n);
+    const fail = n === 1 ? (prompt.includes('[불합격]') ? ('implementation' as const) : prompt.includes('[복귀]') ? ('spec' as const) : null) : null;
+    const results = [...new Set(prompt.match(/AC-[0-9]+/g) ?? ['AC-1'])].map((id) =>
+      fail && id === 'AC-2'
+        ? {
+            id,
+            verdict: 'fail' as const,
+            defect: fail,
+            reason: fail === 'implementation' ? '파일에 "implemented" 한 줄뿐이고 의뢰 내용이 없습니다' : '"의뢰 내용"이 목표 문장인지 요약인지 정해져 있지 않아 판정할 수 없습니다',
+            evidence: ['hq-fake.md'],
+          }
+        : { id, verdict: 'pass' as const, defect: 'none' as const, reason: '파일을 확인했습니다', evidence: ['hq-fake.md'] },
+    );
+    const message = fail === 'implementation' ? '감정 결과: AC-2 불합격, 다시 만들어 주세요.' : fail === 'spec' ? '감정 결과: AC-2는 의뢰서가 모호해요. 전략실로 돌려보냅니다.' : '감정 결과: 모두 합격입니다.';
+    return { out: { results, notes: '' }, message };
+  };
 
   return {
     'claude-code': new FakeAdapter('claude-code', (req) =>
@@ -88,16 +107,20 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
           { type: 'message', text: '망치질 끝! hq-fake.md를 만들었습니다.' },
         ],
         structured: req.role === 'solo' ? solo : implemented,
-        act: (r) => write(r.cwd, 'implemented'),
+        // [불합격]의 첫 구현은 내용을 빠뜨린다 (다시 구현하면 의뢰 내용을 적음)
+        act: (r) => write(r.cwd, r.prompt.includes('[불합격]') && !r.resumeSessionId ? 'implemented' : goalOf(r.prompt)),
       };
     }),
-    antigravity: new FakeAdapter('antigravity', (req) => ({
-      delayMs: delayMs(),
-      events: [
-        { type: 'activity', activity: 'reading', detail: 'hq-fake.md' },
-        { type: 'message', text: '감정 결과: 모두 합격입니다.' },
-      ],
-      structured: verify(req.prompt),
-    })),
+    antigravity: new FakeAdapter('antigravity', (req) => {
+      const v = verify(req.cwd, req.prompt);
+      return {
+        delayMs: delayMs(),
+        events: [
+          { type: 'activity', activity: 'reading', detail: 'hq-fake.md' },
+          { type: 'message', text: v.message },
+        ],
+        structured: v.out,
+      };
+    }),
   };
 }

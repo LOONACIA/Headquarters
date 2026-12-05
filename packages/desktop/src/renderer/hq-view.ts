@@ -2,7 +2,7 @@
 // 배경은 한 장의 도트 그림(pixel/building)이고, 길드원·소품은 그 위에 얹는 도트 캔버스다.
 // 길드원 위치가 바뀌면 걸어서 옮기고(CSS 전환 + 걷기 프레임), 산출물 전달은 아이템이 방 사이를 날아간다.
 import type { StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, clock } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, clock, josa } from '../shared/labels.js';
 import { ROOM_LABEL, type AgentScene, type Handoff, type RoomId, type SceneState } from '../shared/scene.js';
 import { h, replace } from './dom.js';
 import { ANCHORS, drawBuilding, FLOOR_H, ROOM_ART } from './pixel/building.js';
@@ -285,7 +285,7 @@ export class HqView {
     d.gm?.classList.toggle('alert', ringing);
     this.#gm?.set(ringing ? 'waiting' : 'idle');
     if (d.officeSign) {
-      d.officeSign.textContent = sc.gate ? `${GATE_TEXT[sc.gate]}을 기다립니다` : '';
+      d.officeSign.textContent = sc.gate ? `${josa(GATE_TEXT[sc.gate], '을', '를')} 기다립니다` : '';
       d.officeSign.classList.toggle('show', ringing);
     }
     if (d.innSign) {

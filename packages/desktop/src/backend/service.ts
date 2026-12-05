@@ -190,7 +190,9 @@ export class HqService {
     const gate = gateOf(run.status);
     if (gate === 'design') {
       const d = this.engine.designForGate(run.id);
-      return d ? { gate, round: d.round, design: d.design, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}) } : null;
+      const back = run.stageInput.design;
+      const returned = back ? { specDefects: back.specDefects.map((x) => ({ id: x.id, reason: x.reason })), feedback: back.feedback } : undefined;
+      return d ? { gate, round: d.round, design: d.design, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}), ...(returned ? { returned } : {}) } : null;
     }
     if (gate === 'final') {
       try {

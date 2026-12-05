@@ -33,7 +33,15 @@ export type Driving = 'running' | 'queued' | 'waiting' | null;
 export type FinalGateView = FinalGateInfo;
 
 export type GateView =
-  | { gate: 'design'; round: number; design: DesignOutput; /** 2회차부터: 직전 회차의 완료 기준 */ previousCriteria?: Criterion[] }
+  | {
+      gate: 'design';
+      round: number;
+      design: DesignOutput;
+      /** 2회차부터: 직전 회차의 완료 기준 */
+      previousCriteria?: Criterion[];
+      /** 구현 뒤에 설계로 돌아온 회차: 감정의 명세 결함과 길드장 호출의 메모 */
+      returned?: { specDefects: { id: string; reason: string }[]; feedback: string };
+    }
   | { gate: 'final'; info: FinalGateView }
   | { gate: 'escalation'; info: EscalationGateInfo; reason: string | null };
 

@@ -1,6 +1,6 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, resultText, statusTone } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
@@ -65,7 +65,7 @@ const goalRest = (goal: string) => goal.trim().includes('\n');
 /** 순서 대기 / 앞 의뢰 기다림 표시 (진행 중은 따로) */
 export function drivingChip(s: Pick<RunSummary, 'driving' | 'waitingFor'>): HTMLElement | null {
   if (s.driving === 'queued') return h('span', { class: 'chip', title: '진행 중인 의뢰가 끝나면 시작합니다' }, '순서 대기');
-  if (s.driving === 'waiting') return h('span', { class: 'chip wait', title: `같은 거래처의 앞 의뢰${s.waitingFor ? ` ${s.waitingFor}` : ''}가 끝나면 시작합니다` }, '앞 의뢰 기다림');
+  if (s.driving === 'waiting') return h('span', { class: 'chip wait', title: `같은 거래처의 앞 의뢰${s.waitingFor ? ` ${josa(s.waitingFor, '이', '가')}` : '가'} 끝나면 시작합니다` }, '앞 의뢰 기다림');
   return null;
 }
 
@@ -108,7 +108,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
           { class: 'reason tone-wait' },
           '같은 거래처의 앞 의뢰 ',
           h('a', { href: '#', class: 'mono', onclick: (e: Event) => (e.preventDefault(), ctx.select?.(d.waitingFor as string)) }, d.waitingFor),
-          '가 끝나면 시작합니다. 앞 의뢰가 머지된 코드 위에서 설계하려고 기다립니다.',
+          `${particle(d.waitingFor, '이', '가')} 끝나면 시작합니다. 앞 의뢰가 머지된 코드 위에서 설계하려고 기다립니다.`,
         )
       : null,
     r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
@@ -135,12 +135,15 @@ export function gateKey(d: RunDetail): string {
 export function gatePanel(d: RunDetail, ctx: PanelCtx): HTMLElement | null {
   const g = d.gateView;
   if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, icon('bell'), '결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.')) : null;
-  if (g.gate === 'design') return designGate(d, g.round, g.design, g.previousCriteria, ctx);
+  if (g.gate === 'design') return designGate(d, g, ctx);
   if (g.gate === 'final') return finalGate(d, g.info, ctx);
   return escalationGate(d, g.info, g.reason, ctx);
 }
 
-function designGate(d: RunDetail, round: number, design: Extract<NonNullable<RunDetail['gateView']>, { gate: 'design' }>['design'], previous: Criterion[] | undefined, ctx: PanelCtx): HTMLElement {
+type DesignGateView = Extract<NonNullable<RunDetail['gateView']>, { gate: 'design' }>;
+
+function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement {
+  const { round, design, previousCriteria: previous } = g;
   const runId = d.run.id;
   const answers = new Map<string, HTMLTextAreaElement>();
   const slug = h('input', { class: 'input mono', value: design.slug, spellcheck: false }) as HTMLInputElement;
@@ -184,7 +187,8 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
     'section',
     { class: 'gate gate-design' },
     h('h3', null, icon('bell'), `설계 결재 · ${round}회차`),
-    h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design)}(전략가)가 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
+    h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design)}(전략가)${particle(agentName(d.run.config.roles.design), '이', '가')} 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
+    g.returned ? returnedBox(g.returned, agentName(d.run.config.roles.implement)) : null,
     // 사람이 정할 것(확인 요청)을 먼저: 완료 기준이 십수 개면 맨 아래 질문까지 한참 내려가야 했다
     questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
     h('details', { class: 'spec', open: true }, h('summary', null, '의뢰서'), markdown(design.specMarkdown)),
@@ -230,10 +234,10 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
   const pr = h('button', { class: `btn ${info.completion === 'pr' ? 'primary' : ''}`, disabled: info.remote === null, title: info.remote ? `${info.remote}에 push하고 PR을 만듭니다` : '원격 저장소가 없어 PR을 만들 수 없습니다' }, icon('report'), '납품 (PR 만들기)') as HTMLButtonElement;
   const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
   merge.onclick = async () => {
-    if (await ask(`${info.branch}를 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
+    if (await ask(`${josa(info.branch, '을', '를')} 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
   };
   pr.onclick = async () => {
-    if (await ask(`${info.branch}를 ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기' })) void act(pr, ctx, () => decide(runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
+    if (await ask(`${josa(info.branch, '을', '를')} ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기' })) void act(pr, ctx, () => decide(runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
   };
   cancel.onclick = async () => {
     if (await ask('이 의뢰를 철회할까요? 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(runId, { gate: 'final', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
@@ -248,6 +252,20 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
     h('div', { class: 'buttons gate-actions' }, merge, pr, cancel),
+  );
+}
+
+/** 구현 뒤에 설계로 돌아온 회차: 왜 돌아왔는지 (감정에서 나온 명세 결함, 길드장 호출에서 남긴 메모) */
+function returnedBox(r: NonNullable<DesignGateView['returned']>, implementer: string): HTMLElement {
+  return h(
+    'div',
+    { class: 'warn-box returned' },
+    h('b', null, icon('warn'), ' 구현 뒤에 설계로 돌아온 회차입니다'),
+    r.specDefects.length
+      ? [h('p', null, '감정에서 의뢰서 자체의 문제(명세 결함)로 판정된 기준:'), h('ul', null, r.specDefects.map((x) => h('li', null, h('b', { class: 'mono' }, x.id), ` ${x.reason}`)))]
+      : null,
+    r.feedback ? h('p', null, '길드장 메모: ', r.feedback) : null,
+    h('p', { class: 'hint' }, `공방에는 이미 이전 의뢰서로 만든 구현이 있습니다. 승인하면 ${josa(implementer, '이', '가')} 새 의뢰서에 맞게 고칩니다.`),
   );
 }
 

@@ -1,6 +1,6 @@
 // 기록 한 줄: 엔진의 영어 값(결과, 결재, 개발 서버 상태)을 한국어로 보여 준다
 import { describe as group, expect, it } from 'vitest';
-import { describe } from '../src/shared/labels.js';
+import { describe, josa, particle } from '../src/shared/labels.js';
 
 group('기록 문구', () => {
   it('단계 결과를 한국어로', () => {
@@ -16,5 +16,17 @@ group('기록 문구', () => {
 
   it('개발 서버 상태를 한국어로', () => {
     expect(describe({ type: 'devserver', state: 'stopped', url: 'http://127.0.0.1:5199/' })).toBe('개발 서버 내림: http://127.0.0.1:5199/');
+  });
+
+  it('이름 뒤 조사는 받침에 맞춘다', () => {
+    expect(describe({ type: 'gate.waiting', gate: 'design', round: 1 })).toBe('설계 결재를 기다림');
+    expect(describe({ type: 'gate.waiting', gate: 'escalation', round: 1 })).toBe('길드장 호출을 기다림');
+    expect(describe({ type: 'limit.paused', agent: '도른' })).toBe('도른이 여관에서 휴식');
+    expect(describe({ type: 'limit.paused', agent: '미라' })).toBe('미라가 여관에서 휴식');
+    expect(particle('엘린', '이', '가')).toBe('이');
+    // 한글이 아니면 끝 글자 소리로: 4(사) → 가, 1(일) → 이, request → 를
+    expect(josa('20261206-b144', '이', '가')).toBe('20261206-b144가');
+    expect(josa('20261206-6a61', '이', '가')).toBe('20261206-6a61이');
+    expect(josa('hq/20261206-fake-request', '을', '를')).toBe('hq/20261206-fake-request를');
   });
 });

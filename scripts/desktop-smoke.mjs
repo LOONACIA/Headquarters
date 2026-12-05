@@ -204,7 +204,29 @@ lint=node -e "process.exit(0)"`);
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   check('같은 단계 다시 → 최종 결재까지', true);
   await withdraw();
-  check('의뢰 게시판에 3건', (await page.locator('.run-card').count()) === 3);
+
+  // 가짜 상황 3: 감정 불합격(구현 결함) → 다시 구현 → 2회차 합격
+  await newRun('[불합격] 내용을 빠뜨리는 의뢰');
+  await page.waitForSelector('.stamp.show.fail', { timeout: 60_000 });
+  await page.waitForTimeout(300);
+  await shot(page, 'verify-fail');
+  check('감정 불합격 도장', /AC|불합격/.test(await page.locator('.stamp.show.fail').innerText()));
+  await page.waitForSelector('.gate-final', { timeout: 60_000 });
+  check('다시 구현해 2회차 감정에서 합격', /2회차/.test(await page.locator('.gate-final').innerText()) && (await page.locator('.stamp.show.pass').count()) === 1);
+  await withdraw();
+
+  // 가짜 상황 4: 감정에서 명세 결함 → 설계 복귀 → 2회차 설계 결재(바뀐 기준) → 합격
+  await newRun('[복귀] 의뢰서가 모호한 의뢰');
+  await page.waitForSelector('.gate-design h3:has-text("2회차")', { timeout: 60_000 });
+  await page.waitForTimeout(300);
+  check('설계 복귀: 2회차 설계 결재에 바뀐 기준 1개', (await page.locator('.gate-design li.crit-changed').count()) === 1);
+  check('설계 복귀: 돌아온 이유(명세 결함 AC-2)를 보여 줌', /AC-2/.test(await page.locator('.gate-design .warn-box.returned').innerText()));
+  await shot(page, 'design-return');
+  await page.click('.gate-design button:has-text("승인 도장")');
+  await page.waitForSelector('.gate-final', { timeout: 60_000 });
+  check('설계 복귀 뒤 최종 결재까지', true);
+  await withdraw();
+  check('의뢰 게시판에 5건', (await page.locator('.run-card').count()) === 5);
 
   log('앱을 닫습니다');
   const closing = Date.now();

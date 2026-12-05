@@ -97,6 +97,20 @@ export const DEVSERVER_TEXT: Record<string, string> = { starting: '띄우는 중
 
 export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사', solo: '단독 수행' };
 
+/**
+ * 받침에 맞는 조사만 돌려준다: particle('엘린', '이', '가') → '이', particle('미라', '이', '가') → '가'.
+ * 한글이 아니면 끝 글자의 읽는 소리로 어림한다 (숫자 0·1·3·6·7·8, 영어 l·m·n은 받침이 있는 것으로).
+ */
+export function particle(word: string, withFinal: string, withoutFinal: string): string {
+  const last = word.trim().slice(-1);
+  const c = last.charCodeAt(0);
+  const final = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 !== 0 : /[013678lmnLMN]/.test(last);
+  return final ? withFinal : withoutFinal;
+}
+
+/** 낱말 뒤에 받침에 맞는 조사를 붙인다: josa('설계 결재', '을', '를') → '설계 결재를' */
+export const josa = (word: string, withFinal: string, withoutFinal: string): string => word + particle(word, withFinal, withoutFinal);
+
 export const PARTY_TEXT: Record<string, string> = { 'guild-master': '길드장', checks: '시험장' };
 
 export function clock(ts: number): string {
@@ -127,7 +141,7 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
     case 'artifact.handoff':
       return `${ARTIFACT_TEXT[e.artifact]}: ${PARTY_TEXT[e.from] ?? name(e.from)} → ${PARTY_TEXT[e.to] ?? name(e.to)}`;
     case 'gate.waiting':
-      return `${GATE_TEXT[e.gate]}을 기다림${e.reason ? ` — ${e.reason}` : ''}`;
+      return `${josa(GATE_TEXT[e.gate], '을', '를')} 기다림${e.reason ? ` — ${e.reason}` : ''}`;
     case 'gate.decided':
       return `${GATE_TEXT[e.gate]}: ${decisionText(e.action)}`;
     case 'check.result':
@@ -141,7 +155,7 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
     case 'pr.created':
       return `PR을 만듦: ${e.url}`;
     case 'limit.paused':
-      return `${name(e.agent)}가 여관에서 휴식${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지)` : ''}`;
+      return `${josa(name(e.agent), '이', '가')} 여관에서 휴식${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지)` : ''}`;
     case 'limit.resumed':
       return '휴식을 마치고 다시 일함';
     case 'integrity.violation':

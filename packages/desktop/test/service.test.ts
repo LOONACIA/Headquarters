@@ -270,4 +270,40 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect(detail.run.status).toBe('awaiting_final_approval');
     expect(detail.attempts.filter((a) => a.role === 'implement').map((a) => a.outcome)).toEqual(['agent_error', 'agent_error', 'ok']);
   });
+
+  it('가짜 상황 [불합격]: 첫 감정에서 구현 결함 → 같은 세션으로 다시 구현 → 2회차 합격', async () => {
+    const { t, store, service } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '[불합격] 내용을 빠뜨리는 의뢰' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    const detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run).toMatchObject({ status: 'awaiting_final_approval', implAttempt: 2, implRetries: 1, verifyRound: 2, designReturns: 0 });
+    const impl = detail.attempts.filter((a) => a.role === 'implement');
+    expect(impl.map((a) => a.resumedSession)).toEqual([false, true]);
+    const reports = store.listStages(run.id).filter((s) => s.kind === 'verify' && s.status === 'succeeded');
+    expect(reports.map((s) => (s.output as { results: { verdict: string }[] }).results.map((r) => r.verdict).join(','))).toEqual(['pass,fail', 'pass,pass']);
+  });
+
+  it('가짜 상황 [복귀]: 첫 감정에서 명세 결함 → 다시 설계(바뀐 기준) → 결재 → 다시 구현 → 합격', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '[복귀] 의뢰서가 모호한 의뢰' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    let detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run).toMatchObject({ status: 'awaiting_design_approval', designReturns: 1, designRound: 2 });
+    if (detail.gateView?.gate !== 'design') throw new Error('설계 결재가 아님');
+    expect(detail.gateView.design.criteria.find((c) => c.id === 'AC-2')?.desc).toContain('목표 문장');
+    expect(detail.gateView.previousCriteria?.find((c) => c.id === 'AC-2')?.desc).toBe('파일에 의뢰 내용이 들어 있다');
+    expect(detail.gateView.returned).toEqual({ specDefects: [{ id: 'AC-2', reason: expect.stringContaining('정해져 있지 않아') }], feedback: '' });
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run).toMatchObject({ status: 'awaiting_final_approval', verifyRound: 2 });
+    // 설계 복귀 뒤 구현은 새 세션으로
+    expect(detail.attempts.filter((a) => a.role === 'implement').map((a) => a.resumedSession)).toEqual([false, false]);
+  });
 });
