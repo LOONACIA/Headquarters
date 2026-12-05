@@ -150,9 +150,10 @@ function roomArt(id: RoomId, r: Rect): SVGSVGElement {
     case 'testing':
       parts.push(
         s('rect', { x: 18, y: floor - 30, width: 110, height: 30, rx: 4, fill: '#6B7B8C', stroke: '#2F3B48', 'stroke-width': 2 }),
-        s('rect', { x: 30, y: floor - 58, width: 16, height: 28, rx: 4, fill: '#9AD1D4', stroke: '#2F3B48', 'stroke-width': 1.5 }),
-        s('rect', { x: 56, y: floor - 50, width: 12, height: 20, rx: 3, fill: '#F4A261', stroke: '#2F3B48', 'stroke-width': 1.5 }),
-        s('circle', { cx: 92, cy: floor - 44, r: 12, fill: '#C5E1A5', stroke: '#2F3B48', 'stroke-width': 1.5 }),
+        s('rect', { class: 'flask', x: 30, y: floor - 58, width: 16, height: 28, rx: 4, fill: '#9AD1D4', stroke: '#2F3B48', 'stroke-width': 1.5 }),
+        s('rect', { class: 'flask', x: 56, y: floor - 50, width: 12, height: 20, rx: 3, fill: '#F4A261', stroke: '#2F3B48', 'stroke-width': 1.5 }),
+        s('circle', { class: 'flask', cx: 92, cy: floor - 44, r: 12, fill: '#C5E1A5', stroke: '#2F3B48', 'stroke-width': 1.5 }),
+        ...[38, 62, 92].map((x, i) => s('circle', { class: `bubble b${i}`, cx: x, cy: floor - 62, r: 3, fill: '#E8F6F7', stroke: '#2F3B48', 'stroke-width': 1 })),
       );
       break;
     case 'vault':
@@ -282,7 +283,9 @@ export class HqView {
       list.forEach((a, i) => this.#placeAgent(a, this.#slotPos(room, i), animate));
     }
     for (const [id, el] of this.#agents) if (!scene.agents[id]) (el.root.remove(), this.#agents.delete(id));
-    this.#rooms.forEach((el, id) => el.classList.toggle('active', Object.values(scene.agents).some((a) => a.room === id && a.pose !== 'idle')));
+    // 길드원이 일하는 방, 그리고 길드원 없이 앱이 검사를 돌리는 동안의 시험장
+    this.#rooms.forEach((el, id) => el.classList.toggle('active', Object.values(scene.agents).some((a) => a.room === id && a.pose !== 'idle') || (id === 'testing' && scene.status === 'checking')));
+    this.#rooms.get('testing')?.classList.toggle('running', scene.status === 'checking');
     this.#renderProps(scene);
   }
 

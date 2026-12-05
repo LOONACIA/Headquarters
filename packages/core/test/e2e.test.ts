@@ -123,6 +123,12 @@ describe.skipIf(!process.env.HQ_SLOW)('러너와 진짜 Chrome (HQ_SLOW=1)', () 
           { id: 'AC-3', code: 'this is not javascript' },
           { id: 'AC-4', code: "console.log('process는', typeof process, typeof require);\nawait import('node:fs');" },
           { id: 'AC-5', code: 'await new Promise(() => {});' },
+          // 테스트 코드의 배열·객체(vm realm)와 Playwright가 돌려준 값(러너 realm)을 깊은 비교 (U4에서 발견)
+          {
+            id: 'AC-6',
+            code: "assert.deepEqual(await page.locator('h1').allTextContents(), ['장바구니']);\nassert.deepStrictEqual(await page.evaluate(() => ({ n: 1, a: [2] })), { n: 1, a: [2] });\nassert.notDeepEqual(await page.locator('h1').allTextContents(), []);\nassert.ok(true);",
+          },
+          { id: 'AC-7', code: "assert.deepEqual(await page.locator('h1').allTextContents(), ['다른 제목']);" },
         ],
         { shotsDir: shots, testTimeoutMs: 2_000, timeoutMs: 120_000 },
       );
@@ -134,6 +140,8 @@ describe.skipIf(!process.env.HQ_SLOW)('러너와 진짜 Chrome (HQ_SLOW=1)', () 
       expect(byId['AC-4']?.pass).toBe(false);
       expect(byId['AC-4']?.logs).toEqual(['process는 undefined undefined']);
       expect(byId['AC-5']?.error).toMatch(/테스트 시간 초과/);
+      expect(byId['AC-6']).toMatchObject({ pass: true, error: null });
+      expect(byId['AC-7']?.error).toMatch(/AssertionError/);
       expect(byId['AC-1']?.consoleErrors).toContain('콘솔 오류 예시');
       for (const r of results) expect(r.screenshot && existsSync(r.screenshot)).toBe(true);
     } finally {

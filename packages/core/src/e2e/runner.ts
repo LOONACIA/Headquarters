@@ -17,6 +17,31 @@ const RESULT_MARKER = 'HQ_RESULT ';
 const MAX_LIST = 20;
 const MAX_TEXT = 1_500;
 
+/**
+ * 테스트 코드에 넘기는 assert. 테스트 코드는 vm 컨텍스트(다른 realm)에서 돌아서, 코드 안의 `[]`·`{}`와
+ * Playwright가 돌려준 배열·객체는 프로토타입이 다르다. assert/strict의 깊은 비교가 이것을 불일치로 보므로
+ * (U4 실제 실행에서 정상 테스트가 "same structure but are not reference-equal"로 실패) 두 값을 이 realm으로 복사한 뒤 비교한다.
+ */
+function realmSafeAssert(): typeof assert {
+  const here = (v: unknown): unknown => {
+    if (v === null || typeof v !== 'object') return v;
+    try {
+      return structuredClone(v);
+    } catch {
+      return v;
+    }
+  };
+  const safe = ((value: unknown, message?: string | Error) => assert(value, message)) as typeof assert;
+  Object.assign(safe, assert);
+  const target = safe as unknown as Record<string, unknown>;
+  for (const k of ['deepEqual', 'deepStrictEqual', 'notDeepEqual', 'notDeepStrictEqual', 'partialDeepStrictEqual']) {
+    const f = (assert as unknown as Record<string, unknown>)[k];
+    if (typeof f === 'function') target[k] = (a: unknown, b: unknown, m?: unknown) => (f as (...x: unknown[]) => void)(here(a), here(b), m);
+  }
+  return safe;
+}
+const testAssert = realmSafeAssert();
+
 /** 브라우저에서 실행: 스크립트·스타일 본문과 SVG 내용을 비운 DOM */
 const STRIP_DOM_JS = `(() => {
   const doc = document.documentElement.cloneNode(true);
@@ -80,7 +105,7 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
         // 테스트 코드에는 page, assert, 타이머, console만 보인다 (process, require, import()는 없음)
         const sandbox = vm.createContext({
           page,
-          assert,
+          assert: testAssert,
           setTimeout,
           clearTimeout,
           console: { log: (...a: unknown[]) => logs.length < MAX_LIST && logs.push(clip(a.map(String).join(' '), 300)) },
@@ -88,7 +113,7 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
         const fn = vm.runInContext(`(async function (page, assert) {\n${t.code}\n})`, sandbox, { filename: `${t.id}.js`, timeout: 1_000 }) as (p: Page, a: typeof assert) => Promise<void>;
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([
-          fn(page, assert),
+          fn(page, testAssert),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error(`테스트 시간 초과 (${input.testTimeoutMs}ms)`)), input.testTimeoutMs);
           }),
