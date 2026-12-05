@@ -684,6 +684,7 @@ export class Engine {
       guidelines: this.#guidelines(run),
       checks: run.config.checks,
       e2eAvailable: run.config.devServer !== null,
+      e2eTestSec: run.config.timeouts.e2eTestSec,
       ...(previous ? { previous } : {}),
       ...(revise ? { answers: revise.answers } : {}),
       ...(feedback ? { feedback } : {}),

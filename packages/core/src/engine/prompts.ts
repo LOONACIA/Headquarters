@@ -53,6 +53,8 @@ export interface DesignPromptInput {
   checks: readonly CheckConfig[];
   /** 개발 서버가 설정된 프로젝트만 e2e 기준을 쓸 수 있다 */
   e2eAvailable: boolean;
+  /** E2E 테스트 하나의 시간 제한(초). 설계자가 기다려야 하는 시나리오를 e2e로 쓰지 않게 알려 준다 */
+  e2eTestSec?: number;
   /** 다시 설계할 때 직전 설계 */
   previous?: DesignOutput;
   /** 설계 게이트에서 받은 열린 질문 답변 */
@@ -116,7 +118,8 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
 - specMarkdown: 한국어 마크다운. 섹션은 목표, 배경, 설계, 변경 범위, 완료 기준 요약(AC ID로 참조), 범위 밖, 열린 질문.
   구현 담당이 이 문서만 보고 작업할 수 있을 만큼 구체적으로 쓰되, 코드 전체를 쓰지는 마세요.
 - criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나.
-- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
+${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
+` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
 `;
   return p;
 }

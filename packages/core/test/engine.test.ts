@@ -108,6 +108,7 @@ describe('엔진 정상 경로', () => {
     expect(verify?.prompt).not.toContain('.headquarters/runs');
     // 진행 설명은 화면 말풍선에 보이므로 한국어로
     for (const r of [design, impl, verify]) expect(r?.prompt).toContain(PROGRESS_LANGUAGE);
+    expect(design?.prompt).not.toContain('E2E 테스트 하나는'); // 개발 서버가 없으면 e2e 안내도 없다
 
     // 기록: 단계와 에이전트 실행
     expect(h.store.listAttempts(run.id).map((a) => [a.agent, a.outcome])).toEqual([

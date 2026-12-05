@@ -100,6 +100,8 @@ describe('E2E 검증', () => {
     const r = await h.engine.advance(id);
     expect(r.status).toBe('awaiting_final_approval');
 
+    // 설계 프롬프트: e2e 테스트 시간 제한 (기다려야 하는 시나리오는 test 기준으로)
+    expect(h.claude.requests[0]?.prompt).toContain('E2E 테스트 하나는 30초 안에 끝나야 하고');
     // 구현 프롬프트: 화면 확인 안내
     expect(h.codex.requests[0]?.prompt).toContain('## 화면 확인 (e2e 기준: AC-3)');
     expect(h.codex.requests[0]?.prompt).toContain(`node serve.mjs ${port}`);
