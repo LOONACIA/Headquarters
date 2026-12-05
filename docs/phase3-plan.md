@@ -23,8 +23,7 @@ packages/desktop/
   src/preload/    contextBridge로 좁은 API만 노출 (window.hq)
   src/backend/    시스템 Node에서 도는 백엔드: Engine + 어댑터 + 실행 진행기(driver), JSON 줄 RPC(stdio)
   src/shared/     RPC 타입, 장면 모델(이벤트 → 장면, 순수 함수)
-  src/renderer/   화면 (TypeScript + DOM/SVG/CSS, Vite로 묶음)
-  skins/default/  기본 스킨 (skin.json + SVG)
+  src/renderer/   화면 (TypeScript + DOM/CSS, Vite로 묶음). 그림은 src/renderer/pixel/ (코드로 그린 도트)
 ```
 
 - **엔진은 Electron 안에서 돌리지 않는다.** 주 프로세스가 시스템 `node`로 백엔드를 띄우고, stdio JSON 줄로 주고받는다.
@@ -55,7 +54,7 @@ packages/desktop/
   - 방마다 상태(깃발, 도장, 종)
   - 이동 중인 아이템
   - 여관
-- 그림은 기본 스킨(오리지널 SVG SD 캐릭터와 방)으로 시작한다. AI로 생성한 그림은 생성 도구를 정한 뒤 같은 스킨 구조(`skins/<skin>/…`)로 바꿔 끼운다.
+- 그림은 처음에 SVG SD 캐릭터로 시작했다. 2026-12-06에 코드로 그린 도트(픽셀 아트)로 바꿨다([ui-concept.md](ui-concept.md) 9절, 설계 결정 46번).
 
 ## 진행 (2026-12-06)
 

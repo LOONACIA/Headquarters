@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { ask } from './dialogs.js';
 import { errorText, h, replace, type Child } from './dom.js';
 import { markdown } from './markdown.js';
+import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
 
 export interface PanelCtx {
@@ -105,7 +106,7 @@ export function gateKey(d: RunDetail): string {
 
 export function gatePanel(d: RunDetail, ctx: PanelCtx): HTMLElement | null {
   const g = d.gateView;
-  if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, '🔔 결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.')) : null;
+  if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, icon('bell'), '결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.')) : null;
   if (g.gate === 'design') return designGate(d, g.round, g.design, ctx);
   if (g.gate === 'final') return finalGate(d, g.info, ctx);
   return escalationGate(d, g.info, g.reason, ctx);
@@ -116,8 +117,8 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
   const answers = new Map<string, HTMLTextAreaElement>();
   const slug = h('input', { class: 'input mono', value: design.slug, spellcheck: false }) as HTMLInputElement;
   const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '고칠 점이 있으면 적으세요. 적으면 다시 설계합니다.' }) as HTMLTextAreaElement;
-  const approve = h('button', { class: 'btn primary' }, '✅ 승인 도장') as HTMLButtonElement;
-  const revise = h('button', { class: 'btn' }, '✍ 수정 요청') as HTMLButtonElement;
+  const approve = h('button', { class: 'btn primary' }, icon('stamp'), '승인 도장') as HTMLButtonElement;
+  const revise = h('button', { class: 'btn' }, icon('quill'), '수정 요청') as HTMLButtonElement;
   const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
   const hint = h('p', { class: 'hint' });
   const sync = () => {
@@ -154,7 +155,7 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
   return h(
     'section',
     { class: 'gate gate-design' },
-    h('h3', null, `🔔 설계 결재 · ${round}회차`),
+    h('h3', null, icon('bell'), `설계 결재 · ${round}회차`),
     h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design)}(전략가)가 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
     h('details', { class: 'spec', open: true }, h('summary', null, '의뢰서'), markdown(design.specMarkdown)),
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
@@ -177,8 +178,8 @@ function criteriaList(criteria: { id: string; desc: string; verify: string }[]):
 
 function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'final' }>['info'], ctx: PanelCtx): HTMLElement {
   const runId = d.run.id;
-  const merge = h('button', { class: `btn ${info.completion === 'merge' ? 'primary' : ''}` }, '💰 보상 수령 (로컬 머지)') as HTMLButtonElement;
-  const pr = h('button', { class: `btn ${info.completion === 'pr' ? 'primary' : ''}`, disabled: info.remote === null, title: info.remote ? `${info.remote}에 push하고 PR을 만듭니다` : '원격 저장소가 없어 PR을 만들 수 없습니다' }, '📨 납품 (PR 만들기)') as HTMLButtonElement;
+  const merge = h('button', { class: `btn ${info.completion === 'merge' ? 'primary' : ''}` }, icon('coin'), '보상 수령 (로컬 머지)') as HTMLButtonElement;
+  const pr = h('button', { class: `btn ${info.completion === 'pr' ? 'primary' : ''}`, disabled: info.remote === null, title: info.remote ? `${info.remote}에 push하고 PR을 만듭니다` : '원격 저장소가 없어 PR을 만들 수 없습니다' }, icon('report'), '납품 (PR 만들기)') as HTMLButtonElement;
   const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
   merge.onclick = async () => {
     if (await ask(`${info.branch}를 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
@@ -192,9 +193,9 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
   return h(
     'section',
     { class: 'gate gate-final' },
-    h('h3', null, '🔔 최종 결재'),
+    h('h3', null, icon('bell'), '최종 결재'),
     h('p', { class: 'hint' }, `감정서와 변경을 확인하고 보상을 받으세요. 브랜치 ${info.branch} · 커밋 ${info.commits}개 · ${info.base.slice(0, 7)}..${info.head.slice(0, 7)}`),
-    info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, '⚠ 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
+    info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
     h('div', { class: 'buttons' }, merge, pr, cancel),
@@ -217,7 +218,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
   return h(
     'section',
     { class: 'gate gate-escalation' },
-    h('h3', null, '🔔 길드장 호출'),
+    h('h3', null, icon('bell'), '길드장 호출'),
     h('p', null, h('b', null, ESCALATION_KIND_TEXT[info.kind] ?? info.kind), reason ? ` — ${reason}` : ''),
     h('p', { class: 'hint' }, `구현 재시도 ${info.implRetries}/${info.maxImplRetries} · 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`),
     info.checks.length

@@ -3,6 +3,7 @@ import type { Project, Run } from '@hq/core';
 import type { ProjectDraft } from '../shared/rpc.js';
 import { api } from './api.js';
 import { errorText, h, replace } from './dom.js';
+import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
 
 type Toast = (level: 'info' | 'warn' | 'error', message: string) => void;
@@ -46,7 +47,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   };
   select.onchange = showRoles;
   showRoles();
-  const submit = h('button', { class: 'btn primary', type: 'button' }, '📌 게시판에 붙이기') as HTMLButtonElement;
+  const submit = h('button', { class: 'btn primary', type: 'button' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const dlg = modal('새 의뢰', h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal)), h('div', { class: 'buttons' }, submit, close));
   close.onclick = () => dlg.close();
@@ -84,14 +85,14 @@ function parseChecks(text: string): { name: string; command: string }[] {
 export function openAddProject(onAdded: (p: Project) => void, toast: Toast): void {
   let draft: ProjectDraft | null = null;
   const pathText = h('div', { class: 'mono path' }, '아직 고르지 않았습니다');
-  const pick = h('button', { class: 'btn', type: 'button' }, '📁 저장소 폴더 고르기') as HTMLButtonElement;
+  const pick = h('button', { class: 'btn', type: 'button' }, icon('folder'), '저장소 폴더 고르기') as HTMLButtonElement;
   const id = h('input', { class: 'input mono', placeholder: '영어 소문자, 숫자, -' }) as HTMLInputElement;
   const setup = h('input', { class: 'input mono', placeholder: '예: npm ci (없으면 비움)' }) as HTMLInputElement;
   const checks = h('textarea', { class: 'input mono', rows: 3, placeholder: 'test=npm test\nbuild=npm run build' }) as HTMLTextAreaElement;
   const devCmd = h('input', { class: 'input mono', placeholder: '예: npm run dev -- --port 5199 --strictPort (없으면 비움)' }) as HTMLInputElement;
   const devUrl = h('input', { class: 'input mono', placeholder: '예: http://127.0.0.1:5199' }) as HTMLInputElement;
   const completion = h('select', { class: 'input' }, h('option', { value: 'merge' }, '로컬 머지 (보상 수령)'), h('option', { value: 'pr' }, 'PR 만들기 (납품)')) as HTMLSelectElement;
-  const suggest = h('button', { class: 'btn', type: 'button', disabled: true }, '🧭 엘린에게 설정 제안 받기') as HTMLButtonElement;
+  const suggest = h('button', { class: 'btn', type: 'button', disabled: true }, icon('compass'), '엘린에게 설정 제안 받기') as HTMLButtonElement;
   const notes = h('div', { class: 'hint' });
   const add = h('button', { class: 'btn primary', type: 'button', disabled: true }, '등록') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
@@ -188,7 +189,7 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
       h(
         'table',
         { class: 'grid' },
-        h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentName(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, a.ok ? '✅' : '❌'), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
+        h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentName(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, icon(a.ok ? 'ok' : 'fail')), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
       ),
       h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${info.concurrency}건${info.fakeAgents ? ' · 가짜 길드원 모드' : ''}`),
     );

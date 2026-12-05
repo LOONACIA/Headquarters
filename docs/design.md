@@ -534,7 +534,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 34 | 설계 복귀 뒤 재시도 횟수 | 새 스펙부터 다시 셈 |
 | 35 | 앱 커밋 작성자 | 사용자 git 설정 그대로 |
 | 36 | UI 세계관 | 모험가 길드 본부 (사용자 = 길드장). [ui-concept.md](ui-concept.md) |
-| 37 | UI 그림 | 2D SD 일러스트, AI로 생성, 스킨 교체 가능한 구조 |
+| 37 | UI 그림 | 2D SD 일러스트, AI로 생성, 스킨 교체 가능한 구조 → **46번으로 바뀜** |
 | 38 | 사람에게 넘긴 실행의 메모 | 재설계에만 메모를 붙인다(설계자에게 수정 요청으로 전달). 구현 재시도는 산출물만 넘긴다 |
 | 38 | UI 일정 | 화면은 ③에서. ②에서는 콘셉트 문서와 화면용 이벤트만 |
 | 39 | PR 완료 확인 범위 | ②에서는 로컬 bare 저장소(origin)와 가짜 gh로 확인. 실제 GitHub PR은 M7 실제 저장소에서 처음 만든다 |
@@ -543,7 +543,8 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 42 | 비교 실험 진행 | 파이프라인을 끝낸 뒤 같은 base에서 단독 실행. 단독 실행은 재시도 없이 한 번, 같은 검사·검증으로 채점, blocked만 1회 재검증 (자율 결정, [review-decisions.md](review-decisions.md)) |
 | 43 | worktree 정리 (M7) | `git worktree remove --force`와 `git clean`은 Windows에서 정션을 따라가 바깥 파일까지 지운다. worktree는 Node `rmSync`(링크만 지움) 뒤 `git worktree prune`, `.headquarters/` 정리는 `git ls-files --others`로 고른 항목만 지운다 |
 | 44 | 남은 하위 프로세스 (M7) | Codex의 명령 실행기와 그 아래 테스트 서버가 Codex가 끝난 뒤에도 남아 worktree를 붙잡는다. 에이전트·검사 명령마다 자손 프로세스를 기록해 두고 끝난 뒤 남은 것을 종료한다(Windows). worktree 정리 실패는 경고만 하고 실행을 멈추지 않는다 |
-| 45 | 데스크톱 앱 구조 (③) | 엔진은 시스템 Node 백엔드 프로세스(stdio JSON 줄), 화면은 프레임워크 없는 TypeScript + SVG. 자세한 것은 [phase3-plan.md](phase3-plan.md), 자율 결정 P1~P11은 [review-decisions.md](review-decisions.md) |
+| 45 | 데스크톱 앱 구조 (③) | 엔진은 시스템 Node 백엔드 프로세스(stdio JSON 줄), 화면은 프레임워크 없는 TypeScript + DOM, 그림은 캔버스 도트(46번). 자세한 것은 [phase3-plan.md](phase3-plan.md), 자율 결정 P1~P11은 [review-decisions.md](review-decisions.md) |
+| 46 | UI 그림 (③, 2026-12-06) | **도트(픽셀 아트)**, 캐릭터 키 약 32화소, 색 외곽선(셀아웃), 따뜻한 판타지, 건물 단면도. 장면과 화면 전체(패널·버튼·아이콘·글꼴)에 적용. 그림 파일이나 AI 생성 없이 코드로 그린다. 제목·버튼 글꼴은 갈무리11 Bold(OFL). 자세한 것은 [ui-concept.md](ui-concept.md) 9절 |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도

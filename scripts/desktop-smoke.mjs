@@ -145,6 +145,7 @@ try {
   await page.waitForSelector('.agent[data-agent="codex"][data-room="inn"].pose-resting', { timeout: 60_000 });
   await page.waitForTimeout(400);
   const innSign = await page.locator('.inn-sign').innerText();
+  await page.waitForTimeout(1600); // 여관까지 걸어가는 모습이 끝난 뒤에 찍는다
   await shot(page, 'inn');
   check('사용 한도: 도른이 여관에서 휴식, 일어날 시각 표시', /일어남/.test(innSign), innSign);
   await page.waitForSelector('.gate-final', { timeout: 60_000 });

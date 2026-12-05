@@ -9,7 +9,8 @@ import { openAddProject, openAgentsCheck, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
-import { agentName, CHARACTERS, characterSvg, POSE_ICON, POSE_TEXT } from './skin.js';
+import { CharacterSprite, icon } from './pixel/view.js';
+import { agentName, CHARACTERS, POSE_ICON, POSE_TEXT } from './skin.js';
 import './style.css';
 
 const GATE_OF: Partial<Record<RunStatus, GateKind>> = { awaiting_design_approval: 'design', awaiting_final_approval: 'final', escalated: 'escalation' };
@@ -58,12 +59,12 @@ function layout(): void {
     h(
       'aside',
       { class: 'side' },
-      h('div', { class: 'brand' }, h('span', { class: 'crest' }, '⚜'), h('div', null, h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부'))),
+      h('div', { class: 'brand' }, h('span', { class: 'crest' }, icon('crest', 3)), h('div', null, h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부'))),
       h(
         'div',
         { class: 'side-tools' },
-        h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r.id), toast) }, '📌 새 의뢰'),
-        h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, '🏰 거래처 등록'),
+        h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r.id), toast) }, icon('pin'), '새 의뢰'),
+        h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, icon('castle'), '거래처 등록'),
       ),
       h('div', { class: 'side-filter' }, els.filter),
       h('div', { class: 'side-title' }, '의뢰 게시판'),
@@ -108,7 +109,7 @@ function shortGoal(goal: string): string {
 
 function renderList(): void {
   if (!state.runs.length) {
-    replace(els.list, h('p', { class: 'empty' }, state.projects.length ? '아직 의뢰가 없습니다. 📌 새 의뢰를 붙이세요.' : '먼저 🏰 거래처(대상 저장소)를 등록하세요.'));
+    replace(els.list, h('p', { class: 'empty' }, state.projects.length ? '아직 의뢰가 없습니다. 새 의뢰를 붙이세요.' : '먼저 거래처(대상 저장소)를 등록하세요.'));
     return;
   }
   replace(
@@ -119,7 +120,7 @@ function renderList(): void {
       return h(
         'div',
         { class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`, dataset: { run: r.id }, onclick: () => void select(r.id), title: r.goal },
-        h('div', { class: 'run-top' }, statusBadge(r.status), s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, '🔔') : null, s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null, r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null),
+        h('div', { class: 'run-top' }, statusBadge(r.status), s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null, s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null, r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null),
         h('div', { class: 'run-goal' }, shortGoal(r.goal)),
         h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
       );
@@ -130,7 +131,7 @@ function renderList(): void {
 function renderFooter(info: { fakeAgents: boolean; version: string } | null): void {
   replace(
     els.footer,
-    h('button', { class: 'btn small ghost', onclick: () => void openAgentsCheck(toast) }, '👥 길드원 상태'),
+    h('button', { class: 'btn small ghost', onclick: () => void openAgentsCheck(toast) }, icon('crew'), '길드원 상태'),
     info?.fakeAgents ? h('span', { class: 'chip warn', title: 'HQ_FAKE_AGENTS=1: 진짜 에이전트 대신 가짜 길드원이 일합니다' }, '가짜 길드원 모드') : null,
   );
 }
@@ -180,8 +181,15 @@ function renderHead(): void {
         { class: 'welcome' },
         h('h2', null, '어서 오세요, 길드장님'),
         h('p', null, '의뢰를 붙이면 길드원들이 처리합니다.'),
-        h('ul', null, Object.entries(CHARACTERS).map(([id, c]) => h('li', null, h('b', { style: `color:${c.color}` }, c.name), ` (${id}) — ${c.bio}`))),
-        h('p', { class: 'hint' }, '결재가 필요할 때는 🔔 표시와 Windows 알림으로 알려 드립니다.'),
+        Object.entries(CHARACTERS).map(([id, c]) =>
+          h(
+            'div',
+            { class: 'welcome-card', style: `--agent-color:${c.color}` },
+            h('div', { class: 'crew-avatar' }, crewSprite(id, WELCOME_DUTY[id] ?? [], 'idle').el),
+            h('div', { class: 'crew-info' }, h('div', { class: 'crew-name' }, h('b', null, c.name), h('span', { class: 'hint mono' }, ` ${id}`)), h('div', { class: 'crew-msg' }, c.bio)),
+          ),
+        ),
+        h('p', { class: 'hint' }, '결재가 필요할 때는 ', icon('bell'), ' 표시와 Windows 알림으로 알려 드립니다.'),
       ),
     );
     replace(els.gate);
@@ -197,6 +205,22 @@ function renderHead(): void {
     state.gateKey = key;
     replace(els.gate, gatePanel(d, ctx));
   }
+}
+
+/** 첫 화면에서 길드원을 소개할 때 들려 줄 소품 (기본 직무) */
+const WELCOME_DUTY: Record<string, string[]> = { 'claude-code': ['design'], codex: ['implement'], antigravity: ['verify'] };
+
+/** 길드원 카드의 그림: 다시 그릴 때마다 새로 만들지 않고 같은 캔버스를 옮긴다 */
+const crewSprites = new Map<string, CharacterSprite>();
+function crewSprite(agent: string, duties: readonly string[], pose: SceneState['agents'][string]['pose']): CharacterSprite {
+  const key = `${agent}|${duties.join(',')}`;
+  let sp = crewSprites.get(key);
+  if (!sp) {
+    sp = new CharacterSprite(agent, duties, 'crew-sprite');
+    crewSprites.set(key, sp);
+  }
+  sp.set(pose);
+  return sp;
 }
 
 function renderCrew(): void {
@@ -222,12 +246,12 @@ function renderCrew(): void {
         return h(
           'div',
           { class: `crew-card pose-${a.pose}`, dataset: { agent: a.id }, style: `--agent-color:${skin?.color ?? '#888'}` },
-          h('div', { class: 'crew-avatar' }, characterSvg(a.id, a.duties)),
+          h('div', { class: 'crew-avatar' }, crewSprite(a.id, a.duties, a.pose).el),
           h(
             'div',
             { class: 'crew-info' },
             h('div', { class: 'crew-name' }, h('b', null, agentName(a.id)), h('span', { class: 'hint' }, ` ${a.duties.map((x) => AGENT_DUTY_TEXT[x] ?? x).join('·')} · ${ROOM_LABEL[a.room]}`)),
-            h('div', { class: 'crew-pose' }, `${POSE_ICON[a.pose]} ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
+            h('div', { class: 'crew-pose' }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
             a.message ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
             h('div', { class: 'hint' }, usage(a.id)),
           ),
@@ -390,7 +414,7 @@ function onPush(p: Push): void {
   } else {
     if (p.level === 'error' && p.message.includes('백엔드가')) {
       state.backendDown = true;
-      replace(els.down, h('span', null, `⚠ ${p.message}`), h('button', { class: 'btn small', onclick: () => void api.restartBackend().then(() => toast('info', '백엔드를 다시 시작했습니다'), (e: unknown) => toast('error', errorText(e))) }, '다시 시작'));
+      replace(els.down, h('span', null, icon('warn'), ` ${p.message}`), h('button', { class: 'btn small', onclick: () => void api.restartBackend().then(() => toast('info', '백엔드를 다시 시작했습니다'), (e: unknown) => toast('error', errorText(e))) }, '다시 시작'));
       els.down.classList.add('show');
     }
     toast(p.level, p.message);
