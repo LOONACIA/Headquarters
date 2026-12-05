@@ -7,13 +7,13 @@
 > | 마일스톤 | 상태 |
 > |---|---|
 > | M0 뼈대 | 완료 (2026-12-05) |
-> | M1 어댑터 3종 | 완료 (2026-12-05). Ctrl+C는 사용자가 직접 확인할 것 (아래 메모) |
+> | M1 어댑터 3종 | 완료 (2026-12-05) |
 > | M2 워킹 스켈레톤 | 다음 |
 > | M3~M7 | 대기 |
 >
 > **M1에서 알게 된 것** (실제 `hq agent-run` 실행, 녹화는 `packages/adapters/test/fixtures/*/m1-*`)
 > - 세 에이전트 모두 샘플 worktree에서 구조화 출력 성공. Claude 기본 모델은 `claude-opus-5-5`, Codex는 `gpt-6.2-sol`(rollout으로 확인), Codex resume도 `workspace-write` 유지.
-> - 시간 제한으로 Codex를 끊었을 때 샌드박스 안의 셸(`Start-Sleep`)까지 남지 않음. Ctrl+C는 같은 `taskkill /T` 경로를 타지만, 비대화형 셸에서는 진짜 Ctrl+C를 보낼 수 없어 직접 확인하지 못함.
+> - 시간 제한과 Ctrl+C 모두 샌드박스 안의 셸까지 남지 않음. Ctrl+C는 `scripts/check-ctrl-c.ps1`로 확인한다. 숨긴 콘솔에서 `hq agent-run`을 띄우고, 명령이 시작되면 `AttachConsole` + `GenerateConsoleCtrlEvent`로 진짜 CTRL_C_EVENT를 보낸 뒤, 프로세스 트리와 새로 생긴 프로세스가 남는지 비교한다. Codex 트리는 node(codex.js) → codex.exe → codex-command-runner → powershell.exe로, 샌드박스 명령도 트리 안에 있어 `taskkill /T`가 닿는다. M5 `hq cancel` 검증에도 같은 방식을 쓴다.
 > - **M2 구현 프롬프트에 반영**: Codex 샌드박스의 PowerShell은 실행 정책 때문에 `npm test`(npm.ps1)가 실패하고 Codex가 `npm.cmd test`로 다시 시도함 → "Windows에서는 `npm.cmd`, `npx.cmd`를 쓴다"를 넣는다. 앱이 직접 돌리는 정해진 검사도 PowerShell을 거치지 않게 `cmd.exe /d /s /c`로 실행한다.
 > - **M2 구현 프롬프트 또는 환경에 반영**: 샌드박스 사용자와 worktree 소유자가 달라 git이 "dubious ownership"을 냄(Codex가 `-c safe.directory`로 스스로 우회). 프롬프트에 알려 주거나 `GIT_CONFIG_PARAMETERS`로 넘기는 방법을 M2에서 확인한다(`*KEY*` 이름의 환경 변수는 Codex가 걸러 낼 수 있음).
 

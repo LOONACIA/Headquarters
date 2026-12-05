@@ -74,7 +74,7 @@ export async function agentRun(argv: string[]): Promise<number> {
   const role = (values.role ?? DEFAULT_ROLE[agent]) as AgentRole;
   const model = values.model ?? (agent === 'antigravity' ? DEFAULT_AGY_MODEL : undefined);
   const timeoutSec = Number(values.timeout ?? 900);
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
+  const stamp = localStamp(new Date());
   const logDir = path.resolve(values['log-dir'] ?? path.join(appDataRoot(), 'debug', 'agent-run', `${stamp}-${agent}`));
   const cwd = path.resolve(values.cwd ?? process.cwd());
   const outputSchema = values.schema ? (JSON.parse(readFileSync(values.schema, 'utf8')) as object) : undefined;
@@ -122,6 +122,12 @@ export async function agentRun(argv: string[]): Promise<number> {
   if (values.json) console.log(JSON.stringify({ result }));
   else printResult(result, logDir);
   return result.outcome === 'cancelled' ? 130 : result.ok ? 0 : 1;
+}
+
+/** 로컬 시각 `YYYYMMDD-HHmmss` (폴더 이름용) */
+export function localStamp(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 function oneLine(s: string, max = 200): string {
