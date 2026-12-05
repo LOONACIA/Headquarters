@@ -4,22 +4,28 @@
 // usage: node scripts/smoke.mjs [--kill-during-implement] [--known-failure] [--keep] [--goal "<목표>"]
 //   --kill-during-implement  Codex가 일을 시작하면 hq 프로세스 트리를 강제 종료하고 hq resume으로 마무리
 //   --known-failure          처음부터 실패하는 테스트가 있는 샘플. 그 실패를 결함으로 보지 않고 머지까지 가는지 확인
+//   --web                    화면과 개발 서버가 있는 샘플에 "쿠폰 제거 버튼" 목표. E2E(테스트 작성 → Chrome 실행 → 판정)를 확인
 //   --keep                   끝나도 임시 폴더를 남김 (실패하면 항상 남김)
 // 종료 코드: 0 통과, 1 실패, 2 준비 실패
 import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
-  options: { 'kill-during-implement': { type: 'boolean' }, 'known-failure': { type: 'boolean' }, keep: { type: 'boolean' }, goal: { type: 'string' } },
+  options: { 'kill-during-implement': { type: 'boolean' }, 'known-failure': { type: 'boolean' }, web: { type: 'boolean' }, keep: { type: 'boolean' }, goal: { type: 'string' } },
 });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HQ = path.join(ROOT, 'packages', 'cli', 'dist', 'main.js');
+const WEB = values.web;
+const WEB_GOAL =
+  "장바구니 화면에 '쿠폰 제거' 버튼을 추가해 줘. 누르면 적용한 쿠폰이 빠지고, 화면의 할인은 0원, 총액은 할인 전 금액으로 바로 보여야 한다. 쿠폰이 없을 때 눌러도 아무 일도 일어나지 않는다.";
 const GOAL =
   values.goal ??
+  (WEB ? WEB_GOAL : null) ??
   '장바구니에서 상품을 빼는 removeItem(cart, sku, qty) 함수를 추가해 줘. qty를 생략하면 그 상품을 전부 빼고, 남은 수량이 0 이하가 되면 항목을 지운다. 없는 sku면 아무것도 하지 않는다.';
 
 if (!existsSync(HQ)) {
@@ -70,13 +76,23 @@ function processIds(image) {
 // ---------- 준비 ----------
 log(`작업 폴더 ${work}`);
 const KNOWN = values['known-failure'];
-const KNOWN_NAME = 'coupon: 10% 할인 쿠폰';
-const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo, ...(KNOWN ? ['--known-failure'] : [])], { encoding: 'utf8' });
+const KNOWN_NAME = 'points: 1% 포인트 적립';
+const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo, ...(KNOWN ? ['--known-failure'] : []), ...(WEB ? ['--web'] : [])], { encoding: 'utf8' });
 if (made.status !== 0) {
   console.error(made.stderr);
   process.exit(2);
 }
-hq(['project', 'add', '--check', 'test=npm test']);
+let devUrl;
+if (WEB) {
+  const s = net.createServer();
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  const port = s.address().port;
+  await new Promise((r) => s.close(r));
+  devUrl = `http://localhost:${port}/`;
+  hq(['project', 'add', '--check', 'test=npm test', '--dev-server', `node serve.mjs ${port}`, '--dev-url', devUrl]);
+} else {
+  hq(['project', 'add', '--check', 'test=npm test']);
+}
 
 // ---------- 실행 ----------
 const codexBefore = new Set(processIds('codex.exe'));
@@ -147,9 +163,9 @@ const parents = git('rev-list', '--parents', '-n', '1', 'main').split(' ').lengt
 check(parents === 3, 'main 최신 커밋이 --no-ff 머지 커밋');
 const subjects = git('log', '--topo-order', '--format=%s', 'main');
 for (const s of ['hq: spec approved', 'hq: implement attempt 1', 'hq: verify round 1', 'hq: merge']) check(subjects.includes(s), `커밋 "${s}"`);
-const reportFile = path.join(repo, end.runDir ?? '', 'report-1.json');
+const reportFile = path.join(repo, end.runDir ?? '', `report-${end.verifyRound}.json`);
 const report = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, 'utf8')) : undefined;
-check(report?.verdict === 'pass', `report-1.json verdict pass (${report?.verdict})`);
+check(report?.verdict === 'pass', `report-${end.verifyRound}.json verdict pass (${report?.verdict})`);
 check(git('status', '--porcelain') === '', '대상 저장소가 깨끗함');
 check(!existsSync(end.worktreePath ?? ''), 'worktree 정리됨');
 check(git('branch', '--list', 'hq/*') === '', '머지한 브랜치 정리됨');
@@ -171,6 +187,28 @@ if (KNOWN) {
   const checkStages = stages.filter((s) => s.kind === 'checks');
   const knownBlamed = checkStages.some((s) => (s.output ?? []).some?.((c) => (c.newFailures ?? []).some((f) => f.includes(KNOWN_NAME))));
   check(!knownBlamed, `어느 검사 회차에서도 기준선 테스트를 새 실패로 보지 않음 (검사 ${checkStages.length}회, 구현 재시도 ${end.implRetries})`);
+}
+if (WEB) {
+  console.log('\nE2E');
+  const acceptance = JSON.parse(readFileSync(path.join(repo, end.runDir ?? '', 'acceptance.json'), 'utf8'));
+  const e2eIds = acceptance.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
+  check(e2eIds.length > 0, `설계에 e2e 기준이 있음 (${e2eIds.join(', ') || '없음'})`);
+  for (const needle of ['◌ 개발 서버 준비됨', '→ E2E 테스트', '◌ 개발 서버 끔']) check(followText.includes(needle), `log --follow에 "${needle}"`);
+  const tests = report?.e2e?.tests ?? [];
+  check(tests.length > 0 && tests.every((t) => t.pass), `마지막 report의 E2E 테스트 모두 통과 (${tests.map((t) => `${t.id}:${t.pass}`).join(', ')})`);
+  const shots = tests.map((t) => path.join(env.HQ_HOME, 'runs', runId, t.screenshot ?? '-'));
+  check(shots.length > 0 && shots.every((f) => existsSync(f)), `스크린샷이 앱 데이터에 있음 (${shots.length}장)`);
+  const verifyAttempts = attempts.filter((a) => a.role === 'verify' && a.outcome === 'ok');
+  check(verifyAttempts.filter((a) => a.resumedSession).length === end.verifyRound, `회차마다 판정이 같은 검증자 대화를 이어 감 (검증 ${end.verifyRound}회차, 호출 ${verifyAttempts.length}번)`);
+  const free = await new Promise((r) => {
+    const c = net.connect(Number(new URL(devUrl).port), '127.0.0.1');
+    c.once('connect', () => (c.destroy(), r(false)));
+    c.once('error', () => r(true));
+  });
+  check(free, '끝난 뒤 개발 서버 포트가 비어 있음');
+  const e2eLines = followText.split('\n').filter((l) => /E2E AC-\d+/.test(l)).map((l) => l.trim());
+  console.log(`  (구현 재시도 ${end.implRetries}번, 검증 ${end.verifyRound}회차)`);
+  for (const l of e2eLines) console.log(`    ${l}`);
 }
 if (killed) check(attempts.some((a) => a.agent === 'codex' && a.resumedSession && a.outcome === 'ok'), '재개한 구현이 같은 Codex 세션을 이어 감');
 

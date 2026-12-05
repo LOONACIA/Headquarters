@@ -1,0 +1,129 @@
+// E2E 러너: 앱과 분리된 Node 프로세스에서 실행한다 (설계 7.2절, S4-P).
+// 검증자(LLM)가 쓴 Playwright 테스트 본문을 실행하므로 앱 프로세스 밖에서, 시간 제한을 두고 돌린다.
+//
+// stdin: RunnerInput(JSON). stdout 마지막 줄: `HQ_RESULT <JSON>`.
+// 설치된 Chrome을 headless로 쓴다 (브라우저 다운로드 없음). HQ_CHROME_PATH가 있으면 그 실행 파일을 쓴다.
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { chromium, type Browser, type Page } from 'playwright-core';
+// 타입만 가져온다: 테스트에서는 이 파일을 Node 타입 제거로 소스 그대로 실행한다
+import type { RunnerInput, RunnerTestResult, SnapshotOutput } from './protocol.js';
+
+/** protocol.ts의 RESULT_MARKER와 같아야 한다 */
+const RESULT_MARKER = 'HQ_RESULT ';
+
+const MAX_LIST = 20;
+const MAX_TEXT = 1_500;
+
+/** 브라우저에서 실행: 스크립트·스타일 본문과 SVG 내용을 비운 DOM */
+const STRIP_DOM_JS = `(() => {
+  const doc = document.documentElement.cloneNode(true);
+  doc.querySelectorAll('script, style, noscript, template').forEach((n) => { n.textContent = ''; });
+  doc.querySelectorAll('svg').forEach((n) => { n.innerHTML = ''; });
+  return '<!doctype html>\\n' + doc.outerHTML;
+})()`;
+
+const clip = (s: string, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+async function launch(): Promise<Browser> {
+  const executablePath = process.env.HQ_CHROME_PATH;
+  return chromium.launch(executablePath ? { executablePath, headless: true } : { channel: 'chrome', headless: true });
+}
+
+function collectErrors(page: Page, into: string[]): void {
+  page.on('pageerror', (e) => into.length < MAX_LIST && into.push(clip(String(e), 500)));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && into.length < MAX_LIST) into.push(clip(m.text(), 500));
+  });
+}
+
+async function open(page: Page, url: string): Promise<void> {
+  await page.goto(url, { waitUntil: 'load' });
+  // SPA는 load 뒤에 그리는 경우가 많다. 네트워크가 잠잠해질 때까지 잠깐 기다린다
+  await page.waitForLoadState('networkidle', { timeout: 3_000 }).catch(() => undefined);
+}
+
+async function snapshot(input: Extract<RunnerInput, { mode: 'snapshot' }>): Promise<SnapshotOutput> {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ locale: 'ko-KR' });
+    const consoleErrors: string[] = [];
+    collectErrors(page, consoleErrors);
+    await open(page, input.url);
+    // 스크립트·스타일 본문은 빼고 구조만 (검증자가 선택자를 고를 수 있게)
+    const html = (await page.evaluate(STRIP_DOM_JS)) as string;
+    const truncated = html.length > input.maxChars;
+    return { title: await page.title(), html: truncated ? html.slice(0, input.maxChars) : html, truncated, consoleErrors };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<RunnerTestResult[]> {
+  mkdirSync(input.shotsDir, { recursive: true });
+  const browser = await launch();
+  const results: RunnerTestResult[] = [];
+  try {
+    for (const t of input.tests) {
+      const context = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1280, height: 800 } });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      const consoleErrors: string[] = [];
+      const logs: string[] = [];
+      collectErrors(page, consoleErrors);
+      const t0 = Date.now();
+      let error: string | null = null;
+      try {
+        await open(page, input.url);
+        // 테스트 코드에는 page, assert, 타이머, console만 보인다 (process, require, import()는 없음)
+        const sandbox = vm.createContext({
+          page,
+          assert,
+          setTimeout,
+          clearTimeout,
+          console: { log: (...a: unknown[]) => logs.length < MAX_LIST && logs.push(clip(a.map(String).join(' '), 300)) },
+        });
+        const fn = vm.runInContext(`(async function (page, assert) {\n${t.code}\n})`, sandbox, { filename: `${t.id}.js`, timeout: 1_000 }) as (p: Page, a: typeof assert) => Promise<void>;
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          fn(page, assert),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`테스트 시간 초과 (${input.testTimeoutMs}ms)`)), input.testTimeoutMs);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      } catch (e) {
+        const err = e as { name?: string; message?: string };
+        error = clip(`${err?.name ?? 'Error'}: ${String(err?.message ?? e)}`);
+      }
+      const durationMs = Date.now() - t0;
+      const file = path.join(input.shotsDir, `${t.id}.png`);
+      let screenshot: string | null = null;
+      try {
+        await page.screenshot({ path: file, fullPage: true, timeout: 10_000 });
+        screenshot = file;
+      } catch {
+        // 스크린샷 실패는 결과에 영향 없음
+      }
+      results.push({ id: t.id, pass: error === null, error, durationMs, screenshot, consoleErrors, logs });
+      await context.close().catch(() => undefined);
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+  return results;
+}
+
+async function main(): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  const input = JSON.parse(Buffer.concat(chunks).toString('utf8')) as RunnerInput;
+  const out = input.mode === 'snapshot' ? await snapshot(input) : await runTests(input);
+  process.stdout.write(`\n${RESULT_MARKER}${JSON.stringify(out)}\n`);
+}
+
+main().catch((e) => {
+  process.stderr.write(`${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
+  process.exit(1);
+});

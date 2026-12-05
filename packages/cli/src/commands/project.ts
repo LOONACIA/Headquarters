@@ -15,6 +15,8 @@ add 옵션:
   --id <ID>                 프로젝트 ID (기본: 폴더 이름에서 만듦)
   --setup <명령>            worktree를 만든 뒤 먼저 실행할 설치 명령 (예: "npm ci")
   --check <이름>=<명령>     정해진 검사 (여러 번 쓸 수 있음, 예: --check test="npm test")
+  --dev-server <명령>       E2E용 개발 서버 명령 (예: "npm run dev -- --port 5199 --strictPort")
+  --dev-url <주소>          개발 서버 주소 (예: http://localhost:5199/). --dev-server와 함께
   --completion <값>         merge | pr (기본: merge)
   --default-branch <이름>   기본 브랜치 (기본: 자동 감지)`;
 
@@ -66,8 +68,11 @@ function add(store: Store, argv: string[]): number {
       check: { type: 'string', multiple: true },
       completion: { type: 'string' },
       'default-branch': { type: 'string' },
+      'dev-server': { type: 'string' },
+      'dev-url': { type: 'string' },
     },
   });
+  if (!values['dev-server'] !== !values['dev-url']) throw new CliError('--dev-server와 --dev-url은 함께 지정하세요');
   const dir = path.resolve(positionals[0] ?? process.cwd());
   if (!isGitRepo(dir)) throw new CliError(`git 저장소가 아닙니다: ${dir}`);
   const repo = normalizeRepoPath(repoRoot(dir));
@@ -78,7 +83,12 @@ function add(store: Store, argv: string[]): number {
     if (i <= 0) throw new CliError(`--check는 <이름>=<명령> 형식: ${c}`);
     return { name: c.slice(0, i).trim(), command: c.slice(i + 1).trim() };
   });
-  const config = parseConfig({ setupCommand: values.setup ?? null, checks, ...(values.completion ? { completion: values.completion } : {}) });
+  const config = parseConfig({
+    setupCommand: values.setup ?? null,
+    checks,
+    ...(values['dev-server'] ? { devServer: { command: values['dev-server'], url: values['dev-url'] } } : {}),
+    ...(values.completion ? { completion: values.completion } : {}),
+  });
   const id = values.id ?? projectIdFrom(repo, (x) => store.getProject(x) !== undefined);
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) throw new CliError(`프로젝트 ID는 영어 소문자, 숫자, -만 (32자 이내): ${id}`);
   const project = store.insertProject({ id, name: path.basename(repo), repoPath: repo, defaultBranch: values['default-branch'] ?? defaultBranch(repo), config });

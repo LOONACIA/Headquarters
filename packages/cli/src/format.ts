@@ -60,6 +60,12 @@ export function describeEvent(e: HqEvent): string | undefined {
     }
     case 'verify.result':
       return `⚖ 검증 ${e.round}회차: pass ${e.pass}, fail ${e.fail}, blocked ${e.blocked}`;
+    case 'devserver': {
+      const label = { starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '끔' }[e.state];
+      return `${e.state === 'failed' ? '✗' : '◌'} 개발 서버 ${label}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
+    }
+    case 'e2e.result':
+      return `${e.pass ? '✓' : '✗'} E2E ${e.id} (${(e.durationMs / 1000).toFixed(1)}초)${e.error ? ` — ${e.error}` : ''}`;
     case 'limit.paused':
       return `⏸ ${e.agent} 사용 한도${e.resetAt ? ` — 재개 ${new Date(e.resetAt).toLocaleString()}` : ''}`;
     case 'limit.resumed':

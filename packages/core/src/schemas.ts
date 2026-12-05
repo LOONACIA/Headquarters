@@ -68,18 +68,43 @@ export type VerifyOutput = z.infer<typeof VerifyOutputSchema>;
 const AgentIdSchema = z.enum(AGENT_IDS);
 export const IsolationSchema = z.object({ userSkills: z.boolean(), userConfig: z.boolean() });
 
+// ---------- E2E 검증 1단계: 테스트 작성 (설계 7.2절) ----------
+export const E2eTestSchema = z.object({
+  /** 완료 기준 ID (e2e 기준) */
+  id: z.string(),
+  /** `async function (page, assert)`의 본문 */
+  code: z.string(),
+});
+export type E2eTest = z.infer<typeof E2eTestSchema>;
+
+export const E2eWriteOutputSchema = z.object({
+  tests: z.array(E2eTestSchema),
+  /** e2e가 아닌 기준을 코드로 확인한 내용 (판정은 2단계에서) */
+  review: z.array(z.object({ id: z.string(), observation: z.string() })),
+  notes: z.string(),
+});
+export type E2eWriteOutput = z.infer<typeof E2eWriteOutputSchema>;
+
 export const CheckSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9_-]+$/, '영문, 숫자, -, _'),
   command: z.string().min(1),
 });
 export type CheckConfig = z.infer<typeof CheckSchema>;
 
+export const DevServerSchema = z.object({
+  /** worktree에서 실행할 명령 (예: "npm run dev -- --port 5199 --strictPort") */
+  command: z.string().min(1),
+  /** 테스트가 열 주소. 응답하면 준비된 것으로 본다 */
+  url: z.string().url(),
+});
+export type DevServerConfig = z.infer<typeof DevServerSchema>;
+
 export const ProjectConfigSchema = z.object({
   /** worktree를 만든 뒤 먼저 실행하는 설치 명령 (예: npm ci) */
   setupCommand: z.string().nullable().default(null),
   checks: z.array(CheckSchema).default([]),
-  /** E2E용 개발 서버 (M4) */
-  devServer: z.object({ command: z.string(), url: z.string() }).nullable().default(null),
+  /** E2E용 개발 서버. 검증 회차마다 worktree에서 띄우고, url이 응답하면 테스트를 돌린 뒤 끈다 (설계 7.2절) */
+  devServer: DevServerSchema.nullable().default(null),
   roles: z
     .object({ design: AgentIdSchema, implement: AgentIdSchema, verify: AgentIdSchema })
     .default({ design: 'claude-code', implement: 'codex', verify: 'antigravity' }),
@@ -87,15 +112,20 @@ export const ProjectConfigSchema = z.object({
   models: z.partialRecord(AgentIdSchema, z.string()).default({}),
   maxImplRetries: z.number().int().min(0).max(10).default(3),
   completion: z.enum(['merge', 'pr']).default('merge'),
+  // 항목마다 기본값: 예전에 저장한 설정에 새 항목이 없어도 읽힌다
   timeouts: z
     .object({
-      designSec: z.number().int().positive(),
-      implementSec: z.number().int().positive(),
-      verifySec: z.number().int().positive(),
-      checkSec: z.number().int().positive(),
-      setupSec: z.number().int().positive(),
+      designSec: z.number().int().positive().default(900),
+      implementSec: z.number().int().positive().default(2700),
+      verifySec: z.number().int().positive().default(1200),
+      checkSec: z.number().int().positive().default(900),
+      setupSec: z.number().int().positive().default(900),
+      /** 개발 서버가 응답할 때까지 기다리는 시간 */
+      devServerSec: z.number().int().positive().default(120),
+      /** E2E 테스트 하나의 시간 제한 */
+      e2eTestSec: z.number().int().positive().default(30),
     })
-    .default({ designSec: 900, implementSec: 2700, verifySec: 1200, checkSec: 900, setupSec: 900 }),
+    .prefault({}),
   isolation: z.partialRecord(AgentIdSchema, IsolationSchema).default({}),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;

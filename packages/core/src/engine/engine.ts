@@ -24,6 +24,8 @@ import {
   statusLines,
 } from '../git.js';
 import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
+import { startDevServer, type DevServerHandle } from '../e2e/devserver.js';
+import { ChromeE2e, type E2eDriver, type RunnerTestResult } from '../e2e/driver.js';
 import type { AppPaths } from '../paths.js';
 import {
   agentJsonSchema,
@@ -34,12 +36,24 @@ import {
   type Criterion,
   type DesignOutput,
   type ImplementOutput,
+  E2eWriteOutputSchema,
+  type VerifyOutput,
   type VerifyResult,
 } from '../schemas.js';
 import { runShellCommand } from '../shell.js';
 import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, Store } from '../store.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
-import { designPrompt, implementPrompt, verifyPrompt, type BaselineFailure, type Guideline, type RetryInput } from './prompts.js';
+import {
+  designPrompt,
+  implementPrompt,
+  verifyE2eJudgePrompt,
+  verifyE2eWritePrompt,
+  verifyPrompt,
+  type BaselineFailure,
+  type Guideline,
+  type RetryInput,
+  type VerifyPromptInput,
+} from './prompts.js';
 import { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision } from './route.js';
 
 // ---------- 게이트 결정 ----------
@@ -101,6 +115,8 @@ export interface EngineDeps {
   isAlive?: (pid: number) => boolean;
   /** 남은 에이전트 프로세스의 실행 파일 이름 (recover에서 PID 재사용 오판을 막는다) */
   processImage?: (pid: number) => string | undefined;
+  /** E2E 러너 (기본: 자식 프로세스 + 설치된 Chrome) */
+  e2e?: E2eDriver;
 }
 
 /** 다른 프로세스의 heartbeat가 이보다 오래되면 죽은 것으로 본다 */
@@ -112,6 +128,24 @@ const MAX_STAGE_FAILURES = 2;
 export const MAX_DESIGN_RETURNS = 1;
 /** 검사 로그에서 실패 항목을 찾을 때 읽는 끝부분 */
 const CHECK_LOG_SCAN_BYTES = 2 * 1024 * 1024;
+/** 검증자에게 주는 첫 화면 DOM 최대 길이 */
+const DOM_MAX_CHARS = 30_000;
+
+/** report-N.json의 e2e 절 */
+interface E2eReport {
+  url: string;
+  devServerReadyMs: number;
+  tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[];
+  missing: string[];
+  ignored: string[];
+  /** 테스트를 쓸 때 검증자가 남긴 메모 */
+  notes: string;
+}
+
+type VerifyRun = { stop: AdvanceResult | undefined } | { data: VerifyOutput; model: string | null; verifierModifiedFiles: boolean; e2e?: E2eReport };
+
+const isAbort = (e: unknown) => (e as { name?: string })?.name === 'AbortError';
+const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const AGENT_IMAGES: Record<string, string> = { 'claude-code': 'claude.exe', codex: 'node.exe', antigravity: 'agy.exe' };
 
 type AgentOutcome<T> =
@@ -178,6 +212,7 @@ export class Engine {
   readonly #pid: number;
   readonly #isAlive: (pid: number) => boolean;
   readonly #processImage: (pid: number) => string | undefined;
+  readonly #e2e: E2eDriver;
   readonly #listeners = new Set<(e: StoredEvent) => void>();
   /** 활동 이벤트 묶기: 에이전트별 마지막 발행 */
   readonly #lastActivity = new Map<string, { activity: string; at: number }>();
@@ -190,6 +225,7 @@ export class Engine {
     this.#pid = deps.pid ?? process.pid;
     this.#isAlive = deps.isAlive ?? defaultIsAlive;
     this.#processImage = deps.processImage ?? defaultProcessImage;
+    this.#e2e = deps.e2e ?? new ChromeE2e();
   }
 
   // ---------- 이벤트 ----------
@@ -570,8 +606,9 @@ export class Engine {
       mode,
       ...(retry ? { retry } : {}),
       baselineFailures: this.#baselineFailures(run),
+      ...(run.config.devServer && spec.criteria.some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
     });
-    const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, resumeSessionId);
+    const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, resumeSessionId ? { resumeSessionId } : {});
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
@@ -736,7 +773,7 @@ export class Engine {
     return undefined;
   }
 
-  // ---------- 검증 (M2: 리뷰만, e2e는 M4) ----------
+  // ---------- 검증 (설계 7.2절) ----------
   async #verify(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
     const round = run.verifyRound;
     const stage = this.#startStage(run, 'verify', round, 'verify');
@@ -745,8 +782,7 @@ export class Engine {
     const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckVerdict[] | undefined) ?? [];
     const previouslyBlocked = run.stageInput.verify?.blocked ?? [];
     const diff = diffForReview(wt, run.baseCommit as string);
-    const before = new Set(this.#untrackedAndModified(wt));
-    const prompt = verifyPrompt({
+    const context: VerifyPromptInput = {
       specMarkdown: spec.specMarkdown,
       criteria: spec.criteria,
       checks,
@@ -755,14 +791,13 @@ export class Engine {
       diffStat: diff.stat,
       guidelines: this.#guidelines(run),
       ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
-    });
-    const r = await this.#runAgent(run, stage, 'verify', prompt, VerifyOutputSchema, 'read-only', signal);
-    const verifierModifiedFiles = this.#restoreAfterVerify(run, round, before);
-    if (r.kind === 'interrupted') return this.#interrupted(run, stage);
-    if (r.kind === 'limit') return this.#paused(run, stage, r);
-    if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
+    };
+    // e2e 기준이 있고 개발 서버가 설정되어 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
+    const useE2e = run.config.devServer !== null && spec.criteria.some((c) => c.verify === 'e2e');
+    const v = useE2e ? await this.#verifyE2e(run, stage, context, signal) : await this.#verifyReview(run, stage, context, signal);
+    if ('stop' in v) return v.stop;
 
-    const results = normalizeResults(spec.criteria, r.data.results);
+    const results = normalizeResults(spec.criteria, v.data.results);
     const counts = countVerdicts(results);
     const implStage = this.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
     const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
@@ -789,9 +824,10 @@ export class Engine {
         ...(c.warning ? { warning: c.warning } : {}),
       })),
       results,
-      notes: r.data.notes,
-      integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles },
-      verifier: { agent: run.config.roles.verify, model: r.result.meta.model ?? null },
+      ...(v.e2e ? { e2e: v.e2e } : {}),
+      notes: v.data.notes,
+      integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles: v.verifierModifiedFiles },
+      verifier: { agent: run.config.roles.verify, model: v.model },
       next: decision.action,
     };
     const reportPath = `${run.runDir}/report-${round}.json`;
@@ -861,6 +897,159 @@ export class Engine {
       case 'escalate':
         return this.#escalate(run, decision.reason, source.kind);
     }
+  }
+
+  /** 에이전트가 정상으로 끝나지 않았을 때 단계 처리 */
+  #agentStop(run: Run, stage: Stage, r: Exclude<AgentOutcome<unknown>, { kind: 'ok' }>): AdvanceResult | undefined {
+    if (r.kind === 'interrupted') return this.#interrupted(run, stage);
+    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    return this.#stageFailed(run, stage, r.message);
+  }
+
+  /** 리뷰만: 한 번 호출로 판정 */
+  async #verifyReview(run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined): Promise<VerifyRun> {
+    const wt = this.#worktree(run);
+    const before = new Set(this.#untrackedAndModified(wt));
+    const r = await this.#runAgent(run, stage, 'verify', verifyPrompt(context), VerifyOutputSchema, 'read-only', signal);
+    const verifierModifiedFiles = this.#restoreAfterVerify(run, stage.round, before);
+    if (r.kind !== 'ok') return { stop: this.#agentStop(run, stage, r) };
+    return { data: r.data, model: r.result.meta.model ?? null, verifierModifiedFiles };
+  }
+
+  /**
+   * E2E (설계 7.2절, S4-P): 개발 서버 → 첫 화면 DOM → ① 검증자가 테스트 작성 → 앱이 별도 프로세스에서 실행 →
+   * 개발 서버 끔 → ② 같은 대화를 이어 판정. 개발 서버·러너 실패는 인프라 오류(자동 재시도 1회 후 사람에게).
+   */
+  async #verifyE2e(run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined): Promise<VerifyRun> {
+    const round = stage.round;
+    const wt = this.#worktree(run);
+    const dev = run.config.devServer as NonNullable<Run['config']['devServer']>;
+    const runRoot = this.paths.run(run.id).root;
+    const e2eDir = this.paths.run(run.id).e2e(round);
+    mkdirSync(e2eDir, { recursive: true });
+    const e2eIds = context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
+    const verifier = run.config.roles.verify;
+    let modified = false;
+    let server: DevServerHandle | undefined;
+    let write: { data: { tests: { id: string; code: string }[]; review: { id: string; observation: string }[]; notes: string }; sessionId: string | undefined };
+    let tests: { id: string; code: string }[] = [];
+    let ignored: string[] = [];
+    let results: RunnerTestResult[] = [];
+    try {
+      this.emit(run.id, { type: 'devserver', state: 'starting', url: dev.url });
+      try {
+        server = await startDevServer({
+          command: dev.command,
+          url: dev.url,
+          cwd: wt,
+          logFile: path.join(e2eDir, `devserver-s${stage.id}.log`),
+          timeoutMs: run.config.timeouts.devServerSec * 1000,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (e) {
+        if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
+        this.emit(run.id, { type: 'devserver', state: 'failed', url: dev.url, detail: oneLine(errMessage(e), 300) });
+        return { stop: this.#stageFailed(run, stage, `개발 서버: ${errMessage(e)}`) };
+      }
+      this.emit(run.id, { type: 'devserver', state: 'ready', url: dev.url, detail: `${(server.readyMs / 1000).toFixed(1)}초, HTTP ${server.status}` });
+
+      let snap;
+      try {
+        snap = await this.#e2e.snapshot(dev.url, { maxChars: DOM_MAX_CHARS, timeoutMs: 120_000, ...(signal ? { signal } : {}) });
+      } catch (e) {
+        if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
+        return { stop: this.#stageFailed(run, stage, `첫 화면 DOM을 뜨지 못했습니다: ${errMessage(e)}`) };
+      }
+      writeFileSync(path.join(e2eDir, 'dom.html'), snap.html);
+
+      // ① 테스트 작성 (리뷰 메모 포함)
+      const before = new Set(this.#untrackedAndModified(wt));
+      const w = await this.#runAgent(
+        run,
+        stage,
+        'verify',
+        verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }),
+        E2eWriteOutputSchema,
+        'read-only',
+        signal,
+        { part: 'write' },
+      );
+      modified = this.#restoreAfterVerify(run, round, before) || modified;
+      if (w.kind !== 'ok') return { stop: this.#agentStop(run, stage, w) };
+      write = { data: w.data, sessionId: w.result.sessionId ?? undefined };
+
+      // e2e 기준 ID만, 기준마다 첫 테스트만 실행한다
+      const seen = new Set<string>();
+      for (const t of w.data.tests) {
+        if (!e2eIds.includes(t.id)) ignored.push(t.id);
+        else if (!seen.has(t.id)) {
+          seen.add(t.id);
+          tests.push({ id: t.id, code: t.code });
+        }
+      }
+      ignored = [...new Set(ignored)];
+      writeFileSync(path.join(e2eDir, 'tests.json'), `${JSON.stringify(w.data, null, 2)}
+`);
+      this.emit(run.id, { type: 'artifact.handoff', from: verifier, to: 'checks', artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
+
+      if (tests.length) {
+        const perTest = run.config.timeouts.e2eTestSec * 1000;
+        try {
+          results = await this.#e2e.run(dev.url, tests, {
+            shotsDir: e2eDir,
+            testTimeoutMs: perTest,
+            timeoutMs: tests.length * (perTest + 20_000) + 60_000,
+            ...(signal ? { signal } : {}),
+          });
+        } catch (e) {
+          if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
+          return { stop: this.#stageFailed(run, stage, `E2E 러너: ${errMessage(e)}`) };
+        }
+      }
+      for (const r of results) this.emit(run.id, { type: 'e2e.result', id: r.id, pass: r.pass, durationMs: r.durationMs, ...(r.error ? { error: oneLine(r.error, 200) } : {}) });
+      writeFileSync(path.join(e2eDir, 'results.json'), `${JSON.stringify(results, null, 2)}
+`);
+    } finally {
+      if (server) {
+        await server.stop();
+        this.emit(run.id, { type: 'devserver', state: 'stopped', url: dev.url });
+      }
+    }
+
+    // ② 같은 대화를 이어 판정 (세션 ID가 없으면 맥락을 다시 넣어 새로 묻는다)
+    const missing = e2eIds.filter((id) => !tests.some((t) => t.id === id));
+    this.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: verifier, artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'results.json')).replaceAll('\\', '/') });
+    const before = new Set(this.#untrackedAndModified(wt));
+    const judgePrompt = verifyE2eJudgePrompt({
+      results,
+      missing,
+      ignored,
+      ...(write.sessionId ? {} : { standalone: { context, tests, review: write.data.review } }),
+    });
+    const j = await this.#runAgent(run, stage, 'verify', judgePrompt, VerifyOutputSchema, 'read-only', signal, { part: 'judge', ...(write.sessionId ? { resumeSessionId: write.sessionId } : {}) });
+    modified = this.#restoreAfterVerify(run, round, before) || modified;
+    if (j.kind !== 'ok') return { stop: this.#agentStop(run, stage, j) };
+    return {
+      data: j.data,
+      model: j.result.meta.model ?? null,
+      verifierModifiedFiles: modified,
+      e2e: {
+        url: dev.url,
+        devServerReadyMs: server?.readyMs ?? 0,
+        tests: results.map((r) => ({
+          id: r.id,
+          pass: r.pass,
+          error: r.error,
+          durationMs: r.durationMs,
+          // 앱 데이터의 run 폴더 기준 상대 경로 (report는 저장소에 커밋된다)
+          screenshot: r.screenshot ? path.relative(runRoot, r.screenshot).replaceAll('\\', '/') : null,
+          consoleErrors: r.consoleErrors.length,
+        })),
+        missing,
+        ignored,
+        notes: write.data.notes,
+      },
+    };
   }
 
   #untrackedAndModified(wt: string): string[] {
@@ -1049,13 +1238,15 @@ export class Engine {
     schema: z.ZodType<T>,
     access: AgentAccess,
     signal: AbortSignal | undefined,
-    resumeSessionId?: string,
+    opts: { resumeSessionId?: string; part?: string } = {},
   ): Promise<AgentOutcome<T>> {
+    const { resumeSessionId, part } = opts;
     const agentId = run.config.roles[role];
     const adapter = this.#adapters[agentId];
     if (!adapter) return { kind: 'failed', message: `어댑터가 없습니다: ${agentId}` };
     const runPaths = this.paths.run(run.id);
-    const logName = `${stage.kind}-r${stage.round}-s${stage.id}`;
+    // 한 단계에서 여러 번 부를 때(E2E 작성·판정) 파일 이름이 겹치지 않게
+    const logName = `${stage.kind}-r${stage.round}-s${stage.id}${part ? `-${part}` : ''}`;
     mkdirSync(runPaths.prompts, { recursive: true });
     const promptFile = path.join(runPaths.prompts, `${logName}.md`);
     writeFileSync(promptFile, prompt);

@@ -276,23 +276,36 @@ run 폴더 이름의 `<slug>`는 설계 출력의 `slug`(ASCII kebab-case)에서
 
 ```json
 {
+  "round": 2,
   "attempt": 2,
   "verdict": "fail",
   "checks": [
     { "name": "test", "command": "npm test", "exitCode": 0, "newFailures": [] }
   ],
   "results": [
-    { "id": "AC-1", "verdict": "pass", "defect": "none", "evidence": ["e2e/AC-1.png"], "reason": "…" },
-    { "id": "AC-2", "verdict": "fail", "defect": "implementation", "evidence": ["e2e/AC-2.png"], "reason": "카운트 초기화 누락" },
+    { "id": "AC-1", "verdict": "pass", "defect": "none", "evidence": ["e2e/round-2/AC-1.png"], "reason": "…" },
+    { "id": "AC-2", "verdict": "fail", "defect": "implementation", "evidence": ["e2e/round-2/AC-2.png"], "reason": "카운트 초기화 누락" },
     { "id": "AC-3", "verdict": "blocked", "defect": "none", "evidence": [], "reason": "테스트 셀렉터 오류" }
   ],
-  "integrity": { "protectedFilesModified": false, "verifierModifiedFiles": false }
+  "e2e": {
+    "url": "http://localhost:5199/",
+    "devServerReadyMs": 820,
+    "tests": [{ "id": "AC-2", "pass": false, "error": "AssertionError: …", "durationMs": 1400, "screenshot": "e2e/round-2/AC-2.png", "consoleErrors": 0 }],
+    "missing": [],
+    "ignored": [],
+    "notes": ""
+  },
+  "integrity": { "protectedFilesModified": false, "verifierModifiedFiles": false },
+  "verifier": { "agent": "antigravity", "model": "gemini-4-neon-medium" },
+  "next": "retry_implement"
 }
 ```
 
 - `verdict`는 `pass`, `fail`, `blocked`(테스트 코드 오류나 환경 문제로 판단 불가) 중 하나다.
 - `defect`는 `fail`일 때 `implementation` 또는 `spec`이고, 그 외에는 `none`이다. 검증 에이전트가 판정한다.
-- `evidence` 경로는 앱 데이터 폴더 기준이다. 스크린샷과 생성된 테스트 코드는 커밋하지 않는다.
+- `evidence`와 `e2e.tests[].screenshot` 경로는 앱 데이터의 run 폴더(`runs/<run-id>/`) 기준이다. 스크린샷, 생성된 테스트 코드, DOM 스냅샷, 개발 서버 로그는 커밋하지 않는다.
+- `e2e`는 e2e 기준이 있고 개발 서버가 설정된 프로젝트에서만 있다. `missing`은 테스트가 오지 않은 e2e 기준, `ignored`는 기준 ID가 아니어서 실행하지 않은 테스트다.
+- `next`는 이 보고서로 정한 다음 단계(3.2절 라우팅 결과)다.
 
 ## 6. 정보 전달 원칙
 
@@ -329,6 +342,16 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 3. **테스트 작성**: 검증자가 spec, 기준, diff, 정해진 검사 결과, DOM 스냅샷을 받는다. 모든 기준을 리뷰하고, e2e 기준마다 Playwright 테스트 본문(`async function (page, assert)`)을 구조화 출력으로 낸다.
 4. **테스트 실행**: 앱이 **별도 Node 프로세스**에서 `playwright-core`와 설치된 Chrome(headless)으로 실행한다. 테스트마다 새 컨텍스트, 시간 제한, 실행 후 스크린샷, 콘솔 에러를 수집한다. 스크린샷과 테스트 코드는 앱 데이터 폴더(`runs/<run-id>/e2e/`)에 저장한다.
 5. **판정**: 같은 검증자 대화를 `--conversation`으로 이어서 실행 결과를 주면, 검증자가 기준별 `verdict`와 `defect`를 정해 `report-N.json`이 된다.
+
+②에서 정한 세부 (M4):
+- **개발 서버**: 프로젝트 설정 `devServer {command, url}`. 띄우기 전에 그 포트에 누가 이미 듣고 있으면 띄우지 않고 인프라 오류로 처리한다(사용자가 원래 체크아웃에서 띄운 서버를 검증하는 사고를 막음). `url`이 HTTP로 응답하면 준비된 것으로 보고(`timeouts.devServerSec`, 기본 120초), 테스트 실행이 끝나면 판정 전에 프로세스 트리째 끄고 포트가 닫힐 때까지 기다린다. 다음 검증 회차에는 새로 띄운다. 환경 변수 `BROWSER=none`.
+- **인프라 오류**: 개발 서버가 뜨지 않음, 포트 사용 중, DOM 스냅샷·러너 실패는 같은 검증 회차를 1회 자동으로 다시 하고, 또 실패하면 사람에게 넘긴다(재시도 횟수 차감 없음). 사람은 원인을 치운 뒤 "같은 단계 다시"를 고른다.
+- **DOM 스냅샷**: 스크립트·스타일 본문과 SVG 내용을 비운 DOM, 최대 30,000자. `load` 뒤 네트워크가 잠잠해질 때까지 최대 3초 기다린다(SPA 대비).
+- **러너**: 앱 프로세스 밖의 Node 자식 프로세스(③ Electron에서는 `ELECTRON_RUN_AS_NODE=1`). 테스트 코드는 `vm` 컨텍스트에서 `page`, `assert`, 타이머, `console.log`만 보이게 실행한다(`process`, `require`, `import()` 없음). 보안 경계는 아니고 실수를 막는 장치다. 테스트 하나의 시간 제한은 `timeouts.e2eTestSec`(기본 30초), 테스트마다 새 브라우저 컨텍스트(ko-KR, 1280×800)와 전체 화면 스크린샷.
+- **테스트 고르기**: e2e 기준 ID로 온 테스트만, 기준마다 첫 테스트만 실행한다. 테스트가 없는 e2e 기준은 판정 단계에 알려 주고 blocked가 되게 한다.
+- **판정 대화**: 작성 단계에서 대화 ID를 받지 못했으면 판정은 맥락(명세, diff, 테스트 코드, 검토 메모)을 다시 넣어 새 대화로 묻는다.
+- **리뷰 기준**: 작성 단계에서 e2e가 아닌 기준도 검토 메모(`review`)로 남기고, 판정 단계에서 모든 기준을 함께 판정한다.
+- **파일 위치**: `runs/<run-id>/e2e/round-N/`에 `dom.html`, `tests.json`, `results.json`, `<기준 ID>.png`, 개발 서버 로그.
 
 **읽기 전용**은 두 겹으로 강제한다.
 - agy `--settings`의 deny 규칙: `write_file(*)`, `command(*)`

@@ -16,7 +16,9 @@ const MARK: Record<Level, string> = { ok: '✓', warn: '!', fail: '✗' };
 
 export function chromeCandidates(env: NodeJS.ProcessEnv = process.env): string[] {
   const rel = path.join('Google', 'Chrome', 'Application', 'chrome.exe');
-  return [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter((d): d is string => !!d).map((d) => path.join(d, rel));
+  // E2E 러너는 HQ_CHROME_PATH가 있으면 그 실행 파일을 쓴다
+  const override = env.HQ_CHROME_PATH ? [env.HQ_CHROME_PATH] : [];
+  return [...override, ...[env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter((d): d is string => !!d).map((d) => path.join(d, rel))];
 }
 
 function nodeCheck(): Check {

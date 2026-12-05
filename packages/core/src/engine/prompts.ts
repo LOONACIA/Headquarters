@@ -145,6 +145,20 @@ export interface ImplementPromptInput {
   mode: 'new' | 'continue' | 'retry' | 'respec';
   retry?: RetryInput;
   baselineFailures?: readonly BaselineFailure[];
+  /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
+  devServer?: { command: string; url: string };
+}
+
+function e2eSection(dev: { command: string; url: string } | undefined, criteria: readonly Criterion[]): string {
+  const e2e = criteria.filter((c) => c.verify === 'e2e');
+  if (!dev || e2e.length === 0) return '';
+  return `## 화면 확인 (e2e 기준: ${e2e.map((c) => c.id).join(', ')})
+
+검증 담당이 작업 폴더에서 개발 서버(\`${dev.command}\`, ${dev.url})를 띄우고 브라우저로 이 기준들을 확인합니다.
+- 화면에 보이는 동작(클릭 뒤 표시 값, 다시 그리기 등)이 명세대로인지 코드를 따라가며 꼼꼼히 확인하세요.
+- 개발 서버 명령과 주소(포트)를 바꾸지 마세요.
+
+`;
 }
 
 export const IMPLEMENT_RULES = `- \`.headquarters/\` 폴더는 읽기만 하고 절대 수정하거나 지우지 마세요. 명세와 검증 기록이 들어 있습니다.
@@ -216,7 +230,7 @@ ${i.specMarkdown.trim()}
 
 ${criteriaList(i.criteria)}
 
-${checksSection(i.checks, i.baselineFailures)}${guidelinesSection(i.guidelines)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, i.criteria)}${guidelinesSection(i.guidelines)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
@@ -261,7 +275,8 @@ function checkLine(c: CheckSummary): string {
   return `- ${c.name} (\`${c.command}\`): 실패 (종료 코드 ${c.exitCode})`;
 }
 
-export function verifyPrompt(i: VerifyPromptInput): string {
+/** 검증 공통 맥락: 명세, 기준, 검사 결과, blocked 이유, 지침, diff */
+function verifyContext(i: VerifyPromptInput): string {
   const checks = i.checks.length ? i.checks.map(checkLine).join('\n') : '(등록된 검사 없음)';
   const blocked = i.previouslyBlocked?.length
     ? `## 다시 확인할 기준
@@ -272,10 +287,7 @@ ${i.previouslyBlocked.map((b) => `- ${b.id}: ${b.reason}`).join('\n')}
 
 `
     : '';
-  return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 구현이 완료 기준을 만족하는지 판정하세요.
-**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
-
-## 명세
+  return `## 명세
 
 ${i.specMarkdown.trim()}
 
@@ -296,15 +308,132 @@ ${i.diffStat.trim()}
 \`\`\`diff
 ${i.diff.trim()}
 \`\`\`
-${i.diffTruncated ? '\n(diff가 커서 뒷부분을 잘랐습니다. 필요하면 파일을 직접 읽으세요.)\n' : ''}
-## 판정 규칙
+${i.diffTruncated ? '\n(diff가 커서 뒷부분을 잘랐습니다. 필요하면 파일을 직접 읽으세요.)\n' : ''}`;
+}
 
-- 완료 기준마다 결과를 하나씩 내세요. 모든 기준 ID를 빠짐없이 포함하세요.
+const VERDICT_RULES = `- 완료 기준마다 결과를 하나씩 내세요. 모든 기준 ID를 빠짐없이 포함하세요.
 - verdict: pass(만족) | fail(만족하지 않음) | blocked(판단할 수 없음. 이유를 reason에 적음)
 - defect: fail일 때 implementation(구현이 명세와 다름) 또는 spec(명세 자체가 잘못되었거나 모순되어 구현으로는 고칠 수 없음). pass와 blocked는 none.
 - test 기준: 기준을 실제로 검증하는 테스트가 있는지, 정해진 검사가 통과했는지 확인하세요.
-- review 기준: 코드를 읽고 판단하세요.
+- review 기준: 코드를 읽고 판단하세요.`;
+
+export function verifyPrompt(i: VerifyPromptInput): string {
+  return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 구현이 완료 기준을 만족하는지 판정하세요.
+**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
+
+${verifyContext(i)}
+## 판정 규칙
+
+${VERDICT_RULES}
 - reason: 판단 근거를 한국어로 구체적으로. evidence: 근거가 된 파일 경로(필요하면 줄 번호 포함).
+- notes: 기준과 별개로 눈에 띈 위험 (없으면 빈 문자열)
+`;
+}
+
+// ---------- E2E 검증 (설계 7.2절): ① 테스트 작성 → 앱이 실행 → ② 같은 대화에서 판정 ----------
+export interface VerifyE2eWriteInput extends VerifyPromptInput {
+  /** 앱이 띄운 개발 서버 주소 */
+  url: string;
+  /** 앱이 Playwright로 뜬 첫 화면 DOM (스크립트·스타일 본문 제외) */
+  dom: string;
+  domTruncated: boolean;
+}
+
+export function verifyE2eWritePrompt(i: VerifyE2eWriteInput): string {
+  const e2e = i.criteria.filter((c) => c.verify === 'e2e');
+  return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 검증은 두 단계로 합니다.
+1. 지금: 모든 완료 기준을 검토하고, e2e 기준마다 브라우저 테스트 코드를 작성합니다.
+2. 다음: 앱이 테스트를 실행한 결과(스크린샷 포함)를 이 대화에 이어서 주면, 그때 기준별로 판정합니다.
+**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
+앱이 ${i.url} 에 이 구현의 개발 서버를 띄워 두었습니다. 브라우저나 URL 도구는 쓰지 말고, 아래 "첫 화면 DOM"과 저장소 코드로 화면 구조를 파악하세요.
+
+${verifyContext(i)}
+## 첫 화면 DOM (앱이 ${i.url} 을 열어 뜬 것, 스크립트·스타일 본문 제외)
+
+\`\`\`html
+${i.dom.trim()}
+\`\`\`
+${i.domTruncated ? '\n(DOM이 커서 뒷부분을 잘랐습니다. 화면 코드는 저장소에서 읽으세요.)\n' : ''}
+## E2E 테스트 작성 규칙
+
+테스트할 기준: ${e2e.map((c) => c.id).join(', ')}
+
+- 기준마다 테스트 하나. id는 기준 ID(예: ${e2e[0]?.id ?? 'AC-1'}) 그대로.
+- code는 \`async function (page, assert)\`의 **본문**입니다. page는 Playwright Page이고, 이미 ${i.url} 로 이동해 로드가 끝난 상태입니다. assert는 Node의 assert/strict입니다.
+- import, require, process, 파일·네트워크 접근은 쓸 수 없습니다. page, assert, setTimeout, console.log만 쓰세요. Playwright Test의 expect는 없습니다.
+- 기준이 기대하는 화면 값을 assert로 확인하세요. 값은 화면에 표시된 문자열 그대로 비교하세요(예: '7,000').
+- 클릭이나 입력 뒤에는 화면 갱신을 기다리세요(예: \`await page.waitForFunction(...)\` 또는 \`page.locator(...).textContent()\`).
+- 테스트마다 페이지가 새로 열려 상태를 공유하지 않습니다. 앞선 상태가 필요하면 테스트 안에서 다시 만드세요.
+- 테스트 하나의 시간 제한은 짧습니다(수십 초). 스크린샷은 테스트가 끝난 뒤 앱이 찍습니다.
+
+## 출력
+
+- tests: e2e 기준마다 {id, code}
+- review: e2e가 아닌 기준마다 {id, observation}. 코드와 검사 결과를 보고 확인한 내용(판정은 다음 단계에서).
+- notes: 테스트를 쓰면서 본 위험이나 확인하지 못한 점 (없으면 빈 문자열)
+`;
+}
+
+export interface E2eResultForJudge {
+  id: string;
+  pass: boolean;
+  error: string | null;
+  durationMs: number;
+  screenshot: string | null;
+  consoleErrors: string[];
+  logs: string[];
+}
+
+export interface VerifyE2eJudgeInput {
+  results: readonly E2eResultForJudge[];
+  /** 테스트를 쓰지 않은 e2e 기준 */
+  missing: readonly string[];
+  /** 기준이 아닌 ID로 와서 실행하지 않은 테스트 */
+  ignored: readonly string[];
+  /** 1단계 대화를 이어 가지 못할 때(세션 ID 없음) 앞 단계 맥락 전체 */
+  standalone?: { context: VerifyPromptInput; tests: readonly { id: string; code: string }[]; review: readonly { id: string; observation: string }[] };
+}
+
+export function verifyE2eJudgePrompt(i: VerifyE2eJudgeInput): string {
+  const head = i.standalone
+    ? `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했고, 검증자가 쓴 E2E 테스트를 앱이 실행했습니다. 기준별로 판정하세요.
+**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다).
+
+${verifyContext(i.standalone.context)}
+## 검증자가 쓴 E2E 테스트
+
+${i.standalone.tests.map((t) => `### ${t.id}\n\n\`\`\`js\n${t.code.trim()}\n\`\`\``).join('\n\n')}
+
+## 1단계 검토 메모
+
+${i.standalone.review.map((r) => `- ${r.id}: ${r.observation}`).join('\n') || '(없음)'}
+`
+    : '앱이 당신의 E2E 테스트를 실행했습니다. 결과를 보고 모든 완료 기준을 판정하세요.\n';
+  const results = i.results.map((r) => ({
+    id: r.id,
+    pass: r.pass,
+    error: r.error,
+    durationMs: r.durationMs,
+    screenshot: r.screenshot,
+    consoleErrors: r.consoleErrors,
+    ...(r.logs.length ? { logs: r.logs } : {}),
+  }));
+  return `${head}
+## 실행 결과
+
+\`\`\`json
+${JSON.stringify(results, null, 2)}
+\`\`\`
+${i.missing.length ? `\n테스트가 없어 실행하지 못한 e2e 기준: ${i.missing.join(', ')}\n` : ''}${i.ignored.length ? `\n기준 ID가 아니어서 실행하지 않은 테스트: ${i.ignored.join(', ')}\n` : ''}
+스크린샷은 테스트가 끝난 직후의 화면입니다. 필요하면 경로의 이미지를 열어 확인하세요.
+
+## 판정 규칙
+
+${VERDICT_RULES}
+- e2e 기준: 테스트가 통과했고 스크린샷이 기준과 맞으면 pass. 제품이 기준을 어겨 실패했으면 fail.
+- **테스트 코드 자체의 실수**(선택자 오류, 잘못된 기다림, 문법 오류 등)로 실패했으면 fail이 아니라 blocked로 하고, reason에 테스트를 어떻게 고쳐야 하는지 적으세요. 테스트가 없는 기준도 blocked.
+- 기준과 상관없는 콘솔 오류(예: favicon 404)는 무시하세요.
+- reason: 판단 근거를 한국어로 구체적으로. evidence: 근거(파일 경로, 테스트 ID, 스크린샷 경로).
 - notes: 기준과 별개로 눈에 띈 위험 (없으면 빈 문자열)
 `;
 }

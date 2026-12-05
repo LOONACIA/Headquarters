@@ -9,6 +9,7 @@ import {
   Store,
   type AgentRunRequest,
   type DesignOutput,
+  type E2eDriver,
   type HqEvent,
   type ImplementOutput,
   type ProjectConfig,
@@ -85,6 +86,7 @@ export function harness(
   handlers: { design?: FakeHandler; implement?: FakeHandler; verify?: FakeHandler } = {},
   config: Partial<ProjectConfig> = {},
   files: Record<string, string> = SAMPLE,
+  extra: { e2e?: E2eDriver } = {},
 ): Harness {
   const t = makeTempRepo(files);
   const dbFile = path.join(t.hqHome, 'hq.db');
@@ -117,7 +119,7 @@ export function harness(
   });
   const events: HqEvent[] = [];
   const make = () => {
-    const engine = new Engine({ store, adapters, paths, isAlive: (pid) => pid === process.pid });
+    const engine = new Engine({ store, adapters, paths, isAlive: (pid) => pid === process.pid, ...(extra.e2e ? { e2e: extra.e2e } : {}) });
     engine.onEvent((e) => events.push(e.event));
     return engine;
   };

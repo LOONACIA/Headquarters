@@ -20,6 +20,8 @@ export { Store, TransitionConflict, type Attempt, type Decision, type Escalation
 export { assertTransition, canTransition, gateOf, isTerminal, STATUS_LABEL } from './engine/machine.js';
 export { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision, type RouteInput } from './engine/route.js';
 export * from './engine/prompts.js';
+export { ChromeE2e, E2eRunnerError, type E2eCallOptions, type E2eDriver, type RunnerTestResult, type SnapshotOutput } from './e2e/driver.js';
+export { DevServerError, portInUse, startDevServer, type DevServerHandle, type StartDevServerOptions } from './e2e/devserver.js';
 export {
   Engine,
   ESCALATION_ACTIONS,

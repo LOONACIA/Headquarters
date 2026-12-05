@@ -130,6 +130,8 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 | `gate.waiting` / `gate.decided` | gate, round | 결재 대기 표시 |
 | `check.result` | name, passed, exitCode, newFailures(개수), baseline, baselineFailed | 시험장 깃발 (기준선은 "사전 점검") |
 | `verify.result` | pass, fail, blocked 개수 | 감정서 도장 |
+| `devserver` | state(starting / ready / failed / stopped), url, detail | 시험장 불 켜기·끄기 |
+| `e2e.result` | id, pass, durationMs, error | 시험장의 시험 하나 (판정은 감정사가 따로) |
 | `limit.paused` / `limit.resumed` | agent, resetAt | 여관 |
 | `integrity.violation` | kind | 경고 표시 (예: 길드원이 의뢰서를 몰래 고침) |
 | `log` | level, message | 알림 목록 (경고, 자동 재시도, 권한 거부 등) |
@@ -146,6 +148,10 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 - 기준선 검사는 `stage.started` stage `baseline`과 `check.result` baseline=true로 온다. 같은 base로 이미 돌린 적이 있으면 outcome `cached`로 바로 끝난다.
 - 정해진 검사가 실패하면 `artifact.handoff` check_result checks → codex(시험 결과표를 공방으로), 검증이 구현 결함이면 report antigravity → codex, 스펙 결함이면 report antigravity → claude-code가 온다. blocked 재검증은 handoff 없이 `run.status` verifying → verifying(감정소에서 한 번 더)으로 온다.
 - 호출(escalated) 화면은 `engine.escalationForGate(runId)`로 넘긴 이유, 고를 수 있는 행동, 실패한 검사의 새 실패 항목, 마지막 감정서를 한 번에 받는다.
+
+②에서 정한 세부 (M4):
+- E2E 회차의 순서: `devserver` starting → ready → `artifact.handoff` e2e_tests antigravity → checks(감정사가 시험 지침서를 시험장에 맡김) → `e2e.result` 테스트마다 → `devserver` stopped → `artifact.handoff` e2e_tests checks → antigravity(결과와 스크린샷을 돌려줌) → `verify.result`.
+- 스크린샷은 앱 데이터 `runs/<run-id>/e2e/round-N/<기준 ID>.png`에 있다. 감정서 패널에서 기준마다 보여 줄 수 있다(report의 `e2e.tests[].screenshot`).
 
 ## 9. 그림 제작 방식 (③)
 
