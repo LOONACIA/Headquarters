@@ -151,27 +151,59 @@ export async function listCommand(argv: string[]): Promise<number> {
   }
 }
 
-export const LOG_HELP = `사용법: hq log [실행 ID] [--follow] [--json]
+export const LOG_HELP = `사용법: hq log [실행 ID] [--tail N] [--follow] [--json]
 
 실행의 이벤트(상태, 단계, 에이전트 활동, 산출물 전달, 게이트)를 봅니다.
+  --tail N       마지막 N개 이벤트만 출력 (--follow와 함께 쓰면 그 뒤로 계속 출력)
   -f, --follow   새 이벤트를 계속 출력 (실행이 끝나면 종료, Ctrl+C로 멈춤)
   --json         JSON 줄로 출력`;
 
+const TAIL_ERROR = '--tail에는 양의 정수를 적으세요';
+
+export function parseTail(raw: string): number {
+  const tail = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(tail) || tail < 1) {
+    throw new CliError(`${TAIL_ERROR} (받은 값: ${raw})`);
+  }
+  return tail;
+}
+
 export async function logCommand(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: { follow: { type: 'boolean', short: 'f' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
-  });
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        tail: { type: 'string' },
+        follow: { type: 'boolean', short: 'f' },
+        json: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (error) {
+    if (error instanceof TypeError && 'code' in error && typeof error.code === 'string'
+      && error.code.startsWith('ERR_PARSE_ARGS_') && /^Option '--tail(?:'| )/.test(error.message)) {
+      throw new CliError(`${TAIL_ERROR} (값이 없거나 올바르지 않습니다)`);
+    }
+    throw error;
+  }
+  const { values, positionals } = parsed;
   if (values.help) {
     console.log(LOG_HELP);
     return 0;
   }
+  const tail = values.tail === undefined ? undefined : parseTail(values.tail);
   const { store } = openContext();
   try {
     const run = resolveRun(store, positionals[0]);
     if (!values.json) console.log(`실행 ${run.id} · ${truncate(run.goal, 60)}\n`);
     let after = 0;
+    if (tail !== undefined) {
+      const row = store.db.prepare('SELECT id FROM events WHERE run_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?')
+        .get(run.id, tail - 1) as { id: number } | undefined;
+      if (row) after = row.id - 1;
+    }
     const flush = () => {
       for (;;) {
         const batch = store.eventsAfter(run.id, after, 500);
