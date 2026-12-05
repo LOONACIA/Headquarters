@@ -87,6 +87,14 @@ export const ESCALATION_KIND_TEXT: Record<string, string> = {
   merge: '완료 처리(머지·PR)를 하지 못함',
 };
 
+/** 결재에서 고른 것 (호출 응답은 ESCALATION_ACTION_TEXT) */
+export const DECISION_TEXT: Record<string, string> = { approve: '승인', revise: '수정 요청', cancel: '철회', merge: '보상 수령(머지)', pr: '납품(PR)' };
+export function decisionText(action: string): string {
+  return (ESCALATION_ACTION_TEXT as Record<string, { label: string } | undefined>)[action]?.label ?? DECISION_TEXT[action] ?? action;
+}
+
+export const DEVSERVER_TEXT: Record<string, string> = { starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '내림' };
+
 export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사', solo: '단독 수행' };
 
 export const PARTY_TEXT: Record<string, string> = { 'guild-master': '길드장', checks: '시험장' };
@@ -111,7 +119,7 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
     case 'stage.started':
       return `${STAGE_TEXT[e.stage]} 시작${e.round ? ` (${e.round}회차)` : ''}${e.agent ? ` — ${name(e.agent)}` : ''}`;
     case 'stage.ended':
-      return `${STAGE_TEXT[e.stage]} 끝: ${e.outcome}${e.detail ? ` — ${e.detail}` : ''}`;
+      return `${STAGE_TEXT[e.stage]} 끝: ${resultText(e.outcome)}${e.detail ? ` — ${e.detail}` : ''}`;
     case 'agent.activity':
       return null;
     case 'agent.message':
@@ -121,13 +129,13 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
     case 'gate.waiting':
       return `${GATE_TEXT[e.gate]}을 기다림${e.reason ? ` — ${e.reason}` : ''}`;
     case 'gate.decided':
-      return `${GATE_TEXT[e.gate]}: ${e.action}`;
+      return `${GATE_TEXT[e.gate]}: ${decisionText(e.action)}`;
     case 'check.result':
       return `${e.baseline ? '사전 점검' : '시험'} ${e.name}: ${e.passed ? '통과' : '실패'}${e.newFailures ? ` (새 실패 ${e.newFailures})` : ''}${e.baselineFailed ? ' (작업 전부터 실패)' : ''}`;
     case 'verify.result':
       return `감정 ${e.round}회차: 합격 ${e.pass} · 불합격 ${e.fail} · 감정 불가 ${e.blocked}`;
     case 'devserver':
-      return `개발 서버 ${e.state}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
+      return `개발 서버 ${DEVSERVER_TEXT[e.state] ?? e.state}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
     case 'e2e.result':
       return `E2E ${e.id}: ${e.pass ? '통과' : '실패'}${e.error ? ` — ${e.error}` : ''}`;
     case 'pr.created':
