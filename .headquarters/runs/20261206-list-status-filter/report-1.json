@@ -1,0 +1,121 @@
+{
+  "runId": "20261206-9266",
+  "round": 1,
+  "attempt": 1,
+  "verdict": "pass",
+  "checks": [
+    {
+      "name": "build",
+      "command": "npm run build",
+      "exitCode": 0,
+      "newFailures": []
+    },
+    {
+      "name": "test",
+      "command": "npm test",
+      "exitCode": 0,
+      "newFailures": []
+    }
+  ],
+  "results": [
+    {
+      "id": "AC-1",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "parseStatusFilter가 쉼표 분리, trim, 빈 항목 제거, Set 기반 중복 제거 및 첫 등장 순서 유지를 구현하고 있으며, 'done,cancelled', 'cancelled,done,cancelled', ' done , ,done ' 케이스가 단위 테스트로 검증되어 통과했다.",
+      "evidence": [
+        "packages/cli/src/commands/status.ts:102-119",
+        "packages/cli/test/list.test.ts:7-14"
+      ]
+    },
+    {
+      "id": "AC-2",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "RUN_STATUSES와 대소문자를 구분해 정확히 일치하지 않는 항목이 하나라도 있으면 기본 exitCode 2인 CliError를 던지며, 메시지에 틀린 항목들과 RUN_STATUSES 전체 목록이 포함된다. 'done,nope', 'Done', 'foo,done,bar' 케이스가 테스트로 검증되어 통과했다.",
+      "evidence": [
+        "packages/cli/src/commands/status.ts:95,108-117",
+        "packages/cli/src/context.ts:7-15",
+        "packages/cli/test/list.test.ts:16-26"
+      ]
+    },
+    {
+      "id": "AC-3",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "trim 및 빈 항목 제거 후 남은 상태가 없으면 기본 exitCode 2인 CliError를 던지며, ''와 ',' 입력에 대한 테스트가 작성되어 통과했다.",
+      "evidence": [
+        "packages/cli/src/commands/status.ts:103-106",
+        "packages/cli/test/list.test.ts:28-34"
+      ]
+    },
+    {
+      "id": "AC-4",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "Store.listRuns가 statuses 조건(status IN (...))과 projectId 조건(project_id = ?)을 AND로 결합해 조회하며, statuses 단독 및 projectId 결합 필터링 테스트가 통과했다.",
+      "evidence": [
+        "packages/core/src/store.ts:501-516",
+        "packages/core/test/store-list.test.ts:32-36"
+      ]
+    },
+    {
+      "id": "AC-5",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "SQL에서 WHERE ... status IN (...) 다음에 ORDER BY created_at DESC LIMIT ?가 적용된다. 최신 3개가 queued이고 오래된 2개가 done인 데이터에서 { statuses: ['done'], limit: 2 }로 done 2개를 반환함을 테스트로 확인했다.",
+      "evidence": [
+        "packages/core/src/store.ts:508-514",
+        "packages/core/test/store-list.test.ts:14-27,38-40"
+      ]
+    },
+    {
+      "id": "AC-6",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "statuses가 undefined이거나 빈 배열이면 status 조건을 추가하지 않아 전체 실행을 created_at 내림차순으로 반환하며, 두 경우 모두 테스트로 검증되어 통과했다.",
+      "evidence": [
+        "packages/core/src/store.ts:508-514",
+        "packages/core/test/store-list.test.ts:42-46"
+      ]
+    },
+    {
+      "id": "AC-7",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "listCommand가 parseArgs에서 status 옵션을 받아 openContext() 호출 전에 parseStatusFilter로 검증하고, 결과를 store.listRuns의 statuses로 전달한다. --json일 때 걸러진 runs 배열만 출력하고, 필터 결과가 비었을 때 텍스트 모드에서 '조건에 맞는 실행이 없습니다.'를 출력한다.",
+      "evidence": [
+        "packages/cli/src/commands/status.ts:121-152"
+      ]
+    },
+    {
+      "id": "AC-8",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "LIST_HELP에 --status 사용법과 설명이 포함되어 있으며, 가능한 상태 목록을 하드코딩하지 않고 RUN_STATUSES.join(', ')으로 동적 생성하고 있다.",
+      "evidence": [
+        "packages/cli/src/commands/status.ts:95-100"
+      ]
+    },
+    {
+      "id": "AC-9",
+      "verdict": "pass",
+      "defect": "none",
+      "reason": "정해진 검사 결과에서 npm run build와 npm test가 모두 통과했다.",
+      "evidence": [
+        "npm run build: 통과",
+        "npm test: 통과"
+      ]
+    }
+  ],
+  "notes": "",
+  "integrity": {
+    "protectedFilesModified": false,
+    "verifierModifiedFiles": false
+  },
+  "verifier": {
+    "agent": "antigravity",
+    "model": "gemini-4-neon-medium"
+  },
+  "next": "final"
+}
