@@ -38,6 +38,7 @@ export {
   LEASE_STALE_MS,
   LeaseError,
   MAX_DESIGN_RETURNS,
+  splitTrailingJson,
   type EscalationAction,
   type AdvanceResult,
   type DesignDecision,

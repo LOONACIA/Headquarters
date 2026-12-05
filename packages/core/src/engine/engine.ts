@@ -268,6 +268,26 @@ export function readSpec(cwd: string, commit: string, runDir: string): { specMar
   return { specMarkdown: spec, criteria: a.criteria, designRound: a.designRound ?? 0 };
 }
 
+/**
+ * 말 뒤에 붙은 구조화 출력(JSON)을 떼어 낸다. agy는 "…제출합니다.{"results":…}"처럼 말과 JSON을 한 메시지로 보낸다.
+ * prose는 JSON 앞의 말('' 가능), hasJson은 JSON이 있었는지
+ */
+export function splitTrailingJson(text: string): { prose: string; hasJson: boolean } {
+  const t = text.trim().replace(/\n?```\s*$/, '');
+  for (let i = 0, tries = 0; i < t.length && tries < 40; i++) {
+    const ch = t[i];
+    if (ch !== '{' && ch !== '[') continue;
+    tries++;
+    try {
+      JSON.parse(t.slice(i));
+    } catch {
+      continue;
+    }
+    return { prose: t.slice(0, i).replace(/```(?:json)?\s*$/, '').trim(), hasJson: true };
+  }
+  return { prose: text.trim(), hasJson: false };
+}
+
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
@@ -1666,11 +1686,13 @@ export class Engine {
       case 'file_change':
         this.#activity(run.id, agent, 'editing', this.#relative(run, ev.paths.join(', ')));
         return;
-      case 'message':
-        // 마지막 구조화 출력(JSON)은 말풍선이 아니라 보고 활동으로 보여 준다
-        if (/^\s*[{[]/.test(ev.text)) this.#activity(run.id, agent, 'reporting', '결과 보고', true);
-        else this.emit(run.id, { type: 'agent.message', agent, text: oneLine(ev.text, 200) });
+      case 'message': {
+        // 마지막 구조화 출력(JSON)은 말풍선이 아니라 보고 활동으로 보여 준다. 말 뒤에 붙어 와도 떼어 낸다
+        const { prose, hasJson } = splitTrailingJson(ev.text);
+        if (prose) this.emit(run.id, { type: 'agent.message', agent, text: oneLine(prose, 200) });
+        if (hasJson) this.#activity(run.id, agent, 'reporting', '결과 보고', true);
         return;
+      }
       case 'permission_denied':
         this.#log(run.id, 'warn', `${agent} 권한 거부: ${ev.tool} ${oneLine(ev.detail, 160)}`);
         return;
