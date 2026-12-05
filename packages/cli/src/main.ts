@@ -33,7 +33,7 @@ const COMMANDS: Command[] = [
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
   { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
   { name: 'prune', summary: '끝난 실행에 남은 worktree를 정리한다 (기본은 미리 보기, --yes로 제거)', run: pruneCommand },
-  { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표와 CSV)', run: experimentCommand },
+  { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표, CSV, 마크다운)', run: experimentCommand },
 ];
 
 function help(): string {
