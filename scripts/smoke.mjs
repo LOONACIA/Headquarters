@@ -1,0 +1,168 @@
+// 실제 세 CLI로 샘플 저장소를 끝까지 돌려 보는 스모크 점검 (②계획 테스트 전략 5).
+// 한글 경로에 샘플을 만들고, 별도 HQ_HOME에서 hq run → (다른 프로세스) hq log --follow → 머지까지 확인한다.
+//
+// usage: node scripts/smoke.mjs [--kill-during-implement] [--keep] [--goal "<목표>"]
+//   --kill-during-implement  Codex가 일을 시작하면 hq 프로세스 트리를 강제 종료하고 hq resume으로 마무리
+//   --keep                   끝나도 임시 폴더를 남김 (실패하면 항상 남김)
+// 종료 코드: 0 통과, 1 실패, 2 준비 실패
+import { spawn, spawnSync } from 'node:child_process';
+import { createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const { values } = parseArgs({
+  options: { 'kill-during-implement': { type: 'boolean' }, keep: { type: 'boolean' }, goal: { type: 'string' } },
+});
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HQ = path.join(ROOT, 'packages', 'cli', 'dist', 'main.js');
+const GOAL =
+  values.goal ??
+  '장바구니에서 상품을 빼는 removeItem(cart, sku, qty) 함수를 추가해 줘. qty를 생략하면 그 상품을 전부 빼고, 남은 수량이 0 이하가 되면 항목을 지운다. 없는 sku면 아무것도 하지 않는다.';
+
+if (!existsSync(HQ)) {
+  console.error('빌드가 없습니다. npm run build를 먼저 실행하세요');
+  process.exit(2);
+}
+
+const work = mkdtempSync(path.join(os.tmpdir(), 'hq-smoke-'));
+const repo = path.join(work, '샘플 저장소');
+const env = { ...process.env, HQ_HOME: path.join(work, 'hq-home') };
+const t0 = Date.now();
+const log = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const failures = [];
+const check = (ok, what) => {
+  console.log(`  ${ok ? '✓' : '✗'} ${what}`);
+  if (!ok) failures.push(what);
+};
+
+function hq(args) {
+  const r = spawnSync(process.execPath, [HQ, ...args], { cwd: repo, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`hq ${args.join(' ')} 실패 (${r.status}): ${r.stderr || r.stdout}`);
+  return r.stdout;
+}
+const hqJson = (args) => JSON.parse(hq([...args, '--json']));
+const git = (...args) => spawnSync('git', ['-C', repo, '-c', 'core.quotepath=false', ...args], { encoding: 'utf8' }).stdout.trim();
+
+function start(name, args) {
+  const file = path.join(work, `${name}.log`);
+  const ws = createWriteStream(file);
+  const p = spawn(process.execPath, [HQ, ...args], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  p.stdout.pipe(ws);
+  p.stderr.pipe(ws);
+  const exited = new Promise((r) => p.on('exit', (code) => r(code)));
+  log(`${name} 시작 (pid ${p.pid}, 로그 ${file})`);
+  return { p, file, exited };
+}
+
+function processIds(image) {
+  if (process.platform !== 'win32') return [];
+  const r = spawnSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' });
+  return r.stdout
+    .split('\n')
+    .filter((l) => l.startsWith('"'))
+    .map((l) => Number(l.split('","')[1]));
+}
+
+// ---------- 준비 ----------
+log(`작업 폴더 ${work}`);
+const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo], { encoding: 'utf8' });
+if (made.status !== 0) {
+  console.error(made.stderr);
+  process.exit(2);
+}
+hq(['project', 'add', '--check', 'test=npm test']);
+
+// ---------- 실행 ----------
+const codexBefore = new Set(processIds('codex.exe'));
+const run = start('run', ['run', '--auto-approve-design', '--auto-final', 'merge', GOAL]);
+let runId;
+for (let i = 0; i < 60 && !runId; i++) {
+  await sleep(500);
+  runId = /실행 (\d{8}-[0-9a-f]{4}) 시작/.exec(readFileSync(run.file, 'utf8'))?.[1];
+}
+if (!runId) {
+  console.error(readFileSync(run.file, 'utf8'));
+  process.exit(2);
+}
+log(`run ${runId}`);
+const follow = start('follow', ['log', runId, '--follow']);
+
+let killed = false;
+if (values['kill-during-implement']) {
+  for (let i = 0; i < 1800 && !killed; i++) {
+    await sleep(1000);
+    const status = hqJson(['status', runId]).run;
+    if (['done', 'failed', 'cancelled', 'escalated', 'awaiting_final_approval'].includes(status.status)) {
+      log(`구현 중에 종료할 시점을 놓침 (${status.status})`);
+      break;
+    }
+    const codexLines = readFileSync(follow.file, 'utf8')
+      .split('\n')
+      .filter((l) => /^\d\d:\d\d:\d\d\s+codex\s/.test(l)).length;
+    if (status.status === 'implementing' && codexLines >= 3) {
+      await sleep(15_000);
+      const owner = hqJson(['status', runId]).run.ownerPid;
+      log(`Codex 활동 ${codexLines}줄 → hq 프로세스 ${owner} 트리 강제 종료`);
+      spawnSync('taskkill', ['/PID', String(owner), '/T', '/F'], { stdio: 'ignore' });
+      killed = true;
+    }
+  }
+}
+const runExit = await run.exited;
+log(`hq run 종료 코드 ${runExit}`);
+
+if (killed) {
+  await sleep(2000);
+  const leftover = processIds('codex.exe').filter((p) => !codexBefore.has(p));
+  const mid = hqJson(['status', runId]).run;
+  log(`중단 시점: ${mid.status}, Codex 세션 ${mid.implSessionId}`);
+  const resume = start('resume', ['resume', runId, '--auto-final', 'merge']);
+  log(`hq resume 종료 코드 ${await resume.exited}`);
+  console.log('\n중단과 재개');
+  check(leftover.length === 0, `강제 종료 뒤 남은 codex.exe 없음 (${leftover.join(', ') || '없음'})`);
+  check(mid.status === 'implementing' && !!mid.implSessionId, '중단 시점에 구현 상태와 Codex 세션 ID가 저장됨');
+}
+
+const followExit = await Promise.race([follow.exited, sleep(15_000).then(() => 'timeout')]);
+if (followExit === 'timeout') follow.p.kill();
+
+// ---------- 확인 ----------
+const { run: end, attempts, stages } = hqJson(['status', runId]);
+const followText = readFileSync(follow.file, 'utf8');
+console.log('\n결과');
+check(end.status === 'done', `상태 done (${end.status}${end.statusReason ? `: ${end.statusReason}` : ''})`);
+check(followExit === 0, 'hq log --follow가 실행 종료와 함께 끝남');
+for (const needle of ['▶ 설계 시작', '→ 의뢰서(spec)', '▶ 구현 시작', '✓ 검사 test', '⚖ 검증 1회차', '→ 감정서(report)', '● 상태: 완료']) {
+  check(followText.includes(needle), `log --follow에 "${needle}"`);
+}
+check(!followText.includes(end.worktreePath ?? '\u0000'), '활동 설명에 worktree 절대 경로가 없음');
+check(!/💬 \{/.test(followText), '구조화 출력(JSON)이 말풍선으로 나오지 않음');
+const parents = git('rev-list', '--parents', '-n', '1', 'main').split(' ').length;
+check(parents === 3, 'main 최신 커밋이 --no-ff 머지 커밋');
+const subjects = git('log', '--topo-order', '--format=%s', 'main');
+for (const s of ['hq: spec approved', 'hq: implement attempt 1', 'hq: verify round 1', 'hq: merge']) check(subjects.includes(s), `커밋 "${s}"`);
+const reportFile = path.join(repo, end.runDir ?? '', 'report-1.json');
+const report = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, 'utf8')) : undefined;
+check(report?.verdict === 'pass', `report-1.json verdict pass (${report?.verdict})`);
+check(git('status', '--porcelain') === '', '대상 저장소가 깨끗함');
+check(!existsSync(end.worktreePath ?? ''), 'worktree 정리됨');
+check(git('branch', '--list', 'hq/*') === '', '머지한 브랜치 정리됨');
+const test = spawnSync('npm.cmd', ['test'], { cwd: repo, encoding: 'utf8', shell: true });
+check(test.status === 0, '머지 뒤 main에서 npm test 통과');
+if (killed) check(attempts.some((a) => a.agent === 'codex' && a.resumedSession && a.outcome === 'ok'), '재개한 구현이 같은 Codex 세션을 이어 감');
+
+console.log('\n에이전트 실행');
+for (const a of attempts) console.log(`  ${a.agent.padEnd(11)} ${a.role.padEnd(9)} ${String(a.outcome).padEnd(11)} resumed=${a.resumedSession}`);
+console.log(`단계 ${stages.length}개, 걸린 시간 ${((Date.now() - t0) / 1000).toFixed(0)}초`);
+console.log(git('log', '--graph', '--oneline', '-n', '8', 'main'));
+
+if (failures.length) {
+  console.log(`\n실패 ${failures.length}건. 기록: ${work}`);
+  process.exit(1);
+}
+console.log('\n스모크 통과');
+if (values.keep) console.log(`기록: ${work}`);
+else rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

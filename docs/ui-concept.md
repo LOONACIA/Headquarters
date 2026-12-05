@@ -132,8 +132,15 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 | `verify.result` | pass, fail, blocked 개수 | 감정서 도장 |
 | `limit.paused` / `limit.resumed` | agent, resetAt | 여관 |
 | `integrity.violation` | kind | 경고 표시 (예: 길드원이 의뢰서를 몰래 고침) |
+| `log` | level, message | 알림 목록 (경고, 자동 재시도, 권한 거부 등) |
 
 활동 분류는 어댑터가 정규화하면서 정한다(예: Claude Read/Grep/Glob → reading, Codex `command_execution` → running, 테스트 명령이면 testing).
+
+②에서 정한 세부 (M2):
+- 활동 설명(`detail`)의 worktree 절대 경로는 상대 경로로 바꾼다. 말풍선과 로그가 짧아진다.
+- 에이전트의 마지막 구조화 출력(JSON)은 말풍선(`agent.message`)으로 보내지 않고 `agent.activity`의 `reporting`("결과 보고")으로 보낸다.
+- 길드장(사람)은 이벤트에서 `guild-master`로 나타난다. 예: 설계가 끝나면 `artifact.handoff` spec claude-code → guild-master, 승인하면 guild-master → codex.
+- 화면 쪽 리스너에서 오류가 나도 엔진은 멈추지 않는다.
 
 ## 9. 그림 제작 방식 (③)
 

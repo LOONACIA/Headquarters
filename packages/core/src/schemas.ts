@@ -1,0 +1,133 @@
+// 에이전트 구조화 출력과 프로젝트 설정 스키마 (설계 5.3, 5.4, 7.1절).
+// zod로 검증하고, 같은 정의를 JSON Schema로 바꿔 각 CLI에 넘긴다.
+import { z } from 'zod';
+import { AGENT_IDS } from './agent.js';
+
+// ---------- 설계 (Claude) ----------
+export const CriterionSchema = z.object({
+  id: z.string().regex(/^AC-\d+$/, 'AC-1 형식'),
+  desc: z.string().min(1),
+  verify: z.enum(['test', 'e2e', 'review']),
+});
+export type Criterion = z.infer<typeof CriterionSchema>;
+
+export const OpenQuestionSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1),
+  proposal: z.string().min(1),
+});
+export type OpenQuestion = z.infer<typeof OpenQuestionSchema>;
+
+export const DesignOutputSchema = z.object({
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'ASCII kebab-case').max(48),
+  specMarkdown: z.string().min(1),
+  criteria: z.array(CriterionSchema).min(1),
+  openQuestions: z.array(OpenQuestionSchema),
+});
+export type DesignOutput = z.infer<typeof DesignOutputSchema>;
+
+// ---------- 구현 (Codex, strict: 모든 필드 required) ----------
+export const ImplementOutputSchema = z.object({
+  summary: z.string(),
+  filesChanged: z.array(z.string()),
+  testsAdded: z.array(z.string()),
+  commandsRun: z.array(z.string()),
+  criteria: z.array(
+    z.object({
+      id: z.string(),
+      status: z.enum(['done', 'partial', 'not_done']),
+      note: z.string(),
+    }),
+  ),
+  concerns: z.array(z.string()),
+});
+export type ImplementOutput = z.infer<typeof ImplementOutputSchema>;
+
+// ---------- 검증 (agy) ----------
+export const VerdictSchema = z.enum(['pass', 'fail', 'blocked']);
+export type Verdict = z.infer<typeof VerdictSchema>;
+export const DefectSchema = z.enum(['implementation', 'spec', 'none']);
+export type Defect = z.infer<typeof DefectSchema>;
+
+export const VerifyResultSchema = z.object({
+  id: z.string(),
+  verdict: VerdictSchema,
+  defect: DefectSchema,
+  reason: z.string(),
+  evidence: z.array(z.string()),
+});
+export type VerifyResult = z.infer<typeof VerifyResultSchema>;
+
+export const VerifyOutputSchema = z.object({
+  results: z.array(VerifyResultSchema),
+  notes: z.string(),
+});
+export type VerifyOutput = z.infer<typeof VerifyOutputSchema>;
+
+// ---------- 프로젝트 설정 ----------
+const AgentIdSchema = z.enum(AGENT_IDS);
+export const IsolationSchema = z.object({ userSkills: z.boolean(), userConfig: z.boolean() });
+
+export const CheckSchema = z.object({
+  name: z.string().regex(/^[A-Za-z0-9_-]+$/, '영문, 숫자, -, _'),
+  command: z.string().min(1),
+});
+export type CheckConfig = z.infer<typeof CheckSchema>;
+
+export const ProjectConfigSchema = z.object({
+  /** worktree를 만든 뒤 먼저 실행하는 설치 명령 (예: npm ci) */
+  setupCommand: z.string().nullable().default(null),
+  checks: z.array(CheckSchema).default([]),
+  /** E2E용 개발 서버 (M4) */
+  devServer: z.object({ command: z.string(), url: z.string() }).nullable().default(null),
+  roles: z
+    .object({ design: AgentIdSchema, implement: AgentIdSchema, verify: AgentIdSchema })
+    .default({ design: 'claude-code', implement: 'codex', verify: 'antigravity' }),
+  /** 지정하지 않으면 CLI 기본 모델. agy는 기본 gemini-4-neon-medium */
+  models: z.partialRecord(AgentIdSchema, z.string()).default({}),
+  maxImplRetries: z.number().int().min(0).max(10).default(3),
+  completion: z.enum(['merge', 'pr']).default('merge'),
+  timeouts: z
+    .object({
+      designSec: z.number().int().positive(),
+      implementSec: z.number().int().positive(),
+      verifySec: z.number().int().positive(),
+      checkSec: z.number().int().positive(),
+      setupSec: z.number().int().positive(),
+    })
+    .default({ designSec: 900, implementSec: 2700, verifySec: 1200, checkSec: 900, setupSec: 900 }),
+  isolation: z.partialRecord(AgentIdSchema, IsolationSchema).default({}),
+});
+export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
+
+export function parseProjectConfig(v: unknown): ProjectConfig {
+  return ProjectConfigSchema.parse(v ?? {});
+}
+
+/**
+ * 에이전트에 넘길 JSON Schema. `$schema`를 빼고, Codex strict 규칙(모든 속성 required, additionalProperties false)을 확인한다.
+ */
+export function agentJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _ignored, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
+  assertStrict(json, '$');
+  return json;
+}
+
+function assertStrict(node: unknown, at: string): void {
+  if (typeof node !== 'object' || node === null) return;
+  const n = node as Record<string, unknown>;
+  if (n.type === 'object' && n.properties && typeof n.properties === 'object') {
+    const keys = Object.keys(n.properties);
+    const required = Array.isArray(n.required) ? n.required : [];
+    const missing = keys.filter((k) => !required.includes(k));
+    if (missing.length) throw new Error(`strict 스키마가 아님 (${at}): required에 없는 속성 ${missing.join(', ')}`);
+    if (n.additionalProperties !== false) throw new Error(`strict 스키마가 아님 (${at}): additionalProperties가 false가 아님`);
+    for (const [k, v] of Object.entries(n.properties as Record<string, unknown>)) assertStrict(v, `${at}.${k}`);
+  }
+  if (n.items) assertStrict(n.items, `${at}[]`);
+}
+
+/** zod 오류를 사람이 읽을 한 줄로 */
+export function formatZodError(e: z.ZodError): string {
+  return e.issues.map((i) => `${i.path.join('.') || '(루트)'}: ${i.message}`).join('; ');
+}

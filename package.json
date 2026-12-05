@@ -14,9 +14,11 @@
     "clean": "tsc -b --clean",
     "test": "vitest run",
     "test:watch": "vitest",
-    "hq": "tsc -b && node packages/cli/dist/main.js"
+    "hq": "tsc -b && node packages/cli/dist/main.js",
+    "smoke": "tsc -b && node scripts/smoke.mjs"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.7",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

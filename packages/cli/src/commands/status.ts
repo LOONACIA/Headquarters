@@ -1,0 +1,173 @@
+// hq status / hq list / hq log
+import { parseArgs } from 'node:util';
+import { gateOf, isTerminal, STATUS_LABEL, type Run, type Store } from '@hq/core';
+import { openContext, resolveRun } from '../context.js';
+import { clock, formatStored } from '../format.js';
+import { displayWidth, padDisplay } from './doctor.js';
+
+const secs = (ms: number | null | undefined) => (ms == null ? '' : `${(ms / 1000).toFixed(1)}초`);
+
+function truncate(s: string, width: number): string {
+  const one = s.replace(/\s+/g, ' ').trim();
+  if (displayWidth(one) <= width) return one;
+  let out = '';
+  for (const ch of one) {
+    if (displayWidth(`${out}${ch}…`) > width) break;
+    out += ch;
+  }
+  return `${out}…`;
+}
+
+export const STATUS_HELP = `사용법: hq status [실행 ID] [--json]
+
+실행 하나의 상태, 단계, 에이전트 실행 기록을 봅니다. ID를 생략하면 끝나지 않은 가장 최근 실행입니다.`;
+
+export async function statusCommand(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  if (values.help) {
+    console.log(STATUS_HELP);
+    return 0;
+  }
+  const { store } = openContext();
+  try {
+    const run = resolveRun(store, positionals[0]);
+    if (values.json) {
+      console.log(JSON.stringify({ run, stages: store.listStages(run.id), attempts: store.listAttempts(run.id) }, null, 2));
+      return 0;
+    }
+    printStatus(store, run);
+    return 0;
+  } finally {
+    store.close();
+  }
+}
+
+function printStatus(store: Store, run: Run): void {
+  const lines: string[] = [
+    `실행 ${run.id} · 프로젝트 ${run.projectId}`,
+    `의뢰: ${run.goal}`,
+    `상태: ${STATUS_LABEL[run.status]}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
+  ];
+  if (run.branch) lines.push(`브랜치: ${run.branch}  기록: ${run.runDir}`);
+  if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
+  if (run.baseCommit) lines.push(`base: ${run.baseCommit.slice(0, 7)}  마지막 앱 커밋: ${run.lastAppCommit?.slice(0, 7) ?? '-'}`);
+  lines.push(`회차: 설계 ${run.designRound}, 구현 ${run.implAttempt} (재시도 ${run.implRetries}), 검증 ${run.verifyRound}, 설계 복귀 ${run.designReturns}`);
+  if (run.ownerPid) lines.push(`진행 중인 프로세스: pid ${run.ownerPid}${run.heartbeatAt ? ` (heartbeat ${secs(Date.now() - run.heartbeatAt)} 전)` : ''}`);
+  console.log(lines.join('\n'));
+
+  const stages = store.listStages(run.id);
+  if (stages.length) {
+    console.log('\n단계');
+    for (const s of stages) {
+      const dur = s.endedAt ? secs(Date.parse(s.endedAt) - Date.parse(s.startedAt)) : '진행 중';
+      console.log(`  ${clock(Date.parse(s.startedAt))}  ${s.kind.padEnd(9)} r${String(s.round).padEnd(2)} ${s.status.padEnd(11)} ${(s.outcome ?? '').padEnd(8)} ${dur.padStart(7)}${s.detail ? `  ${truncate(s.detail, 70)}` : ''}`);
+    }
+  }
+  const attempts = store.db
+    .prepare('SELECT agent, role, outcome, model, sandbox, session_id, duration_ms, input_tokens, cached_input_tokens, output_tokens, cost_usd, error FROM attempts WHERE run_id = ? ORDER BY id')
+    .all(run.id) as Record<string, string | number | null>[];
+  if (attempts.length) {
+    console.log('\n에이전트 실행');
+    for (const a of attempts) {
+      const tokens = a.input_tokens != null ? `입력 ${Number(a.input_tokens).toLocaleString()} / 출력 ${Number(a.output_tokens ?? 0).toLocaleString()}` : '';
+      const cost = a.cost_usd != null ? ` $${Number(a.cost_usd).toFixed(3)}` : '';
+      console.log(
+        `  ${String(a.agent).padEnd(11)} ${String(a.role).padEnd(9)} ${String(a.outcome ?? '진행 중').padEnd(11)} ${String(a.model ?? '').padEnd(22)} ${secs(a.duration_ms as number | null).padStart(7)}  ${tokens}${cost}${a.sandbox ? `  [${a.sandbox}]` : ''}`,
+      );
+      if (a.error) console.log(`      ${truncate(String(a.error), 100)}`);
+    }
+  }
+  const gate = gateOf(run.status);
+  if (gate || (!isTerminal(run.status) && !run.ownerPid)) console.log(`\n이어 가기: hq resume ${run.id}`);
+}
+
+export const LIST_HELP = `사용법: hq list [--project <ID>] [--limit N] [--json]`;
+
+export async function listCommand(argv: string[]): Promise<number> {
+  const { values } = parseArgs({ args: argv, options: { project: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  if (values.help) {
+    console.log(LIST_HELP);
+    return 0;
+  }
+  const { store } = openContext();
+  try {
+    const runs = store.listRuns({ ...(values.project ? { projectId: values.project } : {}), limit: Number(values.limit ?? 20) });
+    if (values.json) {
+      console.log(JSON.stringify(runs, null, 2));
+      return 0;
+    }
+    if (runs.length === 0) {
+      console.log('실행이 없습니다.');
+      return 0;
+    }
+    for (const r of runs) {
+      const t = new Date(r.updatedAt);
+      const when = `${t.getMonth() + 1}/${t.getDate()} ${clock(t.getTime()).slice(0, 5)}`;
+      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(STATUS_LABEL[r.status], 20)} ${when.padStart(11)}  ${truncate(r.goal, 50)}`);
+    }
+    return 0;
+  } finally {
+    store.close();
+  }
+}
+
+export const LOG_HELP = `사용법: hq log [실행 ID] [--follow] [--json]
+
+실행의 이벤트(상태, 단계, 에이전트 활동, 산출물 전달, 게이트)를 봅니다.
+  -f, --follow   새 이벤트를 계속 출력 (실행이 끝나면 종료, Ctrl+C로 멈춤)
+  --json         JSON 줄로 출력`;
+
+export async function logCommand(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { follow: { type: 'boolean', short: 'f' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+  });
+  if (values.help) {
+    console.log(LOG_HELP);
+    return 0;
+  }
+  const { store } = openContext();
+  try {
+    const run = resolveRun(store, positionals[0]);
+    if (!values.json) console.log(`실행 ${run.id} · ${truncate(run.goal, 60)}\n`);
+    let after = 0;
+    const flush = () => {
+      for (;;) {
+        const batch = store.eventsAfter(run.id, after, 500);
+        for (const e of batch) {
+          after = e.id;
+          if (values.json) console.log(JSON.stringify({ id: e.id, ts: e.ts, ...e.event }));
+          else {
+            const line = formatStored(e);
+            if (line) console.log(line);
+          }
+        }
+        if (batch.length < 500) return;
+      }
+    };
+    flush();
+    if (!values.follow) return 0;
+    let stop = false;
+    const onSigint = () => {
+      stop = true;
+    };
+    process.on('SIGINT', onSigint);
+    try {
+      while (!stop) {
+        await new Promise((r) => setTimeout(r, 400));
+        flush();
+        const cur = store.getRun(run.id);
+        if (!cur || isTerminal(cur.status)) {
+          flush();
+          break;
+        }
+      }
+    } finally {
+      process.off('SIGINT', onSigint);
+    }
+    return 0;
+  } finally {
+    store.close();
+  }
+}

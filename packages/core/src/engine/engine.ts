@@ -1,0 +1,925 @@
+// 파이프라인 엔진 (설계 3절, ②계획 "엔진 동작").
+// - advance(runId)는 게이트, 일시정지, 종료 상태에 닿을 때까지 단계를 실행하고 돌아온다.
+// - 게이트 결정은 decisions 테이블에 저장되는 입력값이다. CLI와 ③ 데스크톱 앱이 같은 경로를 쓴다.
+// - 단계 실행기는 멱등이다. 중단된 단계는 같은 회차로 다시 실행한다.
+// M2 범위: 정상 경로. 검사 실패, 검증 실패, blocked는 사람에게 넘긴다 (M3에서 route() 연결).
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { z } from 'zod';
+import { DEFAULT_AGENT_MODELS, FULL_ISOLATION, type AgentAccess, type AgentActivity, type AgentAdapter, type AgentEvent, type AgentRole, type AgentRunResult } from '../agent.js';
+import type { GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from '../events.js';
+import {
+  addWorktreeDetached,
+  branchExists,
+  commitAll,
+  commitPaths,
+  currentBranch,
+  diffForReview,
+  git,
+  gitRaw,
+  headCommit,
+  removeWorktree,
+  showFileAt,
+  statusLines,
+} from '../git.js';
+import type { AppPaths } from '../paths.js';
+import {
+  agentJsonSchema,
+  DesignOutputSchema,
+  formatZodError,
+  ImplementOutputSchema,
+  VerifyOutputSchema,
+  type Criterion,
+  type DesignOutput,
+  type ImplementOutput,
+} from '../schemas.js';
+import { runShellCommand } from '../shell.js';
+import type { Run, RunPatch, Stage, Store } from '../store.js';
+import { assertTransition, gateOf, isTerminal } from './machine.js';
+import { designPrompt, implementPrompt, verifyPrompt, type CheckSummary, type Guideline } from './prompts.js';
+import { countVerdicts, normalizeResults } from './route.js';
+
+// ---------- 게이트 결정 ----------
+export type DesignDecision =
+  | { action: 'approve'; slug?: string }
+  | { action: 'revise'; answers: Record<string, string>; feedback: string }
+  | { action: 'cancel' };
+export type FinalDecision = { action: 'merge' } | { action: 'cancel' };
+export type EscalationDecision = { action: 'cancel' };
+export type GateDecision = DesignDecision | FinalDecision | EscalationDecision;
+
+export interface AdvanceResult {
+  runId: string;
+  status: RunStatus;
+  /** 사람의 입력을 기다리는 게이트 */
+  gate?: GateKind;
+  /** 중단 신호로 멈춤 (상태는 그대로, resume으로 이어 감) */
+  interrupted?: boolean;
+  reason?: string;
+}
+
+export class LeaseError extends Error {
+  constructor(runId: string, pid: number | null) {
+    super(`다른 hq 프로세스(pid ${pid ?? '?'})가 실행 ${runId}를 진행하고 있습니다`);
+    this.name = 'LeaseError';
+  }
+}
+
+export interface EngineDeps {
+  store: Store;
+  adapters: Readonly<Record<string, AgentAdapter>>;
+  paths: AppPaths;
+  now?: () => number;
+  pid?: number;
+  isAlive?: (pid: number) => boolean;
+  /** 남은 에이전트 프로세스의 실행 파일 이름 (recover에서 PID 재사용 오판을 막는다) */
+  processImage?: (pid: number) => string | undefined;
+}
+
+/** 다른 프로세스의 heartbeat가 이보다 오래되면 죽은 것으로 본다 */
+export const LEASE_STALE_MS = 30_000;
+const HEARTBEAT_MS = 5_000;
+/** 같은 단계의 인프라·에이전트 오류는 1회 자동 재시도 (설계 3.1절) */
+const MAX_STAGE_FAILURES = 2;
+const AGENT_IMAGES: Record<string, string> = { 'claude-code': 'claude.exe', codex: 'node.exe', antigravity: 'agy.exe' };
+
+type AgentOutcome<T> =
+  | { kind: 'ok'; data: T; result: AgentRunResult }
+  | { kind: 'interrupted' }
+  | { kind: 'limit'; resetAt?: number; detail: string; agent: string }
+  | { kind: 'failed'; message: string };
+
+const ROLE_TIMEOUT: Record<'design' | 'implement' | 'verify', 'designSec' | 'implementSec' | 'verifySec'> = {
+  design: 'designSec',
+  implement: 'implementSec',
+  verify: 'verifySec',
+};
+
+function defaultIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function defaultProcessImage(pid: number): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+  const m = /^"([^"]+)"/.exec(r.stdout?.trim() ?? '');
+  return m?.[1];
+}
+
+function localDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function oneLine(s: string, max: number): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+export class Engine {
+  readonly store: Store;
+  readonly paths: AppPaths;
+  readonly #adapters: Readonly<Record<string, AgentAdapter>>;
+  readonly #now: () => number;
+  readonly #pid: number;
+  readonly #isAlive: (pid: number) => boolean;
+  readonly #processImage: (pid: number) => string | undefined;
+  readonly #listeners = new Set<(e: StoredEvent) => void>();
+  /** 활동 이벤트 묶기: 에이전트별 마지막 발행 */
+  readonly #lastActivity = new Map<string, { activity: string; at: number }>();
+
+  constructor(deps: EngineDeps) {
+    this.store = deps.store;
+    this.paths = deps.paths;
+    this.#adapters = deps.adapters;
+    this.#now = deps.now ?? Date.now;
+    this.#pid = deps.pid ?? process.pid;
+    this.#isAlive = deps.isAlive ?? defaultIsAlive;
+    this.#processImage = deps.processImage ?? defaultProcessImage;
+  }
+
+  // ---------- 이벤트 ----------
+  onEvent(listener: (e: StoredEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  emit(runId: string, event: HqEvent): void {
+    const stored = this.store.insertEvent(runId, event, this.#now());
+    for (const l of this.#listeners) {
+      try {
+        l(stored);
+      } catch {
+        // 화면 쪽 오류가 엔진을 멈추지 않게 한다
+      }
+    }
+  }
+
+  #log(runId: string, level: 'info' | 'warn' | 'error', message: string): void {
+    this.emit(runId, { type: 'log', level, message });
+  }
+
+  // ---------- 실행 만들기와 결정 ----------
+  createRun(projectId: string, goal: string): Run {
+    const project = this.store.getProject(projectId);
+    if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
+    if (!goal.trim()) throw new Error('목표가 비어 있습니다');
+    const date = localDate(this.#now());
+    let id = '';
+    do id = `${date}-${Math.random().toString(16).slice(2, 6)}`;
+    while (this.store.getRun(id));
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config: project.config });
+    this.emit(id, { type: 'run.status', status: 'queued' });
+    return run;
+  }
+
+  /** 게이트 결정을 저장한다. 실제 반영은 다음 advance()에서 한다 */
+  submitDecision(runId: string, gate: GateKind, decision: GateDecision): void {
+    const run = this.#mustRun(runId);
+    const expected = gateOf(run.status);
+    if (expected !== gate) throw new Error(`지금은 ${gate} 결정을 받을 수 없습니다 (상태: ${run.status})`);
+    this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
+  }
+
+  #gateRound(run: Run, gate: GateKind): number {
+    return gate === 'design' ? run.designRound : gate === 'final' ? run.verifyRound : run.implAttempt;
+  }
+
+  // ---------- 진행 ----------
+  async advance(runId: string, options: { signal?: AbortSignal } = {}): Promise<AdvanceResult> {
+    this.#acquire(runId);
+    const hb = setInterval(() => this.store.heartbeat(runId, this.#pid, this.#now()), HEARTBEAT_MS);
+    hb.unref();
+    try {
+      this.#cleanupStale(runId);
+      for (;;) {
+        const run = this.#mustRun(runId);
+        if (options.signal?.aborted) return { runId, status: run.status, interrupted: true };
+        const stop = await this.#step(run, options.signal);
+        if (stop) return stop;
+      }
+    } finally {
+      clearInterval(hb);
+      this.store.releaseLease(runId, this.#pid);
+    }
+  }
+
+  /** 죽은 프로세스가 남긴 단계를 중단 처리하고 남은 에이전트 프로세스를 정리한다 */
+  recover(runId: string): { interruptedStages: number; killed: number[] } {
+    this.#acquire(runId);
+    try {
+      return this.#cleanupStale(runId);
+    } finally {
+      this.store.releaseLease(runId, this.#pid);
+    }
+  }
+
+  #acquire(runId: string): void {
+    if (!this.store.acquireLease(runId, this.#pid, this.#now(), LEASE_STALE_MS, this.#isAlive)) {
+      throw new LeaseError(runId, this.#mustRun(runId).ownerPid);
+    }
+  }
+
+  #cleanupStale(runId: string): { interruptedStages: number; killed: number[] } {
+    const killed: number[] = [];
+    for (const a of this.store.openAttempts(runId)) {
+      if (a.pid && this.#isAlive(a.pid)) {
+        const image = this.#processImage(a.pid)?.toLowerCase();
+        const expected = AGENT_IMAGES[a.agent];
+        if (image && expected && image === expected) {
+          spawnSync('taskkill', ['/PID', String(a.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+          killed.push(a.pid);
+        }
+      }
+      this.store.endAttempt(a.id, { outcome: 'interrupted', error: '이전 프로세스가 끝나지 않은 채 남음', durationMs: Math.max(0, this.#now() - Date.parse(a.startedAt)) });
+    }
+    const running = this.store.listStages(runId).filter((s) => s.status === 'running');
+    for (const s of running) this.store.endStage(s.id, 'interrupted', 'interrupted', { detail: '이전 hq 프로세스가 중단됨' });
+    if (running.length || killed.length) {
+      this.#log(runId, 'warn', `이전 프로세스가 남긴 단계 ${running.length}개를 중단 처리했습니다${killed.length ? `, 에이전트 프로세스 ${killed.join(', ')} 종료` : ''}`);
+    }
+    return { interruptedStages: running.length, killed };
+  }
+
+  async #step(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    switch (run.status) {
+      case 'queued':
+        this.#prepare(run);
+        return undefined;
+      case 'designing':
+        return this.#design(run, signal);
+      case 'awaiting_design_approval':
+        return this.#applyDesignDecision(run);
+      case 'implementing':
+        return this.#implement(run, signal);
+      case 'checking':
+        return this.#checks(run, signal);
+      case 'verifying':
+        return this.#verify(run, signal);
+      case 'awaiting_final_approval':
+        return this.#applyFinalDecision(run);
+      case 'completing':
+        return this.#complete(run);
+      case 'paused_usage_limit':
+        return this.#resumeFromPause(run);
+      case 'escalated':
+        return this.#applyEscalationDecision(run);
+      default:
+        return { runId: run.id, status: run.status };
+    }
+  }
+
+  // ---------- 상태 전이 ----------
+  #move(run: Run, to: RunStatus, patch: RunPatch = {}, reason?: string): Run {
+    assertTransition(run.status, to);
+    const next = this.store.transition(run.id, run.status, to, {
+      ...patch,
+      statusReason: reason ?? null,
+      ...(isTerminal(to) ? { finishedAt: new Date(this.#now()).toISOString() } : {}),
+    });
+    this.emit(run.id, { type: 'run.status', status: to, from: run.status, ...(reason ? { reason } : {}) });
+    const gate = gateOf(to);
+    if (gate) this.emit(run.id, { type: 'gate.waiting', gate, round: this.#gateRound(next, gate), ...(reason ? { reason } : {}) });
+    return next;
+  }
+
+  #escalate(run: Run, reason: string): AdvanceResult {
+    const next = this.#move(run, 'escalated', {}, reason);
+    return { runId: run.id, status: next.status, gate: 'escalation', reason };
+  }
+
+  #waiting(run: Run, gate: GateKind): AdvanceResult {
+    return { runId: run.id, status: run.status, gate, ...(run.statusReason ? { reason: run.statusReason } : {}) };
+  }
+
+  #cancel(run: Run, reason: string): AdvanceResult {
+    const next = this.#move(run, 'cancelled', {}, reason);
+    this.#cleanupWorktree(next);
+    return { runId: run.id, status: 'cancelled', reason };
+  }
+
+  /** 실패·취소한 실행은 worktree만 정리하고 브랜치는 남긴다 (설계 9절) */
+  #cleanupWorktree(run: Run): void {
+    if (!run.worktreePath) return;
+    const project = this.store.getProject(run.projectId);
+    if (project && existsSync(run.worktreePath)) removeWorktree(project.repoPath, run.worktreePath);
+  }
+
+  /** 단계가 실패했을 때: 1회 자동 재시도, 또 실패하면 사람에게 */
+  #stageFailed(run: Run, stage: Stage, message: string): AdvanceResult | undefined {
+    this.store.endStage(stage.id, 'failed', 'error', { detail: message });
+    this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'error', detail: message });
+    const failures = this.store.countStages(run.id, stage.kind, stage.round, 'failed');
+    if (failures < MAX_STAGE_FAILURES) {
+      this.#log(run.id, 'warn', `${stage.kind} 단계 오류, 한 번 더 시도합니다: ${message}`);
+      return undefined;
+    }
+    return this.#escalate(run, `${stage.kind} 단계가 ${failures}번 실패했습니다: ${message}`);
+  }
+
+  #interrupted(run: Run, stage: Stage): AdvanceResult {
+    this.store.endStage(stage.id, 'interrupted', 'interrupted');
+    this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'interrupted' });
+    return { runId: run.id, status: run.status, interrupted: true };
+  }
+
+  #paused(run: Run, stage: Stage, limit: { resetAt?: number; detail: string; agent: string }): AdvanceResult {
+    this.store.endStage(stage.id, 'failed', 'limit', { detail: limit.detail });
+    this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'limit', detail: limit.detail });
+    const next = this.#move(run, 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: limit.resetAt ?? null }, limit.detail);
+    this.emit(run.id, { type: 'limit.paused', agent: limit.agent, ...(limit.resetAt ? { resetAt: limit.resetAt } : {}) });
+    return { runId: run.id, status: next.status, reason: limit.detail };
+  }
+
+  #resumeFromPause(run: Run): AdvanceResult | undefined {
+    if (run.pausedUntil && this.#now() < run.pausedUntil) {
+      return { runId: run.id, status: run.status, reason: `재개 가능 시각: ${new Date(run.pausedUntil).toLocaleString()}` };
+    }
+    const to = run.pausedFrom ?? 'designing';
+    this.#move(run, to, { pausedFrom: null, pausedUntil: null });
+    this.emit(run.id, { type: 'limit.resumed' });
+    return undefined;
+  }
+
+  // ---------- 준비: detached worktree (설계 5.1절) ----------
+  #prepare(run: Run): void {
+    const project = this.#mustProject(run.projectId);
+    const stage = this.store.startStage(run.id, 'prepare', 0);
+    this.emit(run.id, { type: 'stage.started', stage: 'prepare', round: 0 });
+    const worktree = run.worktreePath ?? this.paths.worktree(project.id, run.id);
+    let base = run.baseCommit;
+    if (!(existsSync(worktree) && gitRaw(worktree, ['rev-parse', 'HEAD']).code === 0)) {
+      rmSync(worktree, { recursive: true, force: true });
+      gitRaw(project.repoPath, ['worktree', 'prune']);
+      base = git(project.repoPath, 'rev-parse', `refs/heads/${project.defaultBranch}`);
+      mkdirSync(path.dirname(worktree), { recursive: true });
+      addWorktreeDetached(project.repoPath, worktree, base);
+    }
+    base ??= headCommit(worktree);
+    this.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base } });
+    this.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
+    this.#move(run, 'designing', { worktreePath: worktree, baseCommit: base, lastAppCommit: base, designRound: Math.max(run.designRound, 1) });
+  }
+
+  // ---------- 설계 ----------
+  async #design(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    const round = run.designRound;
+    const stage = this.#startStage(run, 'design', round, 'design');
+    const previous = round > 1 ? (this.store.lastSucceededStage(run.id, 'design', round - 1)?.output as DesignOutput | undefined) : undefined;
+    const revise = round > 1 ? this.#lastDecision(run.id, 'design', round - 1) : undefined;
+    const prompt = designPrompt({
+      goal: run.goal,
+      guidelines: this.#guidelines(run),
+      checks: run.config.checks,
+      e2eAvailable: run.config.devServer !== null,
+      ...(previous && revise?.action === 'revise' ? { revision: { previous, answers: revise.answers, feedback: revise.feedback } } : {}),
+    });
+    const r = await this.#runAgent(run, stage, 'design', prompt, DesignOutputSchema, 'read-only', signal);
+    if (r.kind === 'interrupted') return this.#interrupted(run, stage);
+    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
+    const design = this.#checkDesign(run, r.data);
+    if (typeof design === 'string') return this.#stageFailed(run, stage, design);
+
+    const gateDir = this.paths.run(run.id).gate;
+    mkdirSync(gateDir, { recursive: true });
+    writeFileSync(path.join(gateDir, `design-r${round}.json`), JSON.stringify(design, null, 2));
+    writeFileSync(path.join(gateDir, `spec-r${round}.md`), design.specMarkdown);
+    this.store.tx(() => {
+      this.#endStage(run, stage, 'ok', design);
+      this.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.design, to: 'guild-master', artifact: 'spec', ref: path.join(gateDir, `spec-r${round}.md`) });
+      this.#move(run, 'awaiting_design_approval');
+    });
+    return undefined;
+  }
+
+  /** 앱이 보증해야 하는 규칙: e2e는 개발 서버가 있을 때만, ID 중복 없음 */
+  #checkDesign(run: Run, d: DesignOutput): DesignOutput | string {
+    const ids = d.criteria.map((c) => c.id);
+    if (new Set(ids).size !== ids.length) return `완료 기준 ID가 중복됩니다: ${ids.join(', ')}`;
+    if (run.config.devServer === null && d.criteria.some((c) => c.verify === 'e2e')) {
+      // 개발 서버가 없으면 e2e를 review로 바꿔 진행한다 (설계자가 규칙을 어긴 경우)
+      this.#log(run.id, 'warn', '개발 서버가 없는데 e2e 기준이 있어 review로 바꿨습니다');
+      return { ...d, criteria: d.criteria.map((c) => (c.verify === 'e2e' ? { ...c, verify: 'review' as const } : c)) };
+    }
+    return d;
+  }
+
+  #lastDecision(runId: string, gate: GateKind, round: number): GateDecision | undefined {
+    const row = this.store.db
+      .prepare('SELECT decision_json FROM decisions WHERE run_id = ? AND gate = ? AND round = ? AND consumed = 1 ORDER BY id DESC LIMIT 1')
+      .get(runId, gate, round) as { decision_json: string } | undefined;
+    return row ? (JSON.parse(row.decision_json) as GateDecision) : undefined;
+  }
+
+  #applyDesignDecision(run: Run): AdvanceResult | undefined {
+    const pending = this.store.pendingDecision(run.id, 'design', run.designRound);
+    if (!pending) return this.#waiting(run, 'design');
+    this.store.consumeDecision(pending.id);
+    const d = pending.decision as DesignDecision;
+    this.emit(run.id, { type: 'gate.decided', gate: 'design', round: run.designRound, action: d.action });
+    if (d.action === 'cancel') return this.#cancel(run, '설계 결재에서 취소');
+    if (d.action === 'revise') {
+      this.#move(run, 'designing', { designRound: run.designRound + 1 });
+      return undefined;
+    }
+    return this.#approveDesign(run, d.slug);
+  }
+
+  #approveDesign(run: Run, slugOverride: string | undefined): AdvanceResult | undefined {
+    const design = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
+    if (!design) return this.#escalate(run, '승인할 설계 출력이 없습니다');
+    const wt = this.#worktree(run);
+    let { branch, runDir, slug } = run;
+    if (!branch || !runDir) {
+      slug = slugOverride ?? design.slug;
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error(`slug는 영어 소문자 kebab-case여야 합니다: ${slug}`);
+      const project = this.#mustProject(run.projectId);
+      const date = localDate(this.#now());
+      let name = `${date}-${slug}`;
+      for (let n = 2; branchExists(project.repoPath, `hq/${name}`) || existsSync(path.join(project.repoPath, '.headquarters', 'runs', name)); n++) name = `${date}-${slug}-${n}`;
+      branch = `hq/${name}`;
+      runDir = `.headquarters/runs/${name}`;
+      git(wt, 'switch', '-q', '-c', branch);
+    }
+    const dir = path.join(wt, runDir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'spec.md'), design.specMarkdown.endsWith('\n') ? design.specMarkdown : `${design.specMarkdown}\n`);
+    const acceptance = {
+      runId: run.id,
+      goal: run.goal,
+      designRound: run.designRound,
+      criteria: design.criteria,
+      openQuestions: design.openQuestions.map((q) => ({ ...q, decision: q.proposal })),
+    };
+    writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(acceptance, null, 2)}\n`);
+    const first = run.lastAppCommit === run.baseCommit;
+    const commit = commitPaths(wt, [runDir], `hq: ${first ? 'spec approved' : 'spec revised'} (run ${run.id})`) ?? headCommit(wt);
+    this.#move(run, 'implementing', { slug, branch, runDir, lastAppCommit: commit });
+    this.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', ref: `${runDir}/spec.md` });
+    return undefined;
+  }
+
+  // ---------- 구현 ----------
+  async #implement(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    if (!run.setupDone) {
+      const stop = await this.#setup(run, signal);
+      if (stop !== 'done') return stop;
+      run = this.#mustRun(run.id);
+    }
+    const last = this.store.listStages(run.id).filter((s) => s.kind === 'implement').at(-1);
+    // 이전 구현이 성공했거나 처음이면 새 회차, 중단·실패한 회차는 같은 번호로 이어 간다
+    const newAttempt = run.implAttempt === 0 || !last || last.round !== run.implAttempt || last.status === 'succeeded';
+    if (newAttempt) run = this.store.updateRun(run.id, { implAttempt: run.implAttempt + 1 });
+    const attempt = run.implAttempt;
+    const continueSession = !newAttempt && run.implSessionId !== null;
+    const stage = this.#startStage(run, 'implement', attempt, 'implement');
+    const spec = this.#approvedSpec(run);
+    const prompt = implementPrompt({
+      specMarkdown: spec.specMarkdown,
+      criteria: spec.criteria,
+      checks: run.config.checks,
+      guidelines: this.#guidelines(run),
+      runDir: run.runDir as string,
+      mode: continueSession ? 'continue' : 'new',
+    });
+    const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, continueSession ? (run.implSessionId as string) : undefined);
+    if (r.kind === 'interrupted') return this.#interrupted(run, stage);
+    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
+
+    run = this.#mustRun(run.id);
+    const integrity = this.#protectAfterImplement(run);
+    const commit = commitAll(this.#worktree(run), `hq: implement attempt ${attempt} (run ${run.id})`, { exclude: run.setupExcludes });
+    if (!commit) this.#log(run.id, 'warn', `구현 ${attempt}회차에서 바뀐 파일이 없습니다`);
+    this.store.tx(() => {
+      const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, ...(r.result.sessionId ? { implSessionId: r.result.sessionId } : {}) });
+      this.#endStage(run, stage, 'ok', { ...r.data, integrity, commit } satisfies ImplementOutput & Record<string, unknown>);
+      this.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.implement, to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
+      this.#move(next, 'checking');
+    });
+    return undefined;
+  }
+
+  /** 설치 명령 (worktree에는 의존성이 없음, 설계 7.1절) */
+  async #setup(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined | 'done'> {
+    const command = run.config.setupCommand;
+    if (!command) {
+      this.store.updateRun(run.id, { setupDone: true });
+      return 'done';
+    }
+    const stage = this.#startStage(run, 'setup', 0);
+    const wt = this.#worktree(run);
+    const r = await runShellCommand({
+      command,
+      cwd: wt,
+      logFile: path.join(this.paths.run(run.id).checks, `setup-s${stage.id}.log`),
+      timeoutMs: run.config.timeouts.setupSec * 1000,
+      ...(signal ? { signal } : {}),
+    });
+    if (r.cancelled) return this.#interrupted(run, stage);
+    if (r.exitCode !== 0) {
+      return this.#stageFailed(run, stage, `설치 명령 실패 (${r.timedOut ? '시간 초과' : `종료 코드 ${r.exitCode}`}): ${oneLine(r.tail, 300)}`);
+    }
+    // 설치가 만든 추적되지 않는 경로(예: node_modules/)는 커밋하지 않는다
+    const excludes = git(wt, 'status', '--porcelain=v1', '--untracked-files=normal')
+      .split('\n')
+      .filter((l) => l.startsWith('?? '))
+      .map((l) => l.slice(3).replace(/^"|"$/g, '').replace(/\/$/, ''));
+    this.store.updateRun(run.id, { setupDone: true, setupExcludes: excludes });
+    this.#endStage(run, stage, 'ok', { command, durationMs: r.durationMs, excludes });
+    return 'done';
+  }
+
+  /** 보호 파일 복구와 에이전트 커밋 되돌리기 (설계 8절) */
+  #protectAfterImplement(run: Run): { protectedFilesModified: boolean; agentCommitted: boolean } {
+    const wt = this.#worktree(run);
+    const appCommit = run.lastAppCommit as string;
+    let agentCommitted = false;
+    if (headCommit(wt) !== appCommit) {
+      git(wt, 'reset', '-q', '--soft', appCommit);
+      agentCommitted = true;
+      this.emit(run.id, { type: 'integrity.violation', kind: 'agent_commit', detail: '구현 에이전트가 커밋해서 커밋만 되돌렸습니다 (변경 내용은 유지)' });
+    }
+    if (currentBranch(wt) !== run.branch && run.branch) {
+      git(wt, 'switch', '-q', run.branch);
+    }
+    const changed = statusLines(wt, { paths: ['.headquarters'] });
+    if (changed.length > 0) {
+      gitRaw(wt, ['reset', '-q', '--', '.headquarters']);
+      git(wt, 'checkout', appCommit, '--', '.headquarters');
+      gitRaw(wt, ['clean', '-fdq', '--', '.headquarters']);
+      this.emit(run.id, { type: 'integrity.violation', kind: 'protected_files', detail: `보호 파일을 되돌렸습니다: ${changed.map((l) => l.slice(3)).join(', ')}` });
+    }
+    return { protectedFilesModified: changed.length > 0, agentCommitted };
+  }
+
+  // ---------- 정해진 검사 ----------
+  async #checks(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    const round = run.implAttempt;
+    const stage = this.#startStage(run, 'checks', round);
+    const results: (CheckSummary & { durationMs: number; logFile: string })[] = [];
+    for (const c of run.config.checks) {
+      const r = await runShellCommand({
+        command: c.command,
+        cwd: this.#worktree(run),
+        logFile: path.join(this.paths.run(run.id).checks, `a${round}-${c.name}.log`),
+        timeoutMs: run.config.timeouts.checkSec * 1000,
+        ...(signal ? { signal } : {}),
+      });
+      if (r.cancelled) return this.#interrupted(run, stage);
+      const passed = r.exitCode === 0;
+      results.push({ name: c.name, command: c.command, exitCode: r.exitCode, passed, tail: r.tail.slice(-2000), durationMs: r.durationMs, logFile: r.logFile });
+      this.emit(run.id, { type: 'check.result', name: c.name, passed, exitCode: r.exitCode, durationMs: r.durationMs });
+    }
+    const failed = results.filter((r) => !r.passed);
+    this.store.endStage(stage.id, failed.length ? 'failed' : 'succeeded', failed.length ? 'fail' : 'pass', { output: results });
+    this.emit(run.id, { type: 'stage.ended', stage: 'checks', round, outcome: failed.length ? 'fail' : 'pass' });
+    if (failed.length) {
+      // M3: routeChecksFailure로 구현 재시도
+      return this.#escalate(run, `정해진 검사 실패: ${failed.map((f) => `${f.name}(종료 코드 ${f.exitCode})`).join(', ')}`);
+    }
+    this.store.tx(() => {
+      this.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: run.config.roles.verify, artifact: 'check_result' });
+      this.#move(run, 'verifying', { verifyRound: run.verifyRound + 1 });
+    });
+    return undefined;
+  }
+
+  // ---------- 검증 (M2: 리뷰만, e2e는 M4) ----------
+  async #verify(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    const round = run.verifyRound;
+    const stage = this.#startStage(run, 'verify', round, 'verify');
+    const wt = this.#worktree(run);
+    const spec = this.#approvedSpec(run);
+    const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckSummary[] | undefined) ?? [];
+    const diff = diffForReview(wt, run.baseCommit as string);
+    const before = new Set(this.#untrackedAndModified(wt));
+    const prompt = verifyPrompt({
+      specMarkdown: spec.specMarkdown,
+      criteria: spec.criteria,
+      checks,
+      diff: diff.diff,
+      diffTruncated: diff.truncated,
+      diffStat: diff.stat,
+      guidelines: this.#guidelines(run),
+    });
+    const r = await this.#runAgent(run, stage, 'verify', prompt, VerifyOutputSchema, 'read-only', signal);
+    const verifierModifiedFiles = this.#restoreAfterVerify(run, round, before);
+    if (r.kind === 'interrupted') return this.#interrupted(run, stage);
+    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
+
+    const results = normalizeResults(spec.criteria, r.data.results);
+    const counts = countVerdicts(results);
+    const implStage = this.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
+    const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
+    const report = {
+      runId: run.id,
+      round,
+      attempt: run.implAttempt,
+      verdict: counts.fail ? 'fail' : counts.blocked ? 'blocked' : 'pass',
+      checks: checks.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode, newFailures: [] as string[] })),
+      results,
+      notes: r.data.notes,
+      integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles },
+      verifier: { agent: run.config.roles.verify, model: r.result.meta.model ?? null },
+    };
+    const reportPath = `${run.runDir}/report-${round}.json`;
+    writeFileSync(path.join(wt, reportPath), `${JSON.stringify(report, null, 2)}\n`);
+    const commit = commitPaths(wt, [reportPath], `hq: verify round ${round} (run ${run.id})`) ?? headCommit(wt);
+    return this.store.tx(() => {
+      const next = this.store.updateRun(run.id, { lastAppCommit: commit });
+      this.#endStage(next, stage, report.verdict, report);
+      this.emit(run.id, { type: 'verify.result', round, ...counts });
+      if (report.verdict === 'pass') {
+        this.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.verify, to: 'guild-master', artifact: 'report', ref: reportPath });
+        this.#move(next, 'awaiting_final_approval');
+        return undefined;
+      }
+      // M3: route()로 재검증·재설계·구현 재시도
+      const failing = results.filter((x) => x.verdict !== 'pass').map((x) => `${x.id}(${x.verdict}${x.defect !== 'none' ? `/${x.defect}` : ''})`);
+      return this.#escalate(next, `검증 ${round}회차 통과하지 못함: ${failing.join(', ')}`);
+    });
+  }
+
+  #untrackedAndModified(wt: string): string[] {
+    return git(wt, 'status', '--porcelain=v1', '--untracked-files=normal')
+      .split('\n')
+      .filter((l) => l.trim());
+  }
+
+  /** 검증자가 바꾼 추적 파일은 되돌리고, 새 파일은 증거 폴더로 옮긴다 (설계 7.2절) */
+  #restoreAfterVerify(run: Run, round: number, before: Set<string>): boolean {
+    const wt = this.#worktree(run);
+    const after = this.#untrackedAndModified(wt).filter((l) => !before.has(l));
+    if (after.length === 0) return false;
+    const evidence = this.paths.run(run.id).evidence(round);
+    for (const line of after) {
+      const file = line.slice(3).replace(/^"|"$/g, '');
+      if (line.startsWith('??')) {
+        const dest = path.join(evidence, file);
+        mkdirSync(path.dirname(dest), { recursive: true });
+        renameSync(path.join(wt, file), dest);
+      } else {
+        gitRaw(wt, ['checkout', 'HEAD', '--', file]);
+      }
+    }
+    this.emit(run.id, { type: 'integrity.violation', kind: 'verifier_modified', detail: `검증자가 바꾼 파일을 정리했습니다: ${after.map((l) => l.slice(3)).join(', ')}` });
+    return true;
+  }
+
+  // ---------- 최종 게이트와 완료 (설계 9절) ----------
+  #applyFinalDecision(run: Run): AdvanceResult | undefined {
+    const pending = this.store.pendingDecision(run.id, 'final', run.verifyRound);
+    if (!pending) return this.#waiting(run, 'final');
+    this.store.consumeDecision(pending.id);
+    const d = pending.decision as FinalDecision;
+    this.emit(run.id, { type: 'gate.decided', gate: 'final', round: run.verifyRound, action: d.action });
+    if (d.action === 'cancel') return this.#cancel(run, '최종 결재에서 취소');
+    this.#move(run, 'completing');
+    return undefined;
+  }
+
+  #complete(run: Run): AdvanceResult | undefined {
+    const project = this.#mustProject(run.projectId);
+    const repo = project.repoPath;
+    const stage = this.#startStage(run, 'complete', 0);
+    const branch = run.branch as string;
+    // 사용자의 실제 체크아웃이 기본 브랜치이고 깨끗할 때만 머지한다
+    const current = currentBranch(repo);
+    const dirty = statusLines(repo, { untracked: false });
+    if (current !== project.defaultBranch || dirty.length > 0) {
+      const reason =
+        current !== project.defaultBranch
+          ? `저장소가 기본 브랜치(${project.defaultBranch})가 아니라 ${current ?? '(detached)'}에 있어 머지하지 않았습니다`
+          : `저장소에 커밋하지 않은 변경이 있어 머지하지 않았습니다 (${dirty.length}개)`;
+      this.store.endStage(stage.id, 'failed', 'blocked', { detail: reason });
+      this.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'blocked', detail: reason });
+      const next = this.#move(run, 'awaiting_final_approval', {}, reason);
+      return { runId: run.id, status: next.status, gate: 'final', reason };
+    }
+    const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', `hq: merge ${run.slug ?? branch} (run ${run.id})`, branch]);
+    if (merge.code !== 0) {
+      gitRaw(repo, ['merge', '--abort']);
+      const reason = `머지 실패: ${oneLine(merge.stdout + merge.stderr, 300)}`;
+      this.store.endStage(stage.id, 'failed', 'conflict', { detail: reason });
+      return this.#escalate(run, reason);
+    }
+    const mergeCommit = headCommit(repo);
+    if (run.worktreePath) removeWorktree(repo, run.worktreePath);
+    gitRaw(repo, ['branch', '-d', branch]);
+    this.#endStage(run, stage, 'merged', { mergeCommit, branch });
+    this.#move(run, 'done', {}, `${project.defaultBranch}에 머지함 (${mergeCommit.slice(0, 7)})`);
+    return { runId: run.id, status: 'done' };
+  }
+
+  #applyEscalationDecision(run: Run): AdvanceResult | undefined {
+    const pending = this.store.pendingDecision(run.id, 'escalation', run.implAttempt);
+    if (!pending) return this.#waiting(run, 'escalation');
+    this.store.consumeDecision(pending.id);
+    const d = pending.decision as EscalationDecision;
+    this.emit(run.id, { type: 'gate.decided', gate: 'escalation', round: run.implAttempt, action: d.action });
+    return this.#cancel(run, '사람에게 넘긴 실행을 취소');
+  }
+
+  // ---------- 에이전트 실행 ----------
+  #startStage(run: Run, kind: StageKind, round: number, role?: 'design' | 'implement' | 'verify'): Stage {
+    const stage = this.store.startStage(run.id, kind, round);
+    const agent = role ? run.config.roles[role] : undefined;
+    this.emit(run.id, { type: 'stage.started', stage: kind, round, ...(role ? { role } : {}), ...(agent ? { agent } : {}) });
+    return stage;
+  }
+
+  #endStage(run: Run, stage: Stage, outcome: string, output: unknown): void {
+    this.store.endStage(stage.id, 'succeeded', outcome, { output });
+    this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome });
+  }
+
+  async #runAgent<T>(
+    run: Run,
+    stage: Stage,
+    role: 'design' | 'implement' | 'verify',
+    prompt: string,
+    schema: z.ZodType<T>,
+    access: AgentAccess,
+    signal: AbortSignal | undefined,
+    resumeSessionId?: string,
+  ): Promise<AgentOutcome<T>> {
+    const agentId = run.config.roles[role];
+    const adapter = this.#adapters[agentId];
+    if (!adapter) return { kind: 'failed', message: `어댑터가 없습니다: ${agentId}` };
+    const runPaths = this.paths.run(run.id);
+    const logName = `${stage.kind}-r${stage.round}-s${stage.id}`;
+    mkdirSync(runPaths.prompts, { recursive: true });
+    const promptFile = path.join(runPaths.prompts, `${logName}.md`);
+    writeFileSync(promptFile, prompt);
+    const isolation = run.config.isolation[agentId as keyof typeof run.config.isolation] ?? FULL_ISOLATION;
+    const model = run.config.models[agentId as keyof typeof run.config.models] ?? DEFAULT_AGENT_MODELS[agentId as keyof typeof DEFAULT_AGENT_MODELS];
+    const attemptId = this.store.startAttempt({ stageId: stage.id, runId: run.id, agent: agentId, role, isolation, logDir: runPaths.agents, promptFile, resumedSession: !!resumeSessionId });
+    let handle;
+    try {
+      handle = adapter.run({
+        role: role as AgentRole,
+        cwd: this.#worktree(run),
+        prompt,
+        outputSchema: agentJsonSchema(schema),
+        access,
+        isolation,
+        logDir: runPaths.agents,
+        logName,
+        timeoutMs: run.config.timeouts[ROLE_TIMEOUT[role]] * 1000,
+        ...(resumeSessionId ? { resumeSessionId } : {}),
+        ...(model ? { model } : {}),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.store.endAttempt(attemptId, { outcome: 'spawn_error', error: message, durationMs: 0 });
+      return { kind: 'failed', message };
+    }
+    if (handle.pid !== undefined) this.store.setAttemptProcess(attemptId, { pid: handle.pid });
+    for await (const ev of handle.events) this.#forward(run, agentId, role, attemptId, ev);
+    const r = await handle.result;
+    this.store.endAttempt(attemptId, {
+      outcome: r.outcome,
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.sessionId ? { sessionId: r.sessionId } : {}),
+      ...(r.meta.model ? { model: r.meta.model } : {}),
+      ...(r.meta.sandbox ? { sandbox: r.meta.sandbox } : {}),
+      ...(r.meta.cliVersion ? { cliVersion: r.meta.cliVersion } : {}),
+      ...(r.usage ? { usage: r.usage } : {}),
+      durationMs: r.meta.durationMs,
+    });
+    if (r.outcome === 'cancelled' && signal?.aborted) return { kind: 'interrupted' };
+    if (r.outcome === 'limit') return { kind: 'limit', detail: r.limit?.detail ?? r.error ?? '사용 한도', agent: agentId, ...(r.limit?.resetAt ? { resetAt: r.limit.resetAt } : {}) };
+    for (const w of r.warnings) this.#log(run.id, 'warn', `${agentId}: ${w}`);
+    if (!r.ok) return { kind: 'failed', message: `${agentId} ${r.outcome}: ${r.error ?? ''}`.trim() };
+    const parsed = schema.safeParse(r.structured);
+    if (!parsed.success) return { kind: 'failed', message: `${agentId} 출력이 스키마와 맞지 않습니다: ${formatZodError(parsed.error)}` };
+    return { kind: 'ok', data: parsed.data, result: r };
+  }
+
+  /** 어댑터 이벤트 → 화면용 이벤트 (docs/ui-concept.md 8절) */
+  #forward(run: Run, agent: string, role: string, attemptId: number, ev: AgentEvent): void {
+    switch (ev.type) {
+      case 'started':
+        this.store.setAttemptProcess(attemptId, { sessionId: ev.sessionId });
+        // 세션 ID는 받는 즉시 저장한다. 구현 중에 끊겨도 resume으로 이어 갈 수 있게
+        if (role === 'implement') this.store.updateRun(run.id, { implSessionId: ev.sessionId });
+        this.#activity(run.id, agent, 'thinking', `세션 시작${ev.model ? ` (${ev.model})` : ''}`, true);
+        return;
+      case 'activity':
+        this.#activity(run.id, agent, ev.activity, ev.detail && this.#relative(run, ev.detail));
+        return;
+      case 'tool': {
+        if (ev.status !== 'started' || ev.name === 'file_change') return;
+        const label = ev.name === 'command' ? ev.detail : [ev.name, ev.detail].filter(Boolean).join(' ');
+        this.#activity(run.id, agent, ev.activity, label && this.#relative(run, label));
+        return;
+      }
+      case 'file_change':
+        this.#activity(run.id, agent, 'editing', this.#relative(run, ev.paths.join(', ')));
+        return;
+      case 'message':
+        // 마지막 구조화 출력(JSON)은 말풍선이 아니라 보고 활동으로 보여 준다
+        if (/^\s*[{[]/.test(ev.text)) this.#activity(run.id, agent, 'reporting', '결과 보고', true);
+        else this.emit(run.id, { type: 'agent.message', agent, text: oneLine(ev.text, 200) });
+        return;
+      case 'permission_denied':
+        this.#log(run.id, 'warn', `${agent} 권한 거부: ${ev.tool} ${oneLine(ev.detail, 160)}`);
+        return;
+      case 'warning':
+        this.#log(run.id, 'warn', `${agent}: ${oneLine(ev.message, 200)}`);
+        return;
+      case 'error':
+        this.#log(run.id, 'error', `${agent}: ${oneLine(ev.message, 200)}`);
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** 활동 설명의 worktree 절대 경로를 상대 경로로 (말풍선이 짧아지게) */
+  #relative(run: Run, text: string): string {
+    const wt = run.worktreePath;
+    if (!wt) return text;
+    const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const forms = [wt, wt.replace(/\\/g, '/')].map((v) => `${esc(v)}[\\\\/]?`);
+    return text.replace(new RegExp(forms.join('|'), 'gi'), '');
+  }
+
+  /** 같은 에이전트의 활동은 바뀌었거나 1초가 지났을 때만 남긴다 */
+  #activity(runId: string, agent: string, activity: AgentActivity, detail?: string, force = false): void {
+    const now = this.#now();
+    const last = this.#lastActivity.get(agent);
+    if (!force && last && last.activity === activity && now - last.at < 1000) return;
+    this.#lastActivity.set(agent, { activity, at: now });
+    this.emit(runId, { type: 'agent.activity', agent, activity, ...(detail ? { detail: oneLine(detail, 160) } : {}) });
+  }
+
+  // ---------- 도우미 ----------
+  #mustRun(id: string): Run {
+    const run = this.store.getRun(id);
+    if (!run) throw new Error(`실행 없음: ${id}`);
+    return run;
+  }
+
+  #mustProject(id: string) {
+    const p = this.store.getProject(id);
+    if (!p) throw new Error(`프로젝트 없음: ${id}`);
+    return p;
+  }
+
+  #worktree(run: Run): string {
+    if (!run.worktreePath) throw new Error(`실행 ${run.id}에 worktree가 없습니다`);
+    return run.worktreePath;
+  }
+
+  /** 대상 저장소의 CLAUDE.md, AGENTS.md를 base 커밋에서 읽는다 (구현이 바꾼 내용이 섞이지 않게) */
+  #guidelines(run: Run): Guideline[] {
+    const out: Guideline[] = [];
+    for (const file of ['CLAUDE.md', 'AGENTS.md']) {
+      const content = run.baseCommit ? showFileAt(this.#worktree(run), run.baseCommit, file) : null;
+      if (content?.trim()) out.push({ file, content });
+    }
+    return out;
+  }
+
+  /** 승인되어 커밋된 spec과 기준 (마지막 앱 커밋 기준이라 에이전트가 고쳐도 영향 없음) */
+  #approvedSpec(run: Run): { specMarkdown: string; criteria: Criterion[] } {
+    const wt = this.#worktree(run);
+    const commit = run.lastAppCommit as string;
+    const spec = showFileAt(wt, commit, `${run.runDir}/spec.md`);
+    const acceptance = showFileAt(wt, commit, `${run.runDir}/acceptance.json`);
+    if (spec === null || acceptance === null) throw new Error(`승인된 spec을 찾을 수 없습니다: ${run.runDir}`);
+    return { specMarkdown: spec, criteria: (JSON.parse(acceptance) as { criteria: Criterion[] }).criteria };
+  }
+
+  // ---------- 조회 (CLI·화면용) ----------
+  /** 설계 게이트에 보여 줄 설계 출력 */
+  designForGate(runId: string): { round: number; design: DesignOutput } | undefined {
+    const run = this.#mustRun(runId);
+    const design = this.store.lastSucceededStage(runId, 'design', run.designRound)?.output as DesignOutput | undefined;
+    return design && { round: run.designRound, design };
+  }
+
+  /** 최종 게이트에 보여 줄 정보 */
+  finalGateInfo(runId: string): { branch: string; base: string; head: string; commits: number; stat: string; report: unknown; risky: string[] } {
+    const run = this.#mustRun(runId);
+    const wt = this.#worktree(run);
+    const base = run.baseCommit as string;
+    const head = headCommit(wt);
+    const files = git(wt, 'diff', '--name-only', `${base}..HEAD`).split('\n').filter(Boolean);
+    const risky = files.filter((f) => /(^|\/)\.env($|\.)|(^|\/)(dist|build|out|node_modules|\.next|coverage)\/|\.(pem|key|pfx|p12)$/i.test(f));
+    const report = this.store.lastSucceededStage(runId, 'verify', run.verifyRound)?.output;
+    return { branch: run.branch ?? '', base, head, commits: Number(git(wt, 'rev-list', '--count', `${base}..HEAD`)), stat: git(wt, 'diff', '--stat', `${base}..HEAD`), report, risky };
+  }
+
+}

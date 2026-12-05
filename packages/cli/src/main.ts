@@ -4,6 +4,10 @@ import { readFileSync } from 'node:fs';
 import { appDataRoot } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
 import { doctor } from './commands/doctor.js';
+import { projectCommand } from './commands/project.js';
+import { resumeCommand, runCommand } from './commands/run.js';
+import { listCommand, logCommand, statusCommand } from './commands/status.js';
+import { CliError } from './context.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -18,11 +22,12 @@ interface Command {
 const COMMANDS: Command[] = [
   { name: 'doctor', summary: '세 CLI의 설치·버전, git 긴 경로, Chrome, gh 상태를 확인한다', run: doctor },
   { name: 'agent-run', summary: '(디버그) 어댑터 하나를 단독으로 실행한다', run: agentRun },
-  { name: 'project add|show|edit', summary: '프로젝트를 등록하고 검사·개발 서버 설정을 확정한다', milestone: 'M2' },
-  { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', milestone: 'M2' },
-  { name: 'resume', summary: '중단되거나 게이트에서 멈춘 실행을 이어 간다', milestone: 'M2' },
-  { name: 'status|list', summary: '실행 상태와 목록을 본다', milestone: 'M2' },
-  { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', milestone: 'M2' },
+  { name: 'project', summary: '프로젝트 등록과 설정 (add, list, show, edit)', run: projectCommand },
+  { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', run: runCommand },
+  { name: 'resume', summary: '중단되거나 게이트에서 멈춘 실행을 이어 간다', run: resumeCommand },
+  { name: 'status', summary: '실행 하나의 상태, 단계, 에이전트 실행 기록', run: statusCommand },
+  { name: 'list', summary: '최근 실행 목록', run: listCommand },
+  { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
   { name: 'cancel', summary: '실행을 취소한다 (자식 프로세스 트리 종료)', milestone: 'M5' },
   { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표)', milestone: 'M6' },
 ];
@@ -74,6 +79,11 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (e: unknown) => {
+    if (e instanceof CliError) {
+      console.error(e.message);
+      process.exitCode = e.exitCode;
+      return;
+    }
     console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
     process.exitCode = 1;
   },

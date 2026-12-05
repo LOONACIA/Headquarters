@@ -2,7 +2,7 @@
 // stream-json 이벤트의 키는 `type`이 아니라 `event`다.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { appPaths, type AgentAdapter, type AgentEvent, type AgentRunHandle, type AgentRunRequest, type Launch, type ProcExit, type ReadyStatus } from '@hq/core';
+import { appPaths, DEFAULT_AGENT_MODELS, type AgentAdapter, type AgentEvent, type AgentRunHandle, type AgentRunRequest, type Launch, type ProcExit, type ReadyStatus } from '@hq/core';
 import { agyToolActivity, agyToolDetail } from './activity.js';
 import { detectLimitText } from './limits.js';
 import { probeVersion } from './ready.js';
@@ -10,7 +10,7 @@ import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, t
 
 export const AGY_ID = 'antigravity';
 /** 모델 다양성 때문에 agy는 Gemini 모델을 항상 지정한다 (설계 4.2절). */
-export const DEFAULT_AGY_MODEL = 'gemini-4-neon-medium';
+export const DEFAULT_AGY_MODEL = DEFAULT_AGENT_MODELS.antigravity as string;
 /** `--mode plan`은 읽기 전용이 아니므로 deny 규칙으로만 막는다 (S5). */
 export const AGY_READ_ONLY_SETTINGS = { permissions: { deny: ['write_file(*)', 'command(*)'] } } as const;
 

@@ -1,0 +1,573 @@
+// SQLite 저장소 (설계 5.2절). DB 접근은 이 파일 안에만 둔다 (③ Electron에서 better-sqlite3를 다시 빌드해야 하므로).
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import type { AgentUsage } from './agent.js';
+import type { GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from './events.js';
+import { parseProjectConfig, type ProjectConfig } from './schemas.js';
+
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    repo_path TEXT NOT NULL UNIQUE,
+    default_branch TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    goal TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'pipeline',
+    status TEXT NOT NULL,
+    status_reason TEXT,
+    paused_from TEXT,
+    paused_until INTEGER,
+    slug TEXT,
+    branch TEXT,
+    run_dir TEXT,
+    worktree_path TEXT,
+    base_commit TEXT,
+    last_app_commit TEXT,
+    design_round INTEGER NOT NULL DEFAULT 0,
+    design_returns INTEGER NOT NULL DEFAULT 0,
+    impl_attempt INTEGER NOT NULL DEFAULT 0,
+    impl_retries INTEGER NOT NULL DEFAULT 0,
+    verify_round INTEGER NOT NULL DEFAULT 0,
+    impl_session_id TEXT,
+    setup_done INTEGER NOT NULL DEFAULT 0,
+    setup_excludes_json TEXT NOT NULL DEFAULT '[]',
+    config_json TEXT NOT NULL,
+    owner_pid INTEGER,
+    heartbeat_at INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
+  );
+  CREATE INDEX runs_project ON runs(project_id, created_at);
+  CREATE TABLE stages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    kind TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    outcome TEXT,
+    detail TEXT,
+    output_json TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE INDEX stages_run ON stages(run_id, id);
+  CREATE TABLE attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stage_id INTEGER NOT NULL REFERENCES stages(id),
+    run_id TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    role TEXT NOT NULL,
+    pid INTEGER,
+    session_id TEXT,
+    resumed_session INTEGER NOT NULL DEFAULT 0,
+    model TEXT,
+    sandbox TEXT,
+    cli_version TEXT,
+    isolation_json TEXT NOT NULL,
+    outcome TEXT,
+    error TEXT,
+    input_tokens INTEGER,
+    cached_input_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_usd REAL,
+    duration_ms INTEGER,
+    log_dir TEXT NOT NULL,
+    prompt_file TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE INDEX attempts_run ON attempts(run_id, id);
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    data_json TEXT NOT NULL
+  );
+  CREATE INDEX events_run ON events(run_id, id);
+  CREATE TABLE decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    gate TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    decision_json TEXT NOT NULL,
+    consumed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX decisions_run ON decisions(run_id, gate, round);
+  `,
+];
+
+export interface Project {
+  id: string;
+  name: string;
+  repoPath: string;
+  defaultBranch: string;
+  config: ProjectConfig;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Run {
+  id: string;
+  projectId: string;
+  goal: string;
+  kind: 'pipeline' | 'solo';
+  status: RunStatus;
+  statusReason: string | null;
+  pausedFrom: RunStatus | null;
+  pausedUntil: number | null;
+  slug: string | null;
+  branch: string | null;
+  /** 저장소 기준 run 폴더 (예: .headquarters/runs/20261205-item-count) */
+  runDir: string | null;
+  worktreePath: string | null;
+  baseCommit: string | null;
+  lastAppCommit: string | null;
+  designRound: number;
+  designReturns: number;
+  implAttempt: number;
+  implRetries: number;
+  verifyRound: number;
+  implSessionId: string | null;
+  setupDone: boolean;
+  /** 설치 명령이 만든, 커밋하지 않을 경로 (예: node_modules) */
+  setupExcludes: string[];
+  /** 실행을 시작할 때의 프로젝트 설정 사본 */
+  config: ProjectConfig;
+  ownerPid: number | null;
+  heartbeatAt: number | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+
+export type StageStatus = 'running' | 'succeeded' | 'failed' | 'interrupted';
+
+export interface Stage {
+  id: number;
+  runId: string;
+  kind: StageKind;
+  round: number;
+  status: StageStatus;
+  outcome: string | null;
+  detail: string | null;
+  output: unknown;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface Attempt {
+  id: number;
+  stageId: number;
+  runId: string;
+  agent: string;
+  role: string;
+  pid: number | null;
+  sessionId: string | null;
+  resumedSession: boolean;
+  model: string | null;
+  sandbox: string | null;
+  outcome: string | null;
+  error: string | null;
+  logDir: string;
+  promptFile: string;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface Decision {
+  id: number;
+  runId: string;
+  gate: GateKind;
+  round: number;
+  decision: unknown;
+  consumed: boolean;
+  createdAt: string;
+}
+
+type Row = Record<string, unknown>;
+
+const RUN_COLUMNS: Record<string, string> = {
+  status: 'status',
+  statusReason: 'status_reason',
+  pausedFrom: 'paused_from',
+  pausedUntil: 'paused_until',
+  slug: 'slug',
+  branch: 'branch',
+  runDir: 'run_dir',
+  worktreePath: 'worktree_path',
+  baseCommit: 'base_commit',
+  lastAppCommit: 'last_app_commit',
+  designRound: 'design_round',
+  designReturns: 'design_returns',
+  implAttempt: 'impl_attempt',
+  implRetries: 'impl_retries',
+  verifyRound: 'verify_round',
+  implSessionId: 'impl_session_id',
+  setupDone: 'setup_done',
+  setupExcludes: 'setup_excludes_json',
+  ownerPid: 'owner_pid',
+  heartbeatAt: 'heartbeat_at',
+  finishedAt: 'finished_at',
+};
+export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
+
+const nowIso = () => new Date().toISOString();
+const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
+const parse = (v: unknown) => (typeof v === 'string' ? (JSON.parse(v) as unknown) : null);
+
+function toRun(r: Row): Run {
+  return {
+    id: r.id as string,
+    projectId: r.project_id as string,
+    goal: r.goal as string,
+    kind: r.kind as Run['kind'],
+    status: r.status as RunStatus,
+    statusReason: (r.status_reason as string | null) ?? null,
+    pausedFrom: (r.paused_from as RunStatus | null) ?? null,
+    pausedUntil: (r.paused_until as number | null) ?? null,
+    slug: (r.slug as string | null) ?? null,
+    branch: (r.branch as string | null) ?? null,
+    runDir: (r.run_dir as string | null) ?? null,
+    worktreePath: (r.worktree_path as string | null) ?? null,
+    baseCommit: (r.base_commit as string | null) ?? null,
+    lastAppCommit: (r.last_app_commit as string | null) ?? null,
+    designRound: r.design_round as number,
+    designReturns: r.design_returns as number,
+    implAttempt: r.impl_attempt as number,
+    implRetries: r.impl_retries as number,
+    verifyRound: r.verify_round as number,
+    implSessionId: (r.impl_session_id as string | null) ?? null,
+    setupDone: r.setup_done === 1,
+    setupExcludes: (parse(r.setup_excludes_json) as string[] | null) ?? [],
+    config: parseProjectConfig(parse(r.config_json)),
+    ownerPid: (r.owner_pid as number | null) ?? null,
+    heartbeatAt: (r.heartbeat_at as number | null) ?? null,
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
+    finishedAt: (r.finished_at as string | null) ?? null,
+  };
+}
+
+function toProject(r: Row): Project {
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    repoPath: r.repo_path as string,
+    defaultBranch: r.default_branch as string,
+    config: parseProjectConfig(parse(r.config_json)),
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
+  };
+}
+
+function toStage(r: Row): Stage {
+  return {
+    id: r.id as number,
+    runId: r.run_id as string,
+    kind: r.kind as StageKind,
+    round: r.round as number,
+    status: r.status as StageStatus,
+    outcome: (r.outcome as string | null) ?? null,
+    detail: (r.detail as string | null) ?? null,
+    output: parse(r.output_json),
+    startedAt: r.started_at as string,
+    endedAt: (r.ended_at as string | null) ?? null,
+  };
+}
+
+function toAttempt(r: Row): Attempt {
+  return {
+    id: r.id as number,
+    stageId: r.stage_id as number,
+    runId: r.run_id as string,
+    agent: r.agent as string,
+    role: r.role as string,
+    pid: (r.pid as number | null) ?? null,
+    sessionId: (r.session_id as string | null) ?? null,
+    resumedSession: r.resumed_session === 1,
+    model: (r.model as string | null) ?? null,
+    sandbox: (r.sandbox as string | null) ?? null,
+    outcome: (r.outcome as string | null) ?? null,
+    error: (r.error as string | null) ?? null,
+    logDir: r.log_dir as string,
+    promptFile: r.prompt_file as string,
+    startedAt: r.started_at as string,
+    endedAt: (r.ended_at as string | null) ?? null,
+  };
+}
+
+export class TransitionConflict extends Error {
+  constructor(runId: string, expected: RunStatus, actual: RunStatus | undefined) {
+    super(`실행 ${runId} 상태가 ${expected}가 아니라 ${actual ?? '(없음)'}입니다`);
+    this.name = 'TransitionConflict';
+  }
+}
+
+export class Store {
+  readonly db: Database.Database;
+
+  private constructor(db: Database.Database) {
+    this.db = db;
+  }
+
+  static open(file: string): Store {
+    if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+    const db = new Database(file);
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('busy_timeout = 5000');
+    const store = new Store(db);
+    store.migrate();
+    return store;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private migrate(): void {
+    const version = this.db.pragma('user_version', { simple: true }) as number;
+    for (let v = version; v < MIGRATIONS.length; v++) {
+      this.db.transaction(() => {
+        this.db.exec(MIGRATIONS[v] as string);
+        this.db.pragma(`user_version = ${v + 1}`);
+      })();
+    }
+  }
+
+  tx<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
+  }
+
+  // ---------- projects ----------
+  insertProject(p: { id: string; name: string; repoPath: string; defaultBranch: string; config: ProjectConfig }): Project {
+    const t = nowIso();
+    this.db
+      .prepare('INSERT INTO projects (id, name, repo_path, default_branch, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(p.id, p.name, p.repoPath, p.defaultBranch, JSON.stringify(p.config), t, t);
+    return this.getProject(p.id) as Project;
+  }
+
+  getProject(id: string): Project | undefined {
+    const r = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined;
+    return r && toProject(r);
+  }
+
+  findProjectByRepo(repoPath: string): Project | undefined {
+    const r = this.db.prepare('SELECT * FROM projects WHERE lower(repo_path) = lower(?)').get(repoPath) as Row | undefined;
+    return r && toProject(r);
+  }
+
+  listProjects(): Project[] {
+    return (this.db.prepare('SELECT * FROM projects ORDER BY id').all() as Row[]).map(toProject);
+  }
+
+  updateProject(id: string, patch: { config?: ProjectConfig; defaultBranch?: string; name?: string }): Project {
+    const cur = this.getProject(id);
+    if (!cur) throw new Error(`프로젝트 없음: ${id}`);
+    this.db
+      .prepare('UPDATE projects SET config_json = ?, default_branch = ?, name = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(patch.config ?? cur.config), patch.defaultBranch ?? cur.defaultBranch, patch.name ?? cur.name, nowIso(), id);
+    return this.getProject(id) as Project;
+  }
+
+  // ---------- runs ----------
+  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig }): Run {
+    const t = nowIso();
+    this.db
+      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), t, t);
+    return this.getRun(r.id) as Run;
+  }
+
+  getRun(id: string): Run | undefined {
+    const r = this.db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as Row | undefined;
+    return r && toRun(r);
+  }
+
+  /** 정확한 ID 또는 끝부분/앞부분이 하나로 맞는 ID */
+  resolveRunId(idOrPrefix: string): string | undefined {
+    if (this.getRun(idOrPrefix)) return idOrPrefix;
+    const rows = this.db.prepare("SELECT id FROM runs WHERE id LIKE ? OR id LIKE ? ORDER BY created_at DESC LIMIT 2").all(`${idOrPrefix}%`, `%${idOrPrefix}`) as Row[];
+    return rows.length === 1 ? (rows[0]?.id as string) : undefined;
+  }
+
+  listRuns(options: { projectId?: string; limit?: number } = {}): Run[] {
+    const rows = options.projectId
+      ? this.db.prepare('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?').all(options.projectId, options.limit ?? 50)
+      : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT ?').all(options.limit ?? 50);
+    return (rows as Row[]).map(toRun);
+  }
+
+  updateRun(id: string, patch: RunPatch): Run {
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    for (const [k, v] of Object.entries(patch)) {
+      const col = RUN_COLUMNS[k];
+      if (!col) throw new Error(`알 수 없는 runs 필드: ${k}`);
+      sets.push(`${col} = ?`);
+      values.push(k === 'setupExcludes' ? JSON.stringify(v) : k === 'setupDone' ? (v ? 1 : 0) : v);
+    }
+    sets.push('updated_at = ?');
+    values.push(nowIso(), id);
+    this.db.prepare(`UPDATE runs SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+    return this.getRun(id) as Run;
+  }
+
+  /** 현재 상태가 from일 때만 바꾼다 (다른 프로세스와의 경합 방지) */
+  transition(id: string, from: RunStatus, to: RunStatus, patch: RunPatch = {}): Run {
+    return this.tx(() => {
+      const cur = this.getRun(id);
+      if (cur?.status !== from) throw new TransitionConflict(id, from, cur?.status);
+      return this.updateRun(id, { ...patch, status: to });
+    });
+  }
+
+  // ---------- stages ----------
+  startStage(runId: string, kind: StageKind, round: number): Stage {
+    const r = this.db.prepare('INSERT INTO stages (run_id, kind, round, status, started_at) VALUES (?, ?, ?, ?, ?)').run(runId, kind, round, 'running', nowIso());
+    return this.getStage(Number(r.lastInsertRowid)) as Stage;
+  }
+
+  getStage(id: number): Stage | undefined {
+    const r = this.db.prepare('SELECT * FROM stages WHERE id = ?').get(id) as Row | undefined;
+    return r && toStage(r);
+  }
+
+  endStage(id: number, status: Exclude<StageStatus, 'running'>, outcome: string, options: { output?: unknown; detail?: string } = {}): void {
+    this.db
+      .prepare('UPDATE stages SET status = ?, outcome = ?, detail = ?, output_json = ?, ended_at = ? WHERE id = ?')
+      .run(status, outcome, options.detail ?? null, json(options.output), nowIso(), id);
+  }
+
+  listStages(runId: string): Stage[] {
+    return (this.db.prepare('SELECT * FROM stages WHERE run_id = ? ORDER BY id').all(runId) as Row[]).map(toStage);
+  }
+
+  /** 가장 최근에 성공한 단계 */
+  lastSucceededStage(runId: string, kind: StageKind, round?: number): Stage | undefined {
+    const r = (
+      round === undefined
+        ? this.db.prepare("SELECT * FROM stages WHERE run_id = ? AND kind = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1").get(runId, kind)
+        : this.db.prepare("SELECT * FROM stages WHERE run_id = ? AND kind = ? AND round = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1").get(runId, kind, round)
+    ) as Row | undefined;
+    return r && toStage(r);
+  }
+
+  countStages(runId: string, kind: StageKind, round: number, status: StageStatus): number {
+    const r = this.db.prepare('SELECT count(*) n FROM stages WHERE run_id = ? AND kind = ? AND round = ? AND status = ?').get(runId, kind, round, status) as Row;
+    return r.n as number;
+  }
+
+  // ---------- attempts ----------
+  startAttempt(a: { stageId: number; runId: string; agent: string; role: string; isolation: unknown; logDir: string; promptFile: string; resumedSession: boolean }): number {
+    const r = this.db
+      .prepare('INSERT INTO attempts (stage_id, run_id, agent, role, isolation_json, log_dir, prompt_file, resumed_session, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.stageId, a.runId, a.agent, a.role, JSON.stringify(a.isolation), a.logDir, a.promptFile, a.resumedSession ? 1 : 0, nowIso());
+    return Number(r.lastInsertRowid);
+  }
+
+  setAttemptProcess(id: number, patch: { pid?: number; sessionId?: string }): void {
+    if (patch.pid !== undefined) this.db.prepare('UPDATE attempts SET pid = ? WHERE id = ?').run(patch.pid, id);
+    if (patch.sessionId !== undefined) this.db.prepare('UPDATE attempts SET session_id = ? WHERE id = ?').run(patch.sessionId, id);
+  }
+
+  endAttempt(
+    id: number,
+    r: { outcome: string; error?: string; sessionId?: string; model?: string; sandbox?: string; cliVersion?: string; usage?: AgentUsage; durationMs: number },
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE attempts SET outcome = ?, error = ?, session_id = coalesce(?, session_id), model = ?, sandbox = ?, cli_version = ?,
+         input_tokens = ?, cached_input_tokens = ?, output_tokens = ?, cost_usd = ?, duration_ms = ?, ended_at = ? WHERE id = ?`,
+      )
+      .run(
+        r.outcome,
+        r.error ?? null,
+        r.sessionId ?? null,
+        r.model ?? null,
+        r.sandbox ?? null,
+        r.cliVersion ?? null,
+        r.usage?.inputTokens ?? null,
+        r.usage?.cachedInputTokens ?? null,
+        r.usage?.outputTokens ?? null,
+        r.usage?.costUsd ?? null,
+        r.durationMs,
+        nowIso(),
+        id,
+      );
+  }
+
+  openAttempts(runId: string): Attempt[] {
+    return (this.db.prepare('SELECT * FROM attempts WHERE run_id = ? AND ended_at IS NULL').all(runId) as Row[]).map(toAttempt);
+  }
+
+  listAttempts(runId: string): Attempt[] {
+    return (this.db.prepare('SELECT * FROM attempts WHERE run_id = ? ORDER BY id').all(runId) as Row[]).map(toAttempt);
+  }
+
+  // ---------- events ----------
+  insertEvent(runId: string, event: HqEvent, ts = Date.now()): StoredEvent {
+    const r = this.db.prepare('INSERT INTO events (run_id, ts, type, data_json) VALUES (?, ?, ?, ?)').run(runId, ts, event.type, JSON.stringify(event));
+    return { id: Number(r.lastInsertRowid), runId, ts, event };
+  }
+
+  eventsAfter(runId: string, afterId = 0, limit = 1000): StoredEvent[] {
+    const rows = this.db.prepare('SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?').all(runId, afterId, limit) as Row[];
+    return rows.map((r) => ({ id: r.id as number, runId, ts: r.ts as number, event: JSON.parse(r.data_json as string) as HqEvent }));
+  }
+
+  // ---------- decisions (게이트 입력 = 사람 개입) ----------
+  insertDecision(runId: string, gate: GateKind, round: number, decision: unknown): Decision {
+    const r = this.db
+      .prepare('INSERT INTO decisions (run_id, gate, round, decision_json, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(runId, gate, round, JSON.stringify(decision), nowIso());
+    return this.getDecision(Number(r.lastInsertRowid)) as Decision;
+  }
+
+  getDecision(id: number): Decision | undefined {
+    const r = this.db.prepare('SELECT * FROM decisions WHERE id = ?').get(id) as Row | undefined;
+    return r && { id: r.id as number, runId: r.run_id as string, gate: r.gate as GateKind, round: r.round as number, decision: parse(r.decision_json), consumed: r.consumed === 1, createdAt: r.created_at as string };
+  }
+
+  pendingDecision(runId: string, gate: GateKind, round: number): Decision | undefined {
+    const r = this.db.prepare('SELECT id FROM decisions WHERE run_id = ? AND gate = ? AND round = ? AND consumed = 0 ORDER BY id DESC LIMIT 1').get(runId, gate, round) as Row | undefined;
+    return r && this.getDecision(r.id as number);
+  }
+
+  consumeDecision(id: number): void {
+    this.db.prepare('UPDATE decisions SET consumed = 1 WHERE id = ?').run(id);
+  }
+
+  // ---------- lease (한 실행은 한 프로세스만 진행) ----------
+  /** 임대를 얻으면 true. 다른 살아 있는 프로세스가 최근 heartbeat를 남겼으면 false */
+  acquireLease(runId: string, pid: number, now: number, staleMs: number, isAlive: (pid: number) => boolean): boolean {
+    return this.tx(() => {
+      const run = this.getRun(runId);
+      if (!run) throw new Error(`실행 없음: ${runId}`);
+      if (run.ownerPid && run.ownerPid !== pid && isAlive(run.ownerPid) && run.heartbeatAt && now - run.heartbeatAt < staleMs) return false;
+      this.updateRun(runId, { ownerPid: pid, heartbeatAt: now });
+      return true;
+    });
+  }
+
+  heartbeat(runId: string, pid: number, now: number): void {
+    this.db.prepare('UPDATE runs SET heartbeat_at = ? WHERE id = ? AND owner_pid = ?').run(now, runId, pid);
+  }
+
+  releaseLease(runId: string, pid: number): void {
+    this.db.prepare('UPDATE runs SET owner_pid = NULL, heartbeat_at = NULL WHERE id = ? AND owner_pid = ?').run(runId, pid);
+  }
+}

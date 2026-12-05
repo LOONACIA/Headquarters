@@ -8,14 +8,23 @@
 > |---|---|
 > | M0 뼈대 | 완료 (2026-12-05) |
 > | M1 어댑터 3종 | 완료 (2026-12-05) |
-> | M2 워킹 스켈레톤 | 다음 |
-> | M3~M7 | 대기 |
+> | M2 워킹 스켈레톤 | 완료 (2026-12-05) |
+> | M3 라우팅과 재시도 | 다음 |
+> | M4~M7 | 대기 |
 >
 > **M1에서 알게 된 것** (실제 `hq agent-run` 실행, 녹화는 `packages/adapters/test/fixtures/*/m1-*`)
 > - 세 에이전트 모두 샘플 worktree에서 구조화 출력 성공. Claude 기본 모델은 `claude-opus-5-5`, Codex는 `gpt-6.2-sol`(rollout으로 확인), Codex resume도 `workspace-write` 유지.
 > - 시간 제한과 Ctrl+C 모두 샌드박스 안의 셸까지 남지 않음. Ctrl+C는 `scripts/check-ctrl-c.ps1`로 확인한다. 숨긴 콘솔에서 `hq agent-run`을 띄우고, 명령이 시작되면 `AttachConsole` + `GenerateConsoleCtrlEvent`로 진짜 CTRL_C_EVENT를 보낸 뒤, 프로세스 트리와 새로 생긴 프로세스가 남는지 비교한다. Codex 트리는 node(codex.js) → codex.exe → codex-command-runner → powershell.exe로, 샌드박스 명령도 트리 안에 있어 `taskkill /T`가 닿는다. M5 `hq cancel` 검증에도 같은 방식을 쓴다.
 > - **M2 구현 프롬프트에 반영**: Codex 샌드박스의 PowerShell은 실행 정책 때문에 `npm test`(npm.ps1)가 실패하고 Codex가 `npm.cmd test`로 다시 시도함 → "Windows에서는 `npm.cmd`, `npx.cmd`를 쓴다"를 넣는다. 앱이 직접 돌리는 정해진 검사도 PowerShell을 거치지 않게 `cmd.exe /d /s /c`로 실행한다.
 > - **M2 구현 프롬프트 또는 환경에 반영**: 샌드박스 사용자와 worktree 소유자가 달라 git이 "dubious ownership"을 냄(Codex가 `-c safe.directory`로 스스로 우회). 프롬프트에 알려 주거나 `GIT_CONFIG_PARAMETERS`로 넘기는 방법을 M2에서 확인한다(`*KEY*` 이름의 환경 변수는 Codex가 걸러 낼 수 있음).
+>
+> **M2에서 알게 된 것** (샘플 저장소 실제 실행, run `20261205-e363`: removeItem 추가)
+> - 설계(Claude 26초) → 자동 승인 → 구현(Codex) → 검사(`npm test`) → 검증(agy 37초, 기준 8개 모두 pass) → `--no-ff` 머지까지 사람 입력 없이 끝남. 앱 커밋은 `hq: spec approved`, `hq: implement attempt 1`, `hq: verify round 1`, `hq: merge …` 순서.
+> - **중단과 재개**: 구현 중(Codex가 명령을 실행하던 때) `hq run` 프로세스 트리를 강제 종료 → 남은 codex.exe 없음 → `hq resume`이 남은 단계를 `interrupted`로 바꾸고 같은 Codex 세션을 이어 가 49초 만에 끝냄. 세션 ID를 `started` 이벤트에서 바로 저장한 덕분.
+> - 다른 프로세스의 `hq log --follow`가 이벤트를 실시간으로 받고, 실행이 끝나면 스스로 종료함 (SQLite WAL에서 읽기와 쓰기 동시 진행).
+> - Codex는 프롬프트대로 `npm.cmd test`와 `git -c safe.directory=*`를 썼다. 샌드박스 사용자가 `~/.config/git/ignore`를 읽지 못한다는 git 경고가 나오지만 무해하다.
+> - 점검은 스크립트로 자동화했다(`scripts/make-sample-repo.mjs`로 샘플 생성, 실행·강제 종료·재개·로그 확인은 scratchpad 스크립트). 터미널 게이트는 입력·출력 스트림을 바꿔 끼워 테스트한다(`packages/cli/test/gates.test.ts`). 이 테스트에서 입력이 닫히면 질문이 끝나지 않던 버그를 찾아 고쳤다.
+> - M2 범위에서는 검사 실패, 검증 fail·blocked를 모두 사람에게 넘긴다. 사람에게 넘긴 실행에서는 취소만 고를 수 있다(M3에서 재시도·재검증·재설계 추가).
 
 ## Context
 기술 검증(①)이 끝났습니다. 세 CLI의 무인 실행, 구조화 출력, 권한, 개인 환경 격리, Playwright 방식 E2E를 `spikes/`에서 확인했고, 결과는 `docs/design.md`(4.2~4.4절, 7.2절)와 `spikes/RESULTS.md`에 반영했습니다.

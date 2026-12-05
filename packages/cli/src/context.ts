@@ -1,0 +1,78 @@
+// CLI 공통: 저장소·엔진 열기, 실행과 프로젝트 찾기, 편집기.
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { createAdapters } from '@hq/adapters';
+import { appPaths, Engine, git, gitRaw, isGitRepo, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
+
+export class CliError extends Error {
+  constructor(
+    message: string,
+    readonly exitCode = 2,
+  ) {
+    super(message);
+    this.name = 'CliError';
+  }
+}
+
+export interface Context {
+  store: Store;
+  paths: AppPaths;
+}
+
+export function openContext(): Context {
+  const paths = appPaths();
+  return { store: Store.open(paths.db), paths };
+}
+
+export function openEngine(ctx: Context): Engine {
+  return new Engine({ store: ctx.store, paths: ctx.paths, adapters: createAdapters({ agy: { appHome: ctx.paths.agentHome('agy') } }) });
+}
+
+/** 인자가 없으면 끝나지 않은 가장 최근 실행, 그것도 없으면 가장 최근 실행 */
+export function resolveRun(store: Store, idOrPrefix: string | undefined): Run {
+  if (idOrPrefix) {
+    const id = store.resolveRunId(idOrPrefix);
+    if (!id) throw new CliError(`실행을 찾을 수 없거나 여러 개입니다: ${idOrPrefix}`);
+    return store.getRun(id) as Run;
+  }
+  const runs = store.listRuns({ limit: 50 });
+  const active = runs.find((r) => !['done', 'failed', 'cancelled'].includes(r.status));
+  const run = active ?? runs[0];
+  if (!run) throw new CliError('실행이 없습니다. hq run "<목표>"로 시작하세요');
+  return run;
+}
+
+/** --project 값 또는 현재 폴더가 속한 저장소로 프로젝트를 찾는다 */
+export function resolveProject(store: Store, id: string | undefined, cwd = process.cwd()): Project {
+  if (id) {
+    const p = store.getProject(id);
+    if (!p) throw new CliError(`프로젝트가 없습니다: ${id} (hq project list)`);
+    return p;
+  }
+  if (isGitRepo(cwd)) {
+    const p = store.findProjectByRepo(normalizeRepoPath(repoRoot(cwd)));
+    if (p) return p;
+  }
+  const all = store.listProjects();
+  if (all.length === 1 && all[0]) return all[0];
+  throw new CliError(
+    all.length === 0
+      ? '등록된 프로젝트가 없습니다. 대상 저장소에서 hq project add를 실행하세요'
+      : `현재 폴더가 등록된 프로젝트가 아닙니다. --project로 지정하세요: ${all.map((p) => p.id).join(', ')}`,
+  );
+}
+
+export function normalizeRepoPath(p: string): string {
+  return path.resolve(p);
+}
+
+/** 사용자의 git 편집기(GIT_EDITOR, core.editor, VISUAL, EDITOR 순)로 파일을 연다. 닫힐 때까지 기다린다 */
+export function openEditor(file: string, cwd = process.cwd()): void {
+  const editor = (gitRaw(cwd, ['var', 'GIT_EDITOR']).stdout.trim() || (process.platform === 'win32' ? 'notepad' : 'vi')).trim();
+  const r = spawnSync(`${editor} "${file}"`, { stdio: 'inherit', shell: true, windowsHide: false });
+  if (r.status !== 0) throw new CliError(`편집기가 오류로 끝났습니다 (${editor}, 종료 코드 ${r.status})`);
+}
+
+export function shortCommit(cwd: string, rev: string): string {
+  return git(cwd, 'rev-parse', '--short', rev);
+}

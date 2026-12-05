@@ -1,0 +1,129 @@
+// git 호출 (설계 9절). 모든 호출에 긴 경로와 한글 경로 설정을 넣는다.
+// 커밋 작성자는 사용자의 git 설정을 그대로 쓴다 (결정 35).
+import { spawnSync } from 'node:child_process';
+
+const BASE_ARGS = ['-c', 'core.longpaths=true', '-c', 'core.quotepath=false'];
+
+export interface GitResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export class GitError extends Error {
+  constructor(
+    readonly args: readonly string[],
+    readonly result: GitResult,
+  ) {
+    super(`git ${args.join(' ')} 실패 (${result.code}): ${(result.stderr || result.stdout).trim().slice(0, 500)}`);
+    this.name = 'GitError';
+  }
+}
+
+export function gitRaw(cwd: string, args: readonly string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}): GitResult {
+  const r = spawnSync('git', [...BASE_ARGS, ...args], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...(options.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
+    ...(options.input !== undefined ? { input: options.input } : {}),
+  });
+  if (r.error) return { code: null, stdout: '', stderr: r.error.message };
+  return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+/** 성공하면 stdout(끝 공백 제거), 실패하면 GitError */
+export function git(cwd: string, ...args: string[]): string {
+  const r = gitRaw(cwd, args);
+  if (r.code !== 0) throw new GitError(args, r);
+  return r.stdout.replace(/\s+$/, '');
+}
+
+export function isGitRepo(dir: string): boolean {
+  return gitRaw(dir, ['rev-parse', '--is-inside-work-tree']).stdout.trim() === 'true';
+}
+
+export function repoRoot(dir: string): string {
+  return git(dir, 'rev-parse', '--show-toplevel');
+}
+
+export function headCommit(cwd: string): string {
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+export function currentBranch(cwd: string): string | null {
+  const r = gitRaw(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+/** 기본 브랜치: origin/HEAD가 있으면 그것, 없으면 main/master 중 있는 것, 그것도 없으면 현재 브랜치 */
+export function defaultBranch(repo: string): string {
+  const origin = gitRaw(repo, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+  if (origin.code === 0 && origin.stdout.trim()) return origin.stdout.trim().replace(/^origin\//, '');
+  for (const b of ['main', 'master']) if (branchExists(repo, b)) return b;
+  const cur = currentBranch(repo);
+  if (cur) return cur;
+  throw new Error('기본 브랜치를 정할 수 없습니다');
+}
+
+export function branchExists(repo: string, branch: string): boolean {
+  return gitRaw(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).code === 0;
+}
+
+/** `git status --porcelain` 줄 목록 */
+export function statusLines(cwd: string, options: { untracked?: boolean; paths?: string[] } = {}): string[] {
+  const args = ['status', '--porcelain=v1', `--untracked-files=${options.untracked === false ? 'no' : 'all'}`];
+  if (options.paths?.length) args.push('--', ...options.paths);
+  return git(cwd, ...args)
+    .split('\n')
+    .filter((l) => l.trim());
+}
+
+export function addWorktreeDetached(repo: string, worktree: string, commit: string): void {
+  git(repo, 'worktree', 'add', '--detach', worktree, commit);
+}
+
+export function removeWorktree(repo: string, worktree: string): void {
+  const r = gitRaw(repo, ['worktree', 'remove', '--force', worktree]);
+  if (r.code !== 0) gitRaw(repo, ['worktree', 'prune']);
+}
+
+/** 변경이 있으면 모두 스테이징하고 커밋해 새 HEAD를 돌려준다. 변경이 없으면 null. */
+export function commitAll(cwd: string, message: string, options: { exclude?: readonly string[] } = {}): string | null {
+  const pathspec = ['.', ...(options.exclude ?? []).map((p) => `:(exclude)${p}`)];
+  git(cwd, 'add', '-A', '--', ...pathspec);
+  if (gitRaw(cwd, ['diff', '--cached', '--quiet']).code === 0) return null;
+  git(cwd, 'commit', '-q', '--no-verify', '-m', message);
+  return headCommit(cwd);
+}
+
+/** 지정한 경로만 커밋 */
+export function commitPaths(cwd: string, paths: readonly string[], message: string): string | null {
+  git(cwd, 'add', '-A', '--', ...paths);
+  if (gitRaw(cwd, ['diff', '--cached', '--quiet', '--', ...paths]).code === 0) return null;
+  git(cwd, 'commit', '-q', '--no-verify', '-m', message, '--', ...paths);
+  return headCommit(cwd);
+}
+
+export function commitCount(cwd: string, from: string, to = 'HEAD'): number {
+  return Number(git(cwd, 'rev-list', '--count', `${from}..${to}`));
+}
+
+/** 검증자에게 줄 diff. `.headquarters/`와 lockfile은 뺀다 (②계획 프롬프트 절). */
+export const DIFF_EXCLUDES = ['.headquarters', '**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/bun.lockb', '**/Cargo.lock', '**/poetry.lock', '**/go.sum'];
+
+export function diffForReview(cwd: string, base: string, maxBytes = 120_000): { diff: string; truncated: boolean; stat: string } {
+  const pathspec = ['.', ...DIFF_EXCLUDES.map((p) => `:(exclude,glob)${p}`)];
+  const diff = git(cwd, 'diff', '--no-color', `${base}..HEAD`, '--', ...pathspec);
+  const stat = git(cwd, 'diff', '--stat', '--no-color', `${base}..HEAD`, '--', ...pathspec);
+  const bytes = Buffer.byteLength(diff, 'utf8');
+  if (bytes <= maxBytes) return { diff, truncated: false, stat };
+  return { diff: Buffer.from(diff, 'utf8').subarray(0, maxBytes).toString('utf8'), truncated: true, stat };
+}
+
+/** base 커밋에서 파일 내용 (없으면 null) */
+export function showFileAt(cwd: string, commit: string, file: string): string | null {
+  const r = gitRaw(cwd, ['show', `${commit}:${file}`]);
+  return r.code === 0 ? r.stdout : null;
+}
