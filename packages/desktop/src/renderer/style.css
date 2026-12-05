@@ -1203,6 +1203,34 @@ textarea.input {
 .gate details {
   margin: 8px 0;
 }
+/* 결재 버튼은 패널이 길어도 화면 아래에 붙어 있다 */
+.gate-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 12px -10px -8px;
+  padding: 8px 10px 8px;
+  background: #3a2e20;
+  border-top: 2px solid #6b4e1c;
+}
+.results-fold {
+  margin: 8px 0;
+}
+.goal-more summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-family: var(--px);
+  font-size: 12px;
+}
+.goal-full {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 2px solid rgba(0, 0, 0, 0.35);
+}
 .gate summary {
   cursor: pointer;
   color: var(--gold);

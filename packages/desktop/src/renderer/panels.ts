@@ -53,6 +53,12 @@ export function statusBadge(status: RunDetail['run']['status']): HTMLElement {
 
 // ---------------------------------------------------------------- 머리
 
+/** 의뢰의 첫 줄 (제목으로 쓴다) */
+export function goalTitle(goal: string): string {
+  return (goal.trim().split('\n')[0] ?? goal).trim();
+}
+const goalRest = (goal: string) => goal.trim().includes('\n');
+
 export function detailHead(d: RunDetail, project: Project | undefined, ctx: PanelCtx): HTMLElement {
   const r = d.run;
   const terminal = isTerminalStatus(r.status);
@@ -82,7 +88,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     'div',
     { class: 'detail-head' },
     h('div', { class: 'chips' }, chips),
-    h('h2', { class: 'goal', title: r.goal }, r.goal),
+    h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
+    goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
     r.statusReason ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
     r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
     h(
@@ -164,7 +171,7 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
     h('label', { class: 'field' }, h('span', null, '브랜치 이름 (hq/<날짜>-이름)'), slug),
     h('label', { class: 'field' }, h('span', null, '수정 요청 메모'), feedback),
     hint,
-    h('div', { class: 'buttons' }, approve, revise, cancel),
+    h('div', { class: 'buttons gate-actions' }, approve, revise, cancel),
   );
 }
 
@@ -198,7 +205,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
-    h('div', { class: 'buttons' }, merge, pr, cancel),
+    h('div', { class: 'buttons gate-actions' }, merge, pr, cancel),
   );
 }
 
@@ -310,7 +317,10 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
           ),
         )
       : null,
-    resultsList(results, false),
+    // 결재 패널에서는 모두 합격이면 기준별 결과를 접어 둔다 (결재 버튼이 멀리 밀리지 않게)
+    o.compact && results.length > 0 && count('pass') === results.length
+      ? h('details', { class: 'results-fold' }, h('summary', null, `기준별 결과 ${results.length}개 (모두 합격)`), resultsList(results, false))
+      : resultsList(results, false),
     r.e2e?.tests.length
       ? h(
           'details',

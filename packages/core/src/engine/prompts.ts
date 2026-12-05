@@ -32,6 +32,9 @@ function checksSection(checks: readonly CheckConfig[], baselineFailures: readonl
   return s;
 }
 
+/** 화면 말풍선에 그대로 보이므로, 진행 중에 남기는 말도 한국어로 */
+export const PROGRESS_LANGUAGE = '작업하면서 남기는 짧은 진행 설명과 마지막 요약은 한국어로 쓰세요.';
+
 function criteriaList(criteria: readonly Criterion[]): string {
   return criteria.map((c) => `- ${c.id} [${c.verify}] ${c.desc}`).join('\n');
 }
@@ -69,6 +72,7 @@ export function designPrompt(i: DesignPromptInput): string {
   let p = `당신은 소프트웨어 설계 담당입니다. 현재 폴더는 대상 저장소의 작업 사본입니다.
 저장소를 읽고, 아래 목표를 구현하기 위한 설계를 작성하세요.
 **파일은 절대 수정하지 마세요.** 구현은 다른 에이전트가 이 설계 문서만 보고 합니다. 그 에이전트는 당신과의 대화를 볼 수 없습니다.
+${PROGRESS_LANGUAGE}
 
 ## 목표
 
@@ -217,6 +221,7 @@ export function implementPrompt(i: ImplementPromptInput): string {
       '당신은 구현 담당입니다. 명세가 바뀌었습니다. 작업 폴더에는 이전 명세로 만든 구현이 이미 들어 있습니다. 아래의 새 명세에 맞게 코드와 테스트를 고치세요. 새 명세에 없는 이전 동작은 정리하세요.',
   };
   return `${head[i.mode]}
+${PROGRESS_LANGUAGE}
 
 ## 규칙
 
@@ -270,6 +275,7 @@ export function soloPrompt(i: SoloPromptInput): string {
       : '당신은 아래 목표를 혼자 끝까지 처리합니다. 현재 폴더는 대상 저장소의 작업 사본입니다. 저장소를 읽고, 무엇을 어떻게 만들지 스스로 정하고, 구현하고, 테스트하세요.';
   const dev = i.devServer ? `## 개발 서버\n\n이 프로젝트의 개발 서버는 \`${i.devServer.command}\`(${i.devServer.url})입니다. 명령과 주소(포트)를 바꾸지 마세요.\n\n` : '';
   return `${head}
+${PROGRESS_LANGUAGE}
 
 ## 목표
 
@@ -368,6 +374,7 @@ const VERDICT_RULES = `- 완료 기준마다 결과를 하나씩 내세요. 모�
 export function verifyPrompt(i: VerifyPromptInput): string {
   return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 구현이 완료 기준을 만족하는지 판정하세요.
 **파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
+${PROGRESS_LANGUAGE}
 
 ${verifyContext(i)}
 ## 판정 규칙
@@ -394,6 +401,7 @@ export function verifyE2eWritePrompt(i: VerifyE2eWriteInput): string {
 2. 다음: 앱이 테스트를 실행한 결과(스크린샷 포함)를 이 대화에 이어서 주면, 그때 기준별로 판정합니다.
 **파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
 앱이 ${i.url} 에 이 구현의 개발 서버를 띄워 두었습니다. 브라우저나 URL 도구는 쓰지 말고, 아래 "첫 화면 DOM"과 저장소 코드로 화면 구조를 파악하세요.
+${PROGRESS_LANGUAGE}
 
 ${verifyContext(i)}
 ## 첫 화면 DOM (앱이 ${i.url} 을 열어 뜬 것, 스크립트·스타일 본문 제외)
