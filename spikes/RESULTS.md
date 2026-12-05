@@ -162,8 +162,8 @@ node spikes/s8-cancel.mjs $work              # S8 취소
 2. 대상 저장소의 CLAUDE.md와 AGENTS.md는 앱이 읽어서 프롬프트에 넣는다.
 3. 프롬프트는 항상 stdin으로 넘긴다. 가변 인자 옵션은 인자 맨 끝에 둔다.
 4. Codex는 `node codex.js`로 실행한다. `resume`할 때는 `-c`로 샌드박스와 네트워크 설정을 다시 넘긴다.
-5. Codex의 `%TEMP%` 쓰기 허용 여부 → **결정 필요**
-6. Claude의 사용 한도는 `rate_limit_event`로 감지한다. 선제 일시정지를 할지 → **결정 필요**
+5. Codex의 `%TEMP%` 쓰기는 **허용한다** (2026-12-05 결정. 빌드 도구에 필요).
+6. Claude의 사용 한도는 `rate_limit_event`로 감지한다. **한도에 실제로 걸렸을 때만 멈춘다** (2026-12-05 결정. 사용률 기준 선제 정지는 하지 않음).
 7. 성공 판정: Claude는 `result.subtype`과 `is_error`, Codex는 `turn.completed` 여부와 `-o` 파일의 스키마 검증으로 한다.
 
 ## 남은 일
