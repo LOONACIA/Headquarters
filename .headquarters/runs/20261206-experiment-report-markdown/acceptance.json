@@ -1,0 +1,61 @@
+{
+  "runId": "20261206-5881",
+  "goal": "`hq experiment report`에 `--markdown <파일>` 옵션을 추가해 줘. 비교 표를 마크다운으로 저장한다(실험마다 표 하나, 여러 건이면 맨 위에 합계). `--csv`와 함께 쓸 수 있다.",
+  "designRound": 1,
+  "criteria": [
+    {
+      "id": "AC-1",
+      "desc": "`hq experiment report --markdown <파일>`을 실행하면 해당 경로에 UTF-8(BOM 없음) 마크다운 파일이 생기고, 내용은 `toMarkdown(results)`의 결과와 같다. `--json`이 아니면 `마크다운 저장: <파일> (<N>건)`을 출력한다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-2",
+      "desc": "`toMarkdown`은 실험마다 `## 비교: 파이프라인 <id> ↔ 단독 <id> (<agent>)` 제목, `- 의뢰:`와 `- 채점:` 줄, 머리 행이 `| 항목 | 파이프라인 | 단독 (<agent>) |`인 비교 표 하나(터미널과 같은 10행, 예: `| 기준 통과 | 2/2 (100%) | 1/2 (50%) |`)를 만들고, notes가 있으면 `> ※ …` 줄을 붙인다. 파일은 `# 비교 실험 보고 (N건)`으로 시작한다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-3",
+      "desc": "결과가 2건 이상이면 `## 합계 N건` 섹션(평균 기준 통과율, 모든 기준 통과 행의 표)이 첫 번째 `## 비교:`보다 앞에 오고, 1건이면 합계 섹션이 없다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-4",
+      "desc": "`--csv`와 `--markdown`을 함께 주면 명령이 0을 반환하고 두 파일이 모두 생긴다. CSV 형식(BOM, 열)은 바뀌지 않는다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-5",
+      "desc": "마크다운 셀과 문장의 `|`는 `\\|`로, 줄바꿈은 공백으로 바뀌어 표가 깨지지 않는다(예: goal `a | b\\nc`는 `- 의뢰: a \\| b`).",
+      "verify": "test"
+    },
+    {
+      "id": "AC-6",
+      "desc": "비교 표 행과 합계 값을 공통 순수 함수(`comparisonSummary`, `totalsSummary` 또는 같은 역할의 함수)에서 만들어 터미널 출력과 마크다운이 함께 쓴다. 기존 printComparison 출력과 CSV 테스트는 고치지 않고 통과한다.",
+      "verify": "review"
+    },
+    {
+      "id": "AC-7",
+      "desc": "`EXPERIMENT_HELP`의 report 옵션에 `--markdown <파일>` 설명이 추가되고, main.ts의 experiment summary에 마크다운이 언급된다.",
+      "verify": "review"
+    },
+    {
+      "id": "AC-8",
+      "desc": "`npm run build`와 `npm test`가 통과한다.",
+      "verify": "test"
+    }
+  ],
+  "openQuestions": [
+    {
+      "id": "Q1",
+      "question": "마크다운에 에이전트별 상세(호출·시간·비용·토큰)도 넣을까요?",
+      "proposal": "넣지 않습니다. 목표가 '실험마다 표 하나'라서 비교 표만 넣고, 상세는 CSV로 봅니다.",
+      "decision": "넣지 않습니다. 목표가 '실험마다 표 하나'라서 비교 표만 넣고, 상세는 CSV로 봅니다."
+    },
+    {
+      "id": "Q2",
+      "question": "결과가 0건일 때도 마크다운 파일을 만들까요?",
+      "proposal": "CSV와 똑같이 파일을 만들고, `# 비교 실험 보고 (0건)`과 '단독 실행이 없습니다.'를 씁니다.",
+      "decision": "CSV와 똑같이 파일을 만들고, `# 비교 실험 보고 (0건)`과 '단독 실행이 없습니다.'를 씁니다."
+    }
+  ]
+}

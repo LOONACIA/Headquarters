@@ -1,10 +1,10 @@
 // hq experiment report: 비교 표와 CSV (②계획 M6)
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appPaths, Engine, experimentResult, parseProjectConfig, Store, type DesignOutput, type ImplementOutput, type SoloOutput, type VerifyOutput } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
-import { duration, printComparison, toCsv } from '../src/commands/experiment.js';
+import { duration, experimentCommand, printComparison, toCsv, toMarkdown } from '../src/commands/experiment.js';
 
 const DESIGN: DesignOutput = {
   slug: 'hello',
@@ -28,12 +28,13 @@ const verdicts = (second: 'pass' | 'fail'): VerifyOutput => ({
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const c of cleanups.splice(0)) c();
 });
 
 async function experiment() {
   const t = makeTempRepo({ 'README.md': '# 샘플\n' });
-  const store = Store.open(path.join(t.hqHome, 'hq.db'));
+  const store = Store.open(appPaths(t.hqHome).db);
   cleanups.push(() => {
     store.close();
     t.cleanup();
@@ -54,7 +55,7 @@ async function experiment() {
   await engine.advance(run.id);
   const solo = engine.createSoloRun(run.id);
   await engine.advance(solo.id);
-  return { store, pipelineId: run.id, soloId: solo.id };
+  return { store, pipelineId: run.id, soloId: solo.id, hqHome: t.hqHome };
 }
 
 describe('hq experiment report', { timeout: 30_000 }, () => {
@@ -86,6 +87,74 @@ describe('hq experiment report', { timeout: 30_000 }, () => {
     expect(cells[header.indexOf('pass_rate')]).toBe('0.500');
     expect(cells[header.indexOf('same_verifier')]).toBe('true');
     expect(cells[header.indexOf('codex_calls')]).toBe('');
+  });
+
+  it('단일 실험의 비교 표 10행과 메모를 마크다운으로 표시한다', async () => {
+    const { store, pipelineId, soloId } = await experiment();
+    const x = experimentResult(store, soloId);
+    const md = toMarkdown([{ ...x, notes: ['첫 메모', '둘째 메모'] }]);
+    const lines = md.split('\n');
+    expect(lines[0]).toBe('# 비교 실험 보고 (1건)');
+    expect(lines).toContain('## 비교: 파이프라인 ' + pipelineId + ' ↔ 단독 ' + soloId + ' (claude-code)');
+    expect(lines).toContain('- 의뢰: ' + x.goal.split('\n')[0]);
+    expect(md).toContain('- 채점: 승인된 완료 기준');
+    expect(md).not.toContain('## 합계');
+    expect(md).not.toContain('에이전트별');
+    const table = lines.filter((line) => line.startsWith('|'));
+    expect(table).toHaveLength(12);
+    expect(table[0]).toBe('| 항목 | 파이프라인 | 단독 (claude-code) |');
+    expect(table[1]).toBe('| --- | --- | --- |');
+    expect(table).toContain('| 기준 통과 | 2/2 (100%) | 1/2 (50%) |');
+    expect(md.endsWith('\n\n> ※ 첫 메모\n> ※ 둘째 메모\n')).toBe(true);
+  });
+
+  it('여러 실험의 합계 표를 비교 표 앞에 둔다', async () => {
+    const { store, soloId } = await experiment();
+    const x = experimentResult(store, soloId);
+    const md = toMarkdown([x, x]);
+    expect(md).toMatch(/^# 비교 실험 보고 \(2건\)\n\n## 합계 2건\n\n/);
+    expect(md.match(/^## 비교:/gm)).toHaveLength(2);
+    expect(md).toContain('| 평균 기준 통과율 | 100% (2건) | 50% (2건) |');
+    expect(md).toContain('| 모든 기준 통과 | 2건 | 0건 |');
+  });
+
+  it('마크다운의 파이프와 역슬래시를 이스케이프하고 메모의 줄바꿈을 공백으로 바꾼다', async () => {
+    const { store, soloId } = await experiment();
+    const x = experimentResult(store, soloId);
+    const md = toMarkdown([{ ...x, soloAgent: 'a|b\nc', goal: 'a | b\r\nc', notes: ['x|y\r\nz\\w'] }]);
+    expect(md).toContain('| 항목 | 파이프라인 | 단독 (a\\|b c) |');
+    expect(md).toContain('- 의뢰: a \\| b\n');
+    expect(md).toContain('> ※ x\\|y z\\\\w\n');
+    expect(md).not.toContain('\r');
+  });
+
+  it('결과가 없으면 빈 보고서 안내를 표시한다', () => {
+    expect(toMarkdown([])).toBe('# 비교 실험 보고 (0건)\n\n단독 실행이 없습니다.\n');
+  });
+
+  it('마크다운만 저장하고 저장 메시지를 출력한다', async () => {
+    const { store, soloId, hqHome } = await experiment();
+    vi.stubEnv('HQ_HOME', hqHome);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const mdPath = path.join(hqHome, 'r.md');
+    expect(await experimentCommand(['report', soloId, '--markdown', mdPath])).toBe(0);
+    const md = readFileSync(mdPath, 'utf8');
+    expect(md.startsWith('\uFEFF')).toBe(false);
+    expect(md).toBe(toMarkdown([experimentResult(store, soloId)]));
+    expect(log).toHaveBeenCalledWith('마크다운 저장: ' + mdPath + ' (1건)\n');
+  });
+
+  it('CSV와 마크다운을 함께 저장하고 JSON 출력에는 저장 메시지를 넣지 않는다', async () => {
+    const { store, soloId, hqHome } = await experiment();
+    vi.stubEnv('HQ_HOME', hqHome);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const csvPath = path.join(hqHome, 'r.csv');
+    const mdPath = path.join(hqHome, 'r.md');
+    expect(await experimentCommand(['report', soloId, '--csv', csvPath, '--markdown', mdPath, '--json'])).toBe(0);
+    const x = experimentResult(store, soloId);
+    expect(readFileSync(csvPath, 'utf8')).toBe('\uFEFF' + toCsv([x]));
+    expect(readFileSync(mdPath, 'utf8')).toBe(toMarkdown([x]));
+    expect(log.mock.calls).toEqual([[JSON.stringify([x], null, 2)]]);
   });
 
   it('시간 표시', () => {

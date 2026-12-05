@@ -28,6 +28,7 @@ report 옵션:
   --project <ID>    그 프로젝트의 단독 실행만
   --limit <N>       최근 N개 (기본 20)
   --csv <파일>      CSV로도 저장 (UTF-8 BOM, 엑셀에서 바로 열림)
+  --markdown <파일> 마크다운으로도 저장 (실험마다 표 하나, 여러 건이면 맨 위에 합계)
   --json            JSON으로 출력`;
 
 export async function experimentCommand(argv: string[]): Promise<number> {
@@ -101,7 +102,7 @@ async function reportCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { project: { type: 'string' }, limit: { type: 'string' }, csv: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { project: { type: 'string' }, limit: { type: 'string' }, csv: { type: 'string' }, markdown: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) {
     console.log(EXPERIMENT_HELP);
@@ -113,6 +114,10 @@ async function reportCommand(argv: string[]): Promise<number> {
     if (values.csv) {
       writeFileSync(values.csv, `﻿${toCsv(results)}`);
       if (!values.json) console.log(`CSV 저장: ${values.csv} (${results.length}건)\n`);
+    }
+    if (values.markdown) {
+      writeFileSync(values.markdown, toMarkdown(results));
+      if (!values.json) console.log(`마크다운 저장: ${values.markdown} (${results.length}건)\n`);
     }
     if (values.json) {
       console.log(JSON.stringify(results, null, 2));
@@ -171,39 +176,52 @@ function score(m: RunMetrics | null): string {
 
 const yes = (b: boolean | null, label = '같음') => (b === null ? '확인 못 함' : b ? `${label} ✓` : '다름 ✗');
 
-export function printComparison(x: ExperimentResult): void {
+type SummaryRow = [label: string, pipeline: string, solo: string];
+
+function comparisonSummary(x: ExperimentResult): { title: string; goal: string; grading: string; rows: SummaryRow[]; notes: string[] } {
   const p = x.pipeline;
   const s = x.solo;
   const verifier = s.verifier ?? p?.verifier;
-  console.log(`━━ 비교: 파이프라인 ${p?.runId ?? '(없음)'} ↔ 단독 ${s.runId} (${x.soloAgent})`);
-  console.log(`의뢰: ${x.goal.split('\n')[0]}`);
-  console.log(
-    `채점: 승인된 완료 기준 r${s.specRound ?? '?'} (${s.criteria?.total ?? p?.criteria?.total ?? '?'}개, 기준 ${yes(x.sameSpec)}) · 검증 ${verifier ? `${verifier.agent} (${verifier.models.join(', ') || '모델 모름'})` : '-'} ${yes(x.sameVerifier)} · 격리 ${yes(x.sameIsolation)}`,
-  );
-  const W = 24;
-  const C = 22;
-  const row = (label: string, a: string, b: string) => console.log(`${padDisplay(label, W)}${padDisplay(a, C)}${b}`);
   const dash = (m: RunMetrics | null, f: (m: RunMetrics) => string) => (m ? f(m) : '-');
-  console.log('');
-  row('', '파이프라인', `단독 (${x.soloAgent})`);
-  row('상태', dash(p, (m) => STATUS_LABEL[m.status]), STATUS_LABEL[s.status]);
-  row('기준 통과', score(p), score(s));
-  row('  fail · blocked', dash(p, (m) => (m.criteria ? `${m.criteria.fail} · ${m.criteria.blocked}` : '-')), s.criteria ? `${s.criteria.fail} · ${s.criteria.blocked}` : '-');
   const checks = (m: RunMetrics) => (m.checksPassed === null ? '-' : m.checksPassed ? '통과' : '실패');
-  row('정해진 검사 (마지막)', dash(p, checks), checks(s));
-  row('구현 회차 (재시도)', dash(p, (m) => `${m.implAttempts} (${m.implRetries})`), `${s.implAttempts} (재시도 없음)`);
-  row('설계 복귀', dash(p, (m) => String(m.designReturns)), '-');
-  row('검증 회차', dash(p, (m) => String(m.verifyRounds)), String(s.verifyRounds));
-  row('사람 결정 (길드장 호출)', dash(p, (m) => `${m.decisions} (${m.escalations})`), `${s.decisions} (${s.escalations})`);
-  row('실행 시간 (대기 제외)', dash(p, (m) => duration(m.activeMs)), duration(s.activeMs));
   const cost = (m: RunMetrics) => {
     const known = m.agents.filter((a) => a.costUsd !== null);
     return known.length ? `$${known.reduce((t, a) => t + (a.costUsd ?? 0), 0).toFixed(2)} (${known.map((a) => a.agent).join(', ')}만)` : '-';
   };
-  row('비용 (알려 준 것만)', dash(p, cost), cost(s));
+  return {
+    title: `비교: 파이프라인 ${p?.runId ?? '(없음)'} ↔ 단독 ${s.runId} (${x.soloAgent})`,
+    goal: x.goal.split('\n')[0]!,
+    grading: `승인된 완료 기준 r${s.specRound ?? '?'} (${s.criteria?.total ?? p?.criteria?.total ?? '?'}개, 기준 ${yes(x.sameSpec)}) · 검증 ${verifier ? `${verifier.agent} (${verifier.models.join(', ') || '모델 모름'})` : '-'} ${yes(x.sameVerifier)} · 격리 ${yes(x.sameIsolation)}`,
+    rows: [
+      ['상태', dash(p, (m) => STATUS_LABEL[m.status]), STATUS_LABEL[s.status]],
+      ['기준 통과', score(p), score(s)],
+      ['  fail · blocked', dash(p, (m) => (m.criteria ? `${m.criteria.fail} · ${m.criteria.blocked}` : '-')), s.criteria ? `${s.criteria.fail} · ${s.criteria.blocked}` : '-'],
+      ['정해진 검사 (마지막)', dash(p, checks), checks(s)],
+      ['구현 회차 (재시도)', dash(p, (m) => `${m.implAttempts} (${m.implRetries})`), `${s.implAttempts} (재시도 없음)`],
+      ['설계 복귀', dash(p, (m) => String(m.designReturns)), '-'],
+      ['검증 회차', dash(p, (m) => String(m.verifyRounds)), String(s.verifyRounds)],
+      ['사람 결정 (길드장 호출)', dash(p, (m) => `${m.decisions} (${m.escalations})`), `${s.decisions} (${s.escalations})`],
+      ['실행 시간 (대기 제외)', dash(p, (m) => duration(m.activeMs)), duration(s.activeMs)],
+      ['비용 (알려 준 것만)', dash(p, cost), cost(s)],
+    ],
+    notes: x.notes,
+  };
+}
+
+export function printComparison(x: ExperimentResult): void {
+  const { title, goal, grading, rows, notes } = comparisonSummary(x);
+  console.log(`━━ ${title}`);
+  console.log(`의뢰: ${goal}`);
+  console.log(`채점: ${grading}`);
+  const W = 24;
+  const C = 22;
+  const row = (label: string, a: string, b: string) => console.log(`${padDisplay(label, W)}${padDisplay(a, C)}${b}`);
+  console.log('');
+  row('', '파이프라인', `단독 (${x.soloAgent})`);
+  for (const cells of rows) row(...cells);
 
   console.log('\n에이전트별: 호출 · 시간 · 비용 · 토큰 입력(캐시)/출력');
-  for (const [label, m] of [['파이프라인', p], ['단독', s]] as const) {
+  for (const [label, m] of [['파이프라인', x.pipeline], ['단독', x.solo]] as const) {
     if (!m) continue;
     m.agents.forEach((a, i) => {
       const c = a.costUsd !== null ? `$${a.costUsd.toFixed(2)}` : '-';
@@ -212,18 +230,56 @@ export function printComparison(x: ExperimentResult): void {
       );
     });
   }
-  for (const n of x.notes) console.log(`※ ${n}`);
+  for (const n of notes) console.log(`※ ${n}`);
 }
 
-function printTotals(results: ExperimentResult[]): void {
+function totalsSummary(results: ExperimentResult[]): { count: number; rows: SummaryRow[] } {
   const avg = (xs: (number | null)[]) => {
     const v = xs.filter((x): x is number => x !== null);
     return v.length ? `${Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100)}% (${v.length}건)` : '-';
   };
-  console.log(`━━ 합계 ${results.length}건`);
-  console.log(`평균 기준 통과율: 파이프라인 ${avg(results.map((r) => r.pipeline?.passRate ?? null))} · 단독 ${avg(results.map((r) => r.solo.passRate))}`);
   const full = (pick: (r: ExperimentResult) => RunMetrics | null) => results.filter((r) => pick(r)?.criteria && pick(r)!.criteria!.pass === pick(r)!.criteria!.total).length;
-  console.log(`모든 기준 통과: 파이프라인 ${full((r) => r.pipeline)}건 · 단독 ${full((r) => r.solo)}건`);
+  return {
+    count: results.length,
+    rows: [
+      ['평균 기준 통과율', avg(results.map((r) => r.pipeline?.passRate ?? null)), avg(results.map((r) => r.solo.passRate))],
+      ['모든 기준 통과', `${full((r) => r.pipeline)}건`, `${full((r) => r.solo)}건`],
+    ],
+  };
+}
+
+function printTotals(results: ExperimentResult[]): void {
+  const { count, rows } = totalsSummary(results);
+  console.log(`━━ 합계 ${count}건`);
+  for (const [label, pipeline, solo] of rows) console.log(`${label}: 파이프라인 ${pipeline} · 단독 ${solo}`);
+}
+
+function mdCell(s: string): string {
+  return s.replaceAll('\\', '\\\\').replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
+}
+
+function markdownTable(header: SummaryRow, rows: SummaryRow[]): string {
+  const row = (cells: SummaryRow) => `| ${cells.map((cell) => mdCell(cell.trim())).join(' | ')} |`;
+  return [row(header), '| --- | --- | --- |', ...rows.map(row)].join('\n');
+}
+
+export function toMarkdown(results: ExperimentResult[]): string {
+  const sections = [`# 비교 실험 보고 (${results.length}건)`];
+  if (results.length === 0) sections.push('단독 실행이 없습니다.');
+  if (results.length > 1) {
+    const { count, rows } = totalsSummary(results);
+    sections.push(`## 합계 ${count}건`, markdownTable(['지표', '파이프라인', '단독'], rows));
+  }
+  for (const x of results) {
+    const { title, goal, grading, rows, notes } = comparisonSummary(x);
+    sections.push(
+      `## ${mdCell(title)}`,
+      `- 의뢰: ${mdCell(goal.replace(/\r$/, ''))}\n- 채점: ${mdCell(grading)}`,
+      markdownTable(['항목', '파이프라인', `단독 (${x.soloAgent})`], rows),
+    );
+    if (notes.length) sections.push(notes.map((note) => `> ※ ${mdCell(note)}`).join('\n'));
+  }
+  return sections.join('\n\n') + '\n';
 }
 
 // ---------- CSV ----------
