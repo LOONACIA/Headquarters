@@ -2,6 +2,7 @@
 import type {
   Attempt,
   CancelResult,
+  Criterion,
   DesignDecision,
   DesignOutput,
   EscalationDecision,
@@ -36,7 +37,7 @@ export interface FinalGateView {
 }
 
 export type GateView =
-  | { gate: 'design'; round: number; design: DesignOutput }
+  | { gate: 'design'; round: number; design: DesignOutput; /** 2회차부터: 직전 회차의 완료 기준 */ previousCriteria?: Criterion[] }
   | { gate: 'final'; info: FinalGateView }
   | { gate: 'escalation'; info: EscalationGateInfo; reason: string | null };
 

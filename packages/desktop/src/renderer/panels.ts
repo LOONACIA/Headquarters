@@ -1,6 +1,7 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
-import type { EscalationAction, Project, VerifyResult } from '@hq/core';
+import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, resultText, statusTone } from '../shared/labels.js';
+import { criteriaChanges } from '../shared/criteria.js';
 import type { Decision, RunDetail } from '../shared/rpc.js';
 import { api } from './api.js';
 import { ask } from './dialogs.js';
@@ -114,12 +115,12 @@ export function gateKey(d: RunDetail): string {
 export function gatePanel(d: RunDetail, ctx: PanelCtx): HTMLElement | null {
   const g = d.gateView;
   if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, icon('bell'), '결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.')) : null;
-  if (g.gate === 'design') return designGate(d, g.round, g.design, ctx);
+  if (g.gate === 'design') return designGate(d, g.round, g.design, g.previousCriteria, ctx);
   if (g.gate === 'final') return finalGate(d, g.info, ctx);
   return escalationGate(d, g.info, g.reason, ctx);
 }
 
-function designGate(d: RunDetail, round: number, design: Extract<NonNullable<RunDetail['gateView']>, { gate: 'design' }>['design'], ctx: PanelCtx): HTMLElement {
+function designGate(d: RunDetail, round: number, design: Extract<NonNullable<RunDetail['gateView']>, { gate: 'design' }>['design'], previous: Criterion[] | undefined, ctx: PanelCtx): HTMLElement {
   const runId = d.run.id;
   const answers = new Map<string, HTMLTextAreaElement>();
   const slug = h('input', { class: 'input mono', value: design.slug, spellcheck: false }) as HTMLInputElement;
@@ -168,7 +169,8 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
     questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
     h('details', { class: 'spec', open: true }, h('summary', null, '의뢰서'), markdown(design.specMarkdown)),
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
-    criteriaList(design.criteria),
+    previous ? criteriaChangeNote(design.criteria, previous, round) : null,
+    criteriaList(design.criteria, previous && criteriaChanges(design.criteria, previous)),
     h('label', { class: 'field' }, h('span', null, '브랜치 이름 (hq/<날짜>-이름)'), slug),
     h('label', { class: 'field' }, h('span', null, '수정 요청 메모'), feedback),
     hint,
@@ -176,11 +178,29 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
   );
 }
 
-function criteriaList(criteria: { id: string; desc: string; verify: string }[]): HTMLElement {
+function criteriaChangeNote(now: Criterion[], before: Criterion[], round: number): HTMLElement {
+  const { mark, removed } = criteriaChanges(now, before);
+  const count = (k: 'new' | 'changed') => [...mark.values()].filter((v) => v === k).length;
+  const parts = [count('new') && `새 기준 ${count('new')}개`, count('changed') && `바뀐 기준 ${count('changed')}개`, removed.length && `빠진 기준 ${removed.join(', ')}`].filter(Boolean);
+  return h('p', { class: 'hint crit-diff' }, `${round - 1}회차와 비교: ${parts.length ? parts.join(' · ') : '완료 기준은 그대로입니다'}`);
+}
+
+const CHANGE_TEXT = { new: '새 기준', changed: '바뀜' } as const;
+
+function criteriaList(criteria: { id: string; desc: string; verify: string }[], changes?: { mark: Map<string, 'new' | 'changed'> }): HTMLElement {
   return h(
     'ul',
     { class: 'criteria' },
-    criteria.map((c) => h('li', null, h('span', { class: 'mono crit-id' }, c.id), h('span', { class: `kind kind-${c.verify}` }, c.verify), h('span', null, c.desc))),
+    criteria.map((c) => {
+      const m = changes?.mark.get(c.id);
+      return h(
+        'li',
+        { class: m ? `crit-${m}` : null },
+        h('span', { class: 'mono crit-id' }, c.id),
+        h('span', { class: `kind kind-${c.verify}` }, c.verify),
+        h('span', null, m ? h('span', { class: `crit-mark crit-mark-${m}` }, CHANGE_TEXT[m]) : null, c.desc),
+      );
+    }),
   );
 }
 

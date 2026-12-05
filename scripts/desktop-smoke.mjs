@@ -88,6 +88,13 @@ try {
   await page.click('.gate-design button:has-text("수정 요청")');
   await page.waitForSelector('.gate-design h3:has-text("2회차")', { timeout: 60_000 });
   check('수정 요청 → 2회차 설계', true);
+  check(
+    '2회차: 1회차와 달라진 기준 표시 (새 기준 1개, 질문 없음)',
+    (await page.locator('.gate-design .crit-diff').innerText()).includes('새 기준 1개') &&
+      (await page.locator('.gate-design li.crit-new').count()) === 1 &&
+      (await page.locator('.gate-design .question').count()) === 0,
+  );
+  await shot(page, 'design-gate-r2');
   await page.click('.gate-design button:has-text("승인 도장")');
 
   // 구현 → 검사 → 감정

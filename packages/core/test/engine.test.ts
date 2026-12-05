@@ -12,6 +12,7 @@ describe('엔진 정상 경로', () => {
     let r = await h.engine.advance(run.id);
     expect(r).toMatchObject({ status: 'awaiting_design_approval', gate: 'design' });
     expect(h.engine.designForGate(run.id)?.design.slug).toBe('item-count');
+    expect(h.engine.designForGate(run.id)?.previous).toBeUndefined();
 
     h.engine.submitDecision(run.id, 'design', { action: 'approve' });
     r = await h.engine.advance(run.id);
@@ -130,6 +131,11 @@ describe('엔진 정상 경로', () => {
     const r = await h.engine.advance(run.id);
     expect(r).toMatchObject({ status: 'awaiting_design_approval', gate: 'design' });
     expect(h.store.getRun(run.id)?.designRound).toBe(2);
+    // 2회차 결재에는 직전 회차 설계도 준다 (화면이 바뀐 기준을 표시)
+    const gate = h.engine.designForGate(run.id);
+    expect(gate?.round).toBe(2);
+    expect(gate?.previous?.openQuestions.map((q) => q.id)).toEqual(['Q1']);
+    expect(gate?.design.openQuestions.map((q) => q.id)).toEqual(['Q2']);
     expect(h.claude.requests[1]?.prompt).toContain('- Q1: 오류를 던진다');
     expect(h.claude.requests[1]?.prompt).toContain('이전 spec');
 

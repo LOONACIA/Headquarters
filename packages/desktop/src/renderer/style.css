@@ -1303,6 +1303,28 @@ pre.error {
   border-bottom: 2px dotted var(--line);
   font-size: 13px;
 }
+/* 2회차 설계 결재: 직전 회차와 달라진 기준 */
+.crit-diff {
+  margin: -2px 0 6px;
+}
+.criteria li.crit-new,
+.criteria li.crit-changed {
+  background: rgba(240, 200, 90, 0.08);
+}
+.crit-mark {
+  display: inline-block;
+  font-family: var(--px);
+  font-size: 11px;
+  padding: 0 5px;
+  margin-right: 6px;
+  color: #241a10;
+}
+.crit-mark-new {
+  background: #8fd16a;
+}
+.crit-mark-changed {
+  background: #f0c85a;
+}
 .crit-id {
   font-family: var(--px);
   font-size: 12px;

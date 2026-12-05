@@ -185,7 +185,7 @@ export class HqService {
     const gate = gateOf(run.status);
     if (gate === 'design') {
       const d = this.engine.designForGate(run.id);
-      return d ? { gate, round: d.round, design: d.design } : null;
+      return d ? { gate, round: d.round, design: d.design, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}) } : null;
     }
     if (gate === 'final') {
       try {

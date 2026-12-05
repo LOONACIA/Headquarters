@@ -1765,10 +1765,13 @@ export class Engine {
 
   // ---------- 조회 (CLI·화면용) ----------
   /** 설계 게이트에 보여 줄 설계 출력 */
-  designForGate(runId: string): { round: number; design: DesignOutput } | undefined {
+  /** 설계 결재에 보여 줄 설계. 2회차부터는 직전 회차 설계도 준다 (무엇이 바뀌었는지 보여 주려고) */
+  designForGate(runId: string): { round: number; design: DesignOutput; previous?: DesignOutput } | undefined {
     const run = this.#mustRun(runId);
     const design = this.store.lastSucceededStage(runId, 'design', run.designRound)?.output as DesignOutput | undefined;
-    return design && { round: run.designRound, design };
+    if (!design) return undefined;
+    const previous = run.designRound > 1 ? (this.store.lastSucceededStage(runId, 'design', run.designRound - 1)?.output as DesignOutput | undefined) : undefined;
+    return { round: run.designRound, design, ...(previous ? { previous } : {}) };
   }
 
   /** 최종 게이트에 보여 줄 정보 */

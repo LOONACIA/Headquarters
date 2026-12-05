@@ -31,8 +31,10 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
       criteria: [
         { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review' },
         { id: 'AC-2', desc: '파일에 의뢰 내용이 들어 있다', verify: 'review' },
+        // 다시 설계할 때 답변이 있으면 기준이 하나 는다 (화면의 "새 기준" 표시를 점검)
+        ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '길드장의 답변을 반영한다', verify: 'review' as const }] : []),
       ],
-      openQuestions: prompt.includes('## 이전 설계') ? [] : [{ id: 'Q1', question: '파일 이름은 hq-fake.md로 할까요?', proposal: '네, hq-fake.md로 합니다' }],
+      openQuestions: prompt.includes('## 다시 설계하기') ? [] : [{ id: 'Q1', question: '파일 이름은 hq-fake.md로 할까요?', proposal: '네, hq-fake.md로 합니다' }],
     };
   };
   const write = (cwd: string, text: string) => {
