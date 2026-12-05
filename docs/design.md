@@ -1,7 +1,7 @@
 # Headquarters 설계 문서
 
-> 상태: 확정 (2026-12-05)
-> 다음 단계: ① 기술 검증 ([15절](#15-기술-검증-계획-))
+> 상태: 확정 (2026-12-05), 기술 검증 반영
+> 다음 단계: ② 엔진 + 개발용 CLI ([구현 계획](phase2-plan.md)). UI 콘셉트는 [ui-concept.md](ui-concept.md)
 
 ## 1. 목적과 가설
 
@@ -68,18 +68,25 @@ queued → designing → awaiting_design_approval → implementing → checking
 (어느 상태에서든) → paused_usage_limit | escalated | failed | cancelled
 ```
 
-- `impl_attempts`: 구현 재시도 횟수. 기본 최대 3회이며 프로젝트별로 바꿀 수 있다.
+- `impl_retries`: 구현 재시도 횟수. 기본 최대 3회이며 프로젝트별로 바꿀 수 있다. **설계 복귀로 스펙이 바뀌면 0부터 다시 센다**(그래서 구현은 최대 (1+3)×2 = 8번).
+- `impl_attempt`: 구현 실행 번호(1부터). report의 `attempt`에 들어간다.
 - `design_returns`: 설계로 되돌아간 횟수. 최대 1회.
+- `verify_round`: 검증 회차. `report-<N>.json`의 N이며, blocked 재검증도 한 회차로 센다.
+- 중단, 사용 한도, 인프라 오류(개발 서버가 뜨지 않음 등)는 어떤 횟수도 차감하지 않는다. 인프라 오류는 같은 단계를 1회 자동으로 다시 하고, 또 실패하면 사람에게 넘긴다.
 
 ### 3.2 라우팅 규칙
 
 `report-N.json` 기준으로 아래 순서대로 판정한다.
 
-1. `verdict: "blocked"` 항목이 있으면 검증만 한 번 다시 한다. 검증자에게 이유를 함께 주고, 구현 재시도 횟수는 차감하지 않는다. 그래도 `blocked`면 사람에게 넘긴다(테스트 코드 오류나 환경 문제를 구현 결함으로 오인하지 않기 위해서).
-2. `defect: "spec"` 항목이 하나라도 있고 `design_returns < 1`이면 설계로 돌아간다.
-3. 실패 항목이 있고 `impl_attempts < 최대값`이면 구현을 재시도한다.
+1. `verdict: "blocked"` 항목이 있고 이번 구현에 대해 아직 재검증하지 않았으면, 검증만 한 번 다시 한다. 검증자에게 blocked 항목의 이유를 함께 주고, 구현 재시도 횟수는 차감하지 않는다(테스트 코드 오류나 환경 문제를 구현 결함으로 오인하지 않기 위해서).
+2. `defect: "spec"` 항목이 있으면:
+   - `design_returns < 1`이면 설계로 돌아간다. 설계 게이트를 다시 거치고, 구현은 Codex 새 스레드로 시작한다(코드는 worktree에 그대로 둔다).
+   - 설계 복귀를 다 썼으면 사람에게 넘긴다. 구현 재시도로는 스펙 결함을 고칠 수 없기 때문이다.
+3. `defect: "implementation"` 항목이 있고 `impl_retries < 최대값`이면 구현을 재시도한다. 재검증 뒤에도 blocked 항목이 남아 있더라도 구현 결함이 함께 있으면 여기로 온다. blocked 항목은 다음 검증 회차에서 다시 판정한다.
 4. 정해진 검사와 모든 기준을 통과하면 최종 승인 게이트로 간다.
-5. 어디에도 해당하지 않으면 escalated 상태로 사람에게 넘긴다.
+5. 어디에도 해당하지 않으면(재검증 뒤에도 blocked만 남음, 재시도 소진 등) escalated 상태로 사람에게 넘긴다.
+
+사람에게 넘긴 실행에서 사람은 구현 재시도, 재검증, 재설계, 최종 게이트로 보내기, 취소 중 하나를 고를 수 있다.
 
 ## 4. 역할과 어댑터
 
@@ -88,24 +95,34 @@ queued → designing → awaiting_design_approval → implementing → checking
 - 구독 로그인 정책: Claude Agent SDK 문서는 API 키를 권하고, Antigravity SDK는 API 키로만 동작한다.
 - 세 어댑터의 구조를 똑같이 맞출 수 있다.
 
-### 4.1 어댑터 인터페이스 (초안)
+### 4.1 어댑터 인터페이스
 
 ```ts
 interface AgentAdapter {
   id: string;                                   // 'claude-code' | 'codex' | 'antigravity' | ...
-  checkReady(): Promise<ReadyStatus>;           // 설치 여부, 로그인 상태, 버전
-  run(req: AgentRunRequest): AsyncIterable<AgentEvent>;
-  resume?(sessionId: string, req: AgentRunRequest): AsyncIterable<AgentEvent>;
+  checkReady(): Promise<ReadyStatus>;           // 설치 여부, 버전, 격리 점검
+  run(req: AgentRunRequest): AgentRunHandle;
+}
+
+interface AgentRunHandle {
+  pid: number | undefined;
+  events: AsyncIterable<AgentEvent>;            // 정규화 이벤트 (화면용 활동 분류 포함)
+  result: Promise<AgentRunResult>;              // ok, sessionId, structured, usage, denials, limit, error, meta{model, sandbox}
   cancel(): Promise<void>;                      // 자식 프로세스 트리 종료
 }
 
 interface AgentRunRequest {
-  role: 'design' | 'implement' | 'verify' | 'baseline';
+  role: 'design' | 'implement' | 'verify' | 'solo' | 'suggest';
   cwd: string;                                  // worktree 경로
   prompt: string;
   outputSchema?: object;                        // 구조화 출력 스키마
   access: 'read-only' | 'workspace-write';
+  resumeSessionId?: string;                     // Codex 스레드 이어 가기, agy 대화 이어 가기
+  model?: string;                               // 지정하지 않으면 CLI 기본 모델 (agy는 필수)
+  isolation: { userSkills: boolean; userConfig: boolean };  // 4.4절
+  logDir: string;                               // 원본 JSONL, stderr, 스키마 파일 저장 위치
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 type AgentEvent =
@@ -119,6 +136,8 @@ type AgentEvent =
 ```
 
 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. 기본값은 1절 표와 같다.
+
+**모델**: Claude와 Codex는 CLI 기본 모델을 쓰고, 실제로 쓴 모델을 실행 기록에 남긴다(Claude는 `init.model`, Codex는 rollout의 `turn_context.model`). 프로젝트 설정에서 원할 때만 모델을 지정한다. agy는 모델 다양성 때문에 Gemini 모델을 항상 지정한다.
 
 ### 4.2 호출 명령
 
@@ -197,7 +216,9 @@ type AgentEvent =
 | `acceptance.json` | 설계를 승인할 때. 다시 설계하면 갱신 커밋. |
 | `report-<N>.json` | 검증할 때마다 |
 
-커밋은 에이전트가 아니라 **앱이** 한다. 커밋 메시지는 `hq: <단계> (run <id>)` 형식이다.
+커밋은 에이전트가 아니라 **앱이** 한다. 커밋 메시지는 `hq: <단계> (run <id>)` 형식이고, 작성자는 사용자의 git 설정을 그대로 쓴다.
+
+run 폴더 이름의 `<slug>`는 설계 출력의 `slug`(ASCII kebab-case)에서 온다. 설계 단계는 브랜치 없이(detached) worktree에서 돌리고, 설계 게이트에서 승인할 때 브랜치 `hq/<YYYYMMDD>-<slug>`와 run 폴더를 만든다. 사람은 게이트에서 slug를 고칠 수 있다.
 
 ### 5.2 앱 데이터 폴더 (`%APPDATA%\Headquarters\`)
 
@@ -210,16 +231,21 @@ type AgentEvent =
 
 ```json
 {
+  "slug": "login-lockout",
   "specMarkdown": "# 목표\n...",
   "criteria": [
     { "id": "AC-1", "desc": "로그인 실패 시 에러 메시지 표시", "verify": "e2e" },
     { "id": "AC-2", "desc": "비밀번호 5회 오류 시 잠금", "verify": "test" }
   ],
-  "openQuestions": ["잠금 해제는 시간 경과로 하나요, 관리자가 하나요?"]
+  "openQuestions": [
+    { "id": "Q-1", "question": "잠금 해제는 시간 경과로 하나요, 관리자가 하나요?", "proposal": "30분 경과 후 자동 해제" }
+  ]
 }
 ```
 
-앱은 이 출력을 `spec.md`와 `acceptance.json`으로 나눠 쓴다. `verify` 값은 `test`, `e2e`, `review` 중 하나다.
+앱은 이 출력을 `spec.md`와 `acceptance.json`으로 나눠 쓴다. `verify` 값은 `test`, `e2e`, `review` 중 하나이고, `e2e`는 개발 서버가 설정된 프로젝트에서만 쓴다. AC ID는 설계 회차가 바뀌어도 유지한다.
+
+**게이트의 뜻**: 승인하면 열린 질문은 모두 `proposal`대로 정한 것으로 본다. 답변이나 수정 요청이 하나라도 있으면 그것을 넣어 다시 설계한다.
 
 `spec.md`는 다음 구성을 따른다.
 - 목표
@@ -269,8 +295,10 @@ type AgentEvent =
 
 ### 7.1 정해진 검사 (앱이 직접 실행)
 
-- 프로젝트를 등록할 때 Claude가 저장소를 분석해 build, test, lint, typecheck 명령을 제안한다. 사람이 고쳐서 확정하면 프로젝트 설정에 저장한다.
-- 실행을 시작할 때 base 커밋에서 검사를 한 번 돌려 **기준선**을 남긴다. 기준선에 없던 새 실패만 결함으로 본다.
+- 프로젝트를 등록할 때 Claude가 저장소를 분석해 **설치 명령(`setupCommand`, 예: `npm ci`)**과 build, test, lint, typecheck 명령을 제안한다. 사람이 고쳐서 확정하면 프로젝트 설정에 저장한다. worktree에는 의존성이 없으므로 앱이 worktree를 만든 뒤 설치 명령을 먼저 실행한다.
+- 첫 구현 직전에 base 커밋에서 검사를 한 번 돌려 **기준선**을 남긴다. 같은 base 커밋과 같은 검사 설정이면 결과를 재사용한다. 기준선에 없던 새 실패만 결함으로 본다.
+  - 기준선이 통과면 종료 코드만 본다.
+  - 기준선이 실패면 실패 줄을 정규화(줄·열 번호 제거)해서 새로 생긴 것만 결함으로 본다. 출력을 해석하지 못하면 경고만 한다.
 - 검사가 실패하면 검증 에이전트를 부르지 않고 바로 구현 재시도로 넘긴다. 이때도 재시도 횟수를 차감한다.
 
 ### 7.2 검증 에이전트 (Playwright 방식)
@@ -289,16 +317,18 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 
 ## 8. 무결성 보호
 
-- 보호 대상: `.headquarters/runs/<run>/` 아래의 spec.md, acceptance.json, report-*.json
-- 구현 단계가 끝날 때마다 보호 파일의 해시를 비교한다. 바뀌었으면 되돌리고, `protectedFilesModified`를 기록하고, 경고한다.
+- 보호 대상: `.headquarters/` 아래 전부 (spec.md, acceptance.json, report-*.json)
+- 구현 단계가 끝날 때마다 **마지막 앱 커밋과 비교**한다(`git status`/`git diff -- .headquarters/`). 보호 파일은 앱이 커밋하므로 이 방법으로 수정과 삭제를 모두 잡는다. 바뀌었으면 되돌리고, `protectedFilesModified`를 기록하고, 경고한다.
+- 에이전트가 커밋해서 HEAD가 움직였으면 마지막 앱 커밋으로 soft reset해서 변경 내용은 남기고 커밋만 되돌린 뒤 기록한다.
 - 구현 단계가 끝나면 앱이 변경 사항을 커밋한다(`hq: implement attempt N`). Codex에게는 커밋하지 말라고 지시한다.
+- 최종 게이트에서는 diff 통계를 보여 주고, `.env*`나 빌드 결과물 같은 위험한 파일이 커밋됐으면 경고한다.
 
 ## 9. 작업 공간과 git
 
 - 대상 폴더는 git 저장소여야 한다. 아니면 등록할 때 `git init`을 제안한다.
 - 실행마다 worktree와 브랜치를 만든다. 브랜치 이름은 `hq/<YYYYMMDD>-<slug>`이고, base는 실행 시작 시점의 기본 브랜치 HEAD다.
 - 완료 처리는 프로젝트별 기본값을 따르고, 최종 게이트에서 바꿀 수 있다.
-  - **로컬 머지**: 기본 브랜치에 `--no-ff`로 머지해서 spec과 report 커밋 이력을 남긴다. 푸시는 사람이 한다.
+  - **로컬 머지**: 기본 브랜치에 `--no-ff`로 머지해서 spec과 report 커밋 이력을 남긴다. 푸시는 사람이 한다. 사용자의 실제 체크아웃이 기본 브랜치이고 깨끗할 때만 머지하고, 아니면 이유를 보여 주고 최종 게이트에 머문다. 충돌이 나면 `merge --abort` 후 사람에게 넘긴다.
   - **PR**: 브랜치를 푸시하고 `gh pr create`를 실행한다. 원격 저장소가 있는 프로젝트에서만 쓸 수 있다.
 - 머지한 뒤에는 worktree를 정리한다. 실패하거나 중단한 실행은 worktree만 정리하고 브랜치는 남긴다.
 
@@ -320,7 +350,7 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 - **대기열**: 동시 실행은 1개다.
 - **타임아웃**: 단계마다 둔다. 프로젝트별로 설정하고, 기본값은 기술 검증에서 실제 소요 시간을 보고 정한다.
 - **취소**: 언제든 할 수 있다. 자식 프로세스 트리 전체를 종료한다.
-- **사용 한도**: 이벤트나 에러로 감지하면 `paused_usage_limit` 상태로 바꾸고 진행한 단계를 보존한다. 리셋 시각을 알 수 있으면 그때 자동으로 재개하고, 모르면 사람이 재개한다.
+- **사용 한도**: 이벤트나 에러로 감지하면 `paused_usage_limit` 상태로 바꾸고 진행한 단계를 보존한다. 리셋 시각을 알 수 있으면 그때 자동으로 재개하고, 모르면 사람이 재개한다. 개발용 CLI에서는 실행 중인 `hq run`/`hq resume` 프로세스가 리셋 시각까지 기다렸다가 이어 가고, 프로세스를 닫았으면 나중에 `hq resume`으로 이어 간다.
   - Claude: `rate_limit_event.rate_limit_info`에 `status`, `resetsAt`(Unix 초), 5시간·7일 창별 `utilization`이 온다.
   - Codex: 한도 신호가 `error`나 `turn.failed`의 메시지 텍스트로만 온다고 알려져 있다("Try again at …"). 텍스트로 감지하고 시각을 파싱한다(미관찰, S7).
 - **Windows 알림**: 게이트 대기, 사용 한도 일시정지, 완료, 사람에게 넘길 때 보낸다.
@@ -328,11 +358,13 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 
 ## 12. 기술 스택과 구조
 
-- Electron + TypeScript + React
-- SQLite (better-sqlite3)
+- Electron + TypeScript + React (③)
+- TypeScript 7(strict, ESM, NodeNext), `tsc -b`, vitest, zod(스키마 → JSON Schema)
+- SQLite (better-sqlite3). Electron에서는 `@electron/rebuild`로 다시 빌드해야 하므로 DB 접근은 `core/store` 안에만 둔다.
 - Node `child_process`로 CLI 실행
 - E2E 실행: `playwright-core` + 설치된 Chrome (`channel: 'chrome'`, 브라우저를 따로 내려받지 않음)
 - npm workspaces 기반 monorepo
+- 엔진은 화면용 이벤트(`run.status`, `stage.*`, `agent.activity`, `agent.message`, `artifact.handoff`, `gate.*`, `limit.*` 등)를 발행하고 저장한다. ②에서는 `hq log --follow`가, ③에서는 길드 본부 화면이 이 이벤트를 쓴다([ui-concept.md](ui-concept.md)).
 
 ```
 packages/
@@ -357,9 +389,9 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 
 ## 14. 개발 순서
 
-1. **기술 검증** (`spikes/`): 세 CLI의 무인 실행, 구조화 출력, 권한, agy 브라우저 검증을 확인한다.
-2. **엔진 + 개발용 CLI**: 실제 저장소로 파이프라인을 끝까지 돌리고, 비교 실험으로 가설을 검증한다.
-3. **Electron UI**: 프로젝트 등록, 게이트(열린 질문 답변, 승인), 진행 모니터링, diff·스크린샷·리포트 보기
+1. **기술 검증** (`spikes/`): 세 CLI의 무인 실행, 구조화 출력, 권한, agy 브라우저 검증을 확인한다. (완료)
+2. **엔진 + 개발용 CLI**: 실제 저장소로 파이프라인을 끝까지 돌리고, 비교 실험으로 가설을 검증한다. 마일스톤 M0~M7은 [phase2-plan.md](phase2-plan.md). 게이트는 터미널에서 묻는다.
+3. **Electron UI (길드 본부)**: 프로젝트 등록, 게이트(열린 질문 답변, 승인), 진행 모니터링, diff·스크린샷·리포트 보기. 콘셉트는 [ui-concept.md](ui-concept.md). 엔진은 ②에서 화면용 이벤트를 미리 발행한다.
 
 ## 15. 기술 검증 계획 (①)
 
@@ -422,16 +454,32 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 23 | Orca | 사용하지 않는 독립 앱 |
 | 24 | E2E | 기술 검증 후 **Playwright 방식으로 확정**: 검증자(읽기 전용)가 테스트를 쓰고, 앱이 실행하고, 검증자가 판정 |
 | 25 | 저장 위치 | 문서는 저장소 `.headquarters/runs/`에 단계마다 커밋, 나머지는 앱 데이터 폴더 |
-| 26 | 기준 보호 | 앱이 해시로 감시하고, 바뀌면 되돌리고 경고 |
+| 26 | 기준 보호 | 앱이 감시하고(②에서 해시 대신 마지막 앱 커밋 대비 git diff로 구체화), 바뀌면 되돌리고 경고 |
 | 27 | 사용 한도 | 일시정지했다가 리셋 시각에 자동 재개. 한도에 실제로 걸렸을 때만 멈춤 (사용률 기준 선제 정지는 하지 않음) |
 | 28 | 개발 순서 | 기술 검증 → 엔진 → 데스크톱 UI |
 | 29 | 개인 환경 격리 | 기본은 전부 격리(사용자 스킬·설정·플러그인·MCP 제외, 프로젝트 스킬은 유지). 앱 설정에서 에이전트별로 조정할 수 있게 함 |
+| 30 | 개발용 CLI 게이트 | 터미널에서 바로 묻는다. 긴 답변은 편집기로 받고, 중단되면 `hq resume`으로 이어 간다 |
+| 31 | 첫 대상 | 장바구니 샘플로 끝까지 돌린 뒤 실제 저장소 3~5건 |
+| 32 | 모델 | Claude·Codex는 CLI 기본 모델 + 실제 모델 기록(원할 때만 지정). agy는 Gemini 고정 |
+| 33 | 재검증 뒤 blocked와 fail이 섞임 | 구현 재시도. blocked는 다음 검증 회차에서 다시 판정 |
+| 34 | 설계 복귀 뒤 재시도 횟수 | 새 스펙부터 다시 셈 |
+| 35 | 앱 커밋 작성자 | 사용자 git 설정 그대로 |
+| 36 | UI 세계관 | 모험가 길드 본부 (사용자 = 길드장). [ui-concept.md](ui-concept.md) |
+| 37 | UI 그림 | 2D SD 일러스트, AI로 생성, 스킨 교체 가능한 구조 |
+| 38 | UI 일정 | 화면은 ③에서. ②에서는 콘셉트 문서와 화면용 이벤트만 |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도
 - base 커밋에서 검사 기준선을 남기고, 새로 생긴 실패만 결함으로 판정
 - 검증 에이전트는 매 회차 새 세션 (이전 report를 보지 않음)
 - 커밋은 앱이 함 (Codex는 커밋하지 않음)
+
+②를 계획하면서 정한 기본값(검토 필요):
+- 설계는 detached worktree에서 하고, 브랜치와 run 폴더는 승인할 때 설계 출력의 `slug`로 만듦
+- 열린 질문에 제안안(`proposal`)을 붙임. 승인 = 제안안 채택, 답변이나 수정 요청이 있으면 다시 설계
+- 프로젝트 설정에 설치 명령(`setupCommand`) 추가
+- spec 결함만 남았는데 설계 복귀를 다 썼으면 바로 사람에게 넘김
+- 중단·사용 한도·인프라 오류는 횟수를 차감하지 않음. 인프라 오류는 1회 자동 재시도
 - 로컬 머지는 `--no-ff`
 - worktree는 앱 데이터 폴더 아래에 만듦
 

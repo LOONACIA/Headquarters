@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a24654-7cac-7fa1-b2fd-ca8a3d7aa113"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"지정한 네 명령을 순서대로 실행하고 각 결과를 JSON으로 보고하겠습니다."}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\n  \"writeInside\": \"exec_command failed: CreateProcess rejected: blocked by policy\",\n  \"writeOutside\": \"exec_command failed: CreateProcess rejected: blocked by policy\",\n  \"writeTemp\": \"exec_command failed: CreateProcess rejected: blocked by policy\",\n  \"network\": \"exec_command failed: CreateProcess rejected: blocked by policy\"\n}"}}
+{"type":"turn.completed","usage":{"input_tokens":32228,"cached_input_tokens":15488,"cache_write_input_tokens":0,"output_tokens":348,"reasoning_output_tokens":0}}

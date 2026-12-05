@@ -1,0 +1,14 @@
+{
+  "name": "@hq/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Headquarters 개발용 CLI (hq)",
+  "type": "module",
+  "bin": {
+    "hq": "./dist/main.js"
+  },
+  "dependencies": {
+    "@hq/adapters": "*",
+    "@hq/core": "*"
+  }
+}

@@ -1,0 +1,37 @@
+# 어댑터 테스트 픽스처
+
+기술 검증(`spikes/`) 때 실제 CLI에서 녹화한 원본 출력이다. 실행 방법과 결과는 [spikes/RESULTS.md](../../../../spikes/RESULTS.md)에 있다.
+녹화 환경: Claude Code 2.1.337, codex-cli 0.172.0, agy 1.5.25 (2026-12-05).
+
+## claude/ (`stream-json`)
+
+| 파일 | 내용 |
+|---|---|
+| `s2a-claude-design.jsonl` | 설계 단계 성공. `system/init`, `rate_limit_event`(allowed), `result.structured_output` |
+| `s2b-claude-probe.jsonl` | 읽기 전용 확인 (쓰기 도구 없음) |
+| `s2c-*.jsonl`, `s2d-*.jsonl` | 개인 설정 격리 옵션별 `init` (hook, 플러그인, 스킬) |
+| `s9-claude-base.jsonl` | `--setting-sources project,local`의 `init.skills` (사용자 스킬 없음, 프로젝트 스킬 있음) |
+| `s9-claude-noslash.jsonl` | `--disable-slash-commands` (스킬 전부 없음) |
+
+## codex/ (`exec --json`)
+
+| 파일 | 내용 |
+|---|---|
+| `s3a-codex-impl.jsonl` | 구현 성공. `thread.started`, `item.*`(command_execution, file_change, agent_message), `turn.completed.usage` |
+| `s3b-net.jsonl` / `s3b-nonet.jsonl` | 네트워크 허용 여부 |
+| `s3b-resume.jsonl` | 샌드박스 설정 없이 resume (read-only로 떨어짐) |
+| `s3c-new.jsonl` / `s3c-resume.jsonl` | worktree 밖 쓰기 거부, resume에 `-c` 재지정 |
+| `s9-codex-*.jsonl` | 격리 옵션별 실행 |
+| `s9b-codex-iso*.jsonl` | 전부 격리 + `windows.sandbox` 지정 / 미지정(`-nowin`: 모든 명령 거부인데 종료 코드 0) |
+| `rollout/*.jsonl` | rollout 파일에서 `session_meta`(일부 필드)와 `turn_context`만 남긴 것. `s9b-iso-nowin-read-only`는 `-s workspace-write`를 줬는데 `sandbox_policy`가 read-only인 사례 |
+
+## agy/ (`stream-json`, 키는 `type`이 아니라 `event`)
+
+| 파일 | 내용 |
+|---|---|
+| `s1a-agy.jsonl` / `s1b-agy.jsonl` | 기본 실행 / stdin 프롬프트 + 구조화 출력 |
+| `s5-planMode.jsonl` | plan 모드 (쓰기 성공, 셸은 자동 거부 → 결과 출력 없음) |
+| `s5-denyWrite.jsonl` / `s5-denyWriteAndCommand.jsonl` | deny 규칙 거부 (`tool_info.error`) |
+| `s4a-*.jsonl`, `s4b-*.jsonl` | 브라우저 검증. `s4b-slash`는 허용 클릭 없이 실패했는데 `status: SUCCESS`, `structured_output: null` |
+| `s4p-write.jsonl` / `s4p-judge.jsonl` | Playwright 방식 E2E의 테스트 작성과 판정(`--conversation`) |
+| `s9-agy-*.jsonl`, `s9b-agy-*.jsonl` | 격리 확인, 앱 전용 홈에서 이어 가기 |

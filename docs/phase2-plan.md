@@ -1,0 +1,199 @@
+# ② 엔진 + 개발용 CLI 구현 계획
+
+> 승인: 2026-12-05. 설계는 [design.md](design.md), UI 콘셉트는 [ui-concept.md](ui-concept.md).
+>
+> **진행 상황**
+>
+> | 마일스톤 | 상태 |
+> |---|---|
+> | M0 뼈대 | 완료 (2026-12-05) |
+> | M1 어댑터 3종 | 다음 |
+> | M2~M7 | 대기 |
+
+## Context
+기술 검증(①)이 끝났습니다. 세 CLI의 무인 실행, 구조화 출력, 권한, 개인 환경 격리, Playwright 방식 E2E를 `spikes/`에서 확인했고, 결과는 `docs/design.md`(4.2~4.4절, 7.2절)와 `spikes/RESULTS.md`에 반영했습니다.
+
+②에서는 다음 파이프라인을 **엔진(core)과 개발용 CLI(`hq`)**로 실제 저장소에서 끝까지 돌립니다.
+- 설계(Claude) → 설계 게이트 → 구현(Codex) → 정해진 검사 → 검증(agy) → 최종 게이트 → 머지
+
+그다음 `hq experiment`로 단독 실행과 비교해 가설을 확인합니다. 엔진은 Electron에 의존하지 않게 만들어서 ③ 데스크톱 앱이 그대로 재사용합니다.
+
+## 이번에 정한 것 (2026-12-05)
+| 항목 | 결정 |
+|---|---|
+| 게이트 처리 | 터미널에서 바로 묻는다. 긴 답변은 편집기로 받는다. 중단되면 `hq resume <run>`으로 이어 간다. |
+| 첫 대상 | 장바구니 샘플로 끝까지 돌린 뒤, 실제 저장소 3~5건 (저장소는 M7에서 정함) |
+| 모델 | Claude와 Codex는 CLI 기본 모델을 쓰고 실제 모델을 기록한다. 프로젝트 설정에서 원할 때만 지정한다. agy는 Gemini로 고정한다. |
+| 재검증 뒤 blocked와 fail이 섞여 있을 때 | 구현을 재시도한다. blocked 항목은 다음 검증 회차에서 다시 판정한다. 재시도를 다 쓰면 사람에게 넘긴다. |
+| 설계 복귀 뒤 재시도 횟수 | 새 스펙부터 다시 센다. 설계 복귀가 최대 1회라서 구현은 최대 8번이다. |
+| 앱 커밋 작성자 | 사용자 git 설정을 그대로 쓴다. 메시지는 `hq: <단계> (run <id>)` 형식이다. |
+| UI 세계관 | **모험가 길드 본부.** 사용자는 길드장이다. 목표는 의뢰, spec은 의뢰서, 완료 기준은 의뢰 목표, 게이트는 길드장 결재, 머지는 보상 수령에 해당한다. |
+| 그림 | 2D SD(2등신) 일러스트를 AI로 생성한다. 스킨을 교체할 수 있는 구조로 만든다. |
+| UI 일정 | 화면은 ③에서 만든다. ②에서는 콘셉트 문서를 쓰고, 화면이 쓸 이벤트를 엔진에 미리 설계한다. |
+
+**권장 기본값으로 정해 설계 문서에 반영할 것 (M0에서 문서 갱신)**
+- 설계 단계는 detached worktree에서 돌린다. 설계 출력에 `slug`(ASCII)를 받고, 브랜치 `hq/<날짜>-<slug>`와 run 폴더는 승인할 때 만든다. 한글 목표로는 slug를 만들기 어렵기 때문이며, 사람이 게이트에서 slug를 고칠 수 있다.
+- `openQuestions`는 `{id, question, proposal}` 형식으로 바꾼다. 승인하면 제안안을 채택한 것으로 본다. 답변이나 수정 요청이 하나라도 있으면 다시 설계한다(설계 문서 3절 흐름과 같음).
+- 프로젝트 설정에 `setupCommand`(예: `npm ci`)를 추가한다. worktree에는 의존성이 없기 때문이다.
+- 카운터는 `impl_retries`(재시도 수)와 `impl_attempt`(실행 번호)로 나눈다. `report-N`의 N은 검증 회차이고, blocked 재검증을 하면 N이 하나 늘어난다.
+- spec 결함만 남았는데 설계 복귀를 이미 다 썼으면 바로 사람에게 넘긴다. 구현 재시도로는 고칠 수 없기 때문이다.
+- 설계 복귀 뒤 구현은 Codex 새 스레드로 시작하고, 코드는 worktree에 그대로 둔다.
+- 중단, 사용 한도, 인프라 오류는 재시도 횟수를 차감하지 않는다. 인프라 오류는 1회 자동 재시도하고, 다시 실패하면 사람에게 넘긴다.
+- 보호 파일 확인은 해시 대신 "마지막 앱 커밋 대비 `git status`/`git diff -- .headquarters/`"로 한다. 변경과 삭제를 잡고, 에이전트가 커밋해서 HEAD가 움직였으면 soft reset한다.
+- 어댑터 인터페이스: `run()`은 `{events, result, cancel, pid}` 핸들을 돌려준다. 이어 가기는 `req.resumeSessionId` 필드로 통일한다. 단독 실행의 role 이름은 `'solo'`로 한다.
+
+## 구조
+npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존성은 최소로 둔다: core는 `better-sqlite3`, `zod`(→ JSON Schema), `playwright-core`, cli는 `node:util parseArgs`와 `node:readline/promises`만 쓴다. 의존 방향은 `cli → adapters → core`이고, 어댑터 인터페이스와 자식 프로세스 도구는 core에 둔다.
+
+| 패키지 / 모듈 | 책임 | 옮겨 올 spike 코드 |
+|---|---|---|
+| `core/proc` | 자식 프로세스 실행(stdin 프롬프트, JSONL 줄 분리, 원본 로그 저장, 시간 제한, AbortSignal), `killTree`, `cleanEnv`(API 키와 `ORCA_*` 제거) | `spikes/lib.mjs` `startAgent`, `killTree`, `cleanEnv` |
+| `core/agent/types.ts` | `AgentAdapter`, `AgentRunRequest`, `AgentEvent`, `AgentRunResult{ok, sessionId, structured, usage, denials, limit, error, meta{model, sandbox}}` | 설계 4.1 |
+| `core/git` | 모든 호출에 `-c core.longpaths=true -c core.quotepath=false`. worktree 생성과 정리, 멱등 커밋, `merge --no-ff`, `gh pr create` | `lib.mjs` `git`, `00-setup-sample.mjs` |
+| `core/store` | SQLite(WAL, `user_version` 마이그레이션), 저장소 계층 | – |
+| `core/engine` | `machine.ts`(**순수** `transition`), `route.ts`(**순수** 3.2 라우팅), `engine.ts`(`createRun`, `advance`, `submitDecision`, `cancel`, `recover`), `lease.ts`(owner_pid와 heartbeat) | 설계 3절 |
+| `core/stages` | prepare, design, designGate, implement, checks(+기준선), verify, finalGate, complete, solo 러너. 모두 **멱등** | s2, s3, s4p 흐름 |
+| `core/e2e` | 개발 서버 수명 관리, DOM 스냅샷, **별도 Node 프로세스** 테스트 러너 | `s4p-playwright.mjs`, `s4p-runner.mjs`, `demo-server.mjs` |
+| `core/integrity` | 보호 파일 복구, 에이전트 커밋 감지, 검증자 사후 확인(추적 파일 되돌리기, untracked 파일을 증거 폴더로) | 설계 7.2, 8 |
+| `core/prompts`, `core/schemas` | 단계별 프롬프트(순수 함수, 사본 저장)와 zod 스키마 → JSON Schema(Codex strict 규칙 검사) | s2, s3, s4p 프롬프트와 스키마 |
+| `core/testing` | `FakeAdapter`(역할별 응답 큐), `FakeE2E`, 임시 저장소 도우미 | – |
+| `adapters/claude` | 4.2 명령(`--setting-sources`, `--tools`는 맨 끝), 정규화, `rate_limit_event`, `permission_denials` | `s2-claude-design.mjs` |
+| `adapters/codex` | 새 세션과 resume 인자(resume에도 `sandbox_mode`, network, `windows.sandbox`를 **항상**), 격리 인자(`--ignore-user-config`, plugins와 apps 끄기, 사용자 스킬 `skills.config`), rollout `turn_context`로 모델과 샌드박스 확인(다르면 실패) | `s3*`, `s9b-isolated-run.mjs` |
+| `adapters/agy` | 4.2 명령(`--model` 없으면 예외), deny 설정, 앱 전용 홈 환경 변수, `--conversation` | `s4p`, `s9b` |
+| `adapters/limits.ts`, `ready.ts` | 한도 신호 파서(Claude, Codex 텍스트, agy), 버전과 격리 점검 | RESULTS S7, S9 |
+| `cli` | `doctor`, `project add` (Claude 제안 → 사람 확정), `project show/edit`, `run`, `resume`, `status`, `list`, `log`, `cancel`, `experiment`, `experiment report`, `agent-run`(디버그용) | – |
+
+**엔진 동작**
+- `advance(runId)`는 게이트, 일시정지, 종료 상태에 닿을 때까지 러너를 실행하고 반환한다. stage 종료 기록과 상태 전이는 한 트랜잭션으로 쓴다.
+- 게이트 결정은 `decisions` 테이블에 저장되는 입력값이다. CLI는 게이트에서 터미널로 묻고 `submitDecision()` 다음에 `advance()`를 부른다. ③ 데스크톱 앱도 같은 경로를 탄다.
+- `recover()`는 죽은 프로세스가 남긴 `running` stage를 `interrupted`로 표시하고, 현재 상태의 러너를 다시 실행한다.
+- 세션 ID는 `started` 이벤트를 받는 즉시 저장한다. 그래서 Codex가 중간에 끊겨도 resume으로 이어 갈 수 있다.
+- 사용 한도: 실행 중인 `hq run`/`hq resume` 프로세스가 리셋 시각까지 기다렸다가 자동으로 재개한다. 프로세스를 닫았다면 나중에 `hq resume`으로 이어 간다.
+
+**SQLite 테이블**
+- `projects`(`config_json`: setupCommand, checks, devServer, roles, models, 재시도 한도, 완료 방식, 시간 제한, 격리 토글)
+- `goals`, `runs`(상태, 카운터, `impl_session_id`, base와 last_app_commit, `isolation_json`, `agents_json`, lease)
+- `stages`, `attempts`(에이전트 프로세스 1회 단위: 로그·프롬프트 경로, 모델, 샌드박스, 토큰, 비용, 시간)
+- `events`(정규화 이벤트만), `decisions`(게이트 입력 = 사람 개입 횟수)
+- `check_runs`(기준선 캐시 키는 project + base_commit + config_hash), `reports`, `integrity_events`, `metrics`, `experiments`
+
+**앱 데이터 폴더** (`%APPDATA%\Headquarters\`, 테스트에서는 `HQ_HOME`으로 바꿈)
+- `hq.db`
+- `agent-home\agy\`
+- `baselines\`
+- `worktrees\<projectKey>\<짧은 runId>\` (루트는 설정으로 바꿀 수 있음)
+- `runs\<runId>\{prompts, agents(jsonl/stderr/schema/last), gate, checks, e2e\round-R, evidence\round-R}`
+
+## 길드 본부 UI 대비 (②에서 할 것)
+③의 화면이 엔진을 다시 고치지 않고 붙을 수 있게, 두 가지를 ②에서 미리 해 둡니다.
+
+**1. 콘셉트 문서 `docs/ui-concept.md`** (M0에서 초안 작성)
+- **대응표**
+
+  | 파이프라인 | 길드 본부 |
+  |---|---|
+  | 프로젝트 | 길드가 맡은 영지 또는 거래처 |
+  | 목표 | 의뢰 |
+  | 대기열 | 의뢰 게시판 |
+  | spec과 기준 | 의뢰서와 목표 항목 |
+  | 설계 게이트 | 길드장 결재 |
+  | 정해진 검사 | 시험장 |
+  | 검증 | 감정소 |
+  | report | 감정서 |
+  | 머지 | 보상 수령과 장부 기록 |
+  | 사람에게 넘김 | 길드장 호출 |
+  | 사용 한도 | 길드원이 여관에서 휴식 (리셋 시각 표시) |
+  | 취소 | 의뢰 철회 |
+
+- **캐릭터는 에이전트 단위로 정합니다.** Claude, Codex, Antigravity가 각각 한 명입니다. 역할(전략가, 대장장이, 감정사)은 맡은 직무라서 일하는 방과 소품으로 표현합니다. 프로젝트 설정에서 역할 배정을 바꿔도 이야기가 깨지지 않습니다.
+- **방 구성**: 접수대(의뢰 게시판), 전략실(설계), 공방(구현), 시험장(검사), 감정소(검증), 길드장 집무실(게이트), 보물고(완료)
+- **상태별 표현**: 대기, 생각 중, 읽는 중, 작업 중, 명령 실행, 시험, 말풍선, 성공, 실패, 휴식, 호출을 표정·동작·소품으로 나타냅니다.
+- **산출물 전달**: 캐릭터가 의뢰서, 완성품, 감정서를 들고 방 사이를 옮겨 다닙니다.
+- **길드장 상호작용**: 의뢰 등록, 결재(열린 질문에 답하기, 승인, 수정 요청), 최종 결재(머지 또는 PR), 호출 응답. 에이전트에게 직접 지시하는 기능은 두지 않습니다. "산출물만 전달한다"는 원칙 때문입니다.
+- **그림 제작 방식**: SD 스타일 시트(공통 프롬프트, 팔레트, 비율), 캐릭터마다 상태별 시트, 배경과 소품. 생성 도구는 ③에서 정합니다(후보: Codex `imagegen`, Gemini). 생성한 그림의 출처와 프롬프트를 기록하고, 기존 게임이나 작품의 캐릭터·그림은 흉내 내지 않습니다.
+
+**2. 엔진의 화면용 이벤트 `core/events.ts`** (M1~M2에서 구현)
+- 엔진이 실시간으로 발행하고 `events` 테이블에 저장합니다.
+  - `run.status`
+  - `stage.started` / `stage.ended` {stage, role, agent, round}
+  - `agent.activity` {agent, activity: thinking / reading / editing / running / testing / browsing / reporting / idle, detail}
+  - `agent.message` {요약 약 200자} → 말풍선
+  - `artifact.handoff` {from, to, artifact: spec / build / check_result / e2e_tests / report}
+  - `gate.waiting` / `gate.decided`
+  - `check.result`, `verify.result` {pass / fail / blocked 개수}
+  - `limit.paused` / `limit.resumed` {agent, resetAt}
+  - `integrity.violation`
+- **활동 분류는 어댑터의 정규화 단계에서 합니다.**
+  - Claude: Read, Grep, Glob → reading. StructuredOutput → reporting.
+  - Codex: `command_execution` → running (테스트 명령이면 testing). `file_change` → editing. reasoning → thinking.
+  - agy: `read_file` → reading.
+- 같은 에이전트의 activity 이벤트는 초당 1회 정도로 묶어서 DB가 부풀지 않게 합니다.
+- ②에서는 `hq log --follow`가 이 이벤트를 출력합니다. 이 출력이 이벤트 설계를 확인하는 수단이 됩니다.
+
+## 단계별 프롬프트 (설계 6절 원칙)
+- **공통**: 대상 저장소의 CLAUDE.md와 AGENTS.md를 `git show <base>:<file>`로 읽어 맨 앞에 넣는다. worktree의 현재 파일을 읽으면 Codex가 바꾼 내용이 들어갈 수 있기 때문이다. 파일마다 약 20KB로 자른다. 프롬프트는 한국어로 쓰고, 사본을 저장한다.
+- **설계**(Claude, 새 세션)
+  - 입력: 목표, 지침, 검사 명령, 개발 서버 정보. 수정 회차에는 직전 spec, 답변, 수정 요청. 설계 복귀 때는 spec 결함 항목.
+  - 출력: `{slug, specMarkdown, criteria[{id, desc, verify}], openQuestions[{id, question, proposal}]}`. e2e 기준은 개발 서버가 설정된 프로젝트에서만 쓸 수 있고, AC ID는 회차가 바뀌어도 유지한다.
+- **구현**(Codex)
+  - 입력: 규칙(`.headquarters/` 수정 금지, 커밋 금지, test 기준마다 테스트 작성, 끝내기 전에 검사 실행), spec과 기준 본문, 검사 명령
+  - 재시도는 resume으로 하고, 실패한 검사 출력이나 fail/implementation 항목만 넘긴다. blocked 항목과 report 전체는 넘기지 않는다.
+  - 출력(strict): `{summary, filesChanged, testsAdded, commandsRun, criteria[{id, status, note}], concerns}`
+- **검증**(agy, 매 회차 새 대화)
+  - ① 테스트 작성. 입력: spec, 기준, `git diff base..HEAD`(`.headquarters/`와 lockfile 제외, 약 120KB 제한), 검사 결과, DOM 스냅샷. 출력: `{tests[{id, code}], review[{id, observation}], notes}`
+  - ② 판정(`--conversation`). 입력: 러너 결과(스크린샷 경로, 에러, 콘솔). 출력: `{results[{id, verdict, defect, reason, evidence}], notes}`
+  - e2e 기준이 없으면 대화를 이어 가지 않고 한 번 호출로 판정한다.
+  - 앱의 정규화: 빠진 ID는 blocked로, fail이 아닌 항목의 defect는 none으로, fail인데 defect가 none이면 implementation으로 본다.
+- **단독 실행**(실험): 원래 목표, 지침, 공통 규칙, 검사 명령. spec과 기준은 주지 않는다.
+- **프로젝트 등록 제안**(Claude, 읽기 전용): `{setupCommand, checks[], devServer|null, notes}`
+
+## 마일스톤 (가장 먼저 한 건을 끝까지 실행한다)
+| # | 산출물 | 검증 |
+|---|---|---|
+| **M0** 뼈대 | workspaces, tsconfig, vitest, 패키지 3개, `hq --help`. **scratchpad에만 있는 spike JSONL과 Codex rollout(필요한 줄만)을 `packages/adapters/test/fixtures/`로 복사.** 위 기본값과 결정을 설계 문서에 반영(결정 30번 이후, 상단 "다음 단계" 갱신). `docs/ui-concept.md` 초안 작성 | `npm i && npm run build && npm test` 통과, `npm run hq -- --help` |
+| **M1** 어댑터 3종 | proc 모듈, 세 어댑터, 정규화(화면용 활동 분류 포함), `hq doctor`(버전, longpaths, Chrome, gh), `hq agent-run` | 픽스처 테스트 통과. 녹화를 다시 내보내는 가짜 CLI로 한글 청크 경계, 시간 제한, 취소 확인. 샘플 worktree에서 `hq agent-run`을 세 에이전트로 실행해 structured 결과와 rollout `workspace-write`를 확인. Ctrl+C 뒤 `tasklist`에 남은 프로세스 없음 |
+| **M2** 워킹 스켈레톤 | Store, Engine(정상 경로만, 나머지는 사람에게 넘김), 화면용 이벤트 발행, prepare+setup, 설계, 터미널 설계 게이트, 구현(새 세션), 검사(종료 코드만), 검증(e2e 없이 1회), 최종 게이트, 로컬 머지, `status`/`log --follow`, lease | 가짜 에이전트로 정상 경로 테스트(이벤트 순서도 검사). **실제 실행**: 샘플 저장소에서 `hq run`부터 머지까지 끝내고 `git log --graph` 확인. 다른 터미널에서 `hq log --follow`로 활동과 산출물 전달 이벤트가 흐르는지 확인. 구현 중에 CLI를 죽인 뒤 `hq resume`으로 완료 |
+| **M3** 라우팅과 재시도 | `route` 전체(이번 결정 포함), Codex resume 재시도, 기준선과 캐시와 새 실패 비교, 보호 파일·에이전트 커밋 처리, 검증자 사후 확인, blocked 재검증, 설계 복귀, 사람에게 넘긴 run에서 고를 행동(재시도, 재검증, 재설계, 최종으로, 취소) | 가짜 에이전트 시나리오 전체(아래 테스트 참고). 실제 실행: 기준선에서 이미 실패하는 테스트가 있는 샘플에서 그 실패를 결함으로 보지 않음 |
+| **M4** E2E | 개발 서버(회차마다 띄우고 끔, 포트 확인, 준비 실패는 인프라 오류로 처리), DOM 스냅샷, 러너 자식 프로세스, agy 2단계 호출, 증거 저장 | 느린 테스트(진짜 Chrome). 실제 실행: "쿠폰 제거 후 다시 그리지 않음" 결함 목표에서 1회차 fail/implementation → 재시도 → 2회차 pass. 스크린샷이 `runs/<id>/e2e/`에 저장됨 |
+| **M5** 운영 | 사용 한도 대기와 자동 재개, 단계별 시간 제한, 인프라 재시도, 다른 터미널에서 `hq cancel`, PR 완료, `project add`의 Claude 제안 | 가짜 한도(`resetAt = 지금 + 5초`)로 일시정지 후 자동 재개. 다른 터미널에서 취소하면 프로세스 트리가 정리됨 |
+| **M6** 비교 실험 | **먼저 S10 spike**: Windows에서 Claude 쓰기 모드로 단독 실행할 때의 권한 조합과 worktree 밖 쓰기 위험 확인(안전하지 않으면 단독 실행 기본을 Codex로 바꿀지 다시 묻기). 이어서 `hq experiment`(설계 승인 뒤 같은 base에서 단독 실행, 같은 검사와 검증으로 채점), `experiment report`(표와 CSV, 비용은 에이전트별로 따로, 시간은 대기를 뺀 실행 시간) | 샘플 저장소로 비교 표 1건. 두 쪽의 격리 설정과 검증 모델이 같은지 기록에서 확인 |
+| **M7** 실제 태스크 | 실제 저장소 3~5건 실행. 프롬프트, 시간 제한, 진단 출력 조정 | MVP 성공 기준: 사람 개입을 최소로 하고 끝까지 통과 |
+
+## 테스트 전략
+1. **단위 테스트**
+   - `transition`과 `route`의 모든 경우를 표로 검사한다(카운터 경계, blocked와 fail이 섞인 경우 포함).
+   - 인자 빌더는 argv를 정확히 비교한다: `--tools`가 맨 끝, resume에 `-c` 세 개, `windows.sandbox`가 항상 있음, agy에 `--model`이 없으면 예외, 격리 토글별 인자.
+   - 한도 파서, 실패 서명 정규화, 프롬프트 스냅샷(한글), Codex strict 스키마 규칙.
+2. **어댑터 픽스처 테스트**: 녹화한 JSONL을 넣어 정규화 결과를 확인한다.
+   - agy `structured_output: null`인데 `SUCCESS` → 실패로 판정
+   - agy deny → permission_denied
+   - rollout `read-only` → 샌드박스 불일치
+   - 합성 한도 이벤트
+3. **가짜 에이전트 엔드투엔드 테스트**: 한글 경로 임시 저장소에서 진짜 git과 `node --test`를 쓴다. 시나리오:
+   - 정상 경로
+   - 검사 실패 1회 후 통과
+   - 구현 결함으로 재시도 소진 → 사람에게 넘김
+   - spec 결함 → 재설계·재승인 → 통과
+   - blocked → 재검증 → 통과
+   - blocked와 fail이 섞임 → 구현 재시도
+   - Codex가 spec을 수정 → 복구하고 기록
+   - Codex가 커밋 → soft reset
+   - 사용 한도 → 재개
+   - 중간에 중단 → 새 Engine 인스턴스에서 `recover`로 완료
+4. **느린 테스트**(`HQ_SLOW=1`): 진짜 Chrome 러너, 긴 경로 worktree.
+5. **실제 스모크 실행**(`npm run smoke`, 약 5~10분): `scripts/make-sample-repo.mjs`로 한글 경로 샘플을 만들고, `hq run --auto-approve-design --auto-final=merge`(개발용 플래그)로 돌린다. 확인할 것: 상태 done, `--no-ff` 머지, `hq:` 커밋, report, worktree 정리, 남은 프로세스 없음.
+
+## 남은 위험과 메모
+- **better-sqlite3 ABI**: Node와 Electron이 서로 다르다. ③에서 `@electron/rebuild`가 필요하고, DB 접근은 `store/` 안에만 둔다. e2e 러너는 Electron에서 `ELECTRON_RUN_AS_NODE=1`이나 시스템 node로 띄운다.
+- **로컬 머지 대상은 사용자의 실제 체크아웃이다.** 기본 브랜치이면서 깨끗할 때만 머지하고, 아니면 최종 게이트에 머문다. 충돌이 나면 `merge --abort` 후 사람에게 넘긴다. 최종 게이트에서 diff stat을 보여 주고, `.env*`나 빌드 결과물 같은 위험 패턴이 있으면 경고한다.
+- **로그인 확인**: `doctor`는 버전만 확인하고, `--live`를 주면 실제로 1회 호출한다. 실행 중 인증 오류는 사람에게 넘긴다.
+- **사용 한도 신호**: Claude의 거부 상태값, Codex 메시지, agy 신호를 아직 직접 관찰하지 못했다. 분류할 수 없는 오류는 사람에게 넘기고 원본을 보존한다.
+- **기준선 비교**: 기준선이 통과면 종료 코드만 본다. 기준선이 실패면 정규화한 실패 줄의 차집합을 구하고, 파싱을 못 하면 경고만 한다.
+- **판정 단계의 스크린샷 읽기**: 스크린샷이 worktree 밖에 있다. 앱 전용 홈 환경에서 읽을 수 있는지 M4에서 확인한다(s4p에서는 됐음).
+
+## 검증 (전체)
+- 각 마일스톤 끝에서 `npm run build && npm test`를 실행하고, 표의 검증 항목을 수행한다.
+- M2부터는 `npm run smoke`로 실제 세 CLI를 써서 샘플 저장소를 끝까지 돌린다.
+- M4 이후에는 결함을 넣은 목표로 재시도 경로를 실제로 확인한다.
+- M7에서 실제 저장소 3~5건이 MVP 기준을 만족하는지 확인한다.
+- 마일스톤마다 커밋한다(사용자 요청이 있을 때 푸시).

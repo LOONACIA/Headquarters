@@ -1,0 +1,13 @@
+{
+  "name": "@hq/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "파이프라인 엔진: 상태 머신, 라우팅, 무결성 검사, git/worktree, 저장. Electron에 의존하지 않는다.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

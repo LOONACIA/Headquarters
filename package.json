@@ -1,0 +1,24 @@
+{
+  "name": "headquarters",
+  "private": true,
+  "type": "module",
+  "description": "Claude Code(설계), Codex(구현), Antigravity(검증)를 한 파이프라인으로 묶는 개인용 오케스트레이션 앱",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "hq": "tsc -b && node packages/cli/dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
