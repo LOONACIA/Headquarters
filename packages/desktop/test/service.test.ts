@@ -168,6 +168,24 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect(service.resumeUnfinished()).toEqual([]);
   });
 
+  it('거래처 설정 고치기: 준 항목만 바뀌고, 이미 접수한 의뢰는 접수 때 설정 그대로', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const before = await service.call('runs.create', { projectId: project.id, goal: '고치기 전 의뢰' });
+    await service.driver.whenIdle();
+    const updated = await service.call('projects.update', {
+      id: project.id,
+      config: { checks: [{ name: 'test', command: 'npm test' }], completion: 'pr', maxImplRetries: 1, devServer: { command: 'node serve.mjs', url: 'http://127.0.0.1:5199' } },
+    });
+    expect(updated.config).toMatchObject({ completion: 'pr', maxImplRetries: 1, checks: [{ name: 'test', command: 'npm test' }] });
+    expect(updated.config.roles).toEqual(project.config.roles);
+    expect(updated.config.timeouts).toEqual(project.config.timeouts);
+    expect((await service.call('projects.list', {}))[0]?.config.completion).toBe('pr');
+    expect((await service.call('runs.get', { runId: before.id })).run.config.completion).toBe('merge');
+    await expect(service.call('projects.update', { id: project.id, config: { maxImplRetries: 99 } })).rejects.toThrow(/올바르지 않습니다/);
+    await expect(service.call('projects.update', { id: 'nope', config: {} })).rejects.toThrow(/없는 거래처/);
+  });
+
   it('스크린샷은 실행 폴더 안의 그림만 준다', async () => {
     const { t, service } = setup();
     const project = await addProject(service, t.repo);

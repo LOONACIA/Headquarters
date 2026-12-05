@@ -74,6 +74,8 @@ export interface Methods {
   'projects.inspect': { params: { path: string }; result: ProjectDraft };
   'projects.suggest': { params: { repoPath: string }; result: { ok: true; suggestion: ProjectSuggestionResult } | { ok: false; error: string } };
   'projects.add': { params: { repoPath: string; id: string; config: unknown }; result: Project };
+  /** 설정 일부를 고친다 (주지 않은 항목은 그대로). 이미 시작한 의뢰에는 적용되지 않는다 */
+  'projects.update': { params: { id: string; config: unknown }; result: Project };
   'runs.list': { params: { projectId?: string; limit?: number }; result: RunSummary[] };
   'runs.get': { params: { runId: string }; result: RunDetail };
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };

@@ -65,6 +65,7 @@ const GRIDS = {
   fail: ['kk......kk', 'krk....krk', '.krk..krk.', '..krkkrk..', '...krrk...', '...krrk...', '..krkkrk..', '.krk..krk.', 'krk....krk', 'kk......kk'],
   flag: ['kk........', 'knkkkk....', 'knrrrrkkk.', 'knrrrrrrrk', 'knrrrrrrk.', 'knkkkkkk..', 'kn........', 'kn........', 'kn........', 'kk........'],
   scroll: ['.kkkkkkkk.', 'kPPPPPPPPk', '.kppppppk.', '.kpkkkkpk.', '.kppppppk.', '.kpkkkppk.', '.kppppppk.', 'kPPPPPPPPk', '.kkkkkkkk.'],
+  gear: ['.....k.....', '..k.ksk.k..', '.ksksssksk.', '..ksssssk..', '.kssSkSsSk.', 'kssskkkSSSk', '.kssSkSSSk.', '..kssSSSk..', '.kskSSSkSk.', '..k.kSk.k..', '.....k.....'],
   door: ['..kkkkkk..', '.knnnnnnk.', 'knNnnnnNnk', 'knNnnnnNnk', 'knnnnnnnnk', 'knNnnnngnk', 'knNnnnnNnk', 'knnnnnnnnk', 'kkkkkkkkkk'],
 } satisfies Record<string, string[]>;
 

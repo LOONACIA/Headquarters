@@ -1,5 +1,5 @@
 // 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 길드원(HQ_FAKE_AGENTS=1)과 임시 저장소로
-// 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고,
+// 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고, 거래처 설정을 고친 뒤
 // 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 단계 다시)를 거친 뒤
 // 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
 // usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>]
@@ -127,6 +127,17 @@ try {
   check('대상 저장소에 머지됨', merged);
   check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
 
+  // 거래처 설정 고치기: 검사를 하나 더 넣으면 다음 의뢰부터 시험장 깃발이 둘
+  await page.click('#edit-project');
+  await page.waitForSelector('dialog >> text=거래처 설정');
+  const checksBox = page.locator('dialog textarea.mono');
+  const before = await checksBox.inputValue();
+  check('설정 창에 지금 설정이 채워져 있음', before.includes('check='), before);
+  await checksBox.fill(`${before}
+lint=node -e "process.exit(0)"`);
+  await page.click('dialog >> button:has-text("저장")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+
   // 가짜 상황 1: 사용 한도 → 여관에서 휴식 → 스스로 재개 → 최종 결재에서 철회
   const newRun = async (goal) => {
     await page.click('#new-run');
@@ -150,6 +161,7 @@ try {
   check('사용 한도: 도른이 여관에서 휴식, 일어날 시각 표시', /일어남/.test(innSign), innSign);
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   check('사용 한도: 스스로 재개해 최종 결재까지', true);
+  check('고친 설정이 새 의뢰에 적용 (시험장 깃발 2개)', (await page.locator('.flags .flag').count()) === 2, `${await page.locator('.flags .flag').count()}개`);
   await withdraw();
 
   // 가짜 상황 2: 오류 반복 → 길드장 호출 → 같은 단계 다시 → 최종 결재에서 철회

@@ -1,5 +1,5 @@
-// 대화 상자: 새 의뢰, 거래처(프로젝트) 등록.
-import type { Project, Run } from '@hq/core';
+// 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
+import type { Project, ProjectConfig, Run } from '@hq/core';
 import type { ProjectDraft } from '../shared/rpc.js';
 import { api } from './api.js';
 import { errorText, h, replace } from './dom.js';
@@ -82,31 +82,56 @@ function parseChecks(text: string): { name: string; command: string }[] {
     });
 }
 
-export function openAddProject(onAdded: (p: Project) => void, toast: Toast): void {
-  let draft: ProjectDraft | null = null;
-  const pathText = h('div', { class: 'mono path' }, '아직 고르지 않았습니다');
-  const pick = h('button', { class: 'btn', type: 'button' }, icon('folder'), '저장소 폴더 고르기') as HTMLButtonElement;
-  const id = h('input', { class: 'input mono', placeholder: '영어 소문자, 숫자, -' }) as HTMLInputElement;
+/** 거래처 설정 칸 (등록과 설정 고치기가 함께 쓴다) */
+function projectForm() {
   const setup = h('input', { class: 'input mono', placeholder: '예: npm ci (없으면 비움)' }) as HTMLInputElement;
   const checks = h('textarea', { class: 'input mono', rows: 3, placeholder: 'test=npm test\nbuild=npm run build' }) as HTMLTextAreaElement;
   const devCmd = h('input', { class: 'input mono', placeholder: '예: npm run dev -- --port 5199 --strictPort (없으면 비움)' }) as HTMLInputElement;
   const devUrl = h('input', { class: 'input mono', placeholder: '예: http://127.0.0.1:5199' }) as HTMLInputElement;
   const completion = h('select', { class: 'input' }, h('option', { value: 'merge' }, '로컬 머지 (보상 수령)'), h('option', { value: 'pr' }, 'PR 만들기 (납품)')) as HTMLSelectElement;
+  const retries = h('input', { class: 'input small', type: 'number', min: '0', max: '10', step: '1' }) as HTMLInputElement;
+  return {
+    setup,
+    checks,
+    devCmd,
+    devUrl,
+    fields: [
+      h('label', { class: 'field' }, h('span', null, '설치 명령 (worktree를 만든 뒤 한 번)'), setup),
+      h('label', { class: 'field' }, h('span', null, '정해진 검사 (한 줄에 이름=명령)'), checks),
+      h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 명령'), devCmd),
+      h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 주소'), devUrl),
+      h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
+    ],
+    retriesField: h('label', { class: 'field inline' }, h('span', null, '구현 재시도 (0~10번)'), retries),
+    fill(c: ProjectConfig): void {
+      setup.value = c.setupCommand ?? '';
+      checks.value = c.checks.map((x) => `${x.name}=${x.command}`).join('\n');
+      devCmd.value = c.devServer?.command ?? '';
+      devUrl.value = c.devServer?.url ?? '';
+      completion.value = c.completion;
+      retries.value = String(c.maxImplRetries);
+    },
+    /** 화면의 값 → 설정 일부 (재시도 칸은 고치기에서만) */
+    read(withRetries: boolean): Record<string, unknown> {
+      const devServer = devCmd.value.trim() ? { command: devCmd.value.trim(), url: devUrl.value.trim() } : null;
+      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, completion: completion.value };
+      if (withRetries) out.maxImplRetries = Number(retries.value);
+      return out;
+    },
+  };
+}
+
+export function openAddProject(onAdded: (p: Project) => void, toast: Toast): void {
+  let draft: ProjectDraft | null = null;
+  const form = projectForm();
+  const pathText = h('div', { class: 'mono path' }, '아직 고르지 않았습니다');
+  const pick = h('button', { class: 'btn', type: 'button' }, icon('folder'), '저장소 폴더 고르기') as HTMLButtonElement;
+  const id = h('input', { class: 'input mono', placeholder: '영어 소문자, 숫자, -' }) as HTMLInputElement;
   const suggest = h('button', { class: 'btn', type: 'button', disabled: true }, icon('compass'), '엘린에게 설정 제안 받기') as HTMLButtonElement;
   const notes = h('div', { class: 'hint' });
   const add = h('button', { class: 'btn primary', type: 'button', disabled: true }, '등록') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
-  const fields = h(
-    'div',
-    { class: 'fields' },
-    h('label', { class: 'field' }, h('span', null, '거래처 ID'), id),
-    h('div', { class: 'suggest-row' }, suggest, notes),
-    h('label', { class: 'field' }, h('span', null, '설치 명령 (worktree를 만든 뒤 한 번)'), setup),
-    h('label', { class: 'field' }, h('span', null, '정해진 검사 (한 줄에 이름=명령)'), checks),
-    h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 명령'), devCmd),
-    h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 주소'), devUrl),
-    h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
-  );
+  const fields = h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', null, '거래처 ID'), id), h('div', { class: 'suggest-row' }, suggest, notes), ...form.fields);
   const dlg = modal(
     '거래처(대상 저장소) 등록',
     h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드가 일할 git 저장소를 고르세요. 의뢰마다 별도 worktree에서 일하고, 결재한 것만 기본 브랜치에 머지합니다.'), h('div', { class: 'pick-row' }, pick, pathText), fields),
@@ -145,10 +170,10 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
         return;
       }
       const sg = r.suggestion;
-      setup.value = sg.setupCommand ?? '';
-      checks.value = sg.checks.map((c) => `${c.name}=${c.command}`).join('\n');
-      devCmd.value = sg.devServer?.command ?? '';
-      devUrl.value = sg.devServer?.url ?? '';
+      form.setup.value = sg.setupCommand ?? '';
+      form.checks.value = sg.checks.map((c) => `${c.name}=${c.command}`).join('\n');
+      form.devCmd.value = sg.devServer?.command ?? '';
+      form.devUrl.value = sg.devServer?.url ?? '';
       replace(notes, h('div', null, sg.notes), sg.checks.length ? h('ul', null, sg.checks.map((c) => h('li', null, h('b', null, c.name), ` — ${c.why}`))) : null, sg.dropped.length ? h('div', null, `뺀 항목: ${sg.dropped.join('; ')}`) : null);
     } catch (e) {
       notes.textContent = errorText(e);
@@ -161,18 +186,45 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
     if (!draft) return;
     add.disabled = true;
     try {
-      const devServer = devCmd.value.trim() ? { command: devCmd.value.trim(), url: devUrl.value.trim() } : null;
-      const project = await api.call('projects.add', {
-        repoPath: draft.repoPath,
-        id: id.value.trim(),
-        config: { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, completion: completion.value },
-      });
+      const project = await api.call('projects.add', { repoPath: draft.repoPath, id: id.value.trim(), config: form.read(false) });
       dlg.close();
       toast('info', `거래처를 등록했습니다: ${project.name}`);
       onAdded(project);
     } catch (e) {
       toast('error', errorText(e));
       add.disabled = false;
+    }
+  };
+}
+
+/** 등록한 거래처의 설정 고치기. 역할 배정·모델·시간 제한은 CLI(hq project edit)에서 */
+export function openEditProject(project: Project, onSaved: (p: Project) => void, toast: Toast): void {
+  const form = projectForm();
+  form.fill(project.config);
+  const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
+  const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
+  const dlg = modal(
+    `거래처 설정: ${project.name}`,
+    h(
+      'div',
+      { class: 'dialog-body' },
+      h('div', { class: 'mono path' }, `${project.repoPath} (기본 브랜치 ${project.defaultBranch}, ID ${project.id})`),
+      h('p', { class: 'hint' }, '새로 붙이는 의뢰부터 적용됩니다. 이미 시작한 의뢰는 접수할 때의 설정으로 끝까지 갑니다.'),
+      h('div', { class: 'fields' }, ...form.fields, form.retriesField),
+    ),
+    h('div', { class: 'buttons' }, save, close),
+  );
+  close.onclick = () => dlg.close();
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      const updated = await api.call('projects.update', { id: project.id, config: form.read(true) });
+      dlg.close();
+      toast('info', `거래처 설정을 저장했습니다: ${updated.name}`);
+      onSaved(updated);
+    } catch (e) {
+      toast('error', errorText(e));
+      save.disabled = false;
     }
   };
 }

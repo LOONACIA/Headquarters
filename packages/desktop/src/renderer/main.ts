@@ -5,7 +5,7 @@ import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone } from '
 import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
-import { openAddProject, openAgentsCheck, openNewRun } from './dialogs.js';
+import { openAddProject, openAgentsCheck, openEditProject, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
@@ -66,7 +66,7 @@ function layout(): void {
         h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r.id), toast) }, icon('pin'), '새 의뢰'),
         h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, icon('castle'), '거래처 등록'),
       ),
-      h('div', { class: 'side-filter' }, els.filter),
+      h('div', { class: 'side-filter' }, els.filter, h('button', { class: 'btn small', id: 'edit-project', title: '거래처 설정', onclick: () => editProject() }, icon('gear'), '설정')),
       h('div', { class: 'side-title' }, '의뢰 게시판'),
       els.list,
       els.footer,
@@ -81,6 +81,23 @@ function layout(): void {
     void loadRuns();
   };
   replace(els.detail, els.head, els.gate, els.crew);
+}
+
+/** 고른 거래처(목록에서 하나를 골랐거나, 거래처가 하나뿐일 때)의 설정 고치기 */
+function editProject(): void {
+  const p = state.projects.find((x) => x.id === state.filter) ?? (state.projects.length === 1 ? state.projects[0] : undefined);
+  if (!p) {
+    toast('warn', state.projects.length ? '위 목록에서 거래처를 하나 고르세요' : '먼저 거래처(대상 저장소)를 등록하세요');
+    return;
+  }
+  openEditProject(
+    p,
+    (updated) => {
+      state.projects = state.projects.map((x) => (x.id === updated.id ? updated : x));
+      renderFilter();
+    },
+    toast,
+  );
 }
 
 // ---------------------------------------------------------------- 알림
@@ -112,21 +129,34 @@ function renderList(): void {
     replace(els.list, h('p', { class: 'empty' }, state.projects.length ? '아직 의뢰가 없습니다. 새 의뢰를 붙이세요.' : '먼저 거래처(대상 저장소)를 등록하세요.'));
     return;
   }
-  replace(
-    els.list,
-    state.runs.map((s) => {
-      const r = s.run;
-      const project = state.projects.find((p) => p.id === r.projectId);
-      return h(
+  const card = (s: RunSummary) => {
+    const r = s.run;
+    const project = state.projects.find((p) => p.id === r.projectId);
+    return h(
+      'div',
+      { class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`, dataset: { run: r.id }, onclick: () => void select(r.id), title: r.goal },
+      h(
         'div',
-        { class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`, dataset: { run: r.id }, onclick: () => void select(r.id), title: r.goal },
-        h('div', { class: 'run-top' }, statusBadge(r.status), s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null, s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null, r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null),
-        h('div', { class: 'run-goal' }, shortGoal(r.goal)),
-        h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
-      );
-    }),
-  );
+        { class: 'run-top' },
+        statusBadge(r.status),
+        s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null,
+        s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null,
+        s.driving === 'queued' ? h('span', { class: 'chip', title: '앞의 의뢰가 끝나면 시작합니다' }, '순서 대기') : null,
+        r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null,
+      ),
+      h('div', { class: 'run-goal' }, shortGoal(r.goal)),
+      h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
+    );
+  };
+  // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다
+  const open = state.runs.filter((s) => !FINISHED.has(s.run.status));
+  const finished = state.runs.filter((s) => FINISHED.has(s.run.status));
+  const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
+  fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
+  replace(els.list, open.map(card), finished.length ? fold : null);
 }
+
+const FINISHED = new Set<string>(['done', 'cancelled', 'failed']);
 
 function renderFooter(info: { fakeAgents: boolean; version: string } | null): void {
   replace(

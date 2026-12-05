@@ -27,6 +27,29 @@ export function statusTone(s: RunStatus): StatusTone {
   return 'active';
 }
 
+/** 단계·호출 기록의 상태와 결과 (모르는 값은 그대로 보인다) */
+export const RESULT_TEXT: Record<string, string> = {
+  running: '진행 중',
+  succeeded: '성공',
+  failed: '실패',
+  interrupted: '중단',
+  ok: '정상',
+  pass: '합격',
+  fail: '불합격',
+  blocked: '판정 불가',
+  error: '오류',
+  spawn_error: '실행 못 함',
+  limit: '사용 한도',
+  timeout: '시간 초과',
+  cancelled: '취소',
+  cached: '이전 결과 재사용',
+  conflict: '충돌',
+  merged: '머지',
+  pr: 'PR',
+  imported: '가져옴',
+};
+export const resultText = (v: string | null | undefined): string => (v ? (RESULT_TEXT[v] ?? v) : '');
+
 export const GATE_TEXT: Record<GateKind, string> = { design: '설계 결재', final: '최종 결재', escalation: '길드장 호출' };
 
 export const STAGE_TEXT: Record<StageKind, string> = {

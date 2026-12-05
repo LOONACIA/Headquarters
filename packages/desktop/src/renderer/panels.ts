@@ -1,6 +1,6 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { EscalationAction, Project, VerifyResult } from '@hq/core';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, statusTone } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, resultText, statusTone } from '../shared/labels.js';
 import type { Decision, RunDetail } from '../shared/rpc.js';
 import { api } from './api.js';
 import { ask } from './dialogs.js';
@@ -411,8 +411,8 @@ export function stagesTab(d: RunDetail): HTMLElement {
             { class: `st-${s.status}`, title: s.detail ?? '' },
             h('td', null, STAGE_TEXT[s.kind]),
             h('td', null, String(s.round)),
-            h('td', null, s.status),
-            h('td', null, s.outcome ?? ''),
+            h('td', null, resultText(s.status)),
+            h('td', { title: s.outcome ?? '' }, resultText(s.outcome)),
             h('td', null, span(s.startedAt, s.endedAt)),
             h('td', null, clock(Date.parse(s.startedAt))),
           ),
@@ -438,7 +438,7 @@ export function stagesTab(d: RunDetail): HTMLElement {
                 h('td', null, `${tokens(a.inputTokens)}(${tokens(a.cachedInputTokens)})/${tokens(a.outputTokens)}`),
                 h('td', null, a.costUsd === null ? '-' : `$${a.costUsd.toFixed(2)}`),
                 h('td', null, a.durationMs === null ? span(a.startedAt, a.endedAt) : duration(a.durationMs)),
-                h('td', null, a.outcome ?? ''),
+                h('td', { title: a.outcome ?? '' }, resultText(a.outcome)),
               ),
             ),
           ),

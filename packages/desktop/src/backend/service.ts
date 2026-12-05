@@ -90,6 +90,14 @@ export class HqService {
         if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
         return o.store.insertProject({ id, name: draft.name, repoPath: draft.repoPath, defaultBranch: draft.defaultBranch, config: parsed.data });
       },
+      'projects.update': ({ id, config }) => {
+        const cur = o.store.getProject(id);
+        if (!cur) throw new Error(`없는 거래처입니다: ${id}`);
+        const patch = config && typeof config === 'object' ? (config as Record<string, unknown>) : {};
+        const parsed = ProjectConfigSchema.safeParse({ ...cur.config, ...patch });
+        if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
+        return o.store.updateProject(id, { config: parsed.data });
+      },
       'runs.list': ({ projectId, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
       'runs.get': ({ runId }) => {
         const run = this.#run(runId);
