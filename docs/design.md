@@ -119,19 +119,29 @@ type AgentEvent =
 
 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. 기본값은 1절 표와 같다.
 
-### 4.2 호출 명령 (초안, 기술 검증에서 확정)
+### 4.2 호출 명령
+
+Claude와 Codex는 S2/S3에서 확인했다([spikes/RESULTS.md](../spikes/RESULTS.md)). 검증(agy)은 아직 초안이다.
 
 | 역할 | 명령 |
 |---|---|
-| 설계 | `claude -p --output-format stream-json --verbose --json-schema '<schema>' --tools "Read,Grep,Glob" --permission-prompts none` (cwd = worktree) |
-| 구현 | `codex exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file>` |
-| 구현 재시도 | `codex exec resume <SESSION_ID> --json --output-schema <file> -o <file>`. `resume`에는 `-s`/`-C` 옵션이 없어서, 원래 설정이 유지되는지 S3에서 확인한다. |
-| 검증 | `agy -p --output-format stream-json --json-schema '<schema>' --mode plan` (cwd = worktree). 브라우저 사용 방식은 S4 결과로 정한다. |
+| 설계 | `claude -p --output-format stream-json --verbose --permission-prompts none --strict-mcp-config --setting-sources project,local --json-schema '<schema>' --tools Read,Grep,Glob` (cwd = worktree, 프롬프트는 stdin, 가변 인자 `--tools`는 맨 끝) |
+| 구현 | `node <codex.js> exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file> -` (프롬프트는 stdin) |
+| 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
+| 검증 | (초안) `agy -p --output-format stream-json --json-schema '<schema>' --mode plan` (cwd = worktree). 브라우저 사용 방식은 S4 결과로 정한다. |
+
+- `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
+- `--setting-sources project,local`은 사용자 개인 hook과 플러그인을 빼면서 구독 인증은 유지한다. `--bare`는 OAuth를 읽지 않아서 쓸 수 없다.
 
 ### 4.3 세 어댑터 공통 규칙
 
-- 자식 프로세스 환경에서 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`를 지운다. 그래야 항상 구독으로 실행된다.
+- 자식 프로세스 환경에서 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`를 지운다. 그래야 항상 구독으로 실행된다. Claude는 `init.apiKeySource = "none"`으로 이를 확인할 수 있다.
+- 프롬프트는 항상 stdin으로 넘긴다. Windows 명령줄의 따옴표 문제와 가변 인자 옵션 문제를 피하기 위해서다.
+- 대상 저장소의 `CLAUDE.md`와 `AGENTS.md`는 앱이 읽어서 프롬프트에 넣는다. `claude -p`는 이 파일을 자동으로 붙이지 않았다(S2-D).
 - 성공 여부는 **종료 코드가 아니라** 결과 이벤트와 스키마 검증 통과로 판정한다. agy는 권한이 거부돼도 종료 코드 0으로 끝날 수 있다.
+  - Claude: `result.subtype`과 `is_error`
+  - Codex: `turn.completed`가 왔는지, `-o` 파일이 스키마를 통과하는지
+- 취소는 `taskkill /PID <pid> /T /F`로 트리 전체를 종료한다. Codex는 손자 프로세스(`node_repl.exe` 등)까지 띄우지만 모두 정리된다(S8).
 - 권한 거부를 감지하면 기록한다. 감지 대상은 Claude의 `permission_denials`, agy가 stderr에 내는 거부 알림, Codex의 승인 실패 이벤트다.
 - 원본 이벤트 스트림(JSONL)은 앱 데이터 폴더에 그대로 저장한다.
 
@@ -262,6 +272,8 @@ type AgentEvent =
 - **타임아웃**: 단계마다 둔다. 프로젝트별로 설정하고, 기본값은 기술 검증에서 실제 소요 시간을 보고 정한다.
 - **취소**: 언제든 할 수 있다. 자식 프로세스 트리 전체를 종료한다.
 - **사용 한도**: 이벤트나 에러로 감지하면 `paused_usage_limit` 상태로 바꾸고 진행한 단계를 보존한다. 리셋 시각을 알 수 있으면 그때 자동으로 재개하고, 모르면 사람이 재개한다.
+  - Claude: `rate_limit_event.rate_limit_info`에 `status`, `resetsAt`(Unix 초), 5시간·7일 창별 `utilization`이 온다.
+  - Codex: 한도 신호가 `error`나 `turn.failed`의 메시지 텍스트로만 온다고 알려져 있다("Try again at …"). 텍스트로 감지하고 시각을 파싱한다(미관찰, S7).
 - **Windows 알림**: 게이트 대기, 사용 한도 일시정지, 완료, 사람에게 넘길 때 보낸다.
 - **기록**: 단계별 결과, 재시도 횟수, 소요 시간, 토큰과 비용(제공되는 경우), 사람 개입 횟수, 무결성 위반
 
@@ -313,6 +325,8 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | S8 | Windows 프로세스 제어 | 취소 시 자식 프로세스 트리 종료, 한글 경로와 출력 인코딩 | 남는 프로세스 없음. 한글 깨짐 없음. |
 
 결과는 `spikes/RESULTS.md`에 기록하고, 결과에 따라 이 문서의 4.2절과 7.2절을 고친다.
+
+**진행 상황 (2026-12-05)**: S2, S3, S6, S8 통과. S7은 Claude만 확인. S1, S4, S5는 agy 설치를 기다리는 중.
 
 ## 16. 리스크
 
