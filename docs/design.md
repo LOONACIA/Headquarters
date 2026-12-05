@@ -75,10 +75,11 @@ queued → designing → awaiting_design_approval → implementing → checking
 
 `report-N.json` 기준으로 아래 순서대로 판정한다.
 
-1. `defect: "spec"` 항목이 하나라도 있고 `design_returns < 1`이면 설계로 돌아간다.
-2. 실패 항목이 있고 `impl_attempts < 최대값`이면 구현을 재시도한다.
-3. 정해진 검사와 모든 기준을 통과하면 최종 승인 게이트로 간다.
-4. 어디에도 해당하지 않으면 escalated 상태로 사람에게 넘긴다.
+1. `verdict: "blocked"` 항목이 있으면 검증만 한 번 다시 한다. 검증자에게 이유를 함께 주고, 구현 재시도 횟수는 차감하지 않는다. 그래도 `blocked`면 사람에게 넘긴다(테스트 코드 오류나 환경 문제를 구현 결함으로 오인하지 않기 위해서).
+2. `defect: "spec"` 항목이 하나라도 있고 `design_returns < 1`이면 설계로 돌아간다.
+3. 실패 항목이 있고 `impl_attempts < 최대값`이면 구현을 재시도한다.
+4. 정해진 검사와 모든 기준을 통과하면 최종 승인 게이트로 간다.
+5. 어디에도 해당하지 않으면 escalated 상태로 사람에게 넘긴다.
 
 ## 4. 역할과 어댑터
 
@@ -121,16 +122,20 @@ type AgentEvent =
 
 ### 4.2 호출 명령
 
-Claude와 Codex는 S2/S3에서 확인했다([spikes/RESULTS.md](../spikes/RESULTS.md)). 검증(agy)은 아직 초안이다.
+세 에이전트 모두 기술 검증에서 확인했다([spikes/RESULTS.md](../spikes/RESULTS.md)).
 
 | 역할 | 명령 |
 |---|---|
 | 설계 | `claude -p --output-format stream-json --verbose --permission-prompts none --strict-mcp-config --setting-sources project,local --json-schema '<schema>' --tools Read,Grep,Glob` (cwd = worktree, 프롬프트는 stdin, 가변 인자 `--tools`는 맨 끝) |
 | 구현 | `node <codex.js> exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file> -` (프롬프트는 stdin) |
 | 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
-| 검증 | (초안) `agy -p --output-format stream-json --json-schema '<schema>' --mode plan` (cwd = worktree). 브라우저 사용 방식은 S4 결과로 정한다. |
+| 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
+| 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
+- `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
+- agy는 **`--model`로 Gemini 모델을 반드시 지정한다.** 지정하지 않으면 어떤 모델이 쓰이는지 알 수 없고, agy에서는 Claude 모델도 고를 수 있어서 모델 다양성이 깨질 수 있다.
+- agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다.
 - `--setting-sources project,local`은 사용자 개인 hook과 플러그인을 빼면서 구독 인증은 유지한다. `--bare`는 OAuth를 읽지 않아서 쓸 수 없다.
 
 ### 4.3 세 어댑터 공통 규칙
@@ -141,6 +146,7 @@ Claude와 Codex는 S2/S3에서 확인했다([spikes/RESULTS.md](../spikes/RESULT
 - 성공 여부는 **종료 코드가 아니라** 결과 이벤트와 스키마 검증 통과로 판정한다. agy는 권한이 거부돼도 종료 코드 0으로 끝날 수 있다.
   - Claude: `result.subtype`과 `is_error`
   - Codex: `turn.completed`가 왔는지, `-o` 파일이 스키마를 통과하는지
+  - agy: `result.structured_output`이 있고 스키마를 통과하는지. 아무것도 못 해도 `status: SUCCESS`가 나온다(S4, S5).
 - 취소는 `taskkill /PID <pid> /T /F`로 트리 전체를 종료한다. Codex는 손자 프로세스(`node_repl.exe` 등)까지 띄우지만 모두 정리된다(S8).
 - 권한 거부를 감지하면 기록한다. 감지 대상은 Claude의 `permission_denials`, agy가 stderr에 내는 거부 알림, Codex의 승인 실패 이벤트다.
 - 원본 이벤트 스트림(JSONL)은 앱 데이터 폴더에 그대로 저장한다.
@@ -199,15 +205,17 @@ Claude와 Codex는 S2/S3에서 확인했다([spikes/RESULTS.md](../spikes/RESULT
     { "name": "test", "command": "npm test", "exitCode": 0, "newFailures": [] }
   ],
   "results": [
-    { "id": "AC-1", "pass": true, "evidence": ["screenshots/ac1.png"] },
-    { "id": "AC-2", "pass": false, "defect": "implementation", "reason": "카운트 초기화 누락" }
+    { "id": "AC-1", "verdict": "pass", "defect": "none", "evidence": ["e2e/AC-1.png"], "reason": "…" },
+    { "id": "AC-2", "verdict": "fail", "defect": "implementation", "evidence": ["e2e/AC-2.png"], "reason": "카운트 초기화 누락" },
+    { "id": "AC-3", "verdict": "blocked", "defect": "none", "evidence": [], "reason": "테스트 셀렉터 오류" }
   ],
   "integrity": { "protectedFilesModified": false, "verifierModifiedFiles": false }
 }
 ```
 
-- `defect`는 `implementation` 또는 `spec`이며, 검증 에이전트가 판정한다.
-- `evidence` 경로는 앱 데이터 폴더 기준이다. 스크린샷은 커밋하지 않는다.
+- `verdict`는 `pass`, `fail`, `blocked`(테스트 코드 오류나 환경 문제로 판단 불가) 중 하나다.
+- `defect`는 `fail`일 때 `implementation` 또는 `spec`이고, 그 외에는 `none`이다. 검증 에이전트가 판정한다.
+- `evidence` 경로는 앱 데이터 폴더 기준이다. 스크린샷과 생성된 테스트 코드는 커밋하지 않는다.
 
 ## 6. 정보 전달 원칙
 
@@ -230,13 +238,19 @@ Claude와 Codex는 S2/S3에서 확인했다([spikes/RESULTS.md](../spikes/RESULT
 - 실행을 시작할 때 base 커밋에서 검사를 한 번 돌려 **기준선**을 남긴다. 기준선에 없던 새 실패만 결함으로 본다.
 - 검사가 실패하면 검증 에이전트를 부르지 않고 바로 구현 재시도로 넘긴다. 이때도 재시도 횟수를 차감한다.
 
-### 7.2 검증 에이전트
+### 7.2 검증 에이전트 (Playwright 방식)
 
-- 모든 완료 기준(AC)을 스펙과 대조해 리뷰한다.
-- `verify: "e2e"` 항목은 실제 동작을 확인한다. 방식은 S4 결과로 정한다.
-  - (a) agy 브라우저 서브에이전트를 사람 없이 사용
-  - (b) (a)가 안 되면 agy가 Playwright 스크립트를 worktree 밖 임시 폴더에 작성하고 실행
-- 읽기 전용은 두 겹으로 강제한다. 하나는 agy 권한 모드이고, 다른 하나는 검증이 끝난 뒤 앱이 `git status`로 추적 파일 변경을 확인하는 것이다. 변경이 있으면 되돌리고 `verifierModifiedFiles`를 기록한다.
+agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로세스를 띄울 때마다 Chrome "허용" 클릭이 필요해 사람 없이 돌릴 수 없었다(S4). 그래서 E2E는 **검증자가 테스트를 쓰고 앱이 실행하는 방식**으로 한다(S4-P).
+
+1. **개발 서버**: `verify: "e2e"` 기준이 있으면 앱이 worktree에서 개발 서버를 띄우고, 준비 확인 URL이 응답할 때까지 기다린다. 명령과 URL은 프로젝트 등록 때 Claude가 제안하고 사람이 확정한다(7.1과 같은 방식).
+2. **DOM 스냅샷**: 앱이 Playwright로 첫 화면을 열어 DOM을 뜬다. 검증자는 URL·브라우저 도구를 믿을 수 없기 때문이다.
+3. **테스트 작성**: 검증자가 spec, 기준, diff, 정해진 검사 결과, DOM 스냅샷을 받는다. 모든 기준을 리뷰하고, e2e 기준마다 Playwright 테스트 본문(`async function (page, assert)`)을 구조화 출력으로 낸다.
+4. **테스트 실행**: 앱이 **별도 Node 프로세스**에서 `playwright-core`와 설치된 Chrome(headless)으로 실행한다. 테스트마다 새 컨텍스트, 시간 제한, 실행 후 스크린샷, 콘솔 에러를 수집한다. 스크린샷과 테스트 코드는 앱 데이터 폴더(`runs/<run-id>/e2e/`)에 저장한다.
+5. **판정**: 같은 검증자 대화를 `--conversation`으로 이어서 실행 결과를 주면, 검증자가 기준별 `verdict`와 `defect`를 정해 `report-N.json`이 된다.
+
+**읽기 전용**은 두 겹으로 강제한다.
+- agy `--settings`의 deny 규칙: `write_file(*)`, `command(*)`
+- 검증이 끝나면 앱이 `git status`로 확인한다. 추적 파일이 바뀌었으면 되돌리고 `verifierModifiedFiles`를 기록한다. 추적되지 않는 새 파일은 증거 폴더로 옮긴다.
 
 ## 8. 무결성 보호
 
@@ -282,6 +296,7 @@ Claude와 Codex는 S2/S3에서 확인했다([spikes/RESULTS.md](../spikes/RESULT
 - Electron + TypeScript + React
 - SQLite (better-sqlite3)
 - Node `child_process`로 CLI 실행
+- E2E 실행: `playwright-core` + 설치된 Chrome (`channel: 'chrome'`, 브라우저를 따로 내려받지 않음)
 - npm workspaces 기반 monorepo
 
 ```
@@ -326,13 +341,15 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 
 결과는 `spikes/RESULTS.md`에 기록하고, 결과에 따라 이 문서의 4.2절과 7.2절을 고친다.
 
-**진행 상황 (2026-12-05)**: S2, S3, S6, S8 통과. S7은 Claude만 확인. S1, S4, S5는 agy 설치를 기다리는 중.
+**진행 상황 (2026-12-05)**: 기술 검증 완료. S1, S2, S3, S5, S6, S8 통과. S4는 무인 실행 불가로 판명되어 Playwright 방식(S4-P)을 채택하고 통과. S7은 Claude만 직접 확인(Codex는 실제로 한도에 걸릴 때 확인).
 
 ## 16. 리스크
 
 | 리스크 | 대응 |
 |---|---|
-| agy가 무인 모드에서 브라우저를 쓰지 못할 수 있음 (CLI `/browser`는 60초 안에 수동 허용 필요) | S4로 확인하고, 안 되면 Playwright 방식으로 대체 |
+| agy 브라우저는 실행마다 Chrome 허용 클릭이 필요함 (S4에서 확인) | Playwright 방식으로 대체함 (S4-P) |
+| 검증자가 쓴 테스트 코드를 실행함 | 앱과 분리된 자식 프로세스에서 시간 제한을 두고 실행. 대상은 로컬 개발 서버뿐 |
+| 사용자 전역 스킬(`~/.agents/skills`, 예: Orca 스킬)이 agy(그리고 아마 Codex) 컨텍스트에 섞임 | 격리 방법을 찾는 중. 영향이 확인되면 실행 환경 분리를 검토 |
 | Antigravity 약관이 최근에 바뀌었고 다시 바뀔 수 있음 | 어댑터를 교체할 수 있는 구조로 대비 |
 | 구독으로 자동화하는 것은 회색 지대 (Claude 플랜 한도는 "일반적인 개인 사용"을 가정) | 동시 실행 1개, 사용량 기록 |
 | agy가 권한 거부에도 종료 코드 0으로 끝남 | 이벤트 기반으로 판정 |
@@ -365,7 +382,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 21 | 구현 권한 | worktree 안에서만 쓰기 + 네트워크 허용 (기술 검증 후: `%TEMP%` 쓰기도 허용) |
 | 22 | 호출 방식 | 공식 CLI 무인 모드 |
 | 23 | Orca | 사용하지 않는 독립 앱 |
-| 24 | E2E | 기술 검증을 먼저 하고 결과를 보고 결정 |
+| 24 | E2E | 기술 검증 후 **Playwright 방식으로 확정**: 검증자(읽기 전용)가 테스트를 쓰고, 앱이 실행하고, 검증자가 판정 |
 | 25 | 저장 위치 | 문서는 저장소 `.headquarters/runs/`에 단계마다 커밋, 나머지는 앱 데이터 폴더 |
 | 26 | 기준 보호 | 앱이 해시로 감시하고, 바뀌면 되돌리고 경고 |
 | 27 | 사용 한도 | 일시정지했다가 리셋 시각에 자동 재개. 한도에 실제로 걸렸을 때만 멈춤 (사용률 기준 선제 정지는 하지 않음) |
@@ -378,3 +395,8 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 - 커밋은 앱이 함 (Codex는 커밋하지 않음)
 - 로컬 머지는 `--no-ff`
 - worktree는 앱 데이터 폴더 아래에 만듦
+
+기술 검증 후 추가한 기본값(검토 필요):
+- `blocked` 판정이 나오면 검증만 1회 다시 하고(구현 재시도 횟수 차감 없음), 그래도 `blocked`면 사람에게 넘김
+- e2e 기준이 있는 프로젝트는 등록할 때 개발 서버 명령과 준비 확인 URL도 함께 정함 (Claude 제안 → 사람 확정)
+- 검증자에게 첫 화면 DOM 스냅샷을 함께 넘김

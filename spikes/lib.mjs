@@ -18,9 +18,13 @@ export function cleanEnv() {
 // Node 20+는 shell 없이 .cmd를 spawn하지 못하므로(EINVAL) node로 codex.js를 직접 실행한다.
 export const CODEX_JS = path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
 
+// agy는 설치 직후 이미 떠 있던 프로세스의 PATH에 없을 수 있으므로 알려진 설치 경로를 쓴다.
+export const AGY_EXE = path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');
+
 function resolveAgent(agent) {
   if (agent === 'claude') return ['claude', []]; // claude.exe (네이티브 설치)
   if (agent === 'codex') return [process.execPath, [CODEX_JS]];
+  if (agent === 'agy') return [AGY_EXE, []];
   throw new Error(`unknown agent: ${agent}`);
 }
 

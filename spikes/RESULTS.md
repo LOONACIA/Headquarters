@@ -1,18 +1,18 @@
 # 기술 검증 결과 (①)
 
 > 날짜: 2026-12-05
-> 환경: Windows 11, Node v22.19.0, Claude Code 2.1.337 (Max 구독), codex-cli 0.172.0 (ChatGPT 로그인)
-> agy(Antigravity CLI)는 아직 설치하지 않아서 S1, S4, S5는 보류
+> 환경: Windows 11, Node v22.19.0, Chrome 158, Claude Code 2.1.337 (Max 구독), codex-cli 0.172.0 (ChatGPT 로그인), agy 1.5.25 (Google 계정)
 
 ## 요약
 
 | ID | 항목 | 결과 |
 |---|---|---|
-| S1 | agy 설치·로그인·약관 | ⏸ 보류 (사용자 설치 필요) |
+| S1 | agy 설치·로그인·약관 | ✅ 통과. 약관 §6이 headless 호출을 허용. ⚠️ `--model` 지정 필수 |
 | S2 | Claude 설계 단계 | ✅ 통과. 개인 설정 격리 방법과 CLAUDE.md 처리 방침 확정 |
 | S3 | Codex 구현 단계 | ✅ 통과. ⚠️ `resume`할 때 샌드박스 설정을 다시 넘겨야 함 |
-| S4 | agy 무인 브라우저 검증 | ⏸ 보류 |
-| S5 | agy 읽기 전용 | ⏸ 보류 |
+| S4 | agy 무인 브라우저 검증 | 🟡 검증 품질은 우수(의도적 결함 검출). ❌ **agy 프로세스를 띄울 때마다 Chrome "허용" 클릭이 필요해 무인 실행 불가** |
+| S4-P | Playwright 방식 E2E (채택) | ✅ **사람 없이 84초.** 의도적 결함을 구현 결함으로 정확히 판정, worktree 변경 없음 |
+| S5 | agy 읽기 전용 | ✅ `deny: write_file(*), command(*)`로 가능. ⚠️ plan 모드는 읽기 전용이 아님 |
 | S6 | 이벤트 정규화 | ✅ 두 CLI의 이벤트 대응표 작성 |
 | S7 | 사용 한도 신호 | 🟡 Claude는 구조화된 값으로 확인. Codex는 메시지 텍스트를 파싱해야 함(직접 관찰 못 함) |
 | S8 | Windows 프로세스 제어·한글 | ✅ 통과 |
@@ -29,9 +29,97 @@ node spikes/s3-codex-impl.mjs $work          # S3-A 구현 (S2 결과 사용)
 node spikes/s3b-codex-sandbox.mjs $work      # S3-B 네트워크, resume
 node spikes/s3c-codex-boundary.mjs $work <TEMP가 아닌 빈 폴더>  # S3-C 쓰기 경계
 node spikes/s8-cancel.mjs $work              # S8 취소
+node spikes/s1-agy-basic.mjs $work           # S1 agy 기본 (s2d가 만든 iso-git 사용)
+node spikes/s5-agy-readonly.mjs $work        # S5 agy 읽기 전용
+node spikes/s4-agy-browser.mjs $work 5180 --slash   # S4 agy 브라우저 (Chrome 원격 디버깅 + 허용 클릭 필요)
+npm install --prefix spikes                  # S4-P용 playwright-core
+node spikes/s4p-playwright.mjs $work 5182    # S4-P Playwright 방식 E2E (채택)
 ```
 
 샘플 과제: 장바구니 모듈에 할인 쿠폰 기능 추가 (정액·정률, 장바구니당 1개, 총액 0원 하한)
+
+---
+
+## S1. agy 기본 무인 실행
+
+**호출**: `agy.exe --output-format stream-json --input-format stream-json --model gemini-4-neon-low --json-schema '<schema>' -p ''`, stdin으로 `{"event":"user","message":{"content":"..."}}` 한 줄
+
+| 확인 항목 | 결과 |
+|---|---|
+| 설치 위치 | `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 전에 떠 있던 프로세스는 PATH에 없으므로 앱은 알려진 경로도 찾아야 함 |
+| 무인 실행 | 9~17초, 종료 코드 0, stderr 없음 |
+| 인증 | Google 계정 로그인으로 동작 (API 키 없음) |
+| 프롬프트 전달 | `--input-format stream-json`으로 stdin 전달 가능 |
+| 구조화 출력 | `result.structured_output` (+ `result.json_schema`) |
+| 모델 | **지정하지 않으면 init에 모델이 나오지 않는다.** agy에서는 Claude Opus/Sonnet 5.5도 고를 수 있으므로, 모델 다양성을 지키려면 **Gemini 모델을 명시해야 한다** |
+| 사용량 조회 | `agy usage` → Gemini와 Claude/GPT 각각 5시간·주간 남은 비율과 리셋 시각 |
+| 기본 권한 모드 | `init.permission_mode = "request-review"` |
+
+**약관 §6 (2026-12-05 재확인)**: "running the unmodified Antigravity harness through its supported interfaces … is permitted". 허용 예시에 "calling it as a tool or subagent from another harness", "using the Antigravity CLI in headless mode"가 있다. 금지 사항은 (a) OAuth 토큰 등을 외부 도구에서 직접 사용, (b) 런타임을 우회하거나 raw model proxy로 사용, (c) 계정 공유·재판매다. Headquarters는 agy를 그대로 실행하기만 하므로 허용 범위다.
+
+**이벤트 형태** (키가 `type`이 아니라 `event`)
+- `{"event":"init","conversation_id":…,"init":{model, cwd, permission_mode, tools[60], json_schema}}`
+- `{"event":"step_update","step_update":{step_index, state: ACTIVE|DONE|ERROR, step_type: user_input|agent_response|tool|subagent|finish, tool_name, tool_info:{name, parameters, output, error:{type,message}}, text_delta, usage, subagent_info}}`
+- `{"event":"result","result":{conversation_id, status, response, structured_output, num_turns, usage}}`
+
+---
+
+## S5. agy 읽기 전용
+
+| 설정 | 파일 쓰기 도구 | 셸 명령으로 쓰기 |
+|---|---|---|
+| `--mode plan` | ❌ **쓰기 성공** | 승인 불가로 자동 거부. 종료 코드 0, `status: SUCCESS`, **결과 출력 없음**, stderr에만 알림 |
+| `--settings '{"permissions":{"deny":["write_file(*)"]}}'` | ✅ 차단 | ❌ 쓰기 성공 |
+| `deny: ["write_file(*)", "command(*)"]` | ✅ 차단 | ✅ 차단 |
+
+- **plan 모드는 읽기 전용이 아니다.** 문서와 달리 파일 쓰기 도구가 동작했다.
+- 확실한 읽기 전용은 `write_file(*)`와 `command(*)`를 모두 deny로 막는 것이다. 거부 내역은 `step_update.tool_info.error.message`("Matches user-configured deny rule")에 남는다.
+- 셸 명령을 막으면 검증자는 개발 서버를 띄울 수 없으므로 **앱이 대신 띄워야 한다.**
+- 단, S4에서 보듯 브라우저 서브에이전트의 스크린샷 저장은 이 규칙으로 막히지 않는다.
+
+---
+
+## S4. agy 브라우저 검증
+
+데모: 장바구니 쿠폰 화면(앱이 띄운 로컬 서버)에 **의도적 결함 1개**("쿠폰 제거"를 눌러도 화면을 다시 그리지 않음)를 넣고, 완료 기준 4개(E2E-1~4)를 확인하게 했다. 설정은 S5의 읽기 전용, 모델은 `gemini-4-neon-medium`.
+
+| 시도 | 결과 |
+|---|---|
+| 일반 프롬프트 (2회) | 브라우저 도구를 쓰지 않았다. 모델이 "브라우저 도구가 연결되어 있지 않다"며 **기준 4개를 모두 `pass:false`로 보고하고 `status: SUCCESS`로 끝남.** init 도구 목록에 `browser_*`가 있어도 실제로는 쓸 수 없다 |
+| **`/browser `로 시작하는 프롬프트**, 첫 실행 (허용 클릭) | ✅ 브라우저 서브에이전트가 실행됨(146초). 3개 통과, **E2E-3 결함을 정확히 검출**("할인 1,500원(기대 0원), 총액 13,500원(기대 15,000원)"). 스크린샷 4장 + 녹화 mp4 |
+| `/browser`, 두 번째 실행 (허용 클릭 안 함) | ❌ 60초 뒤 `chrome_devtools` MCP 연결이 "context deadline exceeded"로 실패(전체 268초). `status: SUCCESS`, `structured_output: null` |
+
+**발견**
+- 무인 모드에서 브라우저를 쓰려면 프롬프트를 `/browser `로 시작해야 한다(슬래시 명령이 서브에이전트를 띄움).
+- **agy 프로세스를 띄울 때마다 Chrome "허용" 클릭이 필요하다.** 미리 승인하는 방법은 문서에 없다. Chrome 로그인 계정은 상관없다. 원격 디버깅 설정은 Chrome 인스턴스 단위라 Chrome을 다시 켜면 다시 켜야 할 수 있다.
+- **스크린샷이 worktree 안에 저장된다**(`e2e-1.png` 등, 추적되지 않는 파일). deny 규칙으로 막히지 않으므로, 앱이 검증 후 증거 폴더로 옮기고 worktree를 정리해야 한다.
+- 녹화는 `~/.gemini/antigravity-cli/brain/<서브에이전트 conversation_id>/recording.mp4`에 저장된다(`subagent_info.subagents[].conversation_id`로 찾을 수 있음).
+- 검증을 못 했는데도 `status: SUCCESS`가 나온다. 리포트에 **"확인 불가(blocked)" 판정이 필요하다.** 그렇지 않으면 환경 문제가 구현 결함으로 잘못 분류된다.
+- 사용자 전역 스킬 폴더 `~/.agents/skills`(Orca가 설치한 `orca-cli`, `orchestration`)가 agy 컨텍스트에 들어간다. 모델이 "orca 브라우저 CLI를 쓰라"고 언급했다. 격리 방법은 아직 없다.
+
+→ 매번 사람이 클릭해야 해서 **E2E는 Playwright 방식으로 확정했다(2026-12-05).**
+
+---
+
+## S4-P. Playwright 방식 E2E (채택)
+
+**흐름** (`s4p-playwright.mjs`, `s4p-runner.mjs`)
+1. 앱이 개발 서버(데모)를 띄우고, Playwright로 **초기 화면 DOM 스냅샷**을 뜬다.
+2. 검증자(agy, 읽기 전용: `deny write_file(*), command(*)`, `gemini-4-neon-medium`)가 E2E 기준마다 Playwright 테스트 본문(`async function (page, assert)`)을 구조화 출력으로 낸다.
+3. 앱이 **별도 Node 프로세스**에서 설치된 Chrome(`playwright-core`, `channel: 'chrome'`, headless)으로 테스트를 실행한다. 테스트마다 새 컨텍스트, 30초 제한, 끝나면 스크린샷, 콘솔 에러 수집.
+4. 같은 검증자 대화를 `--conversation <id>`로 이어서 실행 결과를 주고, 기준별 `verdict`(pass/fail/blocked)와 `defect`(implementation/spec/none)를 받는다.
+
+| 시도 | 결과 |
+|---|---|
+| 1차 (DOM 스냅샷 없이, `read_url_content`로 화면을 읽게 함) | 검증자가 URL 도구를 쓰지 못하고 저장소에 없는 파일만 찾다가 **테스트 0개**. 판정 단계에서 기준 4개를 모두 **`blocked`로 정확히 분류**했다(잘못된 구현 재시도 방지 확인) |
+| 2차 (앱이 DOM 스냅샷 제공) | ✅ 테스트 4개 작성(52초) → 실행(약 4초): E2E-3만 `'1,500' !== '0'`로 실패 → 판정(27초): **E2E-3 = fail/implementation**, 나머지 pass. favicon 404 콘솔 에러는 "영향 없음"으로 걸러냄. 판정할 때 스크린샷 4장을 직접 열어 봄. 총 84초, worktree 변경 없음 |
+
+**발견**
+- 검증자는 URL·브라우저 도구를 믿을 수 없다. **앱이 화면 구조(DOM 스냅샷)를 프롬프트에 넣어야 한다.** 실제 프로젝트는 화면 코드가 저장소에 있어 읽을 수 있지만, 스냅샷이 있으면 더 안정적이다.
+- 생성된 테스트의 질이 좋다. 앞선 상태가 필요한 기준은 테스트 안에서 상태를 다시 만들고, DOM 갱신을 기다린 뒤 비교했다.
+- `--conversation`으로 이어 붙인 판정 단계는 같은 `conversation_id`를 유지한다.
+- `blocked` 판정이 실제로 필요하고, 제대로 동작한다.
+- LLM이 쓴 코드를 실행하므로 앱 프로세스와 분리된 자식 프로세스에서, 시간 제한을 두고 돌린다.
 
 ---
 
@@ -166,8 +254,12 @@ node spikes/s8-cancel.mjs $work              # S8 취소
 6. Claude의 사용 한도는 `rate_limit_event`로 감지한다. **한도에 실제로 걸렸을 때만 멈춘다** (2026-12-05 결정. 사용률 기준 선제 정지는 하지 않음).
 7. 성공 판정: Claude는 `result.subtype`과 `is_error`, Codex는 `turn.completed` 여부와 `-o` 파일의 스키마 검증으로 한다.
 
+8. 검증 단계는 Playwright 방식(S4-P)으로 한다. agy는 `--model`로 Gemini를 고정하고, `--settings`로 `write_file(*)`, `command(*)`를 막는다.
+9. 리포트에 `verdict: blocked`를 둔다. 검증 후 worktree의 추적되지 않는 파일(스크린샷 등)은 증거 폴더로 옮긴다.
+10. agy의 성공 판정은 `result.status`가 아니라 `structured_output`이 있고 스키마를 통과하는지로 한다(실패해도 `SUCCESS`가 나옴).
+
 ## 남은 일
 
-- S1, S4, S5: agy 설치 후 진행
 - Codex 사용 한도 메시지는 실제로 걸렸을 때 원본을 수집해 확인
+- 사용자 전역 스킬(`~/.agents/skills`)이 agy(그리고 아마 Codex) 컨텍스트에 섞이는 문제의 격리 방법
 - (선택) Claude가 파일을 읽을 때 CLAUDE.md를 뒤늦게 첨부하는지 확인. 앱이 직접 넣기로 했으므로 급하지 않음
