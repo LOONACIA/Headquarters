@@ -1536,6 +1536,10 @@ tr.st-running td {
 .md h5,
 .md h6 {
   margin: 12px 0 6px;
+  /* 결재 패널 제목(.gate h3)의 금색·그림자가 양피지 위 의뢰서 제목에 번지지 않게 */
+  display: block;
+  color: inherit;
+  text-shadow: none;
 }
 .md code {
   background: rgba(0, 0, 0, 0.08);
@@ -1625,7 +1629,8 @@ tr.st-running td {
 }
 .toasts {
   position: fixed;
-  right: 16px;
+  /* 오른쪽 의뢰 상세(440px) 바깥, 가운데 기록 위에: 아래에 붙은 결재 버튼을 가리지 않게 */
+  right: calc(440px + 16px);
   bottom: 16px;
   display: flex;
   flex-direction: column;

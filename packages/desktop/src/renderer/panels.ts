@@ -164,10 +164,11 @@ function designGate(d: RunDetail, round: number, design: Extract<NonNullable<Run
     { class: 'gate gate-design' },
     h('h3', null, icon('bell'), `설계 결재 · ${round}회차`),
     h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design)}(전략가)가 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
+    // 사람이 정할 것(확인 요청)을 먼저: 완료 기준이 십수 개면 맨 아래 질문까지 한참 내려가야 했다
+    questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
     h('details', { class: 'spec', open: true }, h('summary', null, '의뢰서'), markdown(design.specMarkdown)),
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
     criteriaList(design.criteria),
-    questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
     h('label', { class: 'field' }, h('span', null, '브랜치 이름 (hq/<날짜>-이름)'), slug),
     h('label', { class: 'field' }, h('span', null, '수정 요청 메모'), feedback),
     hint,
