@@ -13,7 +13,7 @@
 > | M4 E2E | 완료 (2026-12-06) |
 > | M5 운영 | 완료 (2026-12-06) |
 > | M6 비교 실험 | 완료 (2026-12-06) |
-> | M7 실제 태스크 | 다음 |
+> | M7 실제 태스크 | 완료 (2026-12-06, 사용자 부재 중) |
 >
 > **M1에서 알게 된 것** (실제 `hq agent-run` 실행, 녹화는 `packages/adapters/test/fixtures/*/m1-*`)
 > - 세 에이전트 모두 샘플 worktree에서 구조화 출력 성공. Claude 기본 모델은 `claude-opus-5-5`, Codex는 `gpt-6.2-sol`(rollout으로 확인), Codex resume도 `workspace-write` 유지.
@@ -63,6 +63,29 @@
 > - `hq experiment "<목표>"`(파이프라인 → 단독), `hq experiment --from <실행>`, `hq experiment report [ID…] [--csv 파일]`. 점검 스크립트는 `npm run experiment:sample -- --web`.
 > - **실제 비교 1건** (웹 샘플 "쿠폰 제거 버튼", 396초): 파이프라인 7/7 통과(재시도 0, 2분 40초), 단독(Claude) 5/7(fail 1, blocked 1, 3분 54초). 양쪽 검증 에이전트·모델(gemini-4-neon-medium)·격리 설정이 같음을 기록에서 확인했다. 단독 실행도 다시 그리지 않는 함정(`render(true)`)은 피했다(E2E 3개 통과).
 > - **채점의 치우침**: 단독 실행이 놓친 두 기준은 모두 목표에 없고 설계에서 정한 세부였다. 하나는 반환값 규칙("같은 cart 객체를 반환", 단독은 boolean 반환)이고, 다른 하나는 특정 테스트(쿠폰 제거 뒤 다시 적용하는 테스트)다. 승인된 기준으로 채점하면 단독 실행은 "목표 달성"과 별개로 설계 세부에서 불리하다. M7에서 비교를 더 할 때는 기준을 "목표에서 바로 나오는 것"과 "설계에서 정한 세부"로 나눠 보는 방법을 검토한다(review-decisions D9).
+>
+> **M7에서 정한 것과 알게 된 것** (사용자 부재 중. 대상과 방법은 [review-decisions.md](review-decisions.md) D10~D11)
+> - **대상**: Headquarters 저장소의 로컬 복제본(원격 제거), 별도 앱 데이터 폴더, 작업 중인 코드와 분리한 hq 스냅샷. 태스크 5건은 모두 hq CLI의 실제 개선이다.
+> - **결과**: 5건 모두 사람 입력 없이(`--auto-approve-design --auto-final merge`) 머지까지 갔다. 모두 구현 1회, 재시도 0, 설계 복귀 0, 검증 1회차에 전부 pass였다.
+>
+>   | # | 목표 | 기준 | 설계 · 구현 · 검증 | 변경 |
+>   |---|---|---|---|---|
+>   | T1 | `hq list --status` | 9/9 | 1분 21초 · 3분 18초 · 42초 | 파일 4개 +131 |
+>   | T2 | `hq prune` | 11/11 | 2분 36초 · 7분 44초 · 1분 15초 | 파일 7개 +435 |
+>   | T3 | `experiment report --markdown` (비교 실험) | 8/8 | 1분 10초 · 3분 21초 · 44초 | 파일 3개 +158 |
+>   | T4 | `hq log --tail` | 7/7 | 1분 37초 · 3분 24초 · 51초 | 파일 2개 +145 |
+>   | T5 | `hq project list --json` | 6/6 | 53초 · 2분 21초 · 30초 | 파일 2개 +126 |
+>
+> - **비교 실험 1건 (T3)**: 파이프라인 8/8(5분 48초, Claude $0.36) vs 단독 Claude 6/8(4분 31초, $0.66). 단독이 놓친 두 기준은 이번에도 설계에서 정한 세부였다. 하나는 마크다운 제목·표 머리의 정확한 형식이고, 다른 하나는 `hq --help` 요약 줄 갱신이다(D9의 치우침이 다시 보임).
+> - **찾아서 고친 문제 1: worktree 정리가 바깥 파일을 지움** (05d4f74, 결정 43). 정션(`node_modules` 연결)이 있는 worktree를 `git worktree remove --force`로 지우면 Windows의 git이 정션을 따라가 원본 node_modules까지 지웠다. hq 스냅샷의 zod와 better-sqlite3가 사라져서 알게 됐다. 이제 Node `rmSync`(링크만 지움) 뒤 `worktree prune`을 쓴다. `git clean`도 같은 문제가 있어 `.headquarters/` 정리는 `git ls-files --others`로 고른 항목만 지운다.
+> - **찾아서 고친 문제 2: 남은 하위 프로세스가 worktree를 붙잡음** (6f1f840, ac2a371, 결정 44)
+>   - 증상: Codex가 끝난 뒤에도 Codex의 명령 실행기(`codex-command-runner`)와 그 아래 테스트 서버가 남았다. 이들이 worktree를 현재 폴더로 붙잡아 머지 뒤 worktree 삭제가 EBUSY로 실패했고, 실행이 "완료 처리 중"에 멈췄다(T2, T3).
+>   - 수정: 에이전트와 검사 명령마다 자손 프로세스를 3초 간격으로 기록하고, 끝난 뒤 남은 것을 종료한다. worktree 정리가 실패하면 경고만 남기고 실행은 끝낸다.
+>   - 실제 확인: T4에서 11개, T5에서 17개를 정리했고 두 실행 모두 worktree를 정상적으로 지웠다.
+>   - 남은 한계: 1.5초 만에 끝나는 중간 프로세스(`cmd.exe`) 아래의 테스트 서버 2개는 아직 놓친다. 이 프로젝트의 테스트가 Codex 샌드박스 안에서 개발 서버를 끄지 못해 생긴 것이고, worktree는 붙잡지 않는다. 완전히 막으려면 Windows Job Object가 필요한데, Codex 샌드박스와 부딪칠 수 있어 미뤘다.
+> - **에이전트가 쓴 코드의 위험 1건**: T2가 만든 `hq prune`은 `git worktree remove --force`를 쓴다. 위 문제 1을 고치기 전 코드에서 시작했기 때문이고, 검증도 이를 잡지 못했다(기준에 없었음). 결과 브랜치를 가져올 때 `removeWorktree`(core)로 바꿔야 한다.
+> - **결과물**: 5건의 머지를 이 저장소의 `m7-results` 브랜치로 가져왔다(머지하지 않음, main과 충돌 없음). 가져갈지는 사용자가 정한다(D11).
+> - 실제 GitHub PR(결정 39)은 만들지 않았다. 사용자가 실제로 쓸 저장소를 고른 뒤에 만든다.
 
 ## Context
 기술 검증(①)이 끝났습니다. 세 CLI의 무인 실행, 구조화 출력, 권한, 개인 환경 격리, Playwright 방식 E2E를 `spikes/`에서 확인했고, 결과는 `docs/design.md`(4.2~4.4절, 7.2절)와 `spikes/RESULTS.md`에 반영했습니다.
