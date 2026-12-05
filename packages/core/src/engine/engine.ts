@@ -9,7 +9,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import path from 'node:path';
 import type { z } from 'zod';
 import { DEFAULT_AGENT_MODELS, FULL_ISOLATION, type AgentAccess, type AgentActivity, type AgentAdapter, type AgentEvent, type AgentRole, type AgentRunResult } from '../agent.js';
-import type { GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from '../events.js';
+import { STAGE_LABEL, type GateKind, type HqEvent, type RunStatus, type StageKind, type StoredEvent } from '../events.js';
 import {
   addWorktreeDetached,
   branchExists,
@@ -588,7 +588,7 @@ export class Engine {
       this.#log(run.id, 'warn', `${stage.kind} 단계 오류, 한 번 더 시도합니다: ${message}`);
       return undefined;
     }
-    return this.#escalate(run, `${stage.kind} 단계가 ${failures}번 실패했습니다: ${message}`, kind);
+    return this.#escalate(run, `${STAGE_LABEL[stage.kind]} 단계가 ${failures}번 실패했습니다: ${message}`, kind);
   }
 
   #interrupted(run: Run, stage: Stage): AdvanceResult {

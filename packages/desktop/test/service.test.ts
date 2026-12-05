@@ -178,4 +178,38 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     await expect(service.call('runs.get', { runId: 'nope' })).rejects.toThrow(/찾을 수 없습니다/);
     await expect(service.call('nope.method' as never, {} as never)).rejects.toThrow(/알 수 없는 메서드/);
   });
+
+  it('가짜 상황 [휴식]: 사용 한도에 걸리면 여관에서 쉬다가 진행기가 스스로 이어 간다', async () => {
+    const { t, service, events, pushes } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '[휴식] 쉬었다가 해 줘' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('awaiting_final_approval');
+    const ev = events(run.id);
+    expect(ev.some((e) => e.type === 'limit.paused' && e.agent === 'codex')).toBe(true);
+    expect(ev.some((e) => e.type === 'limit.resumed')).toBe(true);
+    // 장면: 쉬는 동안 도른은 여관에 있었다
+    const stored = pushes.flatMap((p) => (p.type === 'event' && p.event.runId === run.id ? [p.event] : []));
+    const paused = stored.findIndex((e) => e.event.type === 'limit.paused');
+    expect(buildScene(initialScene({ runId: run.id }), stored.slice(0, paused + 1)).agents['codex']).toMatchObject({ room: 'inn', pose: 'resting' });
+  });
+
+  it('가짜 상황 [호출]: 오류가 두 번이면 길드장 호출, "같은 단계 다시"로 이어 간다', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '[호출] 망치가 부러지는 의뢰' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    let detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.gate).toBe('escalation');
+    expect(detail.gateView).toMatchObject({ gate: 'escalation' });
+    await service.call('runs.decide', { runId: run.id, gate: 'escalation', decision: { action: 'retry_stage' } });
+    await service.driver.whenIdle();
+    detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run.status).toBe('awaiting_final_approval');
+    expect(detail.attempts.filter((a) => a.role === 'implement').map((a) => a.outcome)).toEqual(['agent_error', 'agent_error', 'ok']);
+  });
 });

@@ -20,6 +20,17 @@ export const RUN_STATUSES = [
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export type StageKind = 'prepare' | 'design' | 'setup' | 'baseline' | 'implement' | 'checks' | 'verify' | 'complete';
+/** 사람에게 보이는 단계 이름 (CLI와 엔진 메시지용. 화면은 길드 용어를 따로 씀) */
+export const STAGE_LABEL: Record<StageKind, string> = {
+  prepare: '준비',
+  design: '설계',
+  setup: '설치',
+  baseline: '기준선 검사',
+  implement: '구현',
+  checks: '검사',
+  verify: '검증',
+  complete: '완료 처리',
+};
 export type GateKind = 'design' | 'final' | 'escalation';
 export type ArtifactKind = 'spec' | 'build' | 'check_result' | 'e2e_tests' | 'report';
 

@@ -1,5 +1,8 @@
 // 화면 개발과 자동화 점검용 가짜 에이전트 (HQ_FAKE_AGENTS=1일 때만, 백엔드 전용. 엔진에는 개발용 우회를 넣지 않는다).
 // 어느 저장소에서든 돌도록: 설계는 기준 2개와 열린 질문 1개, 구현은 파일 하나, 검증은 모두 합격.
+// 목표에 다음 낱말이 있으면 화면 점검용 상황을 만든다 (구현 단계, 의뢰마다 처음 몇 번만):
+//   [휴식]  도른의 첫 구현이 사용 한도에 걸림(4초 뒤 재개) → 여관에서 쉬다가 자동으로 이어 감
+//   [호출]  도른의 구현이 두 번 오류 → 자동 재시도 1회 뒤 길드장 호출 → "같은 단계 다시"로 이어 감
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentAdapter, DesignOutput, ImplementOutput, SoloOutput, VerifyOutput } from '@hq/core';
@@ -12,6 +15,14 @@ function goalOf(prompt: string): string {
 }
 
 export function createFakeAgents(): Record<string, AgentAdapter> {
+  // 의뢰(worktree)마다 상황과 구현 호출 횟수
+  const scenario = new Map<string, { kind: 'limit' | 'escalate' | null; calls: number }>();
+  const implScenario = (req: { cwd: string; prompt: string }) => {
+    const sc = scenario.get(req.cwd) ?? { kind: req.prompt.includes('[휴식]') ? ('limit' as const) : req.prompt.includes('[호출]') ? ('escalate' as const) : null, calls: 0 };
+    sc.calls += 1;
+    scenario.set(req.cwd, sc);
+    return sc;
+  };
   const design = (prompt: string): DesignOutput => {
     const goal = goalOf(prompt);
     return {
@@ -59,16 +70,25 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
             ...(req.role === 'solo' ? { structured: solo, act: (r) => write(r.cwd, goalOf(r.prompt)) } : { structured: design(req.prompt) }),
           },
     ),
-    codex: new FakeAdapter('codex', (req) => ({
-      delayMs: delayMs() * 2,
-      events: [
-        { type: 'tool', name: 'file_change', status: 'started', activity: 'editing', detail: 'hq-fake.md' },
-        { type: 'file_change', paths: ['hq-fake.md'] },
-        { type: 'message', text: '망치질 끝! hq-fake.md를 만들었습니다.' },
-      ],
-      structured: req.role === 'solo' ? solo : implemented,
-      act: (r) => write(r.cwd, 'implemented'),
-    })),
+    codex: new FakeAdapter('codex', (req) => {
+      const sc = req.role === 'implement' ? implScenario(req) : { kind: null, calls: 0 };
+      if (sc.kind === 'limit' && sc.calls === 1) {
+        return { delayMs: delayMs(), events: [{ type: 'message', text: '힘이 다 빠졌어요… 잠깐 쉬고 올게요.' }], outcome: 'limit', error: '사용 한도 (가짜)', limit: { resetAt: Date.now() + 4_000, detail: '가짜 사용 한도: 4초 뒤 재개' } };
+      }
+      if (sc.kind === 'escalate' && sc.calls <= 2) {
+        return { delayMs: delayMs(), events: [{ type: 'message', text: '앗, 망치가 부러졌어요!' }], outcome: 'agent_error', error: '가짜 오류: 망치가 부러짐' };
+      }
+      return {
+        delayMs: delayMs() * 2,
+        events: [
+          { type: 'tool', name: 'file_change', status: 'started', activity: 'editing', detail: 'hq-fake.md' },
+          { type: 'file_change', paths: ['hq-fake.md'] },
+          { type: 'message', text: '망치질 끝! hq-fake.md를 만들었습니다.' },
+        ],
+        structured: req.role === 'solo' ? solo : implemented,
+        act: (r) => write(r.cwd, 'implemented'),
+      };
+    }),
     antigravity: new FakeAdapter('antigravity', (req) => ({
       delayMs: delayMs(),
       events: [

@@ -1,5 +1,6 @@
 // 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 길드원(HQ_FAKE_AGENTS=1)과 임시 저장소로
 // 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고,
+// 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 단계 다시)를 거친 뒤
 // 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
 // usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>]
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -126,6 +127,42 @@ try {
   check('대상 저장소에 머지됨', merged);
   check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
 
+  // 가짜 상황 1: 사용 한도 → 여관에서 휴식 → 스스로 재개 → 최종 결재에서 철회
+  const newRun = async (goal) => {
+    await page.click('#new-run');
+    await page.fill('dialog textarea', goal);
+    await page.click('dialog >> text=게시판에 붙이기');
+    await page.waitForSelector('dialog', { state: 'detached' });
+    await page.waitForSelector('.gate-design', { timeout: 60_000 });
+    await page.click('.gate-design button:has-text("승인 도장")');
+  };
+  const withdraw = async () => {
+    await page.click('.gate-final button:has-text("의뢰 철회")');
+    await page.click('dialog.ask [data-role=ok]');
+    await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('철회'), null, { timeout: 30_000 });
+  };
+  await newRun('[휴식] 여관에서 쉬었다가 해 줘');
+  await page.waitForSelector('.agent[data-agent="codex"][data-room="inn"].pose-resting', { timeout: 60_000 });
+  await page.waitForTimeout(400);
+  const innSign = await page.locator('.inn-sign').innerText();
+  await shot(page, 'inn');
+  check('사용 한도: 도른이 여관에서 휴식, 일어날 시각 표시', /일어남/.test(innSign), innSign);
+  await page.waitForSelector('.gate-final', { timeout: 60_000 });
+  check('사용 한도: 스스로 재개해 최종 결재까지', true);
+  await withdraw();
+
+  // 가짜 상황 2: 오류 반복 → 길드장 호출 → 같은 단계 다시 → 최종 결재에서 철회
+  await newRun('[호출] 망치가 부러지는 의뢰');
+  await page.waitForSelector('.gate-escalation', { timeout: 60_000 });
+  const escText = await page.locator('.gate-escalation').innerText();
+  await shot(page, 'escalation');
+  check('길드장 호출 패널', /단계 오류/.test(escText) && (await page.locator('.gate-escalation button:has-text("같은 단계 다시")').count()) === 1, escText.split(/\n/)[1] ?? '');
+  await page.click('.gate-escalation button:has-text("같은 단계 다시")');
+  await page.waitForSelector('.gate-final', { timeout: 60_000 });
+  check('같은 단계 다시 → 최종 결재까지', true);
+  await withdraw();
+  check('의뢰 게시판에 3건', (await page.locator('.run-card').count()) === 3);
+
   log('앱을 닫습니다');
   const closing = Date.now();
   await app.close();
@@ -134,7 +171,7 @@ try {
   // 다시 열기: 저장된 이벤트로 장면 복원
   const again = await launch();
   await again.page.waitForSelector('.run-card', { timeout: 20_000 });
-  await again.page.click('.run-card');
+  await again.page.click('.run-card >> nth=-1');
   await again.page.waitForSelector('.room-vault.celebrate', { timeout: 20_000 });
   await shot(again.page, 'reopened');
   check('다시 열면 완료 장면 복원', true);
