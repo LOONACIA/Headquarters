@@ -1,0 +1,189 @@
+// 데스크톱 앱으로 진짜 길드원과 의뢰 하나를 끝까지 처리한다 (③ U4).
+// 화면 샘플 저장소(한글 경로, 개발 서버 있음)를 만들고, 앱 화면에서
+// 거래처 등록(엘린의 제안) → 새 의뢰 → 설계 결재(제안안 채택 승인) → 구현·검사·E2E 감정 → 최종 결재(머지)까지 진행한다.
+// 장면이 바뀔 때마다 스크린샷을 남긴다. 실제 에이전트를 부르므로 10~30분 걸리고 사용 한도를 쓴다.
+// usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake]
+//   --fake  가짜 길드원으로 이 스크립트의 흐름만 빠르게 확인
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import electronPath from 'electron';
+import { _electron as electron } from 'playwright-core';
+import { gitRaw } from '@hq/core';
+
+const GOAL =
+  "장바구니 화면에 '쿠폰 제거' 버튼을 추가해 줘. 누르면 적용한 쿠폰이 빠지고, 화면의 할인은 0원, 총액은 할인 전 금액으로 바로 보여야 한다. 쿠폰이 없을 때 눌러도 아무 일도 일어나지 않는다.";
+const { values } = parseArgs({
+  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false } },
+});
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const desktop = path.join(ROOT, 'packages', 'desktop');
+const work = mkdtempSync(path.join(os.tmpdir(), 'hq-live-'));
+const repo = path.join(work, '길드 샘플', 'shop');
+const hqHome = path.join(work, 'hq-home');
+const out = values.out ? path.resolve(values.out) : path.join(work, 'shots');
+mkdirSync(out, { recursive: true });
+mkdirSync(path.dirname(repo), { recursive: true });
+const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo, '--web'], { encoding: 'utf8' });
+if (made.status !== 0) throw new Error(`샘플 저장소를 만들지 못함: ${made.stderr}`);
+
+const env = { ...process.env, HQ_HOME: hqHome, HQ_QUIET: '1' };
+delete env.ELECTRON_RUN_AS_NODE;
+delete env.HQ_FAKE_AGENTS;
+if (values.fake) Object.assign(env, { HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: '700' });
+const deadline = Date.now() + Number(values['timeout-min']) * 60_000;
+const t0 = Date.now();
+const results = [];
+const errors = [];
+const timeline = [];
+const log = (m) => {
+  const line = `[${String(Math.round((Date.now() - t0) / 1000)).padStart(5)}s] ${m}`;
+  timeline.push(line);
+  console.log(line);
+};
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  log(`${ok ? '✓' : '✗'} ${name}${detail ? ` (${detail})` : ''}`);
+};
+let n = 0;
+const shot = async (page, name) => {
+  const file = path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`);
+  await page.screenshot({ path: file });
+  log(`스크린샷 ${path.basename(file)}`);
+};
+
+/** 길드원 셋의 방과 몸짓. 바뀌면 스크린샷을 남긴다 */
+async function sceneKey(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.agent[data-agent]')]
+      .map((a) => `${a.getAttribute('data-agent')}:${a.getAttribute('data-room') ?? ''}:${[...a.classList].find((c) => c.startsWith('pose-')) ?? ''}`)
+      .join(' '),
+  );
+}
+
+/** 결재 패널이나 끝 상태가 나올 때까지 기다리며 장면이 바뀔 때마다 찍는다 */
+async function watchUntil(page, selectors, label) {
+  let last = '';
+  let lastShot = 0;
+  for (;;) {
+    if (Date.now() > deadline) throw new Error(`${label}: 시간 초과`);
+    for (const sel of selectors) if ((await page.locator(sel).count()) > 0) return sel;
+    const key = await sceneKey(page);
+    if (key !== last && Date.now() - lastShot > 20_000 && n < 40) {
+      last = key;
+      lastShot = Date.now();
+      const busy = key
+        .split(' ')
+        .filter((k) => !/pose-idle|pose-resting/.test(k))
+        .map((k) => k.split(':')[0])
+        .join('+');
+      log(`장면: ${key}`);
+      await shot(page, `scene-${busy || 'idle'}`);
+    }
+    await page.waitForTimeout(3000);
+  }
+}
+
+let exitCode = 0;
+let app;
+try {
+  log(`작업 폴더 ${work}`);
+  app = await electron.launch({ executablePath: electronPath, args: [desktop], env, timeout: 60_000 });
+  const page = await app.firstWindow();
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  await page.setViewportSize({ width: 1600, height: 960 }).catch(() => {});
+  await page.waitForSelector('.welcome', { timeout: 30_000 });
+
+  // 거래처 등록: 엘린의 설정 제안을 그대로 쓴다
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, repo);
+  await page.click('#add-project');
+  await page.click('dialog >> text=저장소 폴더 고르기');
+  await page.waitForFunction(() => document.querySelector('dialog .path')?.textContent?.includes('기본 브랜치'));
+  await page.click('dialog >> text=설정 제안 받기');
+  await page.waitForFunction(() => !document.querySelector('dialog .suggest-row .hint')?.textContent?.includes('읽는 중'), null, { timeout: 6 * 60_000 });
+  const fields = await page.evaluate(() => [...document.querySelectorAll('dialog .field .input')].map((e) => /** @type {HTMLInputElement} */ (e).value));
+  log(`제안: ${JSON.stringify(fields)}`);
+  await shot(page, 'add-project');
+  check('엘린이 검사 명령을 제안', /npm test|node --test/.test(fields[2] ?? ''), fields[2]);
+  check('엘린이 개발 서버를 제안', /serve\.mjs/.test(fields[3] ?? ''), `${fields[3]} ${fields[4]}`);
+  await page.click('dialog >> button:has-text("등록")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+
+  // 새 의뢰
+  await page.click('#new-run');
+  await page.fill('dialog textarea', values.goal ?? GOAL);
+  await page.click('dialog >> text=게시판에 붙이기');
+  await page.waitForSelector('.run-card.selected', { timeout: 15_000 });
+  log('의뢰를 붙였습니다');
+
+  // 설계 결재: 질문이 있으면 제안안을 그대로 채택(답을 비워 두고 승인)
+  let sel = await watchUntil(page, ['.gate-design', '.gate-escalation', '.gate-final'], '설계');
+  if (sel === '.gate-design') {
+    const crit = await page.locator('.gate-design .criteria li').count();
+    const qs = await page.locator('.gate-design .question').count();
+    const e2e = await page.locator('.gate-design .criteria .kind-e2e').count();
+    await shot(page, 'design-gate');
+    check('설계 결재: 완료 기준', crit > 0, `기준 ${crit}개(e2e ${e2e}), 질문 ${qs}개`);
+    await page.click('.gate-design button:has-text("승인 도장")');
+    log('설계 승인');
+    sel = await watchUntil(page, ['.gate-final', '.gate-escalation'], '구현·감정');
+  }
+  if (sel === '.gate-escalation') {
+    await shot(page, 'escalation');
+    const text = await page.locator('.gate-escalation').innerText();
+    check('길드장 호출 없이 최종 결재까지', false, text.slice(0, 300).replace(/\s+/g, ' '));
+  } else {
+    await shot(page, 'final-gate');
+    const pass = await page.locator('.gate-final .results li.verdict-pass').count();
+    const fail = await page.locator('.gate-final .results li.verdict-fail, .gate-final .results li.verdict-blocked').count();
+    check('최종 결재: 감정 결과', pass > 0 && fail === 0, `합격 ${pass}, 불합격·보류 ${fail}`);
+    for (const tab of ['spec', 'report', 'diff', 'stages', 'log']) {
+      await page.click(`.tab[data-tab="${tab}"]`);
+      await page.waitForTimeout(700);
+      await shot(page, `tab-${tab}`);
+    }
+    await page.click('.gate-final button:has-text("보상 수령")');
+    await page.click('dialog.ask [data-role=ok]');
+    await page.waitForSelector('.room-vault.celebrate', { timeout: 120_000 });
+    await page.waitForTimeout(1600);
+    await shot(page, 'done');
+    const merges = gitRaw(repo, ['log', '--merges', '--oneline']).stdout.trim();
+    check('대상 저장소에 머지됨', merges !== '', merges.split('\n')[0]);
+    check('대상 저장소가 깨끗함', gitRaw(repo, ['status', '--porcelain']).stdout.trim() === '');
+  }
+  const stages = await page.evaluate(async () => {
+    const id = document.querySelector('.run-card.selected')?.getAttribute('data-run');
+    // @ts-ignore
+    const d = await window.hq.call('runs.get', { runId: id });
+    return { id, status: d.run.status, attempts: d.attempts?.map((a) => `${a.role}/${a.agent}:${a.outcome}`) };
+  }).catch((e) => ({ error: String(e) }));
+  log(`실행: ${JSON.stringify(stages)}`);
+  check('화면 오류 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
+} catch (e) {
+  log(`오류: ${e instanceof Error ? e.stack : String(e)}`);
+  try {
+    const page = await app?.firstWindow();
+    if (page) await shot(page, 'error');
+  } catch {
+    // 화면을 찍지 못함
+  }
+  exitCode = 1;
+} finally {
+  const closing = Date.now();
+  await app?.close().catch(() => {});
+  log(`앱 닫음 (${Date.now() - closing}ms)`);
+}
+
+const failed = results.filter((r) => !r.ok);
+const summary = `${failed.length || exitCode ? '✗ 실제 실행 점검 실패' : '✓ 실제 실행 점검 통과'} (${results.length - failed.length}/${results.length}, ${Math.round((Date.now() - t0) / 60_000)}분)`;
+log(summary);
+writeFileSync(path.join(out, 'timeline.txt'), `${timeline.join('\n')}\n`);
+console.log(`스크린샷과 기록: ${out}\n앱 데이터: ${hqHome}\n저장소: ${repo}`);
+if (!existsSync(out)) console.log('(스크린샷 폴더 없음)');
+process.exit(failed.length || exitCode ? 1 : 0);

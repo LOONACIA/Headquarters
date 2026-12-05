@@ -1,7 +1,7 @@
 // 끝난 자식이 남긴 손자 프로세스 정리 (M7에서 발견: Codex 명령 실행기가 worktree를 붙잡음)
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { descendantsOf, DescendantWatch, parseProcessList } from '../src/orphans.js';
+import { descendantsOf, DescendantWatch, listProcesses, parseProcessList } from '../src/orphans.js';
 import { spawnLines } from '../src/proc.js';
 
 const alive = (pid: number) => {
@@ -71,8 +71,17 @@ describe.skipIf(!win)('끝난 뒤 남은 프로세스 종료 (Windows)', { timeo
     await new Promise((r) => child.on('exit', r));
     const grandchild = Number(out.trim());
     expect(alive(grandchild)).toBe(true);
+    const tReap = Date.now();
     const reaped = await watch.reap();
     expect(reaped.map((p) => p.pid)).toContain(grandchild);
     expect(await waitFor(() => !alive(grandchild))).toBe(true);
+    // 기록용 PowerShell도 남지 않는다 (목록을 읽는 PowerShell 자신은 reap 뒤에 시작하므로 뺀다)
+    const samplers = async () => (await listProcesses()).filter((p) => p.ppid === process.pid && /powershell/i.test(p.name) && p.created < tReap).length;
+    let left = await samplers();
+    for (let i = 0; i < 20 && left > 0; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      left = await samplers();
+    }
+    expect(left).toBe(0);
   });
 });

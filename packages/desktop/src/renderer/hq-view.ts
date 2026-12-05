@@ -302,6 +302,7 @@ export class HqView {
     }
     const moved = el.room !== a.room;
     el.room = a.room;
+    el.root.dataset.room = a.room;
     if (moved && animate) {
       el.root.classList.add('walking');
       window.setTimeout(() => el?.root.classList.remove('walking'), WALK_MS);
@@ -316,8 +317,9 @@ export class HqView {
     el.name.textContent = `${agentName(a.id)}${duty ? ` · ${duty}` : ''}`;
     el.detail.textContent = a.detail ?? '';
     el.root.title = `${agentName(a.id)} (${a.id})\n${skinOf(a.id).bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
-    // 말풍선: 최근 메시지만
-    if (a.message && a.message.ts !== el.bubbleTs) {
+    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 보물고에서 겹치지 않게)
+    const quiet = a.pose === 'idle' || a.pose === 'resting' || a.pose === 'celebrating';
+    if (a.message && a.message.ts !== el.bubbleTs && !quiet) {
       el.bubbleTs = a.message.ts;
       const age = Date.now() - a.message.ts;
       if (age < BUBBLE_MS) {
@@ -328,7 +330,7 @@ export class HqView {
         el.bubbleTimer = window.setTimeout(() => bubble.classList.remove('show'), BUBBLE_MS - age);
       }
     }
-    if (!a.message) el.bubble.classList.remove('show');
+    if (!a.message || quiet) el.bubble.classList.remove('show');
   }
 
   #renderProps(sc: SceneState): void {

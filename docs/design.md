@@ -541,6 +541,9 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 40 | 프로젝트 등록 | 설정 옵션을 주지 않으면 Claude가 저장소를 읽기만 하고 설치 명령·검사·개발 서버를 제안, 사람이 확인·편집한 뒤 등록 |
 | 41 | 단독 실행 권한 (S10) | 기본 Claude Code, 명령(Bash·PowerShell) 전체 허용. 파일 도구는 작업 폴더 안만. Windows에 OS 샌드박스가 없어 명령의 worktree 밖 쓰기는 막지 못함(위험을 알고 Codex와 능력을 맞춤) |
 | 42 | 비교 실험 진행 | 파이프라인을 끝낸 뒤 같은 base에서 단독 실행. 단독 실행은 재시도 없이 한 번, 같은 검사·검증으로 채점, blocked만 1회 재검증 (자율 결정, [review-decisions.md](review-decisions.md)) |
+| 43 | worktree 정리 (M7) | `git worktree remove --force`와 `git clean`은 Windows에서 정션을 따라가 바깥 파일까지 지운다. worktree는 Node `rmSync`(링크만 지움) 뒤 `git worktree prune`, `.headquarters/` 정리는 `git ls-files --others`로 고른 항목만 지운다 |
+| 44 | 남은 하위 프로세스 (M7) | Codex의 명령 실행기와 그 아래 테스트 서버가 Codex가 끝난 뒤에도 남아 worktree를 붙잡는다. 에이전트·검사 명령마다 자손 프로세스를 기록해 두고 끝난 뒤 남은 것을 종료한다(Windows). worktree 정리 실패는 경고만 하고 실행을 멈추지 않는다 |
+| 45 | 데스크톱 앱 구조 (③) | 엔진은 시스템 Node 백엔드 프로세스(stdio JSON 줄), 화면은 프레임워크 없는 TypeScript + SVG. 자세한 것은 [phase3-plan.md](phase3-plan.md), 자율 결정 P1~P11은 [review-decisions.md](review-decisions.md) |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도
