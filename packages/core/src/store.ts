@@ -532,6 +532,13 @@ export class Store {
     return (rows as Row[]).map(toRun);
   }
 
+  listRunsWithWorktree({ projectId }: { projectId?: string } = {}): Run[] {
+    const filter = projectId === undefined ? '' : ' AND project_id = ?';
+    const rows = this.db.prepare(`SELECT * FROM runs WHERE worktree_path IS NOT NULL${filter} ORDER BY created_at`)
+      .all(...(projectId === undefined ? [] : [projectId]));
+    return (rows as Row[]).map(toRun);
+  }
+
   updateRun(id: string, patch: RunPatch): Run {
     const sets: string[] = [];
     const values: unknown[] = [];
