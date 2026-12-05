@@ -1,0 +1,234 @@
+// 백엔드 서비스: 화면이 부르는 메서드를 엔진과 저장소 호출로 바꾼다. stdio와 상관없이 테스트할 수 있다.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  defaultBranch,
+  Engine,
+  formatZodError,
+  gateOf,
+  gitRaw,
+  isGitRepo,
+  isTerminal,
+  PROJECT_ID_PATTERN,
+  ProjectConfigSchema,
+  projectIdFrom,
+  readSpec,
+  repoRoot,
+  suggestProjectConfig,
+  type AgentAdapter,
+  type AppPaths,
+  type ImportedSpec,
+  type Run,
+  type Store,
+} from '@hq/core';
+import type { Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
+import { Driver } from './driver.js';
+
+export interface ServiceOptions {
+  store: Store;
+  paths: AppPaths;
+  adapters: Readonly<Record<string, AgentAdapter>>;
+  version: string;
+  fakeAgents?: boolean;
+  /** 동시에 진행하는 실행 수 (기본 1) */
+  concurrency?: number;
+  push: (p: Push) => void;
+  /** 엔진 옵션 (테스트용) */
+  engine?: Partial<ConstructorParameters<typeof Engine>[0]>;
+  resumeMarginMs?: number;
+}
+
+/** diff 미리보기 최대 크기 */
+const DIFF_MAX_BYTES = 400_000;
+
+type Handler<M extends MethodName> = (params: Params<M>) => Promise<Result<M>> | Result<M>;
+
+export class HqService {
+  readonly engine: Engine;
+  readonly driver: Driver;
+  readonly #o: ServiceOptions;
+  readonly #handlers: { [M in MethodName]: Handler<M> };
+
+  constructor(o: ServiceOptions) {
+    this.#o = o;
+    this.engine = new Engine({ store: o.store, paths: o.paths, adapters: o.adapters, ...o.engine });
+    this.engine.onEvent((event) => o.push({ type: 'event', event }));
+    this.driver = new Driver(this.engine, o.store, {
+      concurrency: o.concurrency ?? 1,
+      onChange: (runId, driving) => o.push({ type: 'driver', runId, driving }),
+      log: (level, message) => o.push({ type: 'log', level, message }),
+      ...(o.resumeMarginMs !== undefined ? { resumeMarginMs: o.resumeMarginMs } : {}),
+    });
+    this.#handlers = {
+      'app.info': () => ({ version: o.version, home: o.paths.root, fakeAgents: o.fakeAgents === true, concurrency: o.concurrency ?? 1 }),
+      'agents.check': async () =>
+        Promise.all(
+          Object.entries(o.adapters).map(async ([agent, a]) => {
+            try {
+              const r = await a.checkReady();
+              return { agent, ok: r.ok, ...(r.version ? { version: r.version } : {}), ...(r.detail ? { error: r.detail } : {}) };
+            } catch (e) {
+              return { agent, ok: false, error: e instanceof Error ? e.message : String(e) };
+            }
+          }),
+        ),
+      'projects.list': () => o.store.listProjects(),
+      'projects.inspect': ({ path: dir }) => this.#inspect(dir),
+      'projects.suggest': async ({ repoPath }) => {
+        const adapter = o.adapters['claude-code'];
+        if (!adapter) return { ok: false, error: 'Claude Code 어댑터가 없습니다' };
+        const logDir = path.join(o.paths.root, 'project-suggest', `${path.basename(repoPath)}-${Date.now()}`);
+        const r = await suggestProjectConfig({ adapter, repo: repoPath, logDir });
+        return r.ok ? { ok: true, suggestion: r.suggestion } : { ok: false, error: r.error };
+      },
+      'projects.add': ({ repoPath, id, config }) => {
+        const draft = this.#inspect(repoPath);
+        if (draft.existing) throw new Error(`이미 등록된 저장소입니다: ${draft.existing}`);
+        if (!PROJECT_ID_PATTERN.test(id)) throw new Error(`프로젝트 ID는 영어 소문자, 숫자, -만 (32자 이내): ${id}`);
+        if (o.store.getProject(id)) throw new Error(`이미 있는 프로젝트 ID입니다: ${id}`);
+        const parsed = ProjectConfigSchema.safeParse(config ?? {});
+        if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
+        return o.store.insertProject({ id, name: draft.name, repoPath: draft.repoPath, defaultBranch: draft.defaultBranch, config: parsed.data });
+      },
+      'runs.list': ({ projectId, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
+      'runs.get': ({ runId }) => {
+        const run = this.#run(runId);
+        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run) };
+      },
+      'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
+      'runs.create': ({ projectId, goal }) => {
+        const run = this.engine.createRun(projectId, goal);
+        this.driver.ensure(run.id);
+        return run;
+      },
+      'runs.decide': (p) => {
+        const run = this.#run(p.runId);
+        const d = p as Params<'runs.decide'> & Decision;
+        this.engine.submitDecision(run.id, d.gate, d.decision);
+        this.driver.ensure(run.id);
+        return { ok: true };
+      },
+      'runs.cancel': ({ runId }) => this.engine.requestCancel(this.#run(runId).id),
+      'runs.resume': ({ runId }) => {
+        const run = this.#run(runId);
+        if (isTerminal(run.status)) throw new Error(`이미 끝난 실행입니다: ${run.id}`);
+        this.driver.ensure(run.id);
+        return { ok: true };
+      },
+      'runs.artifact': ({ runId, kind, round }) => this.#artifact(this.#run(runId), kind, round),
+      'runs.screenshot': ({ runId, file }) => {
+        const root = path.resolve(o.paths.run(this.#run(runId).id).root);
+        const full = path.resolve(root, file);
+        if (!full.startsWith(root + path.sep) || !/\.(png|jpe?g)$/i.test(full) || !existsSync(full)) return null;
+        const type = /\.png$/i.test(full) ? 'image/png' : 'image/jpeg';
+        return { dataUrl: `data:${type};base64,${readFileSync(full).toString('base64')}` };
+      },
+    };
+  }
+
+  async call<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
+    const h = this.#handlers[method] as Handler<M> | undefined;
+    if (!h) throw new Error(`알 수 없는 메서드: ${method}`);
+    return h(params ?? ({} as Params<M>));
+  }
+
+  /** 앱을 열 때: 끝나지 않았고 결재를 기다리지 않는 실행을 이어 간다 */
+  resumeUnfinished(): string[] {
+    const out: string[] = [];
+    for (const run of this.#o.store.listRuns({ limit: 500 })) {
+      if (isTerminal(run.status) || gateOf(run.status)) continue;
+      if (run.status === 'paused_usage_limit' && !run.pausedUntil) continue;
+      this.driver.ensure(run.id);
+      out.push(run.id);
+    }
+    return out;
+  }
+
+  async close(): Promise<void> {
+    await this.driver.stopAll();
+  }
+
+  #run(runId: string): Run {
+    const id = this.#o.store.resolveRunId(runId);
+    const run = id ? this.#o.store.getRun(id) : undefined;
+    if (!run) throw new Error(`실행을 찾을 수 없습니다: ${runId}`);
+    return run;
+  }
+
+  #summary(run: Run): RunSummary {
+    return { run, gate: gateOf(run.status) ?? null, driving: this.driver.state(run.id) };
+  }
+
+  #inspect(dir: string) {
+    const abs = path.resolve(dir);
+    if (!existsSync(abs) || !isGitRepo(abs)) throw new Error(`git 저장소가 아닙니다: ${abs}`);
+    const repoPath = path.resolve(repoRoot(abs));
+    const existing = this.#o.store.findProjectByRepo(repoPath)?.id ?? null;
+    return {
+      repoPath,
+      id: projectIdFrom(repoPath, (x) => this.#o.store.getProject(x) !== undefined),
+      name: path.basename(repoPath),
+      defaultBranch: defaultBranch(repoPath),
+      existing,
+    };
+  }
+
+  #gateView(run: Run): GateView | null {
+    const gate = gateOf(run.status);
+    if (gate === 'design') {
+      const d = this.engine.designForGate(run.id);
+      return d ? { gate, round: d.round, design: d.design } : null;
+    }
+    if (gate === 'final') {
+      try {
+        return { gate, info: this.engine.finalGateInfo(run.id) };
+      } catch {
+        return null;
+      }
+    }
+    if (gate === 'escalation') return { gate, info: this.engine.escalationForGate(run.id), reason: run.statusReason };
+    return null;
+  }
+
+  #artifact(run: Run, kind: Params<'runs.artifact'>['kind'], round: number | undefined): Result<'runs.artifact'> {
+    const project = this.#o.store.getProject(run.projectId);
+    if (!project) return null;
+    const spec = (): { specMarkdown: string; criteria: unknown[] } | null => {
+      if (run.kind === 'solo') {
+        const imported = this.#o.store.lastSucceededStage(run.id, 'design', 0)?.output as ImportedSpec | undefined;
+        return imported ?? null;
+      }
+      if (run.runDir && run.lastAppCommit && run.lastAppCommit !== run.baseCommit) {
+        try {
+          return readSpec(project.repoPath, run.lastAppCommit, run.runDir);
+        } catch {
+          /* 아직 승인 전 */
+        }
+      }
+      const d = this.engine.designForGate(run.id);
+      return d ? d.design : null;
+    };
+    switch (kind) {
+      case 'spec': {
+        const s = spec();
+        return s ? { name: 'spec.md', text: s.specMarkdown } : null;
+      }
+      case 'acceptance': {
+        const s = spec();
+        return s ? { name: 'acceptance.json', text: JSON.stringify(s.criteria, null, 2) } : null;
+      }
+      case 'report': {
+        const reports = this.#o.store.listStages(run.id).filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0);
+        const st = round ? reports.find((s) => s.round === round) : reports.at(-1);
+        return st ? { name: `report-${st.round}.json`, text: JSON.stringify(st.output, null, 2) } : null;
+      }
+      case 'diff': {
+        if (!run.baseCommit || !run.lastAppCommit) return null;
+        const r = gitRaw(project.repoPath, ['diff', '--stat', '--patch', run.baseCommit, run.lastAppCommit, '--', '.', ':(exclude).headquarters']);
+        if (r.code !== 0) return { name: 'diff', text: r.stderr };
+        const text = r.stdout.length > DIFF_MAX_BYTES ? `${r.stdout.slice(0, DIFF_MAX_BYTES)}\n…(이하 생략)` : r.stdout;
+        return { name: `${run.baseCommit.slice(0, 7)}..${run.lastAppCommit.slice(0, 7)}.diff`, text };
+      }
+    }
+  }
+}

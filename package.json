@@ -10,14 +10,17 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && npm run build:renderer -w @hq/desktop",
     "clean": "tsc -b --clean",
     "test": "vitest run",
     "test:watch": "vitest",
     "hq": "tsc -b && node packages/cli/dist/main.js",
     "smoke": "tsc -b && node scripts/smoke.mjs",
     "check:cancel": "tsc -b && node scripts/check-cancel.mjs",
-    "experiment:sample": "tsc -b && node scripts/experiment-sample.mjs"
+    "experiment:sample": "tsc -b && node scripts/experiment-sample.mjs",
+    "desktop": "npm run build && node scripts/desktop.mjs",
+    "desktop:fake": "npm run build && node scripts/desktop.mjs --fake",
+    "check:desktop": "npm run build && node scripts/desktop-smoke.mjs"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

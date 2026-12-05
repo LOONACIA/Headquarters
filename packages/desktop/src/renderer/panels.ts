@@ -1,0 +1,447 @@
+// 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
+import type { EscalationAction, Project, VerifyResult } from '@hq/core';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, statusTone } from '../shared/labels.js';
+import type { Decision, RunDetail } from '../shared/rpc.js';
+import { api } from './api.js';
+import { ask } from './dialogs.js';
+import { errorText, h, replace, type Child } from './dom.js';
+import { markdown } from './markdown.js';
+import { agentName } from './skin.js';
+
+export interface PanelCtx {
+  toast(level: 'info' | 'warn' | 'error', message: string): void;
+  /** 결정 뒤 상세를 다시 읽는다 */
+  refresh(): void;
+}
+
+const TERMINAL = new Set(['done', 'cancelled', 'failed']);
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function isTerminalStatus(status: string): boolean {
+  return TERMINAL.has(status);
+}
+
+/** 버튼을 누르는 동안 막고, 오류는 알림으로 */
+async function act(btn: HTMLButtonElement | null, ctx: PanelCtx, fn: () => Promise<unknown>, done?: string): Promise<boolean> {
+  const scope = btn?.closest('.gate, .detail-actions, dialog');
+  const buttons = scope ? [...scope.querySelectorAll('button')] : btn ? [btn] : [];
+  const prev = buttons.map((b) => b.disabled);
+  buttons.forEach((b) => (b.disabled = true));
+  btn?.classList.add('busy');
+  try {
+    await fn();
+    if (done) ctx.toast('info', done);
+    ctx.refresh();
+    return true;
+  } catch (e) {
+    ctx.toast('error', errorText(e));
+    buttons.forEach((b, i) => (b.disabled = prev[i] ?? false));
+    return false;
+  } finally {
+    btn?.classList.remove('busy');
+  }
+}
+
+function decide(runId: string, d: Decision) {
+  return api.call('runs.decide', { runId, ...d });
+}
+
+export function statusBadge(status: RunDetail['run']['status']): HTMLElement {
+  return h('span', { class: `badge tone-${statusTone(status)}` }, STATUS_TEXT[status]);
+}
+
+// ---------------------------------------------------------------- 머리
+
+export function detailHead(d: RunDetail, project: Project | undefined, ctx: PanelCtx): HTMLElement {
+  const r = d.run;
+  const terminal = isTerminalStatus(r.status);
+  const chips: Child[] = [statusBadge(r.status)];
+  if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, `단독 · ${agentName(r.soloAgent ?? '')}`));
+  if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
+  if (d.driving === 'queued') chips.push(h('span', { class: 'chip' }, '순서 대기'));
+  chips.push(h('span', { class: 'chip mono', title: '실행 ID' }, r.id));
+  const meta: [string, string | null][] = [
+    ['거래처', project ? project.name : r.projectId],
+    ['브랜치', r.branch],
+    ['설계', r.designRound ? `${r.designRound}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''}` : null],
+    ['구현', r.implAttempt ? `${r.implAttempt}회차 (재시도 ${r.implRetries}/${r.config.maxImplRetries})` : null],
+    ['감정', r.verifyRound ? `${r.verifyRound}회차` : null],
+    ['접수', new Date(r.createdAt).toLocaleString()],
+    ['끝', r.finishedAt ? new Date(r.finishedAt).toLocaleString() : null],
+  ];
+  const cancel = h('button', { class: 'btn danger small' }, '의뢰 철회') as HTMLButtonElement;
+  cancel.onclick = async () => {
+    if (!(await ask('이 의뢰를 철회할까요? 진행 중인 길드원을 멈춥니다. 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true }))) return;
+    void act(cancel, ctx, () => api.call('runs.cancel', { runId: r.id }), '철회를 요청했습니다');
+  };
+  const resume = h('button', { class: 'btn small' }, '이어 가기') as HTMLButtonElement;
+  resume.onclick = () => void act(resume, ctx, () => api.call('runs.resume', { runId: r.id }), '이어 갑니다');
+  const canResume = !terminal && !d.gate && d.driving === null;
+  return h(
+    'div',
+    { class: 'detail-head' },
+    h('div', { class: 'chips' }, chips),
+    h('h2', { class: 'goal', title: r.goal }, r.goal),
+    r.statusReason ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
+    h(
+      'dl',
+      { class: 'meta' },
+      meta.filter(([, v]) => v).map(([k, v]) => [h('dt', null, k), h('dd', { title: v ?? '' }, v)]),
+    ),
+    terminal ? null : h('div', { class: 'detail-actions' }, canResume ? resume : null, cancel),
+  );
+}
+
+// ---------------------------------------------------------------- 결재
+
+export function gateKey(d: RunDetail): string {
+  const g = d.gateView;
+  if (!g) return '';
+  if (g.gate === 'design') return `${d.run.id}:design:${g.round}`;
+  if (g.gate === 'final') return `${d.run.id}:final:${g.info.head}`;
+  return `${d.run.id}:escalation:${g.info.kind}:${d.run.updatedAt}`;
+}
+
+export function gatePanel(d: RunDetail, ctx: PanelCtx): HTMLElement | null {
+  const g = d.gateView;
+  if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, '🔔 결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.')) : null;
+  if (g.gate === 'design') return designGate(d, g.round, g.design, ctx);
+  if (g.gate === 'final') return finalGate(d, g.info, ctx);
+  return escalationGate(d, g.info, g.reason, ctx);
+}
+
+function designGate(d: RunDetail, round: number, design: Extract<NonNullable<RunDetail['gateView']>, { gate: 'design' }>['design'], ctx: PanelCtx): HTMLElement {
+  const runId = d.run.id;
+  const answers = new Map<string, HTMLTextAreaElement>();
+  const slug = h('input', { class: 'input mono', value: design.slug, spellcheck: false }) as HTMLInputElement;
+  const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '고칠 점이 있으면 적으세요. 적으면 다시 설계합니다.' }) as HTMLTextAreaElement;
+  const approve = h('button', { class: 'btn primary' }, '✅ 승인 도장') as HTMLButtonElement;
+  const revise = h('button', { class: 'btn' }, '✍ 수정 요청') as HTMLButtonElement;
+  const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
+  const hint = h('p', { class: 'hint' });
+  const sync = () => {
+    const wantsRevise = feedback.value.trim() !== '' || [...answers.values()].some((t) => t.value.trim() !== '');
+    approve.disabled = wantsRevise || !SLUG.test(slug.value.trim());
+    revise.disabled = !wantsRevise;
+    hint.textContent = wantsRevise
+      ? '답변이나 메모가 있어 다시 설계합니다 (수정 요청).'
+      : SLUG.test(slug.value.trim())
+        ? '질문은 제안안대로 진행합니다. 승인하면 공방에 의뢰서를 넘깁니다.'
+        : '브랜치 이름은 영어 소문자, 숫자, -만 쓸 수 있습니다.';
+  };
+  approve.onclick = () => {
+    const s = slug.value.trim();
+    void act(approve, ctx, () => decide(runId, { gate: 'design', decision: { action: 'approve', ...(s !== design.slug ? { slug: s } : {}) } }), '승인했습니다. 공방에 의뢰서를 넘깁니다');
+  };
+  revise.onclick = () => {
+    const a: Record<string, string> = {};
+    for (const [id, t] of answers) if (t.value.trim()) a[id] = t.value.trim();
+    void act(revise, ctx, () => decide(runId, { gate: 'design', decision: { action: 'revise', answers: a, feedback: feedback.value.trim() } }), '수정을 요청했습니다');
+  };
+  cancel.onclick = async () => {
+    if (await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(runId, { gate: 'design', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
+  };
+  slug.oninput = sync;
+  feedback.oninput = sync;
+  const questions = design.openQuestions.map((q) => {
+    const t = h('textarea', { class: 'input', rows: 2, placeholder: '비워 두면 제안안대로 합니다' }) as HTMLTextAreaElement;
+    t.oninput = sync;
+    answers.set(q.id, t);
+    return h('div', { class: 'question' }, h('div', null, h('b', null, q.id), ' ', q.question), h('div', { class: 'proposal' }, '제안: ', q.proposal), t);
+  });
+  sync();
+  return h(
+    'section',
+    { class: 'gate gate-design' },
+    h('h3', null, `🔔 설계 결재 · ${round}회차`),
+    h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design)}(전략가)가 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
+    h('details', { class: 'spec', open: true }, h('summary', null, '의뢰서'), markdown(design.specMarkdown)),
+    h('h4', null, `완료 기준 ${design.criteria.length}개`),
+    criteriaList(design.criteria),
+    questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
+    h('label', { class: 'field' }, h('span', null, '브랜치 이름 (hq/<날짜>-이름)'), slug),
+    h('label', { class: 'field' }, h('span', null, '수정 요청 메모'), feedback),
+    hint,
+    h('div', { class: 'buttons' }, approve, revise, cancel),
+  );
+}
+
+function criteriaList(criteria: { id: string; desc: string; verify: string }[]): HTMLElement {
+  return h(
+    'ul',
+    { class: 'criteria' },
+    criteria.map((c) => h('li', null, h('span', { class: 'mono crit-id' }, c.id), h('span', { class: `kind kind-${c.verify}` }, c.verify), h('span', null, c.desc))),
+  );
+}
+
+function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'final' }>['info'], ctx: PanelCtx): HTMLElement {
+  const runId = d.run.id;
+  const merge = h('button', { class: `btn ${info.completion === 'merge' ? 'primary' : ''}` }, '💰 보상 수령 (로컬 머지)') as HTMLButtonElement;
+  const pr = h('button', { class: `btn ${info.completion === 'pr' ? 'primary' : ''}`, disabled: info.remote === null, title: info.remote ? `${info.remote}에 push하고 PR을 만듭니다` : '원격 저장소가 없어 PR을 만들 수 없습니다' }, '📨 납품 (PR 만들기)') as HTMLButtonElement;
+  const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
+  merge.onclick = async () => {
+    if (await ask(`${info.branch}를 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
+  };
+  pr.onclick = async () => {
+    if (await ask(`${info.branch}를 ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기' })) void act(pr, ctx, () => decide(runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
+  };
+  cancel.onclick = async () => {
+    if (await ask('이 의뢰를 철회할까요? 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(runId, { gate: 'final', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
+  };
+  return h(
+    'section',
+    { class: 'gate gate-final' },
+    h('h3', null, '🔔 최종 결재'),
+    h('p', { class: 'hint' }, `감정서와 변경을 확인하고 보상을 받으세요. 브랜치 ${info.branch} · 커밋 ${info.commits}개 · ${info.base.slice(0, 7)}..${info.head.slice(0, 7)}`),
+    info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, '⚠ 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
+    h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
+    h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
+    h('div', { class: 'buttons' }, merge, pr, cancel),
+  );
+}
+
+function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'escalation' }>['info'], reason: string | null, ctx: PanelCtx): HTMLElement {
+  const runId = d.run.id;
+  const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '다시 설계할 때 전략가에게 줄 메모 (선택)' }) as HTMLTextAreaElement;
+  const buttons = info.options.map((action: EscalationAction) => {
+    const t = ESCALATION_ACTION_TEXT[action];
+    const b = h('button', { class: `btn ${action === 'cancel' ? 'danger' : ''}`, title: t.hint }, t.label) as HTMLButtonElement;
+    b.onclick = async () => {
+      if (action === 'cancel' && !(await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true }))) return;
+      const decision = action === 'redesign' ? { action, ...(feedback.value.trim() ? { feedback: feedback.value.trim() } : {}) } : { action };
+      void act(b, ctx, () => decide(runId, { gate: 'escalation', decision: decision as never }), `${t.label}: 전달했습니다`);
+    };
+    return h('div', { class: 'option' }, b, h('span', { class: 'hint' }, t.hint));
+  });
+  return h(
+    'section',
+    { class: 'gate gate-escalation' },
+    h('h3', null, '🔔 길드장 호출'),
+    h('p', null, h('b', null, ESCALATION_KIND_TEXT[info.kind] ?? info.kind), reason ? ` — ${reason}` : ''),
+    h('p', { class: 'hint' }, `구현 재시도 ${info.implRetries}/${info.maxImplRetries} · 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`),
+    info.checks.length
+      ? h(
+          'div',
+          { class: 'warn-box' },
+          h('b', null, '실패한 검사'),
+          info.checks.map((c) =>
+            h('div', null, h('span', { class: 'mono' }, c.name), ` 종료 코드 ${c.exitCode ?? '?'}`, c.newFailures.length ? h('ul', null, c.newFailures.slice(0, 12).map((f) => h('li', { class: 'mono' }, f))) : null),
+          ),
+        )
+      : null,
+    info.report ? h('details', { open: true }, h('summary', null, `마지막 감정서 (${info.report.round}회차)`), resultsList(info.report.results, true)) : null,
+    info.options.includes('redesign') ? h('label', { class: 'field' }, h('span', null, '재설계 메모'), feedback) : null,
+    h('div', { class: 'options' }, buttons),
+  );
+}
+
+// ---------------------------------------------------------------- 감정서
+
+interface ReportLike {
+  round?: number;
+  verdict?: string;
+  kind?: string;
+  agent?: string;
+  checks?: { name: string; command?: string; exitCode: number | null; newFailures: string[]; baselineFailed?: boolean; warning?: string }[];
+  results?: VerifyResult[];
+  e2e?: { url?: string; tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[]; missing?: string[]; notes?: string };
+  notes?: string;
+  verifier?: { agent: string; model: string | null };
+  next?: string;
+}
+
+const VERDICT_TEXT: Record<string, string> = { pass: '합격', fail: '불합격', blocked: '감정 불가' };
+const DEFECT_TEXT: Record<string, string> = { implementation: '구현 결함', spec: '의뢰서 결함', none: '' };
+
+function resultsList(results: VerifyResult[], onlyProblems = false): HTMLElement {
+  const list = onlyProblems ? results.filter((r) => r.verdict !== 'pass') : results;
+  if (!list.length) return h('p', { class: 'hint' }, onlyProblems ? '문제가 된 기준이 없습니다.' : '기준이 없습니다.');
+  return h(
+    'ul',
+    { class: 'results' },
+    list.map((r) =>
+      h(
+        'li',
+        { class: `verdict-${r.verdict}` },
+        h('div', { class: 'result-head' }, h('span', { class: 'mono crit-id' }, r.id), h('span', { class: `vbadge ${r.verdict}` }, VERDICT_TEXT[r.verdict] ?? r.verdict), DEFECT_TEXT[r.defect] ? h('span', { class: 'defect' }, DEFECT_TEXT[r.defect]) : null),
+        h('div', { class: 'reason-text' }, r.reason),
+        r.evidence.length ? h('div', { class: 'evidence' }, r.evidence.slice(0, 6).map((e) => h('span', { class: 'mono' }, e))) : null,
+      ),
+    ),
+  );
+}
+
+function screenshot(runId: string, file: string): HTMLElement {
+  const box = h('div', { class: 'shot' }, h('span', { class: 'hint' }, '스크린샷 읽는 중…'));
+  void api.call('runs.screenshot', { runId, file }).then(
+    (r) => {
+      if (!r) return replace(box, h('span', { class: 'hint' }, '스크린샷이 없습니다'));
+      const img = h('img', { src: r.dataUrl, alt: file, title: '눌러서 크게 보기' }) as HTMLImageElement;
+      img.onclick = () => box.classList.toggle('zoom');
+      replace(box, img);
+    },
+    () => replace(box, h('span', { class: 'hint' }, '스크린샷을 읽지 못했습니다')),
+  );
+  return box;
+}
+
+export function reportView(report: unknown, runId: string, o: { compact?: boolean } = {}): HTMLElement {
+  const r = (report ?? {}) as ReportLike;
+  const results = r.results ?? [];
+  const count = (v: string) => results.filter((x) => x.verdict === v).length;
+  return h(
+    'div',
+    { class: 'report' },
+    h(
+      'div',
+      { class: 'report-sum' },
+      h('span', { class: `vbadge big ${r.verdict ?? ''}` }, VERDICT_TEXT[r.verdict ?? ''] ?? r.verdict ?? '?'),
+      ` ${r.round ?? '?'}회차 · 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
+      r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${agentName(r.verifier.agent)} (${r.verifier.model ?? '모델 모름'})`) : null,
+    ),
+    r.checks?.length
+      ? h(
+          'div',
+          { class: 'report-checks' },
+          r.checks.map((c) =>
+            h('span', { class: `chip ${c.exitCode === 0 ? 'ok' : c.baselineFailed && !c.newFailures.length ? 'warn' : 'bad'}`, title: c.command ?? '' }, `${c.name} ${c.exitCode === 0 ? '통과' : c.baselineFailed && !c.newFailures.length ? '작업 전부터 실패' : '실패'}`),
+          ),
+        )
+      : null,
+    resultsList(results, false),
+    r.e2e?.tests.length
+      ? h(
+          'details',
+          { class: 'e2e', open: !o.compact },
+          h('summary', null, `E2E 시험 ${r.e2e.tests.length}개`),
+          r.e2e.tests.map((t) =>
+            h(
+              'div',
+              { class: 'e2e-test' },
+              h('div', null, h('span', { class: 'mono crit-id' }, t.id), h('span', { class: `vbadge ${t.pass ? 'pass' : 'fail'}` }, t.pass ? '통과' : '실패'), h('span', { class: 'hint' }, ` ${(t.durationMs / 1000).toFixed(1)}초${t.consoleErrors ? ` · 콘솔 오류 ${t.consoleErrors}` : ''}`)),
+              t.error ? h('pre', { class: 'error' }, t.error) : null,
+              t.screenshot ? screenshot(runId, t.screenshot) : null,
+            ),
+          ),
+        )
+      : null,
+    r.notes ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
+  );
+}
+
+// ---------------------------------------------------------------- 탭
+
+export type TabId = 'log' | 'spec' | 'report' | 'diff' | 'stages';
+export const TABS: [TabId, string][] = [
+  ['log', '기록'],
+  ['spec', '의뢰서'],
+  ['report', '감정서'],
+  ['diff', '변경'],
+  ['stages', '단계'],
+];
+
+export async function specTab(runId: string): Promise<HTMLElement> {
+  const [spec, acc] = await Promise.all([api.call('runs.artifact', { runId, kind: 'spec' }), api.call('runs.artifact', { runId, kind: 'acceptance' })]);
+  if (!spec) return h('p', { class: 'empty' }, '아직 의뢰서가 없습니다. 전략실에서 쓰는 중입니다.');
+  let criteria: { id: string; desc: string; verify: string }[] = [];
+  try {
+    criteria = JSON.parse(acc?.text ?? '[]') as typeof criteria;
+  } catch {
+    /* 무시 */
+  }
+  return h('div', null, markdown(spec.text), criteria.length ? [h('h4', null, `완료 기준 ${criteria.length}개`), criteriaList(criteria)] : null);
+}
+
+export async function reportTab(d: RunDetail): Promise<HTMLElement> {
+  const rounds = d.stages.filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0).map((s) => s.round);
+  if (!rounds.length) return h('p', { class: 'empty' }, '아직 감정서가 없습니다.');
+  const body = h('div');
+  const select = h('select', { class: 'input small' }, [...rounds].reverse().map((r) => h('option', { value: String(r) }, `${r}회차`))) as HTMLSelectElement;
+  const load = async () => {
+    const a = await api.call('runs.artifact', { runId: d.run.id, kind: 'report', round: Number(select.value) });
+    let parsed: unknown = null;
+    try {
+      parsed = a ? JSON.parse(a.text) : null;
+    } catch {
+      /* 무시 */
+    }
+    replace(body, parsed ? reportView(parsed, d.run.id) : h('p', { class: 'empty' }, '감정서를 읽지 못했습니다.'));
+  };
+  select.onchange = () => void load();
+  await load();
+  return h('div', null, rounds.length > 1 ? h('label', { class: 'field inline' }, h('span', null, '회차'), select) : null, body);
+}
+
+export async function diffTab(runId: string): Promise<HTMLElement> {
+  const a = await api.call('runs.artifact', { runId, kind: 'diff' });
+  if (!a || !a.text.trim()) return h('p', { class: 'empty' }, '아직 변경이 없습니다.');
+  const pre = h('pre', { class: 'diff' });
+  const frag = document.createDocumentFragment();
+  for (const line of a.text.split('\n')) {
+    const cls = line.startsWith('+++') || line.startsWith('---') ? 'file' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : line.startsWith('diff ') ? 'file' : '';
+    frag.appendChild(h('span', cls ? { class: cls } : null, `${line}\n`));
+  }
+  pre.appendChild(frag);
+  return h('div', null, h('p', { class: 'hint mono' }, a.name), pre);
+}
+
+function span(start: string, end: string | null): string {
+  if (!end) return '진행 중';
+  return duration(Date.parse(end) - Date.parse(start));
+}
+
+export function stagesTab(d: RunDetail): HTMLElement {
+  const tokens = (n: number | null) => (n === null ? '-' : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  return h(
+    'div',
+    null,
+    h('h4', null, '단계'),
+    h(
+      'table',
+      { class: 'grid' },
+      h('thead', null, h('tr', null, ['단계', '회차', '상태', '결과', '시간', '시작'].map((x) => h('th', null, x)))),
+      h(
+        'tbody',
+        null,
+        d.stages.map((s) =>
+          h(
+            'tr',
+            { class: `st-${s.status}`, title: s.detail ?? '' },
+            h('td', null, STAGE_TEXT[s.kind]),
+            h('td', null, String(s.round)),
+            h('td', null, s.status),
+            h('td', null, s.outcome ?? ''),
+            h('td', null, span(s.startedAt, s.endedAt)),
+            h('td', null, clock(Date.parse(s.startedAt))),
+          ),
+        ),
+      ),
+    ),
+    h('h4', null, '에이전트 호출'),
+    d.attempts.length
+      ? h(
+          'table',
+          { class: 'grid' },
+          h('thead', null, h('tr', null, ['길드원', '직무', '모델', '입력(캐시)/출력', '비용', '시간', '결과'].map((x) => h('th', null, x)))),
+          h(
+            'tbody',
+            null,
+            d.attempts.map((a) =>
+              h(
+                'tr',
+                { title: a.error ?? a.logDir },
+                h('td', null, agentName(a.agent)),
+                h('td', null, AGENT_DUTY_TEXT[a.role] ?? a.role),
+                h('td', { class: 'mono' }, a.model ?? '-'),
+                h('td', null, `${tokens(a.inputTokens)}(${tokens(a.cachedInputTokens)})/${tokens(a.outputTokens)}`),
+                h('td', null, a.costUsd === null ? '-' : `$${a.costUsd.toFixed(2)}`),
+                h('td', null, a.durationMs === null ? span(a.startedAt, a.endedAt) : duration(a.durationMs)),
+                h('td', null, a.outcome ?? ''),
+              ),
+            ),
+          ),
+        )
+      : h('p', { class: 'empty' }, '아직 없습니다.'),
+  );
+}

@@ -1,0 +1,181 @@
+// 데스크톱 백엔드 서비스: 화면이 부르는 RPC를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1).
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { appPaths, gitRaw, Store } from '@hq/core';
+import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
+import { createFakeAgents } from '../src/backend/fake-agents.js';
+import { HqService } from '../src/backend/service.js';
+import type { Push } from '../src/shared/rpc.js';
+import { buildScene, initialScene } from '../src/shared/scene.js';
+
+beforeAll(() => {
+  process.env.HQ_FAKE_DELAY_MS = '0';
+});
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+function setup(o: { concurrency?: number; adapters?: ReturnType<typeof createFakeAgents> } = {}) {
+  const t = makeTempRepo({ 'README.md': '# 샘플\n' });
+  const paths = appPaths(t.hqHome);
+  const store = Store.open(paths.db);
+  const pushes: Push[] = [];
+  const service = new HqService({
+    store,
+    paths,
+    adapters: o.adapters ?? createFakeAgents(),
+    version: '0.0.0-test',
+    fakeAgents: true,
+    concurrency: o.concurrency ?? 1,
+    push: (p) => pushes.push(p),
+    engine: { isAlive: (pid: number) => pid === process.pid },
+  });
+  cleanups.push(async () => {
+    await service.close();
+    store.close();
+    t.cleanup();
+  });
+  const events = (runId: string) => pushes.flatMap((p) => (p.type === 'event' && p.event.runId === runId ? [p.event.event] : []));
+  return { t, store, service, pushes, events };
+}
+
+async function addProject(service: HqService, repo: string) {
+  const draft = await service.call('projects.inspect', { path: repo });
+  return service.call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
+}
+
+describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
+  it('등록 → 설계 결재 → 최종 결재 → 머지 (진행기가 게이트까지 진행)', async () => {
+    const { t, service, pushes, events } = setup();
+    const info = await service.call('app.info', {});
+    expect(info).toMatchObject({ fakeAgents: true, concurrency: 1 });
+
+    const draft = await service.call('projects.inspect', { path: t.repo });
+    expect(draft).toMatchObject({ existing: null, defaultBranch: 'main', name: '샘플 저장소' });
+    expect(draft.id).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+    const suggestion = await service.call('projects.suggest', { repoPath: draft.repoPath });
+    expect(suggestion.ok).toBe(true);
+    const project = await service.call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
+    expect((await service.call('projects.inspect', { path: t.repo })).existing).toBe(project.id);
+    await expect(service.call('projects.add', { repoPath: draft.repoPath, id: 'other', config: {} })).rejects.toThrow(/이미 등록된/);
+
+    const run = await service.call('runs.create', { projectId: project.id, goal: '가짜 파일을 만들어 줘' });
+    await service.driver.whenIdle();
+
+    let detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run.status).toBe('awaiting_design_approval');
+    expect(detail.gate).toBe('design');
+    expect(detail.driving).toBeNull();
+    expect(detail.gateView).toMatchObject({ gate: 'design', round: 1 });
+    if (detail.gateView?.gate !== 'design') throw new Error('설계 결재가 아님');
+    expect(detail.gateView.design.openQuestions.map((q) => q.id)).toEqual(['Q1']);
+    expect((await service.call('runs.artifact', { runId: run.id, kind: 'spec' }))?.text).toContain('가짜 의뢰서');
+
+    // 진행기 알림: queued → running → null
+    const driving = pushes.flatMap((p) => (p.type === 'driver' && p.runId === run.id ? [p.driving] : []));
+    expect(driving).toEqual(['queued', 'running', null]);
+    expect(events(run.id).some((e) => e.type === 'gate.waiting' && e.gate === 'design')).toBe(true);
+
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run.status).toBe('awaiting_final_approval');
+    if (detail.gateView?.gate !== 'final') throw new Error('최종 결재가 아님');
+    expect(detail.gateView.info).toMatchObject({ completion: 'merge', remote: null, commits: expect.any(Number) });
+    expect(detail.gateView.info.stat).toContain('hq-fake.md');
+
+    const report = await service.call('runs.artifact', { runId: run.id, kind: 'report' });
+    expect(report?.name).toBe('report-1.json');
+    expect(JSON.parse(report?.text ?? '{}')).toMatchObject({ verdict: 'pass' });
+    const diff = await service.call('runs.artifact', { runId: run.id, kind: 'diff' });
+    expect(diff?.text).toContain('+# 가짜 구현');
+    expect(diff?.text).not.toContain('.headquarters');
+
+    await service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'merge' } });
+    await service.driver.whenIdle();
+    detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.run.status).toBe('done');
+    expect(detail.gateView).toBeNull();
+    expect(existsSync(path.join(t.repo, 'hq-fake.md'))).toBe(true);
+    expect(gitRaw(t.repo, ['log', '--merges', '--oneline']).stdout).toMatch(/Merge|hq/);
+
+    // 저장된 이벤트로 장면을 복원하면 모두 보물고에서 축하한다
+    const stored = await service.call('runs.events', { runId: run.id });
+    expect(stored.length).toBe(events(run.id).length);
+    const scene = buildScene(initialScene({ runId: run.id }), stored);
+    expect(scene.status).toBe('done');
+    expect(Object.values(scene.agents).every((a) => a.room === 'vault' && a.pose === 'celebrating')).toBe(true);
+    const list = await service.call('runs.list', {});
+    expect(list.map((r) => r.run.id)).toEqual([run.id]);
+  });
+
+  it('수정 요청은 다시 설계하고, 철회하면 cancelled', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '고칠 의뢰' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'revise', answers: { Q1: 'fake.md로 해 주세요' }, feedback: '파일 이름을 바꿔 주세요' } });
+    await service.driver.whenIdle();
+    const detail = await service.call('runs.get', { runId: run.id });
+    expect(detail.gateView).toMatchObject({ gate: 'design', round: 2 });
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'cancel' } });
+    await service.driver.whenIdle();
+    expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('cancelled');
+    await expect(service.call('runs.resume', { runId: run.id })).rejects.toThrow(/이미 끝난/);
+  });
+
+  it('진행 중 철회: 에이전트를 멈추고 cancelled', async () => {
+    const agents = createFakeAgents();
+    agents['claude-code'] = new FakeAdapter('claude-code', () => ({ hang: true }));
+    const { t, service, events } = setup({ adapters: agents });
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '오래 걸리는 의뢰' });
+    for (let i = 0; i < 100 && !events(run.id).some((e) => e.type === 'stage.started' && e.stage === 'design'); i++) await new Promise((r) => setTimeout(r, 20));
+    const r = await service.call('runs.cancel', { runId: run.id });
+    expect(['requested', 'cancelled']).toContain(r.state);
+    await service.driver.whenIdle();
+    expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('cancelled');
+  });
+
+  it('동시 진행 수를 넘는 의뢰는 순서를 기다린다', async () => {
+    const { t, service, pushes } = setup({ concurrency: 1 });
+    const project = await addProject(service, t.repo);
+    const a = await service.call('runs.create', { projectId: project.id, goal: '첫 의뢰' });
+    const b = await service.call('runs.create', { projectId: project.id, goal: '둘째 의뢰' });
+    const list = await service.call('runs.list', {});
+    expect(list.find((x) => x.run.id === b.id)?.driving).toBe('queued');
+    expect(list.find((x) => x.run.id === a.id)?.driving).toBe('running');
+    await service.driver.whenIdle();
+    const states = await service.call('runs.list', {});
+    expect(states.every((x) => x.run.status === 'awaiting_design_approval' && x.driving === null)).toBe(true);
+    // 둘째 의뢰는 첫 의뢰가 게이트에 닿은 뒤에 시작했다
+    const order = pushes.flatMap((p) => (p.type === 'driver' && p.driving !== 'queued' ? [`${p.runId === a.id ? 'a' : 'b'}:${p.driving ?? 'idle'}`] : []));
+    expect(order).toEqual(['a:running', 'a:idle', 'b:running', 'b:idle']);
+  });
+
+  it('앱을 다시 열면 결재를 기다리지 않는 끝나지 않은 실행을 이어 간다', async () => {
+    const { t, store, service } = setup();
+    const project = await addProject(service, t.repo);
+    // 진행기 없이 엔진으로만 만든 실행 (앱이 꺼져 있던 상황)
+    const queued = service.engine.createRun(project.id, '꺼져 있을 때 들어온 의뢰');
+    expect(service.resumeUnfinished()).toEqual([queued.id]);
+    await service.driver.whenIdle();
+    expect(store.getRun(queued.id)?.status).toBe('awaiting_design_approval');
+    // 게이트에서 기다리는 실행은 다시 열어도 진행하지 않는다
+    expect(service.resumeUnfinished()).toEqual([]);
+  });
+
+  it('스크린샷은 실행 폴더 안의 그림만 준다', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '스크린샷' });
+    await service.driver.whenIdle();
+    expect(await service.call('runs.screenshot', { runId: run.id, file: '../../hq.db' })).toBeNull();
+    expect(await service.call('runs.screenshot', { runId: run.id, file: 'prompts/design-1.md' })).toBeNull();
+    await expect(service.call('runs.get', { runId: 'nope' })).rejects.toThrow(/찾을 수 없습니다/);
+    await expect(service.call('nope.method' as never, {} as never)).rejects.toThrow(/알 수 없는 메서드/);
+  });
+});

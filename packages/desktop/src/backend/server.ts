@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+// 데스크톱 백엔드: 시스템 Node에서 돌며 stdin/stdout JSON 줄로 주 프로세스와 주고받는다.
+// 표준 출력은 프로토콜 전용이다. 다른 출력(console.log 등)은 표준 오류로 보낸다.
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { createAdapters } from '@hq/adapters';
+import { appPaths, Store } from '@hq/core';
+import type { MethodName, WireIn, WireOut } from '../shared/rpc.js';
+import { createFakeAgents } from './fake-agents.js';
+import { HqService } from './service.js';
+
+const toErr = (...a: unknown[]) => process.stderr.write(`${a.map(String).join(' ')}\n`);
+console.log = toErr;
+console.info = toErr;
+console.warn = toErr;
+
+const send = (m: WireOut) => process.stdout.write(`${JSON.stringify(m)}\n`);
+const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+
+const paths = appPaths();
+const store = Store.open(paths.db);
+const fake = process.env.HQ_FAKE_AGENTS === '1';
+const service = new HqService({
+  store,
+  paths,
+  adapters: fake ? createFakeAgents() : createAdapters({ agy: { appHome: paths.agentHome('agy') } }),
+  version: pkg.version,
+  fakeAgents: fake,
+  concurrency: Math.max(1, Number(process.env.HQ_CONCURRENCY ?? 1)),
+  push: (push) => send({ push }),
+});
+
+let closing = false;
+async function shutdown(code = 0): Promise<void> {
+  if (closing) return;
+  closing = true;
+  try {
+    await service.close();
+  } finally {
+    store.close();
+    process.exit(code);
+  }
+}
+
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg: WireIn;
+  try {
+    msg = JSON.parse(line) as WireIn;
+  } catch {
+    toErr(`잘못된 요청: ${line.slice(0, 200)}`);
+    return;
+  }
+  if ((msg.method as string) === 'app.shutdown') {
+    send({ id: msg.id, result: { ok: true } });
+    void shutdown(0);
+    return;
+  }
+  service.call(msg.method as MethodName, msg.params as never).then(
+    (result) => send({ id: msg.id, result: result ?? null }),
+    (e: unknown) => send({ id: msg.id, error: e instanceof Error ? e.message : String(e) }),
+  );
+});
+// 주 프로세스가 사라지면(파이프 닫힘) 진행 중인 실행을 중단하고 끝낸다. 다음에 열면 이어 간다
+rl.on('close', () => void shutdown(0));
+process.on('SIGTERM', () => void shutdown(0));
+process.on('SIGINT', () => void shutdown(0));
+
+const resumed = service.resumeUnfinished();
+if (resumed.length) send({ push: { type: 'log', level: 'info', message: `끝나지 않은 의뢰 ${resumed.length}건을 이어 갑니다: ${resumed.join(', ')}` } });
+send({ ready: true });

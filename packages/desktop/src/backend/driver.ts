@@ -1,0 +1,88 @@
+// 실행 진행기: 개발용 CLI의 drive와 같은 규칙으로 실행을 게이트, 종료, 중단까지 진행한다.
+// - 게이트에 닿으면 멈추고 화면의 결정을 기다린다 (결정이 오면 다시 ensure).
+// - 사용 한도로 멈추면 재개 시각까지 기다렸다가 이어 간다 (시각을 모르면 멈춤).
+// - 동시에 진행하는 실행 수를 제한한다 (에이전트 사용 한도를 함께 쓰므로). 나머지는 순서를 기다린다.
+import { LeaseError, type Engine, type Store } from '@hq/core';
+
+export type DrivingState = 'running' | 'queued' | null;
+
+export interface DriverOptions {
+  concurrency: number;
+  onChange: (runId: string, state: DrivingState) => void;
+  log: (level: 'info' | 'warn' | 'error', message: string) => void;
+  /** 사용 한도 재개 시각 뒤에 더 기다리는 시간 (테스트용) */
+  resumeMarginMs?: number;
+}
+
+export class Driver {
+  readonly #active = new Map<string, AbortController>();
+  readonly #queue: string[] = [];
+  readonly #idle = new Set<() => void>();
+
+  constructor(
+    private readonly engine: Engine,
+    private readonly store: Store,
+    private readonly options: DriverOptions,
+  ) {}
+
+  state(runId: string): DrivingState {
+    return this.#active.has(runId) ? 'running' : this.#queue.includes(runId) ? 'queued' : null;
+  }
+
+  /** 실행을 진행 목록에 넣는다 (이미 있으면 그대로) */
+  ensure(runId: string): void {
+    if (this.#active.has(runId) || this.#queue.includes(runId)) return;
+    this.#queue.push(runId);
+    this.options.onChange(runId, 'queued');
+    this.#pump();
+  }
+
+  /** 앱을 끌 때: 진행 중인 실행을 중단한다 (다음에 열면 이어 감) */
+  async stopAll(): Promise<void> {
+    this.#queue.splice(0);
+    for (const ac of this.#active.values()) ac.abort();
+    await this.whenIdle();
+  }
+
+  /** 진행 중인 실행과 대기열이 모두 빌 때까지 */
+  whenIdle(): Promise<void> {
+    if (this.#active.size === 0 && this.#queue.length === 0) return Promise.resolve();
+    return new Promise((resolve) => this.#idle.add(resolve));
+  }
+
+  #pump(): void {
+    while (this.#active.size < this.options.concurrency && this.#queue.length > 0) {
+      const runId = this.#queue.shift() as string;
+      const ac = new AbortController();
+      this.#active.set(runId, ac);
+      this.options.onChange(runId, 'running');
+      void this.#loop(runId, ac.signal).finally(() => {
+        this.#active.delete(runId);
+        this.options.onChange(runId, null);
+        this.#pump();
+        if (this.#active.size === 0 && this.#queue.length === 0) {
+          for (const r of this.#idle) r();
+          this.#idle.clear();
+        }
+      });
+    }
+  }
+
+  async #loop(runId: string, signal: AbortSignal): Promise<void> {
+    for (;;) {
+      let r;
+      try {
+        r = await this.engine.advance(runId, { signal });
+      } catch (e) {
+        if (e instanceof LeaseError) this.options.log('warn', `${runId}: 다른 프로세스가 진행 중이라 이어 가지 않습니다 (${e.message})`);
+        else this.options.log('error', `${runId}: 진행 중 오류 — ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+      if (r.interrupted || r.gate) return;
+      const run = this.store.getRun(runId);
+      if (run?.status !== 'paused_usage_limit' || !run.pausedUntil) return;
+      const w = await this.engine.waitForResume(runId, { signal, ...(this.options.resumeMarginMs !== undefined ? { marginMs: this.options.resumeMarginMs } : {}) });
+      if (w === 'aborted' || w === 'manual') return;
+    }
+  }
+}

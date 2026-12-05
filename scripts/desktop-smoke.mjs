@@ -1,0 +1,158 @@
+// 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 길드원(HQ_FAKE_AGENTS=1)과 임시 저장소로
+// 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고,
+// 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
+// usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>]
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import electronPath from 'electron';
+import { _electron as electron } from 'playwright-core';
+import { gitRaw } from '@hq/core';
+import { makeTempRepo } from '@hq/core/testing';
+
+const { values } = parseArgs({ options: { out: { type: 'string' }, keep: { type: 'boolean', default: false }, delay: { type: 'string', default: '900' } } });
+const desktop = fileURLToPath(new URL('../packages/desktop', import.meta.url));
+const t = makeTempRepo({ 'README.md': '# 샘플 앱\n\n데스크톱 점검용 저장소입니다.\n' }, { prefix: 'hq-desktop-' });
+const out = values.out ? path.resolve(values.out) : path.join(t.root, 'shots');
+mkdirSync(out, { recursive: true });
+const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1' };
+delete env.ELECTRON_RUN_AS_NODE;
+
+const t0 = Date.now();
+const results = [];
+const errors = [];
+const log = (m) => console.log(`[${String(Math.round((Date.now() - t0) / 1000)).padStart(4)}s] ${m}`);
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok });
+  console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` (${detail})` : ''}`);
+};
+
+async function launch() {
+  const app = await electron.launch({ executablePath: electronPath, args: [desktop], env, timeout: 60_000 });
+  const page = await app.firstWindow();
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  await page.waitForSelector('.brand', { timeout: 30_000 });
+  return { app, page };
+}
+let n = 0;
+const shot = async (page, name) => {
+  const file = path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`);
+  await page.screenshot({ path: file });
+  log(`스크린샷 ${path.basename(file)}`);
+};
+
+let exitCode = 0;
+try {
+  log(`작업 폴더 ${t.root}`);
+  const { app, page } = await launch();
+  await page.waitForSelector('.welcome');
+  await shot(page, 'empty');
+
+  // 거래처 등록: 폴더 고르기 창은 주 프로세스에서 바꿔 끼운다 (앱 코드는 그대로)
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, t.repo);
+  await page.click('#add-project');
+  await page.click('dialog >> text=저장소 폴더 고르기');
+  await page.waitForFunction(() => document.querySelector('dialog .path')?.textContent?.includes('기본 브랜치'));
+  await page.click('dialog >> text=설정 제안 받기');
+  await page.waitForSelector('dialog >> text=가짜 에이전트의 제안', { timeout: 30_000 });
+  await page.fill('dialog textarea.mono', 'check=node -e "process.exit(0)"');
+  await shot(page, 'add-project');
+  await page.click('dialog >> button:has-text("등록")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+  check('거래처 등록', true);
+
+  // 새 의뢰
+  await page.click('#new-run');
+  await page.fill('dialog textarea', '안내 파일 hq-fake.md를 만들어 줘');
+  await page.click('dialog >> text=게시판에 붙이기');
+  await page.waitForSelector('.run-card.selected', { timeout: 10_000 });
+  await page.waitForSelector('.agent[data-agent="claude-code"].pose-reading, .agent[data-agent="claude-code"].pose-thinking', { timeout: 20_000 });
+  await page.waitForTimeout(300);
+  await shot(page, 'designing');
+  check('전략실에서 설계 중', true);
+
+  // 설계 결재: 질문에 답하면 승인이 막히고 수정 요청이 열린다 → 수정 요청 → 2회차 승인
+  await page.waitForSelector('.gate-design', { timeout: 60_000 });
+  const gm = await page.locator('.agent[data-agent="claude-code"]').getAttribute('class');
+  check('전략가가 집무실 앞에서 기다림', /pose-waiting/.test(gm ?? ''), gm ?? '');
+  check('결재 종이 울림', (await page.locator('.bell.ringing').count()) === 1);
+  await shot(page, 'design-gate');
+  await page.fill('.gate-design .question textarea', '파일 이름은 hq-fake.md 그대로 좋아요. 내용에 날짜도 넣어 주세요');
+  check('답변하면 승인 비활성', await page.locator('.gate-design button:has-text("승인 도장")').isDisabled());
+  await page.click('.gate-design button:has-text("수정 요청")');
+  await page.waitForSelector('.gate-design h3:has-text("2회차")', { timeout: 60_000 });
+  check('수정 요청 → 2회차 설계', true);
+  await page.click('.gate-design button:has-text("승인 도장")');
+
+  // 구현 → 검사 → 감정
+  await page.waitForSelector('.agent[data-agent="codex"].pose-editing, .agent[data-agent="codex"].pose-thinking', { timeout: 30_000 });
+  await page.waitForTimeout(500);
+  await shot(page, 'workshop');
+  check('공방에서 구현 중', true);
+  await page.waitForSelector('.flag.pass', { timeout: 60_000 });
+  await page.waitForSelector('.gate-final', { timeout: 90_000 });
+  check('감정소 도장 합격', (await page.locator('.stamp.show.pass').count()) === 1);
+  await shot(page, 'final-gate');
+
+  // 최종 결재: 머지 (확인 상자)
+  await page.click('.gate-final button:has-text("보상 수령")');
+  await page.click('dialog.ask [data-role=ok]');
+  await page.waitForSelector('.room-vault.celebrate', { timeout: 60_000 });
+  await page.waitForTimeout(1600);
+  await shot(page, 'done');
+  check('보물고에서 축하', (await page.locator('.agent.pose-celebrating').count()) === 3);
+
+  const tabChecks = {
+    spec: ['의뢰서 탭에 완료 기준', '.tab-body .criteria li', 2],
+    report: ['감정서 탭에 합격 기준', '.tab-body .results li.verdict-pass', 2],
+    diff: ['변경 탭에 추가 줄', '.tab-body pre.diff .add', 1],
+    stages: ['단계 탭에 에이전트 호출', '.tab-body table.grid tbody tr', 4],
+  };
+  for (const [tab, [name, sel, min]] of Object.entries(tabChecks)) {
+    await page.click(`.tab[data-tab="${tab}"]`);
+    await page.waitForFunction(() => !document.querySelector('.tab-body')?.textContent?.includes('읽는 중'));
+    const count = await page.locator(sel).count();
+    check(name, count >= min, `${count}개`);
+    await shot(page, `tab-${tab}`);
+  }
+  check('길드원 카드 3장', (await page.locator('.crew-card').count()) === 3);
+
+  const merged = existsSync(path.join(t.repo, 'hq-fake.md')) && gitRaw(t.repo, ['log', '--merges', '--oneline']).stdout.trim() !== '';
+  check('대상 저장소에 머지됨', merged);
+  check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
+
+  log('앱을 닫습니다');
+  const closing = Date.now();
+  await app.close();
+  check('앱이 15초 안에 닫힘', Date.now() - closing < 15_000, `${Date.now() - closing}ms`);
+
+  // 다시 열기: 저장된 이벤트로 장면 복원
+  const again = await launch();
+  await again.page.waitForSelector('.run-card', { timeout: 20_000 });
+  await again.page.click('.run-card');
+  await again.page.waitForSelector('.room-vault.celebrate', { timeout: 20_000 });
+  await shot(again.page, 'reopened');
+  check('다시 열면 완료 장면 복원', true);
+  await again.app.close();
+  check('화면 오류 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
+} catch (e) {
+  console.error(e);
+  exitCode = 1;
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${failed.length || exitCode ? '✗ 점검 실패' : '✓ 데스크톱 점검 통과'} (${results.length - failed.length}/${results.length}, ${Math.round((Date.now() - t0) / 1000)}초)`);
+console.log(`스크린샷: ${out}`);
+if (failed.length || exitCode) {
+  const log2 = path.join(t.hqHome, 'hq.db');
+  console.log(`기록: ${existsSync(log2) ? t.hqHome : '(없음)'}`);
+  process.exit(1);
+}
+if (!values.keep && !values.out) t.cleanup();
+void readFileSync;
+void os;

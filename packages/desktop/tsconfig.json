@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
+  },
+  "include": ["src/main", "src/backend", "src/shared", "src/preload"],
+  "references": [{ "path": "../core" }, { "path": "../adapters" }]
+}

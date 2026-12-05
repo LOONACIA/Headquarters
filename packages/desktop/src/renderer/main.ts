@@ -1,0 +1,425 @@
+// 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
+// 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
+import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone } from '../shared/labels.js';
+import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
+import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
+import { api } from './api.js';
+import { openAddProject, openAgentsCheck, openNewRun } from './dialogs.js';
+import { $, errorText, h, replace } from './dom.js';
+import { HqView } from './hq-view.js';
+import { detailHead, diffTab, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
+import { agentName, CHARACTERS, characterSvg, POSE_ICON, POSE_TEXT } from './skin.js';
+import './style.css';
+
+const GATE_OF: Partial<Record<RunStatus, GateKind>> = { awaiting_design_approval: 'design', awaiting_final_approval: 'final', escalated: 'escalation' };
+
+const state = {
+  projects: [] as Project[],
+  runs: [] as RunSummary[],
+  filter: localStorage.getItem('hq.filter') ?? '',
+  selected: null as string | null,
+  detail: null as RunDetail | null,
+  scene: initialScene() as SceneState,
+  tab: 'log' as TabId,
+  gateKey: '',
+  backendDown: false,
+};
+
+const view = new HqView((agent) => {
+  const card = els.crew.querySelector<HTMLElement>(`[data-agent="${agent}"]`);
+  card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  card?.classList.remove('flash');
+  void card?.offsetWidth;
+  card?.classList.add('flash');
+});
+
+// ---------------------------------------------------------------- 뼈대
+
+const els = {
+  list: h('div', { class: 'run-list' }),
+  filter: h('select', { class: 'input small', title: '거래처' }) as HTMLSelectElement,
+  banner: h('div', { class: 'banner' }),
+  detail: h('div', { class: 'detail' }),
+  head: h('div'),
+  gate: h('div'),
+  crew: h('div', { class: 'crew' }),
+  tabs: h('div', { class: 'tabs' }),
+  tabBody: h('div', { class: 'tab-body' }),
+  toasts: h('div', { class: 'toasts' }),
+  down: h('div', { class: 'down-banner' }),
+  footer: h('div', { class: 'side-foot' }),
+};
+
+function layout(): void {
+  const app = $('#app');
+  replace(
+    app,
+    h(
+      'aside',
+      { class: 'side' },
+      h('div', { class: 'brand' }, h('span', { class: 'crest' }, '⚜'), h('div', null, h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부'))),
+      h(
+        'div',
+        { class: 'side-tools' },
+        h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r.id), toast) }, '📌 새 의뢰'),
+        h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, '🏰 거래처 등록'),
+      ),
+      h('div', { class: 'side-filter' }, els.filter),
+      h('div', { class: 'side-title' }, '의뢰 게시판'),
+      els.list,
+      els.footer,
+    ),
+    h('main', { class: 'center' }, els.down, els.banner, view.el, h('div', { class: 'center-bottom' }, els.tabs, els.tabBody)),
+    h('section', { class: 'right' }, els.detail),
+    els.toasts,
+  );
+  els.filter.onchange = () => {
+    state.filter = els.filter.value;
+    localStorage.setItem('hq.filter', state.filter);
+    void loadRuns();
+  };
+  replace(els.detail, els.head, els.gate, els.crew);
+}
+
+// ---------------------------------------------------------------- 알림
+
+export function toast(level: 'info' | 'warn' | 'error', message: string): void {
+  const t = h('div', { class: `toast ${level}`, onclick: () => t.remove() }, message);
+  els.toasts.append(t);
+  while (els.toasts.childElementCount > 3) els.toasts.firstElementChild?.remove();
+  window.setTimeout(() => t.remove(), level === 'error' ? 12_000 : level === 'warn' ? 8_000 : 4_000);
+}
+
+const ctx: PanelCtx = { toast, refresh: () => scheduleDetail(0) };
+
+// ---------------------------------------------------------------- 게시판
+
+function renderFilter(): void {
+  replace(els.filter, h('option', { value: '' }, '모든 거래처'), state.projects.map((p) => h('option', { value: p.id, selected: p.id === state.filter }, p.name)));
+  if (state.filter && !state.projects.some((p) => p.id === state.filter)) state.filter = '';
+  els.filter.value = state.filter;
+}
+
+function shortGoal(goal: string): string {
+  const first = goal.split('\n')[0] ?? goal;
+  return first.length > 70 ? `${first.slice(0, 68)}…` : first;
+}
+
+function renderList(): void {
+  if (!state.runs.length) {
+    replace(els.list, h('p', { class: 'empty' }, state.projects.length ? '아직 의뢰가 없습니다. 📌 새 의뢰를 붙이세요.' : '먼저 🏰 거래처(대상 저장소)를 등록하세요.'));
+    return;
+  }
+  replace(
+    els.list,
+    state.runs.map((s) => {
+      const r = s.run;
+      const project = state.projects.find((p) => p.id === r.projectId);
+      return h(
+        'div',
+        { class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`, dataset: { run: r.id }, onclick: () => void select(r.id), title: r.goal },
+        h('div', { class: 'run-top' }, statusBadge(r.status), s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, '🔔') : null, s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null, r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null),
+        h('div', { class: 'run-goal' }, shortGoal(r.goal)),
+        h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
+      );
+    }),
+  );
+}
+
+function renderFooter(info: { fakeAgents: boolean; version: string } | null): void {
+  replace(
+    els.footer,
+    h('button', { class: 'btn small ghost', onclick: () => void openAgentsCheck(toast) }, '👥 길드원 상태'),
+    info?.fakeAgents ? h('span', { class: 'chip warn', title: 'HQ_FAKE_AGENTS=1: 진짜 에이전트 대신 가짜 길드원이 일합니다' }, '가짜 길드원 모드') : null,
+  );
+}
+
+async function loadProjects(): Promise<void> {
+  state.projects = await api.call('projects.list', {});
+  renderFilter();
+}
+
+async function loadRuns(): Promise<void> {
+  state.runs = await api.call('runs.list', { ...(state.filter ? { projectId: state.filter } : {}), limit: 200 });
+  renderList();
+}
+
+let listTimer: number | undefined;
+function scheduleList(ms = 300): void {
+  window.clearTimeout(listTimer);
+  listTimer = window.setTimeout(() => void loadRuns().catch((e: unknown) => toast('error', errorText(e))), ms);
+}
+
+// ---------------------------------------------------------------- 선택한 의뢰
+
+function renderBanner(): void {
+  const d = state.detail;
+  const sc = state.scene;
+  if (!d) {
+    replace(els.banner, h('span', { class: 'hint' }, '의뢰를 고르면 길드원이 일하는 모습을 볼 수 있습니다.'));
+    return;
+  }
+  const stage = sc.stage ? `${STAGE_TEXT[sc.stage.kind]}${sc.stage.round ? ` ${sc.stage.round}회차` : ''}` : '';
+  replace(
+    els.banner,
+    statusBadge(d.run.status),
+    h('span', { class: 'banner-goal', title: d.run.goal }, shortGoal(d.run.goal)),
+    stage ? h('span', { class: 'chip' }, stage) : null,
+    sc.status === 'paused_usage_limit' && sc.limit ? h('span', { class: 'chip warn' }, `${agentName(sc.limit.agent)} 휴식${sc.limit.resetAt ? ` ~${clock(sc.limit.resetAt)}` : ''}`) : null,
+  );
+}
+
+function renderHead(): void {
+  const d = state.detail;
+  if (!d) {
+    replace(
+      els.head,
+      h(
+        'div',
+        { class: 'welcome' },
+        h('h2', null, '어서 오세요, 길드장님'),
+        h('p', null, '의뢰를 붙이면 길드원들이 처리합니다.'),
+        h('ul', null, Object.entries(CHARACTERS).map(([id, c]) => h('li', null, h('b', { style: `color:${c.color}` }, c.name), ` (${id}) — ${c.bio}`))),
+        h('p', { class: 'hint' }, '결재가 필요할 때는 🔔 표시와 Windows 알림으로 알려 드립니다.'),
+      ),
+    );
+    replace(els.gate);
+    replace(els.crew);
+    replace(els.tabs);
+    replace(els.tabBody, h('p', { class: 'empty' }, '의뢰를 고르면 기록과 의뢰서, 감정서, 변경을 여기서 볼 수 있습니다.'));
+    return;
+  }
+  replace(els.head, detailHead(d, state.projects.find((p) => p.id === d.run.projectId), ctx));
+  renderCrew();
+  const key = gateKey(d);
+  if (key !== state.gateKey) {
+    state.gateKey = key;
+    replace(els.gate, gatePanel(d, ctx));
+  }
+}
+
+function renderCrew(): void {
+  const d = state.detail;
+  const sc = state.scene;
+  if (!d) {
+    replace(els.crew);
+    return;
+  }
+  const usage = (agent: string) => {
+    const list = d.attempts.filter((a) => a.agent === agent);
+    const cost = list.reduce((n, a) => n + (a.costUsd ?? 0), 0);
+    const tokens = list.reduce((n, a) => n + (a.inputTokens ?? 0) + (a.outputTokens ?? 0), 0);
+    return list.length ? `호출 ${list.length}회 · 토큰 ${Math.round(tokens / 1000)}k${cost ? ` · $${cost.toFixed(2)}` : ''}` : '아직 호출 없음';
+  };
+  replace(
+    els.crew,
+    h('h4', { class: 'crew-title' }, '길드원'),
+    Object.values(sc.agents)
+      .filter((a) => a.duties.length > 0)
+      .map((a) => {
+        const skin = CHARACTERS[a.id];
+        return h(
+          'div',
+          { class: `crew-card pose-${a.pose}`, dataset: { agent: a.id }, style: `--agent-color:${skin?.color ?? '#888'}` },
+          h('div', { class: 'crew-avatar' }, characterSvg(a.id, a.duties)),
+          h(
+            'div',
+            { class: 'crew-info' },
+            h('div', { class: 'crew-name' }, h('b', null, agentName(a.id)), h('span', { class: 'hint' }, ` ${a.duties.map((x) => AGENT_DUTY_TEXT[x] ?? x).join('·')} · ${ROOM_LABEL[a.room]}`)),
+            h('div', { class: 'crew-pose' }, `${POSE_ICON[a.pose]} ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
+            a.message ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
+            h('div', { class: 'hint' }, usage(a.id)),
+          ),
+        );
+      }),
+  );
+}
+
+function renderTabs(): void {
+  if (!state.detail) return;
+  replace(
+    els.tabs,
+    TABS.map(([id, label]) => h('button', { class: `tab${state.tab === id ? ' active' : ''}`, dataset: { tab: id }, onclick: () => ((state.tab = id), renderTabs(), void renderTabBody()) }, label)),
+  );
+}
+
+let logEvents: StoredEvent[] = [];
+
+function logLine(se: StoredEvent): HTMLElement | null {
+  const x = describeStored(se, agentName);
+  return x ? h('div', { class: `log-line ${x.level}` }, h('span', { class: 'mono ts' }, clock(x.ts)), h('span', null, x.text)) : null;
+}
+
+async function renderTabBody(): Promise<void> {
+  const d = state.detail;
+  if (!d) return;
+  const runId = d.run.id;
+  const tab = state.tab;
+  if (tab === 'log') {
+    replace(els.tabBody, h('div', { class: 'log' }, logEvents.map(logLine)));
+    els.tabBody.scrollTop = els.tabBody.scrollHeight;
+    return;
+  }
+  replace(els.tabBody, h('p', { class: 'hint' }, '읽는 중…'));
+  try {
+    const body = tab === 'spec' ? await specTab(runId) : tab === 'report' ? await reportTab(d) : tab === 'diff' ? await diffTab(runId) : stagesTab(d);
+    if (state.selected === runId && state.tab === tab) replace(els.tabBody, body);
+  } catch (e) {
+    replace(els.tabBody, h('p', { class: 'empty' }, errorText(e)));
+  }
+}
+
+async function select(runId: string | null): Promise<void> {
+  state.selected = runId;
+  state.gateKey = '';
+  renderList();
+  if (!runId) {
+    state.detail = null;
+    state.scene = initialScene();
+    logEvents = [];
+    view.reset(state.scene, null);
+    renderBanner();
+    renderHead();
+    return;
+  }
+  try {
+    const [d, events] = await Promise.all([api.call('runs.get', { runId }), api.call('runs.events', { runId })]);
+    if (state.selected !== runId) return;
+    state.detail = d;
+    logEvents = events;
+    const r = d.run;
+    state.scene = buildScene(initialScene({ runId, roles: r.config.roles, solo: r.kind === 'solo' ? r.soloAgent : null }), events);
+    view.reset(state.scene, r.goal);
+    if (d.gate && state.tab !== 'log') state.tab = 'log';
+    renderBanner();
+    renderHead();
+    renderTabs();
+    await renderTabBody();
+  } catch (e) {
+    toast('error', errorText(e));
+  }
+}
+
+let detailTimer: number | undefined;
+function scheduleDetail(ms = 250): void {
+  window.clearTimeout(detailTimer);
+  detailTimer = window.setTimeout(() => void refreshDetail(), ms);
+}
+
+async function refreshDetail(): Promise<void> {
+  const runId = state.selected;
+  if (!runId) return;
+  try {
+    const d = await api.call('runs.get', { runId });
+    if (state.selected !== runId) return;
+    state.detail = d;
+    const i = state.runs.findIndex((x) => x.run.id === runId);
+    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving };
+    renderList();
+    renderBanner();
+    renderHead();
+    if (state.tab === 'stages' || state.tab === 'report' || state.tab === 'spec') void renderTabBody();
+  } catch (e) {
+    toast('error', errorText(e));
+  }
+}
+
+async function afterCreate(runId: string): Promise<void> {
+  await loadRuns();
+  await select(runId);
+}
+
+async function afterAddProject(p: Project): Promise<void> {
+  await loadProjects();
+  state.filter = p.id;
+  localStorage.setItem('hq.filter', p.id);
+  renderFilter();
+  await loadRuns();
+}
+
+// ---------------------------------------------------------------- 백엔드 알림
+
+const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 'verify.result', 'stage.ended', 'pr.created']);
+
+function onEvent(se: StoredEvent): void {
+  const summary = state.runs.find((x) => x.run.id === se.runId);
+  if (!summary) scheduleList();
+  else if (se.event.type === 'run.status') {
+    summary.run = { ...summary.run, status: se.event.status, statusReason: se.event.reason ?? null };
+    summary.gate = GATE_OF[se.event.status] ?? null;
+    renderList();
+  }
+  if (se.runId !== state.selected || se.id <= state.scene.lastEventId) return;
+  state.scene = reduceScene(state.scene, se);
+  view.update(state.scene, se);
+  logEvents.push(se);
+  if (state.tab === 'log') {
+    const box = els.tabBody.querySelector('.log');
+    const line = logLine(se);
+    if (box && line) {
+      const sc = els.tabBody;
+      const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+      box.append(line);
+      if (atBottom) sc.scrollTop = sc.scrollHeight;
+    }
+  }
+  renderBanner();
+  renderCrew();
+  if (DETAIL_EVENTS.has(se.event.type)) scheduleDetail();
+}
+
+function onPush(p: Push): void {
+  if (p.type === 'event') onEvent(p.event);
+  else if (p.type === 'driver') {
+    const s = state.runs.find((x) => x.run.id === p.runId);
+    if (s) {
+      s.driving = p.driving;
+      renderList();
+    }
+    if (p.runId === state.selected && state.detail) {
+      state.detail = { ...state.detail, driving: p.driving };
+      renderHead();
+    }
+  } else if (p.message === 'backend:ready') {
+    state.backendDown = false;
+    els.down.classList.remove('show');
+    void boot();
+  } else if (p.message.startsWith('focus:')) {
+    void select(p.message.slice('focus:'.length));
+  } else {
+    if (p.level === 'error' && p.message.includes('백엔드가')) {
+      state.backendDown = true;
+      replace(els.down, h('span', null, `⚠ ${p.message}`), h('button', { class: 'btn small', onclick: () => void api.restartBackend().then(() => toast('info', '백엔드를 다시 시작했습니다'), (e: unknown) => toast('error', errorText(e))) }, '다시 시작'));
+      els.down.classList.add('show');
+    }
+    toast(p.level, p.message);
+  }
+}
+
+// ---------------------------------------------------------------- 시작
+
+let booted = false;
+async function boot(): Promise<void> {
+  try {
+    const info = await api.call('app.info', {});
+    renderFooter(info);
+    await loadProjects();
+    await loadRuns();
+    if (!booted) {
+      booted = true;
+      const first = state.runs.find((x) => x.gate) ?? state.runs.find((x) => x.driving) ?? null;
+      await select(first?.run.id ?? null);
+    } else if (state.selected) await select(state.selected);
+  } catch (e) {
+    toast('error', `백엔드에 연결하지 못했습니다: ${errorText(e)}`);
+  }
+}
+
+layout();
+api.onPush(onPush);
+view.reset(state.scene, null);
+renderBanner();
+renderHead();
+void boot();
+document.title = `Headquarters — 길드 본부`;

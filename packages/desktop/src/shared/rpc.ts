@@ -1,0 +1,100 @@
+// 화면 ↔ 주 프로세스 ↔ 백엔드가 주고받는 형식 (JSON으로 직렬화할 수 있는 값만).
+import type {
+  Attempt,
+  CancelResult,
+  DesignDecision,
+  DesignOutput,
+  EscalationDecision,
+  EscalationGateInfo,
+  FinalDecision,
+  GateKind,
+  Project,
+  ProjectSuggestionResult,
+  Run,
+  Stage,
+  StoredEvent,
+} from '@hq/core';
+
+export interface RunSummary {
+  run: Run;
+  /** 지금 기다리는 결재 */
+  gate: GateKind | null;
+  /** 백엔드가 진행 중 (또는 순서를 기다림) */
+  driving: 'running' | 'queued' | null;
+}
+
+export interface FinalGateView {
+  branch: string;
+  base: string;
+  head: string;
+  commits: number;
+  stat: string;
+  report: unknown;
+  risky: string[];
+  completion: 'merge' | 'pr';
+  remote: string | null;
+}
+
+export type GateView =
+  | { gate: 'design'; round: number; design: DesignOutput }
+  | { gate: 'final'; info: FinalGateView }
+  | { gate: 'escalation'; info: EscalationGateInfo; reason: string | null };
+
+export interface RunDetail extends RunSummary {
+  stages: Stage[];
+  attempts: Attempt[];
+  gateView: GateView | null;
+}
+
+export type Decision = { gate: 'design'; decision: DesignDecision } | { gate: 'final'; decision: FinalDecision } | { gate: 'escalation'; decision: EscalationDecision };
+
+export interface ProjectDraft {
+  repoPath: string;
+  id: string;
+  name: string;
+  defaultBranch: string;
+  /** 이미 등록된 프로젝트 ID */
+  existing: string | null;
+}
+
+export interface AgentStatus {
+  agent: string;
+  ok: boolean;
+  version?: string;
+  error?: string;
+}
+
+/** 산출물 */
+export type ArtifactKind = 'spec' | 'acceptance' | 'report' | 'diff';
+
+export interface Methods {
+  'app.info': { params: Record<string, never>; result: { version: string; home: string; fakeAgents: boolean; concurrency: number } };
+  'agents.check': { params: Record<string, never>; result: AgentStatus[] };
+  'projects.list': { params: Record<string, never>; result: Project[] };
+  'projects.inspect': { params: { path: string }; result: ProjectDraft };
+  'projects.suggest': { params: { repoPath: string }; result: { ok: true; suggestion: ProjectSuggestionResult } | { ok: false; error: string } };
+  'projects.add': { params: { repoPath: string; id: string; config: unknown }; result: Project };
+  'runs.list': { params: { projectId?: string; limit?: number }; result: RunSummary[] };
+  'runs.get': { params: { runId: string }; result: RunDetail };
+  'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };
+  'runs.create': { params: { projectId: string; goal: string }; result: Run };
+  'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
+  'runs.cancel': { params: { runId: string }; result: CancelResult };
+  'runs.resume': { params: { runId: string }; result: { ok: true } };
+  'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string } | null };
+  'runs.screenshot': { params: { runId: string; file: string }; result: { dataUrl: string } | null };
+}
+
+export type MethodName = keyof Methods;
+export type Params<M extends MethodName> = Methods[M]['params'];
+export type Result<M extends MethodName> = Methods[M]['result'];
+
+/** 백엔드 → 주 프로세스 → 화면 알림 */
+export type Push =
+  | { type: 'event'; event: StoredEvent }
+  | { type: 'driver'; runId: string; driving: 'running' | 'queued' | null }
+  | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string };
+
+/** stdio 한 줄 */
+export type WireIn = { id: number; method: MethodName; params: unknown };
+export type WireOut = { id: number; result: unknown } | { id: number; error: string } | { push: Push } | { ready: true };
