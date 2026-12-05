@@ -24,7 +24,7 @@ import { cliAdapters, CliError, normalizeRepoPath, openContext, openEditor, type
 
 export const PROJECT_HELP = `사용법:
   hq project add [저장소 폴더] [옵션]   프로젝트 등록 (기본: 현재 폴더)
-  hq project list                       등록된 프로젝트
+  hq project list [--json]              등록된 프로젝트 (--json: JSON 배열)
   hq project show [ID]                  설정 보기 (기본: 현재 폴더의 프로젝트)
   hq project edit [ID]                  설정을 편집기로 고치기 (저장할 때 검사)
 
@@ -56,7 +56,7 @@ export async function projectCommand(argv: string[]): Promise<number> {
       case 'add':
         return await add(ctx, rest);
       case 'list':
-        return list(ctx.store);
+        return list(ctx.store, rest);
       case 'show':
         return show(ctx.store, rest[0]);
       case 'edit':
@@ -233,8 +233,39 @@ function parseConfig(v: unknown): ProjectConfig {
   return r.data;
 }
 
-function list(store: Store): number {
+export interface ProjectListItem {
+  id: string;
+  name: string;
+  repoPath: string;
+  defaultBranch: string;
+  config: {
+    checks: string[];
+    hasDevServer: boolean;
+    completion: ProjectConfig['completion'];
+  };
+}
+
+export function projectListItem(p: Project): ProjectListItem {
+  return {
+    id: p.id,
+    name: p.name,
+    repoPath: p.repoPath,
+    defaultBranch: p.defaultBranch,
+    config: {
+      checks: p.config.checks.map(({ name }) => name),
+      hasDevServer: p.config.devServer !== null,
+      completion: p.config.completion,
+    },
+  };
+}
+
+function list(store: Store, argv: string[]): number {
+  const { values } = parseArgs({ args: argv, options: { json: { type: 'boolean' } } });
   const all = store.listProjects();
+  if (values.json) {
+    console.log(JSON.stringify(all.map(projectListItem), null, 2));
+    return 0;
+  }
   if (all.length === 0) console.log('등록된 프로젝트가 없습니다. 대상 저장소에서 hq project add를 실행하세요.');
   for (const p of all) console.log(`${p.id.padEnd(16)} ${p.repoPath}  (기본 브랜치 ${p.defaultBranch}, 검사 ${p.config.checks.length}개)`);
   return 0;
