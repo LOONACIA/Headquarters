@@ -7,10 +7,13 @@ import path from 'node:path';
 
 // 구독 로그인을 강제하려고 자식 프로세스 환경에서 지우는 API 키 변수들.
 export const SCRUBBED_ENV = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY'];
+// Orca 터미널에서 띄웠을 때 이어지는 변수. 남아 있으면 사용자 설정의 Orca hook이 실행을 Orca로 보고한다.
+const SCRUBBED_PREFIXES = ['ORCA_'];
 
 export function cleanEnv() {
   const env = { ...process.env };
   for (const k of SCRUBBED_ENV) delete env[k];
+  for (const k of Object.keys(env)) if (SCRUBBED_PREFIXES.some((p) => k.startsWith(p))) delete env[k];
   return env;
 }
 
@@ -30,10 +33,11 @@ function resolveAgent(agent) {
 
 // 에이전트를 띄우고 stdout을 줄 단위 JSON으로 모은다. 프롬프트는 stdin으로 넘긴다
 // (Windows 명령줄 따옴표 문제와 가변 인자 옵션이 위치 인자를 삼키는 문제를 피하려고).
-export function startAgent({ agent, args, cwd, outFile, stdin, timeoutMs = 600_000 }) {
+// env: cleanEnv() 위에 덮어쓸 환경 변수 (예: 깨끗한 홈 폴더).
+export function startAgent({ agent, args, cwd, outFile, stdin, env, timeoutMs = 600_000 }) {
   const [cmd, pre] = resolveAgent(agent);
   const t0 = Date.now();
-  const child = spawn(cmd, [...pre, ...args], { cwd, env: cleanEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(cmd, [...pre, ...args], { cwd, env: { ...cleanEnv(), ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const out = outFile ? createWriteStream(outFile) : null;
   const lines = [];
   let buf = '';

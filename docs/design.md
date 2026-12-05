@@ -127,9 +127,9 @@ type AgentEvent =
 | 역할 | 명령 |
 |---|---|
 | 설계 | `claude -p --output-format stream-json --verbose --permission-prompts none --strict-mcp-config --setting-sources project,local --json-schema '<schema>' --tools Read,Grep,Glob` (cwd = worktree, 프롬프트는 stdin, 가변 인자 `--tools`는 맨 끝) |
-| 구현 | `node <codex.js> exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file> -` (프롬프트는 stdin) |
-| 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
-| 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
+| 구현 | `node <codex.js> exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true -c windows.sandbox="elevated" <격리> --output-schema <file> -o <file> -` (프롬프트는 stdin) |
+| 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true -c windows.sandbox="elevated" <격리> --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
+| 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
@@ -137,10 +137,14 @@ type AgentEvent =
 - agy는 **`--model`로 Gemini 모델을 반드시 지정한다.** 지정하지 않으면 어떤 모델이 쓰이는지 알 수 없고, agy에서는 Claude 모델도 고를 수 있어서 모델 다양성이 깨질 수 있다.
 - agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다.
 - `--setting-sources project,local`은 사용자 개인 hook과 플러그인을 빼면서 구독 인증은 유지한다. `--bare`는 OAuth를 읽지 않아서 쓸 수 없다.
+- Codex `<격리>`와 agy 앱 전용 홈은 4.4절을 따른다.
+- **Codex에 `-c windows.sandbox="elevated"`를 반드시 넘긴다.** 이 값은 원래 사용자 `config.toml`에 있어서, `--ignore-user-config`로 빼면 `-s workspace-write`를 줘도 read-only로 떨어지고 모든 명령이 "blocked by policy"로 막힌다. 그런데도 종료 코드는 0이다(S9-B).
+- Codex는 실제로 적용된 모델과 샌드박스를 이벤트로 알려 주지 않는다. 앱은 rollout 파일(`$CODEX_HOME/sessions/**/rollout-*-<thread_id>.jsonl`)의 `turn_context`에서 `model`과 `sandbox_policy.type`을 읽어 기록하고, 샌드박스가 기대와 다르면 실패로 처리한다.
 
 ### 4.3 세 어댑터 공통 규칙
 
 - 자식 프로세스 환경에서 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`를 지운다. 그래야 항상 구독으로 실행된다. Claude는 `init.apiKeySource = "none"`으로 이를 확인할 수 있다.
+- `ORCA_*` 환경 변수도 지운다. 앱을 Orca 터미널에서 띄우면 이 값이 이어져서, 사용자 설정에 남은 Orca hook이 Headquarters의 실행을 Orca로 보고하게 된다.
 - 프롬프트는 항상 stdin으로 넘긴다. Windows 명령줄의 따옴표 문제와 가변 인자 옵션 문제를 피하기 위해서다.
 - 대상 저장소의 `CLAUDE.md`와 `AGENTS.md`는 앱이 읽어서 프롬프트에 넣는다. `claude -p`는 이 파일을 자동으로 붙이지 않았다(S2-D).
 - 성공 여부는 **종료 코드가 아니라** 결과 이벤트와 스키마 검증 통과로 판정한다. agy는 권한이 거부돼도 종료 코드 0으로 끝날 수 있다.
@@ -150,6 +154,36 @@ type AgentEvent =
 - 취소는 `taskkill /PID <pid> /T /F`로 트리 전체를 종료한다. Codex는 손자 프로세스(`node_repl.exe` 등)까지 띄우지만 모두 정리된다(S8).
 - 권한 거부를 감지하면 기록한다. 감지 대상은 Claude의 `permission_denials`, agy가 stderr에 내는 거부 알림, Codex의 승인 실패 이벤트다.
 - 원본 이벤트 스트림(JSONL)은 앱 데이터 폴더에 그대로 저장한다.
+
+### 4.4 개인 환경 격리
+
+에이전트는 사용자 개인 환경(전역 스킬, 플러그인, MCP 서버, hook, 개인 설정)을 기본으로 쓰지 않는다. 실행 결과를 재현하기 쉽고, 단독 실행과 비교할 때 조건이 같아지며, 구현 에이전트가 샌드박스 밖에서 도는 MCP나 computer-use로 worktree 밖을 건드리는 통로도 막기 때문이다. **대상 저장소에 들어 있는 프로젝트 스킬과 설정은 유지한다.**
+
+기술 검증(S9)에서 사용자 전역 스킬 폴더 `~/.agents/skills`(Orca가 설치한 `orca-cli`, `orchestration`)가 Codex와 agy에 그대로 들어가는 것을 확인했다.
+
+| 에이전트 | 누수 경로 | 격리 방법 (기본) |
+|---|---|---|
+| Claude | `~/.claude/` 사용자 설정·스킬·플러그인·hook | `--setting-sources project,local`로 이미 빠진다. 사용자 스킬이 `init.skills`에 없음을 확인했다. |
+| Codex | `~/.agents/skills`, 사용자 `config.toml`의 플러그인 11개(computer-use, browser, chrome 등)·MCP 서버·`notify`·hook 신뢰, 앱 연결 | `--ignore-user-config --disable plugins --disable apps`, 사용자 스킬마다 `-c skills.config=[{path='<…\SKILL.md>',enabled=false}, …]`. 사용자 스킬 목록은 앱이 실행 때마다 `~/.agents/skills/*`와 `$CODEX_HOME/skills/*`(`.system` 제외)를 훑어서 만든다. Codex 기본 스킬 4개(imagegen, openai-docs, skill-creator, skill-installer)는 남는다. |
+| agy | `~/.agents/skills`를 직접 읽음, `~/.gemini/config/`의 전역 규칙·스킬·MCP | 자식 프로세스의 `USERPROFILE`과 `HOME`을 **앱 전용 홈**(`%APPDATA%\Headquarters\agent-home\agy\`)으로 바꾼다. 로그인은 그대로 유지되고, 대화 기록과 녹화는 앱 전용 홈 아래에 쌓인다. `--disable-slash-commands`로는 막히지 않는다. |
+
+**확인한 것 (S9-B)**: 격리를 모두 켠 상태에서도 Codex의 worktree 쓰기, worktree 밖 쓰기 차단, TEMP 쓰기, 네트워크, resume이 S3와 같게 동작했다. agy의 `--conversation` 이어 가기와 `agy usage`도 그대로 동작했다.
+
+**시도했지만 안 된 방법**
+- Codex `skip_host_skill_discovery` 기능 플래그 (개발 중, 효과 없음)
+- Codex에 `USERPROFILE`을 바꿔 주기. Windows API로 홈 폴더를 찾아서 효과가 없다.
+- agy `--disable-slash-commands`. 스킬 목록은 그대로 남는다.
+
+**설정에서 조정**: 앱 설정에서 에이전트마다 아래 두 가지를 켤 수 있다. 기본값은 둘 다 꺼짐(전부 격리)이다.
+- 사용자 스킬 사용
+- 사용자 설정·플러그인·MCP 사용
+
+에이전트에 따라 두 항목을 따로 나눌 수 없는 경우가 있다. 이때 UI는 두 항목을 함께 켜고 끄며 그 이유를 보여 준다.
+- Claude: 둘 중 하나라도 켜면 `--setting-sources user,project,local`
+- Codex: 두 항목을 따로 적용할 수 있다. 사용자 설정을 켜도 `windows.sandbox`와 샌드박스 옵션은 앱이 계속 넘긴다.
+- agy: 둘 중 하나라도 켜면 실제 사용자 홈을 쓴다.
+
+실행 기록에는 그 실행에 적용된 격리 설정을 함께 남긴다. 비교 실험에서는 두 쪽이 같은 설정이어야 한다.
 
 ## 5. 산출물
 
@@ -170,6 +204,7 @@ type AgentEvent =
 - `hq.db` (SQLite): projects, goals, runs, stages, attempts, events, metrics
 - `runs/<run-id>/`: 에이전트 원본 로그, 정해진 검사 출력, 스크린샷과 녹화, 보낸 프롬프트 사본
 - `worktrees/<project>/<run-id>/`: 실행별 worktree
+- `agent-home/agy/`: agy 전용 홈 폴더 (4.4절). agy 대화 기록과 녹화가 여기 쌓인다.
 
 ### 5.3 설계 단계 출력 (Claude `--json-schema`)
 
@@ -338,10 +373,11 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | S6 | 이벤트 정규화 | 세 CLI의 stream-json/JSONL 출력 샘플 수집 | 세션 ID, 결과, 사용량, 권한 거부 이벤트를 식별할 수 있음 |
 | S7 | 사용 한도 신호 | 각 CLI가 한도에 걸렸을 때 내는 에러와 이벤트 형태를 문서와 이슈로 조사, 가능하면 직접 관찰 | 감지 규칙을 만들 수 있고, 리셋 시각을 뽑을 수 있는지 알게 됨 |
 | S8 | Windows 프로세스 제어 | 취소 시 자식 프로세스 트리 종료, 한글 경로와 출력 인코딩 | 남는 프로세스 없음. 한글 깨짐 없음. |
+| S9 | 개인 환경 격리 (추가) | 기준용 프로젝트 스킬을 넣은 저장소에서 세 CLI의 스킬 목록을 확인 (Claude `init`, Codex rollout, agy 자기 보고). 격리 방법을 켠 상태에서 S3 경계 검사와 agy 이어 가기를 다시 실행. | 사용자 스킬이 빠지고 프로젝트 스킬은 남음. 기존 검증 결과가 유지됨. |
 
 결과는 `spikes/RESULTS.md`에 기록하고, 결과에 따라 이 문서의 4.2절과 7.2절을 고친다.
 
-**진행 상황 (2026-12-05)**: 기술 검증 완료. S1, S2, S3, S5, S6, S8 통과. S4는 무인 실행 불가로 판명되어 Playwright 방식(S4-P)을 채택하고 통과. S7은 Claude만 직접 확인(Codex는 실제로 한도에 걸릴 때 확인).
+**진행 상황 (2026-12-05)**: 기술 검증 완료. S1, S2, S3, S5, S6, S8, S9 통과. S4는 무인 실행 불가로 판명되어 Playwright 방식(S4-P)을 채택하고 통과. S7은 Claude만 직접 확인(Codex는 실제로 한도에 걸릴 때 확인).
 
 ## 16. 리스크
 
@@ -349,7 +385,9 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 |---|---|
 | agy 브라우저는 실행마다 Chrome 허용 클릭이 필요함 (S4에서 확인) | Playwright 방식으로 대체함 (S4-P) |
 | 검증자가 쓴 테스트 코드를 실행함 | 앱과 분리된 자식 프로세스에서 시간 제한을 두고 실행. 대상은 로컬 개발 서버뿐 |
-| 사용자 전역 스킬(`~/.agents/skills`, 예: Orca 스킬)이 agy(그리고 아마 Codex) 컨텍스트에 섞임 | 격리 방법을 찾는 중. 영향이 확인되면 실행 환경 분리를 검토 |
+| 사용자 개인 환경(전역 스킬, 플러그인, MCP)이 에이전트 컨텍스트에 섞임 | 4.4절의 방법으로 기본 격리 (S9) |
+| 격리에 쓰는 옵션이 CLI 업데이트로 바뀔 수 있음 (Codex `skills.config`, agy의 홈 폴더 탐색 방식) | `checkReady`에서 기준용 스킬로 격리가 유지되는지 확인하는 점검 명령을 둔다 (CLI 버전이 바뀌었을 때 실행) |
+| Codex는 사용자 설정을 빼면 Windows 샌드박스가 조용히 read-only로 떨어짐 | `windows.sandbox`를 앱이 직접 넘기고, rollout의 `turn_context`로 실제 샌드박스를 확인 |
 | Antigravity 약관이 최근에 바뀌었고 다시 바뀔 수 있음 | 어댑터를 교체할 수 있는 구조로 대비 |
 | 구독으로 자동화하는 것은 회색 지대 (Claude 플랜 한도는 "일반적인 개인 사용"을 가정) | 동시 실행 1개, 사용량 기록 |
 | agy가 권한 거부에도 종료 코드 0으로 끝남 | 이벤트 기반으로 판정 |
@@ -387,6 +425,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 26 | 기준 보호 | 앱이 해시로 감시하고, 바뀌면 되돌리고 경고 |
 | 27 | 사용 한도 | 일시정지했다가 리셋 시각에 자동 재개. 한도에 실제로 걸렸을 때만 멈춤 (사용률 기준 선제 정지는 하지 않음) |
 | 28 | 개발 순서 | 기술 검증 → 엔진 → 데스크톱 UI |
+| 29 | 개인 환경 격리 | 기본은 전부 격리(사용자 스킬·설정·플러그인·MCP 제외, 프로젝트 스킬은 유지). 앱 설정에서 에이전트별로 조정할 수 있게 함 |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도

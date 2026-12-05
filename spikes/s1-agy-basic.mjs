@@ -9,20 +9,20 @@ const st = loadState(work);
 const cwd = path.join(work, 'iso-git'); // 작은 git 저장소 (s2d에서 만듦)
 
 function summarize(r) {
-  const init = r.events.find((e) => e.type === 'init');
-  const result = r.events.findLast((e) => e.type === 'result');
+  const init = r.events.find((e) => e.event === 'init')?.init;
+  const result = r.events.findLast((e) => e.event === 'result')?.result;
   return {
     exitCode: r.code,
     ms: r.ms,
     timedOut: r.timedOut,
     spawnError: r.spawnError,
     stderr: r.stderr.slice(0, 1200),
-    eventTypes: countBy(r.events, (e) => e.type ?? (e._raw ? '_raw' : '?')),
-    stepTypes: countBy(r.events.filter((e) => e.type === 'step_update'), (e) => e.step_type),
+    eventTypes: countBy(r.events, (e) => e.event ?? (e._raw ? '_raw' : '?')),
+    stepTypes: countBy(r.events.filter((e) => e.event === 'step_update'), (e) => e.step_update?.step_type),
     init,
     resultKeys: result && Object.keys(result),
-    result: result && { ...result, text: undefined },
-    resultText: typeof result?.text === 'string' ? result.text.slice(0, 400) : undefined,
+    result: result && { ...result, response: undefined },
+    resultText: typeof result?.response === 'string' ? result.response.slice(0, 400) : undefined,
     rawHead: r.events.filter((e) => e._raw).slice(0, 5).map((e) => e._raw.slice(0, 300)),
   };
 }

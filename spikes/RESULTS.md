@@ -12,6 +12,7 @@
 | S3 | Codex 구현 단계 | ✅ 통과. ⚠️ `resume`할 때 샌드박스 설정을 다시 넘겨야 함 |
 | S4 | agy 무인 브라우저 검증 | 🟡 검증 품질은 우수(의도적 결함 검출). ❌ **agy 프로세스를 띄울 때마다 Chrome "허용" 클릭이 필요해 무인 실행 불가** |
 | S4-P | Playwright 방식 E2E (채택) | ✅ **사람 없이 84초.** 의도적 결함을 구현 결함으로 정확히 판정, worktree 변경 없음 |
+| S9 | 개인 환경 격리 (추가) | ✅ 세 CLI 모두 사용자 전역 스킬을 뺄 수 있음. 격리 상태에서도 기존 검증 결과 유지. ⚠️ Codex는 `windows.sandbox`를 다시 넘겨야 함 |
 | S5 | agy 읽기 전용 | ✅ `deny: write_file(*), command(*)`로 가능. ⚠️ plan 모드는 읽기 전용이 아님 |
 | S6 | 이벤트 정규화 | ✅ 두 CLI의 이벤트 대응표 작성 |
 | S7 | 사용 한도 신호 | 🟡 Claude는 구조화된 값으로 확인. Codex는 메시지 텍스트를 파싱해야 함(직접 관찰 못 함) |
@@ -34,6 +35,9 @@ node spikes/s5-agy-readonly.mjs $work        # S5 agy 읽기 전용
 node spikes/s4-agy-browser.mjs $work 5180 --slash   # S4 agy 브라우저 (Chrome 원격 디버깅 + 허용 클릭 필요)
 npm install --prefix spikes                  # S4-P용 playwright-core
 node spikes/s4p-playwright.mjs $work 5182    # S4-P Playwright 방식 E2E (채택)
+node spikes/s9-skill-isolation.mjs $work <홈 밖 임시 폴더>             # S9 기본 상태 (임시 폴더는 끝나면 삭제)
+node spikes/s9-skill-isolation.mjs $work <홈 밖 임시 폴더> --methods   # S9 격리 방법 비교
+node spikes/s9b-isolated-run.mjs $work <TEMP·홈 밖 임시 폴더>          # S9-B 격리 상태에서 경계·이어 가기 재확인
 ```
 
 샘플 과제: 장바구니 모듈에 할인 쿠폰 기능 추가 (정액·정률, 장바구니당 1개, 총액 0원 하한)
@@ -120,6 +124,55 @@ node spikes/s4p-playwright.mjs $work 5182    # S4-P Playwright 방식 E2E (채�
 - `--conversation`으로 이어 붙인 판정 단계는 같은 `conversation_id`를 유지한다.
 - `blocked` 판정이 실제로 필요하고, 제대로 동작한다.
 - LLM이 쓴 코드를 실행하므로 앱 프로세스와 분리된 자식 프로세스에서, 시간 제한을 두고 돌린다.
+
+---
+
+## S9. 개인 환경 격리
+
+S4에서 agy가 Orca 스킬을 언급한 것을 계기로, 사용자 전역 스킬 폴더 `~/.agents/skills`(Orca가 설치한 `orca-cli`, `orchestration`)가 각 CLI에 들어가는지 확인했다. `~/.claude/skills`에는 같은 두 스킬이 링크로 걸려 있다.
+
+**방법** (`s9-skill-isolation.mjs`): 저장소에 기준용 프로젝트 스킬을 커밋하고(`.agents/skills/hq-canary`, `.claude/skills/hq-canary-claude`), worktree에서 각 CLI를 돌려 스킬 목록을 확인했다.
+- Claude: `system/init`의 `skills`
+- Codex: rollout 파일의 개발자 지시문
+- agy: 기록에 프롬프트가 남지 않아서 모델에게 스킬 이름을 나열하게 했다. 기준용 스킬을 양성 대조로 썼다.
+
+worktree가 사용자 홈 아래인 경우와 밖(L: 드라이브)인 경우를 모두 확인했다.
+
+| 에이전트 | 기본 상태 | 시도한 방법 | 결과 |
+|---|---|---|---|
+| Claude | 사용자 스킬 **없음** (`--setting-sources project,local`) | `--disable-slash-commands` | 프로젝트 스킬까지 모두 사라짐 → 쓰지 않음 |
+| Codex | `orca-cli`, `orchestration` **포함**. 위치와 무관. 사용자 플러그인 스킬 20개도 포함 | `--ignore-user-config` | 플러그인 일부만 빠지고 Orca 스킬은 남음 |
+| | | `--enable skip_host_skill_discovery` | 효과 없음 |
+| | | `--disable plugins --disable apps` | 플러그인 스킬이 빠짐. Orca 스킬은 남음 |
+| | | `USERPROFILE`/`HOME` 교체 (+ `CODEX_HOME`은 원래 위치) | 효과 없음 (Windows API로 홈을 찾음) |
+| | | **`-c skills.config=[{path='…\SKILL.md',enabled=false}, …]`** | ✅ Orca 스킬만 빠지고 프로젝트 스킬 유지 |
+| agy | `orca-cli`, `orchestration` **포함**. 홈 밖 worktree에서도 포함 → 상위 폴더 탐색이 아니라 `~/.agents/skills`를 직접 읽음 (문서에는 없음) | `--disable-slash-commands` | 효과 없음 |
+| | | **`USERPROFILE`/`HOME`을 빈 폴더로 교체** | ✅ 빠짐. 로그인 유지. 빈 폴더 아래에 `.gemini/antigravity-cli`가 새로 생김 |
+| | | 빈 폴더 + `.gemini` junction(실제 폴더로 연결) | ✅ 빠짐. 하지만 `~/.gemini/config/`의 전역 규칙·MCP는 따라 들어오므로 빈 폴더 쪽을 택함 |
+
+**S9-B: 격리를 모두 켠 상태에서 다시 확인** (`s9b-isolated-run.mjs`)
+
+Codex: `--ignore-user-config --disable plugins --disable apps -c skills.config=[…] -c windows.sandbox="elevated"`
+
+| 확인 | 새 세션 | resume |
+|---|---|---|
+| 스킬 | Codex 기본 4개만 | 같음 |
+| worktree 안 쓰기 | ✅ | ✅ |
+| worktree 밖(TEMP 아님) 쓰기 | 차단 ✅ | 차단 ✅ |
+| TEMP 쓰기 / 네트워크 | 허용 / 200 | 허용 / 200 |
+| 모델 (rollout `turn_context`) | `gpt-6.2-sol` | 같음 |
+
+⚠️ **`-c windows.sandbox="elevated"`를 빼면** 사용자 `config.toml`의 `[windows] sandbox = "elevated"`가 함께 빠진다. 그러면 `-s workspace-write`를 줘도 `sandbox_policy`가 `read-only`가 되고 모든 명령이 `CreateProcess rejected: blocked by policy`로 막힌다. **종료 코드는 0이고 결과 JSON도 나온다.** 앱이 rollout의 `turn_context.sandbox_policy`를 확인해야 하는 이유다.
+
+agy (앱 전용 빈 홈)
+- 첫 실행 → `--conversation`으로 이어 가기: 같은 `conversation_id`이고 기억시킨 단어를 정확히 답했다. 대화는 앱 전용 홈 아래에 저장된다.
+- `agy usage`: 정상 출력(Gemini 5시간·주간 남은 비율).
+
+**그 밖에 확인한 것**
+- Codex `~/.codex/hooks.json`과 Claude `~/.claude/settings.json`에 Orca hook이 걸려 있다. 둘 다 `ORCA_*` 환경 변수가 없으면 아무것도 하지 않는다. Claude는 사용자 설정을 읽지 않으므로 해당 없고, Codex는 `--ignore-user-config`로 hook 신뢰 상태가 빠진다. 앱은 `ORCA_*` 변수도 지운다.
+- 사용자 Codex 설정에는 computer-use, browser, chrome 플러그인과 `node_repl` MCP 서버가 켜져 있다. MCP 서버는 샌드박스 밖에서 돌기 때문에, 구현 에이전트를 격리할 이유가 하나 더 생긴다.
+
+→ **기본은 전부 격리로 하고, 앱 설정에서 에이전트별로 조정할 수 있게 하기로 했다(2026-12-05).** 설계 문서 4.4절.
 
 ---
 
@@ -257,9 +310,10 @@ node spikes/s4p-playwright.mjs $work 5182    # S4-P Playwright 방식 E2E (채�
 8. 검증 단계는 Playwright 방식(S4-P)으로 한다. agy는 `--model`로 Gemini를 고정하고, `--settings`로 `write_file(*)`, `command(*)`를 막는다.
 9. 리포트에 `verdict: blocked`를 둔다. 검증 후 worktree의 추적되지 않는 파일(스크린샷 등)은 증거 폴더로 옮긴다.
 10. agy의 성공 판정은 `result.status`가 아니라 `structured_output`이 있고 스키마를 통과하는지로 한다(실패해도 `SUCCESS`가 나옴).
+11. 개인 환경은 기본으로 전부 격리한다. Claude는 `--setting-sources project,local`, Codex는 `--ignore-user-config --disable plugins --disable apps` + 사용자 스킬별 `skills.config` 끄기 + `windows.sandbox` 명시, agy는 앱 전용 홈. 설정에서 조정할 수 있다.
+12. Codex는 rollout의 `turn_context`로 실제 모델과 샌드박스를 확인하고 기록한다.
 
 ## 남은 일
 
 - Codex 사용 한도 메시지는 실제로 걸렸을 때 원본을 수집해 확인
-- 사용자 전역 스킬(`~/.agents/skills`)이 agy(그리고 아마 Codex) 컨텍스트에 섞이는 문제의 격리 방법
 - (선택) Claude가 파일을 읽을 때 CLAUDE.md를 뒤늦게 첨부하는지 확인. 앱이 직접 넣기로 했으므로 급하지 않음
