@@ -1,7 +1,7 @@
 // hq status / hq list / hq log
 import { parseArgs } from 'node:util';
-import { gateOf, isTerminal, STATUS_LABEL, type Run, type Store } from '@hq/core';
-import { openContext, resolveRun } from '../context.js';
+import { gateOf, isTerminal, RUN_STATUSES, STATUS_LABEL, type Run, type RunStatus, type Store } from '@hq/core';
+import { CliError, openContext, resolveRun } from '../context.js';
 import { clock, formatStored } from '../format.js';
 import { displayWidth, padDisplay } from './doctor.js';
 
@@ -92,23 +92,52 @@ function printStatus(store: Store, run: Run): void {
   if (gate || (!isTerminal(run.status) && !run.ownerPid)) console.log(`\n이어 가기: hq resume ${run.id}`);
 }
 
-export const LIST_HELP = `사용법: hq list [--project <ID>] [--limit N] [--json]`;
+const POSSIBLE_STATUSES = `가능한 상태: ${RUN_STATUSES.join(', ')}`;
+
+export const LIST_HELP = `사용법: hq list [--project <ID>] [--status <상태[,상태...]>] [--limit N] [--json]
+
+  --status   이 상태의 실행만 보여 줍니다. 쉼표로 여러 개 (예: done,cancelled)
+             ${POSSIBLE_STATUSES}`;
+
+export function parseStatusFilter(raw: string): RunStatus[] {
+  const names = new Set(raw.split(',').map((name) => name.trim()).filter(Boolean));
+  if (names.size === 0) {
+    throw new CliError(`--status에 상태를 하나 이상 적으세요\n${POSSIBLE_STATUSES}`);
+  }
+
+  const statuses: RunStatus[] = [];
+  const unknown: string[] = [];
+  for (const name of names) {
+    const status = RUN_STATUSES.find((value) => value === name);
+    if (status) statuses.push(status);
+    else unknown.push(name);
+  }
+  if (unknown.length) {
+    throw new CliError(`알 수 없는 상태: ${unknown.join(', ')}\n${POSSIBLE_STATUSES}`);
+  }
+  return statuses;
+}
 
 export async function listCommand(argv: string[]): Promise<number> {
-  const { values } = parseArgs({ args: argv, options: { project: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  const { values } = parseArgs({ args: argv, options: { project: { type: 'string' }, status: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) {
     console.log(LIST_HELP);
     return 0;
   }
+  const statuses = values.status === undefined ? undefined : parseStatusFilter(values.status);
   const { store } = openContext();
   try {
-    const runs = store.listRuns({ ...(values.project ? { projectId: values.project } : {}), limit: Number(values.limit ?? 20) });
+    const runs = store.listRuns({
+      ...(values.project ? { projectId: values.project } : {}),
+      ...(statuses ? { statuses } : {}),
+      limit: Number(values.limit ?? 20),
+    });
     if (values.json) {
       console.log(JSON.stringify(runs, null, 2));
       return 0;
     }
     if (runs.length === 0) {
-      console.log('실행이 없습니다.');
+      console.log(statuses ? '조건에 맞는 실행이 없습니다.' : '실행이 없습니다.');
       return 0;
     }
     for (const r of runs) {

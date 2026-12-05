@@ -515,10 +515,20 @@ export class Store {
     return rows.length === 1 ? (rows[0]?.id as string) : undefined;
   }
 
-  listRuns(options: { projectId?: string; limit?: number } = {}): Run[] {
-    const rows = options.projectId
-      ? this.db.prepare('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(options.projectId, options.limit ?? 50)
-      : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC, rowid DESC LIMIT ?').all(options.limit ?? 50);
+  listRuns(options: { projectId?: string; statuses?: readonly RunStatus[]; limit?: number } = {}): Run[] {
+    const conditions: string[] = [];
+    const bindings: (string | number)[] = [];
+    if (options.projectId) {
+      conditions.push('project_id = ?');
+      bindings.push(options.projectId);
+    }
+    if (options.statuses?.length) {
+      conditions.push(`status IN (${options.statuses.map(() => '?').join(', ')})`);
+      bindings.push(...options.statuses);
+    }
+    const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
+    bindings.push(options.limit ?? 50);
+    const rows = this.db.prepare(`SELECT * FROM runs${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...bindings);
     return (rows as Row[]).map(toRun);
   }
 
