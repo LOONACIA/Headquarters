@@ -4,7 +4,7 @@
 // - 단계 실행기는 멱등이다. 중단된 단계는 같은 회차로 다시 실행한다.
 // - 검사 실패, 검증 fail·blocked는 route()로 구현 재시도, 재검증, 재설계, 사람에게 넘김 중 하나로 보낸다 (설계 3.2절).
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import { DEFAULT_AGENT_MODELS, FULL_ISOLATION, type AgentAccess, type AgentActivity, type AgentAdapter, type AgentEvent, type AgentRole, type AgentRunResult } from '../agent.js';
@@ -17,6 +17,7 @@ import {
   currentBranch,
   diffForReview,
   git,
+  gitAsync,
   gitRaw,
   headCommit,
   removeWorktree,
@@ -55,13 +56,27 @@ import {
   type VerifyPromptInput,
 } from './prompts.js';
 import { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision } from './route.js';
+import { GhCli, githubRepoOf, prBody, prTitle, type PrDriver } from './pr.js';
 
 // ---------- 게이트 결정 ----------
 export type DesignDecision =
   | { action: 'approve'; slug?: string }
   | { action: 'revise'; answers: Record<string, string>; feedback: string }
   | { action: 'cancel' };
-export type FinalDecision = { action: 'merge' } | { action: 'cancel' };
+/** merge: 기본 브랜치에 로컬 머지, pr: 브랜치를 push하고 PR (설계 9절) */
+export type FinalDecision = { action: 'merge' } | { action: 'pr' } | { action: 'cancel' };
+
+/** requestCancel 결과 */
+export type CancelResult =
+  /** 진행 중인 프로세스가 없어 바로 취소함 */
+  | { state: 'cancelled' }
+  /** 진행 중인 프로세스에 요청을 남김. 그 프로세스가 1초 안에 에이전트를 멈추고 취소한다 */
+  | { state: 'requested'; ownerPid: number | null }
+  /** 이미 끝난 실행 */
+  | { state: 'finished'; status: RunStatus };
+
+/** waitForResume 결과 */
+export type ResumeWait = 'ready' | 'changed' | 'manual' | 'aborted';
 export interface EscalationGateInfo {
   kind: EscalationInfo['kind'];
   from: RunStatus | null;
@@ -117,11 +132,24 @@ export interface EngineDeps {
   processImage?: (pid: number) => string | undefined;
   /** E2E 러너 (기본: 자식 프로세스 + 설치된 Chrome) */
   e2e?: E2eDriver;
+  /** PR 만들기 (기본: 설치된 gh) */
+  pr?: PrDriver;
 }
 
 /** 다른 프로세스의 heartbeat가 이보다 오래되면 죽은 것으로 본다 */
 export const LEASE_STALE_MS = 30_000;
-const HEARTBEAT_MS = 5_000;
+/** 진행 중에 취소 요청을 확인하는 간격. heartbeat는 HEARTBEAT_TICKS번에 한 번 */
+const TICK_MS = 1_000;
+const HEARTBEAT_TICKS = 5;
+/** 취소 사유 (다른 프로세스나 화면에서 요청) */
+export const CANCEL_REASON = '취소 요청을 받음';
+/** 사용 한도 재개 시각에서 조금 더 기다린다 (시계 차이와 한도 해제 지연) */
+const RESUME_MARGIN_MS = 5_000;
+/** PR 완료에서 원격 git(fetch, push)과 gh 호출의 시간 제한 */
+const GIT_NETWORK_TIMEOUT_MS = 300_000;
+const GH_TIMEOUT_MS = 120_000;
+/** PR을 만들 원격 */
+export const PR_REMOTE = 'origin';
 /** 같은 단계의 인프라·에이전트 오류는 1회 자동 재시도 (설계 3.1절) */
 const MAX_STAGE_FAILURES = 2;
 /** 설계 복귀 최대 횟수 (설계 3.1절) */
@@ -146,6 +174,19 @@ type VerifyRun = { stop: AdvanceResult | undefined } | { data: VerifyOutput; mod
 
 const isAbort = (e: unknown) => (e as { name?: string })?.name === 'AbortError';
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** signal이 오면 바로 끝나는 대기 */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
 const AGENT_IMAGES: Record<string, string> = { 'claude-code': 'claude.exe', codex: 'node.exe', antigravity: 'agy.exe' };
 
 type AgentOutcome<T> =
@@ -212,6 +253,9 @@ export class Engine {
   readonly #pid: number;
   readonly #isAlive: (pid: number) => boolean;
   readonly #processImage: (pid: number) => string | undefined;
+  readonly #pr: PrDriver;
+  /** 이 인스턴스에서 진행 중인 실행 (같은 프로세스에서 취소를 바로 전하려고) */
+  readonly #active = new Map<string, AbortController>();
   readonly #e2e: E2eDriver;
   readonly #listeners = new Set<(e: StoredEvent) => void>();
   /** 활동 이벤트 묶기: 에이전트별 마지막 발행 */
@@ -226,6 +270,7 @@ export class Engine {
     this.#isAlive = deps.isAlive ?? defaultIsAlive;
     this.#processImage = deps.processImage ?? defaultProcessImage;
     this.#e2e = deps.e2e ?? new ChromeE2e();
+    this.#pr = deps.pr ?? new GhCli();
   }
 
   // ---------- 이벤트 ----------
@@ -282,19 +327,82 @@ export class Engine {
   // ---------- 진행 ----------
   async advance(runId: string, options: { signal?: AbortSignal } = {}): Promise<AdvanceResult> {
     this.#acquire(runId);
-    const hb = setInterval(() => this.store.heartbeat(runId, this.#pid, this.#now()), HEARTBEAT_MS);
-    hb.unref();
+    // 바깥 신호(Ctrl+C)와 다른 프로세스의 취소 요청(hq cancel)을 한 신호로 모은다
+    const inner = new AbortController();
+    const onOuter = () => inner.abort();
+    if (options.signal?.aborted) inner.abort();
+    else options.signal?.addEventListener('abort', onOuter, { once: true });
+    this.#active.set(runId, inner);
+    let ticks = 0;
+    const tick = setInterval(() => {
+      if (++ticks % HEARTBEAT_TICKS === 0) this.store.heartbeat(runId, this.#pid, this.#now());
+      if (!inner.signal.aborted && this.store.cancelRequested(runId)) inner.abort();
+    }, TICK_MS);
+    tick.unref();
     try {
       this.#cleanupStale(runId);
       for (;;) {
         const run = this.#mustRun(runId);
-        if (options.signal?.aborted) return { runId, status: run.status, interrupted: true };
-        const stop = await this.#step(run, options.signal);
-        if (stop) return stop;
+        if (run.cancelRequestedAt && !isTerminal(run.status)) return this.#cancel(run, CANCEL_REASON);
+        if (inner.signal.aborted) return { runId, status: run.status, interrupted: true };
+        const stop = await this.#step(run, inner.signal);
+        if (stop) {
+          // 단계가 취소 요청으로 멈췄으면 중단이 아니라 취소로 끝낸다
+          const after = this.#mustRun(runId);
+          if (after.cancelRequestedAt && !isTerminal(after.status)) return this.#cancel(after, CANCEL_REASON);
+          return stop;
+        }
       }
     } finally {
-      clearInterval(hb);
+      clearInterval(tick);
+      options.signal?.removeEventListener('abort', onOuter);
+      this.#active.delete(runId);
       this.store.releaseLease(runId, this.#pid);
+    }
+  }
+
+  /**
+   * 취소 (설계 11절: 언제든, 자식 프로세스 트리 전체 종료).
+   * 진행 중인 프로세스가 없으면(게이트, 일시정지, 중단 상태) 바로 취소한다.
+   * 있으면 요청을 남기고, 그 프로세스가 에이전트·검사·개발 서버를 멈춘 뒤 취소한다.
+   */
+  requestCancel(runId: string): CancelResult {
+    const run = this.#mustRun(runId);
+    if (isTerminal(run.status)) return { state: 'finished', status: run.status };
+    if (!run.cancelRequestedAt) this.store.updateRun(runId, { cancelRequestedAt: new Date(this.#now()).toISOString() });
+    const active = this.#active.get(runId);
+    if (active) {
+      active.abort();
+      return { state: 'requested', ownerPid: this.#pid };
+    }
+    if (!this.store.acquireLease(runId, this.#pid, this.#now(), LEASE_STALE_MS, this.#isAlive)) {
+      return { state: 'requested', ownerPid: this.#mustRun(runId).ownerPid };
+    }
+    try {
+      this.#cleanupStale(runId);
+      this.#cancel(this.#mustRun(runId), CANCEL_REASON);
+      return { state: 'cancelled' };
+    } finally {
+      this.store.releaseLease(runId, this.#pid);
+    }
+  }
+
+  /**
+   * 사용 한도로 멈춘 실행을 재개 시각까지 기다린다 (개발용 CLI의 자동 재개, 설계 11절).
+   * ready면 advance()로 이어 간다. 다른 곳에서 취소하거나 재개하면 changed,
+   * 재개 시각을 모르면 manual(사람이 재개).
+   */
+  async waitForResume(runId: string, o: { signal?: AbortSignal; pollMs?: number; marginMs?: number } = {}): Promise<ResumeWait> {
+    const pollMs = o.pollMs ?? 1_000;
+    const margin = o.marginMs ?? RESUME_MARGIN_MS;
+    for (;;) {
+      if (o.signal?.aborted) return 'aborted';
+      const run = this.#mustRun(runId);
+      if (run.status !== 'paused_usage_limit') return 'changed';
+      if (!run.pausedUntil) return 'manual';
+      const left = run.pausedUntil + margin - this.#now();
+      if (left <= 0) return 'ready';
+      await delay(Math.min(pollMs, left), o.signal);
     }
   }
 
@@ -353,7 +461,7 @@ export class Engine {
       case 'awaiting_final_approval':
         return this.#applyFinalDecision(run);
       case 'completing':
-        return this.#complete(run);
+        return this.#complete(run, signal);
       case 'paused_usage_limit':
         return this.#resumeFromPause(run);
       case 'escalated':
@@ -401,7 +509,7 @@ export class Engine {
   }
 
   /** 단계가 실패했을 때: 1회 자동 재시도, 또 실패하면 사람에게 */
-  #stageFailed(run: Run, stage: Stage, message: string): AdvanceResult | undefined {
+  #stageFailed(run: Run, stage: Stage, message: string, kind: EscalationInfo['kind'] = 'stage_error'): AdvanceResult | undefined {
     this.store.endStage(stage.id, 'failed', 'error', { detail: message });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'error', detail: message });
     const failures = this.store.countStageErrors(run.id, stage.kind, stage.round, run.stageFloor);
@@ -409,7 +517,7 @@ export class Engine {
       this.#log(run.id, 'warn', `${stage.kind} 단계 오류, 한 번 더 시도합니다: ${message}`);
       return undefined;
     }
-    return this.#escalate(run, `${stage.kind} 단계가 ${failures}번 실패했습니다: ${message}`, 'stage_error');
+    return this.#escalate(run, `${stage.kind} 단계가 ${failures}번 실패했습니다: ${message}`, kind);
   }
 
   #interrupted(run: Run, stage: Stage): AdvanceResult {
@@ -421,8 +529,11 @@ export class Engine {
   #paused(run: Run, stage: Stage, limit: { resetAt?: number; detail: string; agent: string }): AdvanceResult {
     this.store.endStage(stage.id, 'failed', 'limit', { detail: limit.detail });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'limit', detail: limit.detail });
-    const next = this.#move(run, 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: limit.resetAt ?? null }, limit.detail);
-    this.emit(run.id, { type: 'limit.paused', agent: limit.agent, ...(limit.resetAt ? { resetAt: limit.resetAt } : {}) });
+    // 이미 지난 재개 시각으로 자동 재개하면 곧바로 다시 막혀 되풀이된다. 그때는 사람이 재개한다
+    const resetAt = limit.resetAt && limit.resetAt > this.#now() ? limit.resetAt : undefined;
+    if (limit.resetAt && !resetAt) this.#log(run.id, 'warn', `${limit.agent} 한도의 재개 시각(${new Date(limit.resetAt).toLocaleString()})이 이미 지났습니다. 자동으로 재개하지 않습니다`);
+    const next = this.#move(run, 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: resetAt ?? null }, limit.detail);
+    this.emit(run.id, { type: 'limit.paused', agent: limit.agent, ...(resetAt ? { resetAt } : {}) });
     return { runId: run.id, status: next.status, reason: limit.detail };
   }
 
@@ -1086,11 +1197,91 @@ export class Engine {
     const d = pending.decision as FinalDecision;
     this.emit(run.id, { type: 'gate.decided', gate: 'final', round: run.verifyRound, action: d.action });
     if (d.action === 'cancel') return this.#cancel(run, '최종 결재에서 취소');
-    this.#move(run, 'completing');
+    this.#move(run, 'completing', { stageInput: { ...run.stageInput, complete: { via: d.action } } });
     return undefined;
   }
 
-  #complete(run: Run): AdvanceResult | undefined {
+  async #complete(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    const via = run.stageInput.complete?.via ?? run.config.completion;
+    return via === 'pr' ? this.#completePr(run, signal) : this.#completeMerge(run);
+  }
+
+  /** PR 완료: 브랜치를 push하고 gh로 PR을 만든다. 사용자의 체크아웃은 건드리지 않는다 */
+  async #completePr(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    const project = this.#mustProject(run.projectId);
+    const repo = project.repoPath;
+    const base = project.defaultBranch;
+    const branch = run.branch as string;
+    const stage = this.#startStage(run, 'complete', 0);
+    const blocked = (reason: string): AdvanceResult => {
+      this.store.endStage(stage.id, 'failed', 'blocked', { detail: reason });
+      this.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'blocked', detail: reason });
+      const next = this.#move(run, 'awaiting_final_approval', {}, reason);
+      return { runId: run.id, status: next.status, gate: 'final', reason };
+    };
+    const remoteUrl = gitRaw(repo, ['remote', 'get-url', PR_REMOTE]);
+    if (remoteUrl.code !== 0) return blocked(`원격 저장소(${PR_REMOTE})가 없어 PR을 만들 수 없습니다. 머지를 고르거나 원격을 추가하세요`);
+    const net = { timeoutMs: GIT_NETWORK_TIMEOUT_MS, ...(signal ? { signal } : {}) };
+    // 작업을 시작한 커밋이 원격 기본 브랜치에 있어야 PR에 push하지 않은 다른 커밋이 섞이지 않는다
+    const fetch = await gitAsync(repo, ['fetch', '--quiet', '--no-tags', PR_REMOTE, `+refs/heads/${base}:refs/remotes/${PR_REMOTE}/${base}`], net);
+    if (fetch.cancelled) return this.#interrupted(run, stage);
+    if (fetch.code !== 0) return this.#stageFailed(run, stage, `${PR_REMOTE}에서 ${base} 브랜치를 가져오지 못했습니다: ${oneLine(fetch.stderr, 300)}`, 'merge');
+    const baseCommit = run.baseCommit as string;
+    if (gitRaw(repo, ['merge-base', '--is-ancestor', baseCommit, `refs/remotes/${PR_REMOTE}/${base}`]).code !== 0) {
+      return blocked(`작업을 시작한 커밋 ${baseCommit.slice(0, 7)}이 ${PR_REMOTE}/${base}에 없습니다. 기본 브랜치(${base})를 먼저 push하세요 (그대로 PR을 만들면 push하지 않은 커밋이 섞입니다)`);
+    }
+    const push = await gitAsync(repo, ['push', '--quiet', PR_REMOTE, `refs/heads/${branch}:refs/heads/${branch}`], net);
+    if (push.cancelled) return this.#interrupted(run, stage);
+    if (push.code !== 0) return this.#stageFailed(run, stage, `브랜치를 push하지 못했습니다: ${oneLine(push.stderr, 300)}`, 'merge');
+
+    const githubRepo = githubRepoOf(remoteUrl.stdout);
+    const call = { timeoutMs: GH_TIMEOUT_MS, ...(signal ? { signal } : {}) };
+    let url: string;
+    try {
+      // 이전 시도에서 PR을 만든 뒤 끊겼으면 그 PR을 쓴다
+      const existing = await this.#pr.find(repo, branch, githubRepo, call);
+      if (existing) url = existing;
+      else {
+        const { title, bodyFile } = this.#prContent(run);
+        url = await this.#pr.create({ repo, base, head: branch, title, bodyFile, ...(githubRepo ? { githubRepo } : {}) }, call);
+      }
+    } catch (e) {
+      if (isAbort(e)) return this.#interrupted(run, stage);
+      return this.#stageFailed(run, stage, errMessage(e), 'merge');
+    }
+    this.store.updateRun(run.id, { prUrl: url });
+    // PR이 머지될 때까지 브랜치는 남기고 worktree만 정리한다
+    if (run.worktreePath) removeWorktree(repo, run.worktreePath);
+    this.#endStage(run, stage, 'pr', { url, branch });
+    this.emit(run.id, { type: 'pr.created', url, branch });
+    this.#move(run, 'done', {}, `PR을 만들었습니다: ${url}`);
+    return { runId: run.id, status: 'done' };
+  }
+
+  /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
+  #prContent(run: Run): { title: string; bodyFile: string } {
+    const runDir = run.runDir as string;
+    const specFile = path.join(this.#worktree(run), runDir, 'spec.md');
+    const spec = existsSync(specFile) ? readFileSync(specFile, 'utf8') : null;
+    const design = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
+    const checks = (this.store.lastSucceededStage(run.id, 'checks')?.output as CheckVerdict[] | undefined) ?? [];
+    const body = prBody({
+      goal: run.goal,
+      runId: run.id,
+      runDir,
+      criteria: (design?.criteria ?? []).map((c) => ({ id: c.id, desc: c.desc })),
+      results: this.#lastReport(run)?.results ?? [],
+      verifyRound: run.verifyRound,
+      implRetries: run.implRetries,
+      checks: checks.map((c) => ({ name: c.name, passed: c.passed })),
+    });
+    const bodyFile = path.join(this.paths.run(run.id).root, 'pr-body.md');
+    mkdirSync(path.dirname(bodyFile), { recursive: true });
+    writeFileSync(bodyFile, body);
+    return { title: prTitle(spec, run.goal), bodyFile };
+  }
+
+  #completeMerge(run: Run): AdvanceResult | undefined {
     const project = this.#mustProject(run.projectId);
     const repo = project.repoPath;
     const stage = this.#startStage(run, 'complete', 0);
@@ -1212,7 +1403,7 @@ export class Engine {
     if (routed) out.push('retry_implement');
     if (kind === 'verify') out.push('reverify');
     if (run.branch && kind !== 'merge') out.push('redesign');
-    if (routed) out.push('final');
+    if (routed || kind === 'merge') out.push('final');
     out.push('cancel');
     return out;
   }
@@ -1401,7 +1592,7 @@ export class Engine {
   }
 
   /** 최종 게이트에 보여 줄 정보 */
-  finalGateInfo(runId: string): { branch: string; base: string; head: string; commits: number; stat: string; report: unknown; risky: string[] } {
+  finalGateInfo(runId: string): { branch: string; base: string; head: string; commits: number; stat: string; report: unknown; risky: string[]; completion: 'merge' | 'pr'; remote: string | null } {
     const run = this.#mustRun(runId);
     const wt = this.#worktree(run);
     const base = run.baseCommit as string;
@@ -1409,7 +1600,19 @@ export class Engine {
     const files = git(wt, 'diff', '--name-only', `${base}..HEAD`).split('\n').filter(Boolean);
     const risky = files.filter((f) => /(^|\/)\.env($|\.)|(^|\/)(dist|build|out|node_modules|\.next|coverage)\/|\.(pem|key|pfx|p12)$/i.test(f));
     const report = this.store.lastSucceededStage(runId, 'verify')?.output;
-    return { branch: run.branch ?? '', base, head, commits: Number(git(wt, 'rev-list', '--count', `${base}..HEAD`)), stat: git(wt, 'diff', '--stat', `${base}..HEAD`), report, risky };
+    const project = this.#mustProject(run.projectId);
+    const remote = gitRaw(project.repoPath, ['remote', 'get-url', PR_REMOTE]);
+    return {
+      branch: run.branch ?? '',
+      base,
+      head,
+      commits: Number(git(wt, 'rev-list', '--count', `${base}..HEAD`)),
+      stat: git(wt, 'diff', '--stat', `${base}..HEAD`),
+      report,
+      risky,
+      completion: run.config.completion,
+      remote: remote.code === 0 ? remote.stdout.trim() : null,
+    };
   }
 
 }

@@ -1,6 +1,7 @@
 // git 호출 (설계 9절). 모든 호출에 긴 경로와 한글 경로 설정을 넣는다.
 // 커밋 작성자는 사용자의 git 설정을 그대로 쓴다 (결정 35).
 import { spawnSync } from 'node:child_process';
+import { cleanEnv, spawnLines } from './proc.js';
 
 const BASE_ARGS = ['-c', 'core.longpaths=true', '-c', 'core.quotepath=false'];
 
@@ -31,6 +32,26 @@ export function gitRaw(cwd: string, args: readonly string[], options: { input?: 
   });
   if (r.error) return { code: null, stdout: '', stderr: r.error.message };
   return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+/**
+ * 원격과 주고받는 git(fetch, push). 이벤트 루프를 막지 않고(heartbeat), 시간 제한과 취소가 있다.
+ * stdout은 줄 단위로 모으고 stderr는 끝부분만 남긴다.
+ */
+export async function gitAsync(cwd: string, args: readonly string[], o: { timeoutMs: number; signal?: AbortSignal }): Promise<GitResult & { timedOut: boolean; cancelled: boolean }> {
+  const lines: string[] = [];
+  const p = spawnLines({
+    command: 'git',
+    args: [...BASE_ARGS, ...args],
+    cwd,
+    env: cleanEnv(process.env, { GIT_TERMINAL_PROMPT: '0' }),
+    timeoutMs: o.timeoutMs,
+    ...(o.signal ? { signal: o.signal } : {}),
+    onLine: (l) => lines.push(l),
+  });
+  const r = await p.exit;
+  const stderr = r.spawnError ?? (r.timedOut ? `시간 초과 (${Math.round(o.timeoutMs / 1000)}초) ${r.stderrTail}` : r.stderrTail);
+  return { code: r.spawnError ? null : r.code, stdout: lines.join('\n'), stderr, timedOut: r.timedOut, cancelled: r.cancelled };
 }
 
 /** 성공하면 stdout(끝 공백 제거), 실패하면 GitError */

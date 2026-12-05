@@ -442,3 +442,34 @@ ${VERDICT_RULES}
 export function promptTitle(p: string): string {
   return p.split('\n')[0]?.slice(0, 80) ?? '';
 }
+
+// ---------- 프로젝트 등록 제안 (②계획 "단계별 프롬프트") ----------
+export function projectSuggestPrompt(i: { repoName: string }): string {
+  return `당신은 저장소 "${i.repoName}"를 Headquarters에 등록하기 위한 실행 설정을 제안합니다. 현재 폴더가 그 저장소입니다.
+**파일은 절대 수정하지 마세요.** 읽기만 합니다.
+
+Headquarters는 이 저장소에서 작업할 때마다 새 git worktree(의존성이 설치되지 않은 깨끗한 작업 사본)를 만들고,
+구현이 끝날 때마다 아래 검사를 직접 실행해 종료 코드로 통과 여부를 정합니다. 명령은 Windows의 cmd.exe에서 실행합니다.
+
+## 확인할 것
+
+package.json의 scripts와 lockfile, README, CI 설정(.github/workflows 등), 빌드·테스트 도구 설정(vite, next, tsconfig, pyproject.toml 등).
+
+## 정할 것
+
+- **setupCommand**: 새 worktree에서 의존성을 설치하는 명령. lockfile에 맞는 명령을 씁니다(npm ci, pnpm install --frozen-lockfile, yarn install --immutable, uv sync 등). lockfile이 없으면 npm install처럼 그 도구의 기본 설치 명령. 설치할 것이 없으면 null.
+- **checks**: 구현이 끝날 때마다 실행할 검사(테스트, 타입 검사, 린트). 저장소에 이미 있는 스크립트나 설정으로 실행할 수 있는 것만 고릅니다.
+  - 사람 입력을 기다리거나 감시 모드(watch)로 끝나지 않는 명령은 안 됩니다. 필요하면 끝나게 하는 옵션을 붙입니다(예: vitest run, jest --ci).
+  - 수 분 안에 끝나야 합니다. 배포, 데이터베이스나 외부 서비스가 필요한 검사는 넣지 않습니다.
+  - name은 영어 소문자 한 단어(test, typecheck, lint 등), why에 고른 이유를 한 줄로.
+- **devServer**: 화면이 있는 웹 앱이면 E2E 확인에 쓸 개발 서버 명령과 주소. 아니면 null.
+  - 포트를 명령에 고정하고, 그 포트가 이미 쓰이면 다른 포트로 옮겨 가지 말고 실패하게 합니다(예: vite --port 5199 --strictPort).
+  - 사용자가 평소 띄우는 개발 서버와 겹치지 않게 흔하지 않은 포트(예: 5199)를 씁니다.
+  - 브라우저를 자동으로 열지 않게 합니다. url은 그 포트의 첫 화면 주소입니다(예: http://localhost:5199/).
+- **notes**: 사람이 등록 전에 확인할 점(한국어, 짧게). 없으면 빈 문자열.
+
+## 출력
+
+정한 내용을 구조화 출력으로 돌려주세요.
+`;
+}

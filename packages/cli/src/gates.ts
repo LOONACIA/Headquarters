@@ -27,13 +27,16 @@ export interface GateOptions {
   /** 개발용: 설계를 묻지 않고 승인 */
   autoApproveDesign?: boolean;
   /** 개발용: 최종 결재를 묻지 않고 처리 */
-  autoFinal?: 'merge' | 'cancel';
+  autoFinal?: 'merge' | 'pr' | 'cancel';
 }
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const rule = (title: string) => `\n━━ ${title} ${'━'.repeat(Math.max(4, 60 - displayWidth(title)))}`;
 
-export async function handleGate(engine: Engine, run: Run, gate: GateKind, options: GateOptions, io: GateIO = processIO()): Promise<GateAnswer> {
+/**
+ * signal: 다른 곳에서 실행 상태가 바뀌면(hq cancel 등) 묻던 것을 그만둔다. 그때는 'later'를 돌려준다.
+ */
+export async function handleGate(engine: Engine, run: Run, gate: GateKind, options: GateOptions, io: GateIO = processIO(), signal?: AbortSignal): Promise<GateAnswer> {
   const say: Say = (...lines) => io.output.write(`${lines.join('\n')}\n`);
   if (gate === 'design' && options.autoApproveDesign) {
     say('\n(자동) 설계 승인');
@@ -54,6 +57,8 @@ export async function handleGate(engine: Engine, run: Run, gate: GateKind, optio
   closedSignals.set(rl, closed.signal);
   rl.on('close', () => closed.abort());
   rl.on('SIGINT', () => rl.close());
+  const stop = () => rl.close();
+  signal?.addEventListener('abort', stop, { once: true });
   try {
     if (gate === 'design') return await designGate(engine, run, rl, say);
     if (gate === 'final') return await finalGate(engine, run, rl, say);
@@ -62,11 +67,12 @@ export async function handleGate(engine: Engine, run: Run, gate: GateKind, optio
     // Ctrl+C 또는 입력 종료
     const code = (e as { code?: string }).code;
     if (code === 'ABORT_ERR' || code === 'ERR_USE_AFTER_CLOSE') {
-      say('\n(입력이 닫혀 게이트에서 멈춥니다)');
+      if (!signal?.aborted) say('\n(입력이 닫혀 게이트에서 멈춥니다)');
       return 'later';
     }
     throw e;
   } finally {
+    signal?.removeEventListener('abort', stop);
     rl.close();
   }
 }
@@ -173,11 +179,12 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     if (report.notes) say(`  메모: ${report.notes}`);
   }
   if (info.risky.length) say(`\n⚠ 위험할 수 있는 파일: ${info.risky.join(', ')}`);
-  say(`\n[m] ${run.config.completion === 'pr' ? 'PR 만들기' : '기본 브랜치에 머지'}  [d] diff 보기  [c] 취소  [q] 나중에`);
+  const def = (v: 'merge' | 'pr') => (info.completion === v ? ' (기본)' : '');
+  say(`\n[m] 기본 브랜치에 머지${def('merge')}  [p] PR 만들기${def('pr')}${info.remote ? '' : ' (원격 없음)'}  [d] diff 보기  [c] 취소  [q] 나중에`);
   for (;;) {
     const c = (await ask(rl, '> ')).toLowerCase();
-    if (c === 'm') {
-      engine.submitDecision(run.id, 'final', { action: 'merge' });
+    if (c === 'm' || c === 'p') {
+      engine.submitDecision(run.id, 'final', { action: c === 'm' ? 'merge' : 'pr' });
       return 'submitted';
     }
     if (c === 'd') {
@@ -192,7 +199,7 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
       continue;
     }
     if (c === 'q') return 'later';
-    say('m, d, c, q 중에서 고르세요');
+    say('m, p, d, c, q 중에서 고르세요');
   }
 }
 
@@ -210,7 +217,7 @@ const ESCALATION_KIND: Record<EscalationGateInfo['kind'], string> = {
   stage_error: '단계 오류가 반복됨',
   checks: '정해진 검사를 통과하지 못함',
   verify: '검증을 통과하지 못함',
-  merge: '머지하지 못함',
+  merge: '완료 처리(머지·PR)를 하지 못함',
 };
 
 async function escalationGate(engine: Engine, run: Run, rl: Interface, say: Say): Promise<GateAnswer> {

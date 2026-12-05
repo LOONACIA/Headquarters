@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { appDataRoot } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
+import { cancelCommand } from './commands/cancel.js';
 import { doctor } from './commands/doctor.js';
 import { projectCommand } from './commands/project.js';
 import { resumeCommand, runCommand } from './commands/run.js';
@@ -28,7 +29,7 @@ const COMMANDS: Command[] = [
   { name: 'status', summary: '실행 하나의 상태, 단계, 에이전트 실행 기록', run: statusCommand },
   { name: 'list', summary: '최근 실행 목록', run: listCommand },
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
-  { name: 'cancel', summary: '실행을 취소한다 (자식 프로세스 트리 종료)', milestone: 'M5' },
+  { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
   { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표)', milestone: 'M6' },
 ];
 

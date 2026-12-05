@@ -123,6 +123,11 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (project_id, base_commit, config_hash)
   );
   `,
+  // M5: 다른 프로세스의 취소 요청, PR 완료 주소
+  `
+  ALTER TABLE runs ADD COLUMN cancel_requested_at TEXT;
+  ALTER TABLE runs ADD COLUMN pr_url TEXT;
+  `,
 ];
 
 export interface Project {
@@ -155,6 +160,8 @@ export interface StageInput {
   implement?: ImplementInput;
   design?: { specDefects: VerifyResult[]; feedback: string };
   verify?: { blocked: { id: string; reason: string }[] };
+  /** 최종 결재에서 고른 완료 방식 (없으면 프로젝트 설정) */
+  complete?: { via: 'merge' | 'pr' };
 }
 
 export interface Run {
@@ -190,6 +197,10 @@ export interface Run {
   reverifiedAttempt: number;
   /** 단계 오류 자동 재시도를 셀 때 이 ID 이후의 단계만 센다 (사람이 다시 시키면 올라감) */
   stageFloor: number;
+  /** 다른 프로세스(hq cancel)가 취소를 요청한 시각. 진행 중인 프로세스가 1초마다 확인하고 멈춘다 */
+  cancelRequestedAt: string | null;
+  /** 완료 방식이 PR일 때 만든 PR 주소 */
+  prUrl: string | null;
   ownerPid: number | null;
   heartbeatAt: number | null;
   createdAt: string;
@@ -269,6 +280,8 @@ const RUN_COLUMNS: Record<string, string> = {
   stageInput: 'stage_input_json',
   reverifiedAttempt: 'reverified_attempt',
   stageFloor: 'stage_floor',
+  cancelRequestedAt: 'cancel_requested_at',
+  prUrl: 'pr_url',
 };
 const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
@@ -306,6 +319,8 @@ function toRun(r: Row): Run {
     stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
     reverifiedAttempt: r.reverified_attempt as number,
     stageFloor: r.stage_floor as number,
+    cancelRequestedAt: (r.cancel_requested_at as string | null) ?? null,
+    prUrl: (r.pr_url as string | null) ?? null,
     ownerPid: (r.owner_pid as number | null) ?? null,
     heartbeatAt: (r.heartbeat_at as number | null) ?? null,
     createdAt: r.created_at as string,
@@ -639,6 +654,12 @@ export class Store {
       this.updateRun(runId, { ownerPid: pid, heartbeatAt: now });
       return true;
     });
+  }
+
+  /** 진행 중인 프로세스가 1초마다 부른다 (가벼운 조회) */
+  cancelRequested(runId: string): boolean {
+    const r = this.db.prepare('SELECT cancel_requested_at c FROM runs WHERE id = ?').get(runId) as Row | undefined;
+    return !!r?.c;
   }
 
   heartbeat(runId: string, pid: number, now: number): void {

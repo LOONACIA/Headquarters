@@ -22,8 +22,14 @@ export { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteD
 export * from './engine/prompts.js';
 export { ChromeE2e, E2eRunnerError, type E2eCallOptions, type E2eDriver, type RunnerTestResult, type SnapshotOutput } from './e2e/driver.js';
 export { DevServerError, portInUse, startDevServer, type DevServerHandle, type StartDevServerOptions } from './e2e/devserver.js';
+export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions, type SuggestOutcome } from './project-suggest.js';
+export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver } from './engine/pr.js';
 export {
   Engine,
+  CANCEL_REASON,
+  PR_REMOTE,
+  type CancelResult,
+  type ResumeWait,
   ESCALATION_ACTIONS,
   LEASE_STALE_MS,
   LeaseError,

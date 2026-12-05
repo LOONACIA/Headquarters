@@ -95,7 +95,7 @@ export const DevServerSchema = z.object({
   /** worktree에서 실행할 명령 (예: "npm run dev -- --port 5199 --strictPort") */
   command: z.string().min(1),
   /** 테스트가 열 주소. 응답하면 준비된 것으로 본다 */
-  url: z.string().url(),
+  url: z.string().url().regex(/^https?:\/\/[^/\s]+/, 'http:// 또는 https:// 주소'),
 });
 export type DevServerConfig = z.infer<typeof DevServerSchema>;
 
@@ -161,3 +161,14 @@ function assertStrict(node: unknown, at: string): void {
 export function formatZodError(e: z.ZodError): string {
   return e.issues.map((i) => `${i.path.join('.') || '(루트)'}: ${i.message}`).join('; ');
 }
+
+// ---------- 프로젝트 등록 제안 (Claude, 읽기 전용) ----------
+export const ProjectSuggestionSchema = z.object({
+  /** worktree를 새로 만든 뒤 실행할 설치 명령. 없으면 null */
+  setupCommand: z.string().nullable(),
+  checks: z.array(z.object({ name: z.string(), command: z.string(), why: z.string() })),
+  /** 화면이 있는 웹 앱일 때만 */
+  devServer: z.object({ command: z.string(), url: z.string() }).nullable(),
+  notes: z.string(),
+});
+export type ProjectSuggestion = z.infer<typeof ProjectSuggestionSchema>;

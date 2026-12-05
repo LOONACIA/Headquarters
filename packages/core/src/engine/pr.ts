@@ -1,0 +1,144 @@
+// PR 완료 (설계 9절): 브랜치를 push한 뒤 gh로 PR을 만든다.
+// gh 호출은 PrDriver로 바꿔 끼울 수 있다 (테스트는 가짜 드라이버나 가짜 gh 스크립트).
+import { cleanEnv, spawnLines, type Launch } from '../proc.js';
+import type { VerifyResult } from '../schemas.js';
+
+export interface PrCallOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export interface PrCreateRequest {
+  /** gh를 실행할 폴더 (사용자 저장소) */
+  repo: string;
+  base: string;
+  head: string;
+  title: string;
+  bodyFile: string;
+  /** GitHub 저장소 (owner/name). 원격이 여럿일 때 gh가 묻지 않게 넘긴다 */
+  githubRepo?: string;
+}
+
+export interface PrDriver {
+  /** 이 브랜치로 이미 열린 PR 주소. 없으면 null */
+  find(repo: string, head: string, githubRepo: string | undefined, o: PrCallOptions): Promise<string | null>;
+  /** PR을 만들고 주소를 돌려준다 */
+  create(req: PrCreateRequest, o: PrCallOptions): Promise<string>;
+}
+
+export class PrError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PrError';
+  }
+}
+
+/** 설치된 GitHub CLI. launch를 바꾸면 다른 실행 파일(테스트용 가짜 gh)을 쓴다 */
+export class GhCli implements PrDriver {
+  constructor(private readonly launch: Launch = { command: 'gh', args: [] }) {}
+
+  async #gh(cwd: string, args: string[], o: PrCallOptions): Promise<string> {
+    const lines: string[] = [];
+    const p = spawnLines({
+      command: this.launch.command,
+      args: [...this.launch.args, ...args],
+      cwd,
+      env: cleanEnv(process.env, { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' }),
+      timeoutMs: o.timeoutMs,
+      ...(o.signal ? { signal: o.signal } : {}),
+      onLine: (l) => lines.push(l),
+    });
+    const r = await p.exit;
+    const what = `gh ${args.slice(0, 2).join(' ')}`;
+    if (r.spawnError) throw new PrError(`gh를 실행할 수 없습니다 (GitHub CLI 설치와 PATH 확인): ${r.spawnError}`);
+    if (r.cancelled) throw Object.assign(new Error('취소됨'), { name: 'AbortError' });
+    if (r.timedOut) throw new PrError(`${what} 시간 초과 (${Math.round(o.timeoutMs / 1000)}초)`);
+    if (r.code !== 0) throw new PrError(`${what} 실패 (종료 코드 ${r.code}): ${(r.stderrTail.trim() || lines.join(' ')).slice(-500)}`);
+    return lines.join('\n');
+  }
+
+  async find(repo: string, head: string, githubRepo: string | undefined, o: PrCallOptions): Promise<string | null> {
+    const out = await this.#gh(repo, ['pr', 'list', '--head', head, '--state', 'open', '--json', 'url', '--limit', '1', ...(githubRepo ? ['--repo', githubRepo] : [])], o);
+    let list: unknown;
+    try {
+      list = JSON.parse(out.trim() || '[]');
+    } catch {
+      throw new PrError(`gh pr list 출력을 읽지 못했습니다: ${out.slice(0, 200)}`);
+    }
+    const first = Array.isArray(list) ? (list[0] as { url?: unknown } | undefined) : undefined;
+    return typeof first?.url === 'string' ? first.url : null;
+  }
+
+  async create(req: PrCreateRequest, o: PrCallOptions): Promise<string> {
+    const out = await this.#gh(
+      req.repo,
+      ['pr', 'create', '--base', req.base, '--head', req.head, '--title', req.title, '--body-file', req.bodyFile, ...(req.githubRepo ? ['--repo', req.githubRepo] : [])],
+      o,
+    );
+    // 성공하면 마지막 줄이 PR 주소
+    const url = out
+      .split('\n')
+      .reverse()
+      .find((l) => /^https?:\/\/\S+$/.test(l.trim()));
+    if (!url) throw new PrError(`gh pr create가 PR 주소를 돌려주지 않았습니다: ${out.slice(0, 300)}`);
+    return url.trim();
+  }
+}
+
+/** 원격 주소에서 GitHub 저장소(owner/name). GitHub가 아니면 undefined */
+export function githubRepoOf(remoteUrl: string): string | undefined {
+  const m = /github\.com[:/]([^/\s:]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(remoteUrl.trim());
+  return m ? `${m[1]}/${m[2]}` : undefined;
+}
+
+/** PR 제목: spec의 첫 제목, 없으면 목표의 첫 줄 */
+export function prTitle(specMarkdown: string | null, goal: string): string {
+  const heading = specMarkdown?.split('\n').find((l) => /^#\s+\S/.test(l));
+  const raw = (heading ? heading.replace(/^#\s+/, '') : (goal.split('\n').find((l) => l.trim()) ?? 'Headquarters 변경')).trim();
+  return raw.length > 72 ? `${raw.slice(0, 71)}…` : raw;
+}
+
+export interface PrBodyInput {
+  goal: string;
+  runId: string;
+  /** 저장소 기준 run 폴더 (예: .headquarters/runs/20261206-x) */
+  runDir: string;
+  criteria: { id: string; desc: string }[];
+  results: VerifyResult[];
+  verifyRound: number;
+  implRetries: number;
+  checks: { name: string; passed: boolean }[];
+}
+
+const MARK: Record<VerifyResult['verdict'], string> = { pass: '✓ pass', fail: '✗ fail', blocked: '? blocked' };
+
+const cell = (s: string) => s.replaceAll('|', '\\|').replaceAll('\n', ' ');
+
+/** PR 본문. 판정과 기록 위치만 담고, 판단은 사람이 PR에서 한다 */
+export function prBody(i: PrBodyInput): string {
+  const verdict = new Map(i.results.map((r) => [r.id, r]));
+  const rows = i.criteria.map((c) => `| ${c.id} | ${verdict.get(c.id) ? MARK[verdict.get(c.id)!.verdict] : '-'} | ${cell(c.desc)} |`);
+  const lines = [
+    '## 목표',
+    '',
+    i.goal.trim(),
+    '',
+    `## 완료 기준 (검증 ${i.verifyRound}회차)`,
+    '',
+    '| ID | 판정 | 기준 |',
+    '|---|---|---|',
+    ...rows,
+    '',
+  ];
+  if (i.checks.length) lines.push(`검사: ${i.checks.map((c) => `${c.name} ${c.passed ? '✓' : '✗'}`).join(', ')}`, '');
+  lines.push(
+    '## 기록',
+    '',
+    `- 명세: \`${i.runDir}/spec.md\`, 기준: \`${i.runDir}/acceptance.json\``,
+    `- 검증 보고서: \`${i.runDir}/report-${i.verifyRound}.json\``,
+    `- 구현 재시도 ${i.implRetries}번`,
+    '',
+    `Headquarters 실행 \`${i.runId}\`에서 만든 PR입니다.`,
+  );
+  return `${lines.join('\n')}\n`;
+}

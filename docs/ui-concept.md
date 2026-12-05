@@ -133,6 +133,7 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 | `devserver` | state(starting / ready / failed / stopped), url, detail | 시험장 불 켜기·끄기 |
 | `e2e.result` | id, pass, durationMs, error | 시험장의 시험 하나 (판정은 감정사가 따로) |
 | `limit.paused` / `limit.resumed` | agent, resetAt | 여관 |
+| `pr.created` | url, branch | 의뢰인에게 검수 요청서를 보냄 (보상은 PR 머지 뒤) |
 | `integrity.violation` | kind | 경고 표시 (예: 길드원이 의뢰서를 몰래 고침) |
 | `log` | level, message | 알림 목록 (경고, 자동 재시도, 권한 거부 등) |
 
@@ -152,6 +153,11 @@ SD 일러스트와 잘 맞는 **건물 단면도(인형의 집 시점)**를 기�
 ②에서 정한 세부 (M4):
 - E2E 회차의 순서: `devserver` starting → ready → `artifact.handoff` e2e_tests antigravity → checks(감정사가 시험 지침서를 시험장에 맡김) → `e2e.result` 테스트마다 → `devserver` stopped → `artifact.handoff` e2e_tests checks → antigravity(결과와 스크린샷을 돌려줌) → `verify.result`.
 - 스크린샷은 앱 데이터 `runs/<run-id>/e2e/round-N/<기준 ID>.png`에 있다. 감정서 패널에서 기준마다 보여 줄 수 있다(report의 `e2e.tests[].screenshot`).
+
+②에서 정한 세부 (M5):
+- 의뢰 철회(취소)는 `engine.requestCancel(runId)`. 진행 중이면 1초 안에 에이전트를 멈추고 `stage.ended` interrupted → `run.status` cancelled가 온다. 화면은 요청한 순간 "철회 중"을 보여 주면 된다.
+- 여관(사용 한도): `limit.paused`에 resetAt이 있으면 재개 시각을 보여 주고, ③ 앱은 그 시각에 `advance()`를 다시 부른다(개발용 CLI는 `engine.waitForResume()`). resetAt이 없으면 길드장이 깨워야 한다.
+- 최종 결재에서 머지와 PR 중 고른다(`finalGateInfo`의 `completion`이 프로젝트 기본, `remote`가 없으면 PR 비활성). PR이면 `pr.created` 뒤 `run.status` done이 오고, 실행에 `prUrl`이 남는다.
 
 ## 9. 그림 제작 방식 (③)
 

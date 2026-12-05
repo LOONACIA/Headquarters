@@ -66,6 +66,8 @@ export function describeEvent(e: HqEvent): string | undefined {
     }
     case 'e2e.result':
       return `${e.pass ? '✓' : '✗'} E2E ${e.id} (${(e.durationMs / 1000).toFixed(1)}초)${e.error ? ` — ${e.error}` : ''}`;
+    case 'pr.created':
+      return `⇪ PR 만듦: ${e.url} (${e.branch})`;
     case 'limit.paused':
       return `⏸ ${e.agent} 사용 한도${e.resetAt ? ` — 재개 ${new Date(e.resetAt).toLocaleString()}` : ''}`;
     case 'limit.resumed':

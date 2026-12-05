@@ -46,7 +46,7 @@ const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], stri
   stage_error: '단계 오류 반복',
   checks: '정해진 검사 실패',
   verify: '검증 실패',
-  merge: '머지 실패',
+  merge: '완료 처리(머지·PR) 실패',
 };
 
 function printStatus(store: Store, run: Run): void {
@@ -60,6 +60,9 @@ function printStatus(store: Store, run: Run): void {
   if (run.baseCommit) lines.push(`base: ${run.baseCommit.slice(0, 7)}  마지막 앱 커밋: ${run.lastAppCommit?.slice(0, 7) ?? '-'}`);
   lines.push(`회차: 설계 ${run.designRound}, 구현 ${run.implAttempt} (재시도 ${run.implRetries}/${run.config.maxImplRetries}), 검증 ${run.verifyRound}, 설계 복귀 ${run.designReturns}`);
   if (run.escalation) lines.push(`길드장 호출: ${ESCALATION_KIND_LABEL[run.escalation.kind]} (${STATUS_LABEL[run.escalation.from]} 중에) — hq resume ${run.id}에서 다음 행동을 고릅니다`);
+  if (run.prUrl) lines.push(`PR: ${run.prUrl}`);
+  if (run.cancelRequestedAt && !isTerminal(run.status)) lines.push(`취소 요청됨 (${new Date(run.cancelRequestedAt).toLocaleString()}) — 진행 중인 프로세스가 멈추면 취소됩니다`);
+  if (run.status === 'paused_usage_limit') lines.push(run.pausedUntil ? `재개 가능: ${new Date(run.pausedUntil).toLocaleString()}` : '재개 시각을 모릅니다. 한도가 풀리면 hq resume');
   if (run.ownerPid) lines.push(`진행 중인 프로세스: pid ${run.ownerPid}${run.heartbeatAt ? ` (heartbeat ${secs(Date.now() - run.heartbeatAt)} 전)` : ''}`);
   console.log(lines.join('\n'));
 

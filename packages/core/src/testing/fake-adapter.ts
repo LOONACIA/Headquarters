@@ -94,6 +94,7 @@ export class FakeAdapter implements AgentAdapter {
       const sessionId = req.resumeSessionId ?? r.sessionId ?? `${this.id}-session-${call}`;
       events.push({ type: 'started', sessionId, model: r.model ?? `${this.id}-fake-model` });
       for (const e of r.events ?? []) events.push(e);
+      let timer: NodeJS.Timeout | undefined;
       const stop = await Promise.race([
         (async () => {
           if (r.delayMs) await new Promise((res) => setTimeout(res, r.delayMs));
@@ -101,8 +102,14 @@ export class FakeAdapter implements AgentAdapter {
           return 'done' as const;
         })(),
         cancelled.then(() => 'cancelled' as const),
-      ]);
+        // 진짜 어댑터처럼 시간 제한을 넘기면 timeout으로 끝난다
+        new Promise<'timeout'>((res) => {
+          timer = setTimeout(() => res('timeout'), req.timeoutMs);
+          timer.unref();
+        }),
+      ]).finally(() => clearTimeout(timer));
       if (stop === 'cancelled') return finish('cancelled', r, sessionId);
+      if (stop === 'timeout') return finish('timeout', { ...r, error: `시간 초과 (${Math.round(req.timeoutMs / 1000)}초)` }, sessionId);
       await r.act?.(req);
       return finish(r.outcome ?? 'ok', r, sessionId);
     })().catch((e: unknown) => finish('agent_error', { error: e instanceof Error ? e.message : String(e) }, undefined));
