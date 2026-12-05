@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ADAPTER_IDS } from '@hq/adapters';
+import { AGENT_IDS } from '@hq/core';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
@@ -13,8 +13,8 @@ function jsonlFiles(dir: string): string[] {
 }
 
 describe('녹화 픽스처', () => {
-  it('어댑터 ID 목록', () => {
-    expect(ADAPTER_IDS).toEqual(['claude-code', 'codex', 'antigravity']);
+  it('에이전트 ID 목록', () => {
+    expect(AGENT_IDS).toEqual(['claude-code', 'codex', 'antigravity']);
   });
 
   it.each(['claude', 'codex', 'agy'])('%s 녹화가 있고 모든 줄이 JSON이다', (agent) => {

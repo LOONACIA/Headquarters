@@ -1,0 +1,155 @@
+// 어댑터 인터페이스 (설계 4.1절). 구현은 @hq/adapters에 있고, 엔진은 이 타입만 안다.
+
+/** 기본 어댑터 ID. 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. */
+export const AGENT_IDS = ['claude-code', 'codex', 'antigravity'] as const;
+export type AgentId = (typeof AGENT_IDS)[number];
+
+export type AgentRole = 'design' | 'implement' | 'verify' | 'solo' | 'suggest';
+export type AgentAccess = 'read-only' | 'workspace-write';
+
+/** 개인 환경 격리 (설계 4.4절). 기본은 둘 다 false = 전부 격리. */
+export interface IsolationOptions {
+  /** 사용자 전역 스킬 사용 */
+  userSkills: boolean;
+  /** 사용자 설정·플러그인·MCP 사용 */
+  userConfig: boolean;
+}
+export const FULL_ISOLATION: Readonly<IsolationOptions> = Object.freeze({ userSkills: false, userConfig: false });
+
+/** 길드 본부 화면의 캐릭터 동작 (docs/ui-concept.md 5절). 어댑터가 정규화하면서 분류한다. */
+export const AGENT_ACTIVITIES = ['thinking', 'reading', 'editing', 'running', 'testing', 'browsing', 'reporting', 'idle'] as const;
+export type AgentActivity = (typeof AGENT_ACTIVITIES)[number];
+
+export interface AgentUsage {
+  /** 캐시 읽기를 포함한 전체 입력 토큰 */
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
+  /** Claude만 알려 준다 (구독이라 실제 청구액은 아님) */
+  costUsd?: number;
+}
+
+export interface PermissionDenial {
+  tool: string;
+  detail: string;
+}
+
+export interface LimitInfo {
+  /** 재개 가능 시각 (epoch ms). 모르면 없음 */
+  resetAt?: number;
+  detail: string;
+}
+
+/** 어댑터가 정규화한 실시간 이벤트 */
+export type AgentEvent =
+  | { type: 'started'; sessionId: string; model?: string }
+  | { type: 'activity'; activity: AgentActivity; detail?: string }
+  | { type: 'message'; text: string }
+  | {
+      type: 'tool';
+      /** 같은 도구 호출의 시작과 끝을 잇는 ID (있을 때만) */
+      id?: string;
+      name: string;
+      status: 'started' | 'completed' | 'failed';
+      activity: AgentActivity;
+      detail?: string;
+    }
+  | { type: 'file_change'; paths: string[] }
+  | { type: 'permission_denied'; tool: string; detail: string }
+  | { type: 'limit_reached'; resetAt?: number; detail: string }
+  | { type: 'usage'; usage: AgentUsage }
+  | { type: 'warning'; message: string }
+  | { type: 'error'; message: string };
+
+export interface AgentRunRequest {
+  role: AgentRole;
+  /** worktree 경로 */
+  cwd: string;
+  prompt: string;
+  /** 구조화 출력 JSON Schema */
+  outputSchema?: object;
+  access: AgentAccess;
+  /** Codex 스레드 이어 가기, agy 대화 이어 가기, Claude 세션 이어 가기 */
+  resumeSessionId?: string;
+  /** 지정하지 않으면 CLI 기본 모델 (agy는 필수) */
+  model?: string;
+  isolation: IsolationOptions;
+  /** 원본 JSONL, stderr, 스키마 파일 등을 저장할 폴더 */
+  logDir: string;
+  /** 로그 파일 이름 앞부분. 기본은 에이전트 ID */
+  logName?: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * - ok: 성공 (구조화 출력을 요청했으면 출력이 있음. 스키마 검증은 엔진이 한다)
+ * - agent_error: 에이전트가 오류로 끝남
+ * - no_output: 끝났지만 구조화 출력이 없음
+ * - limit: 사용 한도
+ * - timeout / cancelled / spawn_error: 앱 쪽 사정
+ * - sandbox_mismatch: 실제 적용된 샌드박스가 요청과 다름 (Codex rollout으로 확인)
+ */
+export type AgentOutcome = 'ok' | 'agent_error' | 'no_output' | 'limit' | 'timeout' | 'cancelled' | 'spawn_error' | 'sandbox_mismatch';
+
+export interface AgentRunFiles {
+  stdout: string;
+  stderr: string;
+  /** 실행 명령과 인자 (프롬프트 제외) */
+  command: string;
+  schema?: string;
+  last?: string;
+}
+
+export interface AgentRunMeta {
+  agent: string;
+  /** 실제로 쓰인 모델 */
+  model?: string;
+  /** 실제로 적용된 샌드박스 (Codex) */
+  sandbox?: string;
+  cliVersion?: string;
+  isolation: IsolationOptions;
+  exitCode: number | null;
+  durationMs: number;
+  files: AgentRunFiles;
+}
+
+export interface AgentRunResult {
+  ok: boolean;
+  outcome: AgentOutcome;
+  sessionId?: string;
+  structured?: unknown;
+  /** 마지막 응답 텍스트 */
+  text?: string;
+  usage?: AgentUsage;
+  denials: PermissionDenial[];
+  limit?: LimitInfo;
+  error?: string;
+  warnings: string[];
+  meta: AgentRunMeta;
+}
+
+export interface AgentRunHandle {
+  readonly pid: number | undefined;
+  /** 정규화 이벤트. 실행이 끝나면 닫힌다 */
+  readonly events: AsyncIterable<AgentEvent>;
+  readonly result: Promise<AgentRunResult>;
+  /** 프로세스 트리를 종료한다 */
+  cancel(): Promise<void>;
+}
+
+export interface ReadyStatus {
+  ok: boolean;
+  version?: string;
+  /** 실행 파일 경로 */
+  path?: string;
+  detail?: string;
+}
+
+export interface AgentAdapter {
+  readonly id: string;
+  readonly displayName: string;
+  checkReady(): Promise<ReadyStatus>;
+  run(req: AgentRunRequest): AgentRunHandle;
+}

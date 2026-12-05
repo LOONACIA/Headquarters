@@ -1,15 +1,23 @@
 #!/usr/bin/env node
 // hq: Headquarters 개발용 CLI (개발 단계 ②). 최종 데스크톱 앱은 같은 엔진(@hq/core)을 쓴다.
 import { readFileSync } from 'node:fs';
-import { parseArgs } from 'node:util';
 import { appDataRoot } from '@hq/core';
+import { agentRun } from './commands/agent-run.js';
+import { doctor } from './commands/doctor.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
-/** 명령과 구현 예정 마일스톤. 구현되면 `milestone`을 지운다. */
-const COMMANDS: { name: string; summary: string; milestone?: string }[] = [
-  { name: 'doctor', summary: '세 CLI의 설치·버전, git 긴 경로, Chrome, gh 상태를 확인한다', milestone: 'M1' },
-  { name: 'agent-run', summary: '(디버그) 어댑터 하나를 단독으로 실행한다', milestone: 'M1' },
+interface Command {
+  name: string;
+  summary: string;
+  /** 구현 예정 마일스톤. 구현되면 run을 채운다 */
+  milestone?: string;
+  run?: (args: string[]) => Promise<number>;
+}
+
+const COMMANDS: Command[] = [
+  { name: 'doctor', summary: '세 CLI의 설치·버전, git 긴 경로, Chrome, gh 상태를 확인한다', run: doctor },
+  { name: 'agent-run', summary: '(디버그) 어댑터 하나를 단독으로 실행한다', run: agentRun },
   { name: 'project add|show|edit', summary: '프로젝트를 등록하고 검사·개발 서버 설정을 확정한다', milestone: 'M2' },
   { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', milestone: 'M2' },
   { name: 'resume', summary: '중단되거나 게이트에서 멈춘 실행을 이어 간다', milestone: 'M2' },
@@ -31,31 +39,21 @@ function help(): string {
     ...lines,
     '',
     '공통 옵션:',
-    '  -h, --help     도움말',
+    '  -h, --help     도움말 (hq <명령> --help: 명령별 도움말)',
     '  -v, --version  버전',
     '',
     `앱 데이터: ${appDataRoot()}  (HQ_HOME 환경 변수로 바꿀 수 있음)`,
   ].join('\n');
 }
 
-function main(argv: string[]): number {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    options: {
-      help: { type: 'boolean', short: 'h' },
-      version: { type: 'boolean', short: 'v' },
-    },
-    allowPositionals: true,
-    strict: false,
-  });
-
-  if (values.version) {
-    console.log(pkg.version);
+async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  if (!command || command === '-h' || command === '--help') {
+    console.log(help());
     return 0;
   }
-  const command = positionals[0];
-  if (values.help || !command) {
-    console.log(help());
+  if (command === '-v' || command === '--version') {
+    console.log(pkg.version);
     return 0;
   }
   // 'project add|show|edit' → project, 'status|list' → status, list
@@ -64,8 +62,19 @@ function main(argv: string[]): number {
     console.error(`알 수 없는 명령: ${command}\n\n${help()}`);
     return 2;
   }
-  console.error(`아직 구현되지 않은 명령입니다: ${command} (${known.milestone ?? '?'})`);
-  return 2;
+  if (!known.run) {
+    console.error(`아직 구현되지 않은 명령입니다: ${command} (${known.milestone ?? '?'})`);
+    return 2;
+  }
+  return known.run(rest);
 }
 
-process.exitCode = main(process.argv.slice(2));
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (e: unknown) => {
+    console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
+    process.exitCode = 1;
+  },
+);

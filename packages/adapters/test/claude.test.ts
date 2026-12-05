@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import { claudeArgs, claudeState, decideClaude, parseClaude } from '@hq/adapters';
+import type { ProcExit } from '@hq/core';
+import { countTypes, replay, request } from './helpers.js';
+
+const cleanExit: ProcExit = { code: 0, signal: null, durationMs: 1, timedOut: false, cancelled: false, stderrTail: '', warnings: [] };
+
+describe('claudeArgs', () => {
+  it('설계 단계: 격리 기본값, 스키마, --tools는 맨 끝', () => {
+    const schema = { type: 'object' };
+    expect(claudeArgs(request({ outputSchema: schema }))).toEqual([
+      '-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
+      '--strict-mcp-config', '--setting-sources', 'project,local',
+      '--json-schema', '{"type":"object"}',
+      '--tools', 'Read,Grep,Glob',
+    ]);
+  });
+
+  it('사용자 스킬을 켜면 user 설정 소스를 더한다', () => {
+    const args = claudeArgs(request({ isolation: { userSkills: true, userConfig: false } }));
+    expect(args).toContain('--strict-mcp-config');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('user,project,local');
+  });
+
+  it('사용자 설정을 켜면 --strict-mcp-config를 뺀다', () => {
+    const args = claudeArgs(request({ isolation: { userSkills: false, userConfig: true } }));
+    expect(args).not.toContain('--strict-mcp-config');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('user,project,local');
+  });
+
+  it('모델과 이어 가기', () => {
+    const args = claudeArgs(request({ model: 'opus', resumeSessionId: 'abc' }));
+    expect(args).toEqual(expect.arrayContaining(['--model', 'opus', '--resume', 'abc']));
+    expect(args.slice(-2)).toEqual(['--tools', 'Read,Grep,Glob']);
+  });
+
+  it('쓰기 모드는 아직 거부한다 (S10 전)', () => {
+    expect(() => claudeArgs(request({ access: 'workspace-write' }))).toThrow(/S10/);
+  });
+});
+
+describe('parseClaude (녹화)', () => {
+  it('설계 성공: 세션, 모델, 도구 활동, 구조화 출력, 사용량', () => {
+    const s = claudeState();
+    const events = replay('claude/s2a-claude-design.jsonl', parseClaude, s);
+    expect(events[0]).toMatchObject({ type: 'started', model: 'claude-sonnet-5-5' });
+    expect(s.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(s.apiKeySource).toBe('none');
+    expect(s.warnings).toEqual([]);
+    const tools = events.filter((e) => e.type === 'tool');
+    expect(tools.filter((e) => e.status === 'started').map((e) => e.name)).toEqual(['Glob', 'Read', 'Read', 'Read', 'Read', 'StructuredOutput']);
+    expect(tools.find((e) => e.name === 'Read')).toMatchObject({ activity: 'reading' });
+    expect(tools.find((e) => e.name === 'StructuredOutput')).toMatchObject({ activity: 'reporting' });
+    expect(tools.filter((e) => e.status === 'completed')).toHaveLength(6);
+    expect(s.limit).toBeUndefined();
+    expect(s.usage?.outputTokens).toBeGreaterThan(0);
+    expect(s.usage?.inputTokens).toBeGreaterThan(s.usage?.cachedInputTokens ?? 0);
+
+    const v = decideClaude(s, true, cleanExit);
+    expect(v.outcome).toBe('ok');
+    expect(v.structured).toMatchObject({ specMarkdown: expect.any(String), criteria: expect.any(Array) });
+  });
+
+  it('스키마 없는 실행에서 쓰기 도구가 없어 실패를 보고한 경우', () => {
+    const s = claudeState();
+    const events = replay('claude/s2b-claude-probe.jsonl', parseClaude, s);
+    expect(countTypes(events).message).toBeGreaterThan(0);
+    expect(decideClaude(s, false, cleanExit).outcome).toBe('ok');
+    expect(s.text).toContain('PROBE.txt');
+  });
+
+  it('구조화 출력을 요청했는데 없으면 no_output', () => {
+    const s = claudeState();
+    replay('claude/s2b-claude-probe.jsonl', parseClaude, s);
+    expect(decideClaude(s, true, cleanExit).outcome).toBe('no_output');
+  });
+
+  it('결과 이벤트 없이 끝나면 agent_error와 stderr', () => {
+    const v = decideClaude(claudeState(), true, { ...cleanExit, code: 1, stderrTail: 'Error: not logged in' });
+    expect(v).toMatchObject({ outcome: 'agent_error', error: expect.stringContaining('not logged in') });
+  });
+
+  it('rate_limit_event가 allowed가 아니면 한도', () => {
+    const s = claudeState();
+    const events = parseClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1796490600, rateLimitType: 'five_hour' } }, s);
+    expect(events).toEqual([{ type: 'limit_reached', resetAt: 1796490600_000, detail: expect.stringContaining('five_hour') }]);
+    expect(s.limit?.resetAt).toBe(1796490600_000);
+    expect(parseClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning' } }, claudeState())).toEqual([]);
+  });
+
+  it('오류 결과의 한도 문구도 한도로 본다', () => {
+    const s = claudeState();
+    parseClaude({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your usage limit · resets in 2 hours" }, s);
+    expect(s.limit?.resetAt).toBeGreaterThan(Date.now());
+  });
+
+  it('permission_denials를 기록한다', () => {
+    const s = claudeState();
+    const events = parseClaude({ type: 'result', subtype: 'success', is_error: false, permission_denials: [{ tool_name: 'Write', tool_use_id: 't', tool_input: { file_path: 'x' } }] }, s);
+    expect(events).toContainEqual({ type: 'permission_denied', tool: 'Write', detail: '{"file_path":"x"}' });
+    expect(s.denials).toHaveLength(1);
+  });
+
+  it('구독이 아닌 인증이면 경고한다', () => {
+    const s = claudeState();
+    parseClaude({ type: 'system', subtype: 'init', session_id: 's', model: 'm', apiKeySource: 'ANTHROPIC_API_KEY' }, s);
+    expect(s.warnings[0]).toMatch(/구독이 아닌/);
+  });
+});
+
+describe('M1 실제 실행 녹화', () => {
+  it('기본 모델(지정 안 함)과 새 설계 스키마(slug, 제안안 있는 열린 질문)', () => {
+    const s = claudeState();
+    replay('claude/m1-claude-design.jsonl', parseClaude, s);
+    expect(s.model).toMatch(/^claude-/);
+    const v = decideClaude(s, true, cleanExit);
+    expect(v.outcome).toBe('ok');
+    expect(v.structured).toMatchObject({ slug: expect.stringMatching(/^[a-z0-9-]+$/), openQuestions: [expect.objectContaining({ id: expect.any(String), proposal: expect.any(String) })] });
+  });
+});

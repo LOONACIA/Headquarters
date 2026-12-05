@@ -1,3 +1,38 @@
-/** 기본 어댑터 ID. 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다 (설계 4절). */
-export const ADAPTER_IDS = ['claude-code', 'codex', 'antigravity'] as const;
-export type AdapterId = (typeof ADAPTER_IDS)[number];
+import type { AgentAdapter, AgentId } from '@hq/core';
+import { createAgyAdapter, type AgyAdapterOptions } from './agy.js';
+import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
+import { createCodexAdapter, type CodexAdapterOptions } from './codex.js';
+
+export * from './activity.js';
+export * from './agy.js';
+export * from './claude.js';
+export * from './codex.js';
+export * from './limits.js';
+export * from './ready.js';
+
+/** 명령줄에서 쓰는 짧은 이름 */
+const ALIASES: Record<string, AgentId> = {
+  claude: 'claude-code',
+  'claude-code': 'claude-code',
+  codex: 'codex',
+  agy: 'antigravity',
+  antigravity: 'antigravity',
+};
+
+export function resolveAgentId(name: string): AgentId | undefined {
+  return ALIASES[name.toLowerCase()];
+}
+
+export interface AdapterOptions {
+  claude?: ClaudeAdapterOptions;
+  codex?: CodexAdapterOptions;
+  agy?: AgyAdapterOptions;
+}
+
+export function createAdapters(options: AdapterOptions = {}): Record<AgentId, AgentAdapter> {
+  return {
+    'claude-code': createClaudeAdapter(options.claude),
+    codex: createCodexAdapter(options.codex),
+    antigravity: createAgyAdapter(options.agy),
+  };
+}

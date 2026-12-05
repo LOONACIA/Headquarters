@@ -125,15 +125,19 @@ interface AgentRunRequest {
   signal?: AbortSignal;
 }
 
-type AgentEvent =
-  | { type: 'started'; sessionId: string }
-  | { type: 'message' | 'tool' | 'file_change'; data: unknown }
-  | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
-  | { type: 'permission_denied'; detail: string }
-  | { type: 'limit_reached'; resetAt?: string }
-  | { type: 'result'; structured: unknown }
-  | { type: 'error'; message: string };
+type AgentEvent =                              // 구현: packages/core/src/agent.ts
+  | { type: 'started'; sessionId: string; model?: string }
+  | { type: 'activity'; activity: AgentActivity; detail?: string }   // thinking 등
+  | { type: 'message'; text: string }
+  | { type: 'tool'; id?: string; name: string; status: 'started' | 'completed' | 'failed'; activity: AgentActivity; detail?: string }
+  | { type: 'file_change'; paths: string[] }
+  | { type: 'permission_denied'; tool: string; detail: string }
+  | { type: 'limit_reached'; resetAt?: number; detail: string }
+  | { type: 'usage'; usage: AgentUsage }
+  | { type: 'warning' | 'error'; message: string };
 ```
+
+결과의 `outcome`은 `ok`, `agent_error`, `no_output`(구조화 출력 없음), `limit`, `timeout`, `cancelled`, `spawn_error`, `sandbox_mismatch`(Codex rollout으로 확인한 샌드박스가 요청과 다름) 중 하나다. 스키마 검증은 엔진이 한다.
 
 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. 기본값은 1절 표와 같다.
 

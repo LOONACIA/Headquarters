@@ -1,7 +1,7 @@
 # 어댑터 테스트 픽스처
 
 기술 검증(`spikes/`) 때 실제 CLI에서 녹화한 원본 출력이다. 실행 방법과 결과는 [spikes/RESULTS.md](../../../../spikes/RESULTS.md)에 있다.
-녹화 환경: Claude Code 2.1.337, codex-cli 0.172.0, agy 1.5.25 (2026-12-05).
+녹화 환경: Claude Code 2.1.337, codex-cli 0.172.0, agy 1.5.25 (2026-12-05). `m1-*`은 M1에서 `hq agent-run`으로 녹화했다.
 
 ## claude/ (`stream-json`)
 
@@ -12,6 +12,7 @@
 | `s2c-*.jsonl`, `s2d-*.jsonl` | 개인 설정 격리 옵션별 `init` (hook, 플러그인, 스킬) |
 | `s9-claude-base.jsonl` | `--setting-sources project,local`의 `init.skills` (사용자 스킬 없음, 프로젝트 스킬 있음) |
 | `s9-claude-noslash.jsonl` | `--disable-slash-commands` (스킬 전부 없음) |
+| `m1-claude-design.jsonl` | M1 `hq agent-run`: 기본 모델, 새 설계 스키마(`slug`, 제안안 있는 `openQuestions`) |
 
 ## codex/ (`exec --json`)
 
@@ -23,6 +24,9 @@
 | `s3c-new.jsonl` / `s3c-resume.jsonl` | worktree 밖 쓰기 거부, resume에 `-c` 재지정 |
 | `s9-codex-*.jsonl` | 격리 옵션별 실행 |
 | `s9b-codex-iso*.jsonl` | 전부 격리 + `windows.sandbox` 지정 / 미지정(`-nowin`: 모든 명령 거부인데 종료 코드 0) |
+| `m1-codex-impl.jsonl` | M1 `hq agent-run`: pwsh 전체 경로로 감싼 명령, `npm test`가 실행 정책으로 실패해 `npm.cmd test`로 다시 실행 |
+| `m1-codex-resume.jsonl` | 위 스레드를 resume (rollout에 workspace-write로 기록됨) |
+| `m1-codex-timeout.jsonl` | 시간 제한(25초)으로 끊긴 실행 (`turn.completed` 없음) |
 | `rollout/*.jsonl` | rollout 파일에서 `session_meta`(일부 필드)와 `turn_context`만 남긴 것. `s9b-iso-nowin-read-only`는 `-s workspace-write`를 줬는데 `sandbox_policy`가 read-only인 사례 |
 
 ## agy/ (`stream-json`, 키는 `type`이 아니라 `event`)
@@ -35,3 +39,4 @@
 | `s4a-*.jsonl`, `s4b-*.jsonl` | 브라우저 검증. `s4b-slash`는 허용 클릭 없이 실패했는데 `status: SUCCESS`, `structured_output: null` |
 | `s4p-write.jsonl` / `s4p-judge.jsonl` | Playwright 방식 E2E의 테스트 작성과 판정(`--conversation`) |
 | `s9-agy-*.jsonl`, `s9b-agy-*.jsonl` | 격리 확인, 앱 전용 홈에서 이어 가기 |
+| `m1-agy-review.jsonl` | M1 `hq agent-run`: 앱 전용 홈, diff 리뷰 판정 |
