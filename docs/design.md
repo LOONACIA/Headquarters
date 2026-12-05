@@ -1,0 +1,366 @@
+# Headquarters 설계 문서
+
+> 상태: 확정 (2026-12-05)
+> 다음 단계: ① 기술 검증 ([15절](#15-기술-검증-계획-))
+
+## 1. 목적과 가설
+
+Headquarters는 AI 코딩 에이전트 여러 개에게 역할을 나눠 맡기는 개인용 오케스트레이션 데스크톱 앱이다.
+
+| 역할 | 에이전트 |
+|---|---|
+| 설계 | Claude Code |
+| 구현 | Codex |
+| 검증 | Antigravity |
+
+**가설**: 서로 다른 모델이 서로의 결과를 확인하면, 에이전트 하나가 혼자 처리할 때보다 정합성(스펙대로 동작하는 정도)이 높아진다.
+
+가설은 개발 단계 ②에서 개발용 CLI로 비교 실험을 해서 확인한다([13절](#13-가설-검증-개발-단계--한정)). 최종 데스크톱 앱에는 비교 모드를 넣지 않는다.
+
+## 2. 범위
+
+**MVP에 포함**
+
+- 본인 전용, Windows 로컬 데스크톱 앱
+- 종류를 가리지 않는 git 저장소
+- 실행(run) 1건 = 기능 또는 버그 1건이며, 설계 → 구현 → 검증 순서로 처리
+- 한 번에 실행 1개 (나머지는 대기열에서 기다림)
+
+**나중으로 미룸**
+
+- 큰 목표를 태스크 여러 개로 나누는 기능(DAG). 데이터 모델만 지금 대비해 둔다(run은 `goal_id`를 가진다).
+- 병렬 실행
+- 다중 사용자, 서버 배포
+- 최종 앱의 비교 모드
+
+## 3. 파이프라인
+
+```
+ [목표 입력]
+     │
+     ▼
+ ① 설계: Claude Code, 읽기 전용
+     │  spec.md + acceptance.json + 열린 질문
+     ▼
+ ◆ 설계 승인 게이트 (사람) ── 질문 답변 / 수정 요청 ──▶ ① 다시 설계
+     │ 승인
+     ▼
+ ② 구현: Codex, worktree 안에서만 쓰기
+     │
+     ▼
+ ③-a 정해진 검사: 앱이 직접 실행 (빌드/테스트/린트)
+     │   실패 ─────────────────────────▶ ② 다시 구현 (재시도 횟수 차감)
+     ▼   통과
+ ③-b 검증: Antigravity, 읽기 전용 (스펙 대비 리뷰 + E2E)
+     │  report-N.json
+     ├─ 모두 통과 ──────────────────▶ ◆ 최종 승인 게이트 (사람) ─▶ 로컬 머지 또는 PR
+     ├─ 구현 결함 (재시도 < 3) ─────▶ ② 다시 구현
+     ├─ 스펙 결함 (설계 복귀 < 1) ──▶ ① 다시 설계 → 설계 승인 게이트 다시 거침
+     └─ 횟수 소진 ──────────────────▶ 사람에게 넘김 (escalated)
+```
+
+### 3.1 실행 상태
+
+```
+queued → designing → awaiting_design_approval → implementing → checking
+       → verifying → awaiting_final_approval → completing → done
+
+(어느 상태에서든) → paused_usage_limit | escalated | failed | cancelled
+```
+
+- `impl_attempts`: 구현 재시도 횟수. 기본 최대 3회이며 프로젝트별로 바꿀 수 있다.
+- `design_returns`: 설계로 되돌아간 횟수. 최대 1회.
+
+### 3.2 라우팅 규칙
+
+`report-N.json` 기준으로 아래 순서대로 판정한다.
+
+1. `defect: "spec"` 항목이 하나라도 있고 `design_returns < 1`이면 설계로 돌아간다.
+2. 실패 항목이 있고 `impl_attempts < 최대값`이면 구현을 재시도한다.
+3. 정해진 검사와 모든 기준을 통과하면 최종 승인 게이트로 간다.
+4. 어디에도 해당하지 않으면 escalated 상태로 사람에게 넘긴다.
+
+## 4. 역할과 어댑터
+
+에이전트는 공식 CLI를 **무인(headless) 모드로 자식 프로세스로 실행**해서 호출한다. SDK와 양방향 프로토콜(app-server, ACP)은 쓰지 않는다. 이유는 두 가지다.
+
+- 구독 로그인 정책: Claude Agent SDK 문서는 API 키를 권하고, Antigravity SDK는 API 키로만 동작한다.
+- 세 어댑터의 구조를 똑같이 맞출 수 있다.
+
+### 4.1 어댑터 인터페이스 (초안)
+
+```ts
+interface AgentAdapter {
+  id: string;                                   // 'claude-code' | 'codex' | 'antigravity' | ...
+  checkReady(): Promise<ReadyStatus>;           // 설치 여부, 로그인 상태, 버전
+  run(req: AgentRunRequest): AsyncIterable<AgentEvent>;
+  resume?(sessionId: string, req: AgentRunRequest): AsyncIterable<AgentEvent>;
+  cancel(): Promise<void>;                      // 자식 프로세스 트리 종료
+}
+
+interface AgentRunRequest {
+  role: 'design' | 'implement' | 'verify' | 'baseline';
+  cwd: string;                                  // worktree 경로
+  prompt: string;
+  outputSchema?: object;                        // 구조화 출력 스키마
+  access: 'read-only' | 'workspace-write';
+  timeoutMs: number;
+}
+
+type AgentEvent =
+  | { type: 'started'; sessionId: string }
+  | { type: 'message' | 'tool' | 'file_change'; data: unknown }
+  | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
+  | { type: 'permission_denied'; detail: string }
+  | { type: 'limit_reached'; resetAt?: string }
+  | { type: 'result'; structured: unknown }
+  | { type: 'error'; message: string };
+```
+
+어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. 기본값은 1절 표와 같다.
+
+### 4.2 호출 명령 (초안, 기술 검증에서 확정)
+
+| 역할 | 명령 |
+|---|---|
+| 설계 | `claude -p --output-format stream-json --verbose --json-schema '<schema>' --tools "Read,Grep,Glob" --permission-prompts none` (cwd = worktree) |
+| 구현 | `codex exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true --output-schema <file> -o <file>` |
+| 구현 재시도 | `codex exec resume <SESSION_ID> --json --output-schema <file> -o <file>`. `resume`에는 `-s`/`-C` 옵션이 없어서, 원래 설정이 유지되는지 S3에서 확인한다. |
+| 검증 | `agy -p --output-format stream-json --json-schema '<schema>' --mode plan` (cwd = worktree). 브라우저 사용 방식은 S4 결과로 정한다. |
+
+### 4.3 세 어댑터 공통 규칙
+
+- 자식 프로세스 환경에서 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`를 지운다. 그래야 항상 구독으로 실행된다.
+- 성공 여부는 **종료 코드가 아니라** 결과 이벤트와 스키마 검증 통과로 판정한다. agy는 권한이 거부돼도 종료 코드 0으로 끝날 수 있다.
+- 권한 거부를 감지하면 기록한다. 감지 대상은 Claude의 `permission_denials`, agy가 stderr에 내는 거부 알림, Codex의 승인 실패 이벤트다.
+- 원본 이벤트 스트림(JSONL)은 앱 데이터 폴더에 그대로 저장한다.
+
+## 5. 산출물
+
+### 5.1 저장소에 커밋하는 것 (문서만)
+
+경로: `.headquarters/runs/<YYYYMMDD>-<slug>/`
+
+| 파일 | 커밋 시점 |
+|---|---|
+| `spec.md` | 설계를 승인할 때. 다시 설계하면 갱신 커밋. |
+| `acceptance.json` | 설계를 승인할 때. 다시 설계하면 갱신 커밋. |
+| `report-<N>.json` | 검증할 때마다 |
+
+커밋은 에이전트가 아니라 **앱이** 한다. 커밋 메시지는 `hq: <단계> (run <id>)` 형식이다.
+
+### 5.2 앱 데이터 폴더 (`%APPDATA%\Headquarters\`)
+
+- `hq.db` (SQLite): projects, goals, runs, stages, attempts, events, metrics
+- `runs/<run-id>/`: 에이전트 원본 로그, 정해진 검사 출력, 스크린샷과 녹화, 보낸 프롬프트 사본
+- `worktrees/<project>/<run-id>/`: 실행별 worktree
+
+### 5.3 설계 단계 출력 (Claude `--json-schema`)
+
+```json
+{
+  "specMarkdown": "# 목표\n...",
+  "criteria": [
+    { "id": "AC-1", "desc": "로그인 실패 시 에러 메시지 표시", "verify": "e2e" },
+    { "id": "AC-2", "desc": "비밀번호 5회 오류 시 잠금", "verify": "test" }
+  ],
+  "openQuestions": ["잠금 해제는 시간 경과로 하나요, 관리자가 하나요?"]
+}
+```
+
+앱은 이 출력을 `spec.md`와 `acceptance.json`으로 나눠 쓴다. `verify` 값은 `test`, `e2e`, `review` 중 하나다.
+
+`spec.md`는 다음 구성을 따른다.
+- 목표
+- 배경
+- 설계
+- 변경 범위
+- 완료 기준 요약 (AC ID로 참조)
+- 범위 밖
+- 열린 질문
+
+### 5.4 검증 결과 (`report-N.json`)
+
+```json
+{
+  "attempt": 2,
+  "verdict": "fail",
+  "checks": [
+    { "name": "test", "command": "npm test", "exitCode": 0, "newFailures": [] }
+  ],
+  "results": [
+    { "id": "AC-1", "pass": true, "evidence": ["screenshots/ac1.png"] },
+    { "id": "AC-2", "pass": false, "defect": "implementation", "reason": "카운트 초기화 누락" }
+  ],
+  "integrity": { "protectedFilesModified": false, "verifierModifiedFiles": false }
+}
+```
+
+- `defect`는 `implementation` 또는 `spec`이며, 검증 에이전트가 판정한다.
+- `evidence` 경로는 앱 데이터 폴더 기준이다. 스크린샷은 커밋하지 않는다.
+
+## 6. 정보 전달 원칙
+
+단계 사이에는 **산출물만** 넘긴다. 이전 에이전트의 대화와 추론은 넘기지 않는다.
+
+| 받는 쪽 | 받는 것 | 받지 않는 것 |
+|---|---|---|
+| 설계 (Claude) | 목표, 저장소(읽기), 게이트에서 받은 답변과 수정 요청. 다시 설계할 때는 report의 스펙 결함 항목도 받음. | 구현·검증 에이전트의 대화 |
+| 구현 (Codex) | spec.md, acceptance.json. 재시도할 때는 최신 report와 검사 출력도 받음. | Claude의 설계 대화 |
+| 검증 (Antigravity) | spec.md, acceptance.json, base..HEAD diff, 정해진 검사 결과 | Codex의 대화와 추론, 이전 회차의 report |
+
+- 구현을 재시도할 때 Codex는 **자기** 이전 세션을 이어서(resume) 진행한다.
+- 검증 에이전트는 매 회차 새 세션으로 시작한다.
+
+## 7. 검증
+
+### 7.1 정해진 검사 (앱이 직접 실행)
+
+- 프로젝트를 등록할 때 Claude가 저장소를 분석해 build, test, lint, typecheck 명령을 제안한다. 사람이 고쳐서 확정하면 프로젝트 설정에 저장한다.
+- 실행을 시작할 때 base 커밋에서 검사를 한 번 돌려 **기준선**을 남긴다. 기준선에 없던 새 실패만 결함으로 본다.
+- 검사가 실패하면 검증 에이전트를 부르지 않고 바로 구현 재시도로 넘긴다. 이때도 재시도 횟수를 차감한다.
+
+### 7.2 검증 에이전트
+
+- 모든 완료 기준(AC)을 스펙과 대조해 리뷰한다.
+- `verify: "e2e"` 항목은 실제 동작을 확인한다. 방식은 S4 결과로 정한다.
+  - (a) agy 브라우저 서브에이전트를 사람 없이 사용
+  - (b) (a)가 안 되면 agy가 Playwright 스크립트를 worktree 밖 임시 폴더에 작성하고 실행
+- 읽기 전용은 두 겹으로 강제한다. 하나는 agy 권한 모드이고, 다른 하나는 검증이 끝난 뒤 앱이 `git status`로 추적 파일 변경을 확인하는 것이다. 변경이 있으면 되돌리고 `verifierModifiedFiles`를 기록한다.
+
+## 8. 무결성 보호
+
+- 보호 대상: `.headquarters/runs/<run>/` 아래의 spec.md, acceptance.json, report-*.json
+- 구현 단계가 끝날 때마다 보호 파일의 해시를 비교한다. 바뀌었으면 되돌리고, `protectedFilesModified`를 기록하고, 경고한다.
+- 구현 단계가 끝나면 앱이 변경 사항을 커밋한다(`hq: implement attempt N`). Codex에게는 커밋하지 말라고 지시한다.
+
+## 9. 작업 공간과 git
+
+- 대상 폴더는 git 저장소여야 한다. 아니면 등록할 때 `git init`을 제안한다.
+- 실행마다 worktree와 브랜치를 만든다. 브랜치 이름은 `hq/<YYYYMMDD>-<slug>`이고, base는 실행 시작 시점의 기본 브랜치 HEAD다.
+- 완료 처리는 프로젝트별 기본값을 따르고, 최종 게이트에서 바꿀 수 있다.
+  - **로컬 머지**: 기본 브랜치에 `--no-ff`로 머지해서 spec과 report 커밋 이력을 남긴다. 푸시는 사람이 한다.
+  - **PR**: 브랜치를 푸시하고 `gh pr create`를 실행한다. 원격 저장소가 있는 프로젝트에서만 쓸 수 있다.
+- 머지한 뒤에는 worktree를 정리한다. 실패하거나 중단한 실행은 worktree만 정리하고 브랜치는 남긴다.
+
+## 10. 권한과 인증
+
+| 단계 | 권한 |
+|---|---|
+| 설계 | 읽기 전용 (읽기 도구만, 권한 요청은 자동 거부) |
+| 구현 | worktree 안에서만 쓰기와 명령 실행, 네트워크 허용 |
+| 검증 | 읽기 전용 (+ 앱의 사후 확인) |
+
+- 각 CLI에 이미 로그인된 구독을 그대로 쓴다. 실행 전에 세 CLI의 로그인 상태를 확인한다(확인 명령은 기술 검증에서 확정).
+- **정책 메모**
+  - Claude: 본인 구독으로 공식 바이너리를 그대로 호출하는 것은 허용 범위다. Agent SDK는 API 키를 권하므로 쓰지 않는다.
+  - Antigravity: 약관 §6이 다른 도구에서 headless로 호출하는 것을 허용한다(2026-12-01경 개정). OAuth 토큰을 직접 쓰는 것은 금지다. S1에서 다시 확인한다.
+
+## 11. 운영
+
+- **대기열**: 동시 실행은 1개다.
+- **타임아웃**: 단계마다 둔다. 프로젝트별로 설정하고, 기본값은 기술 검증에서 실제 소요 시간을 보고 정한다.
+- **취소**: 언제든 할 수 있다. 자식 프로세스 트리 전체를 종료한다.
+- **사용 한도**: 이벤트나 에러로 감지하면 `paused_usage_limit` 상태로 바꾸고 진행한 단계를 보존한다. 리셋 시각을 알 수 있으면 그때 자동으로 재개하고, 모르면 사람이 재개한다.
+- **Windows 알림**: 게이트 대기, 사용 한도 일시정지, 완료, 사람에게 넘길 때 보낸다.
+- **기록**: 단계별 결과, 재시도 횟수, 소요 시간, 토큰과 비용(제공되는 경우), 사람 개입 횟수, 무결성 위반
+
+## 12. 기술 스택과 구조
+
+- Electron + TypeScript + React
+- SQLite (better-sqlite3)
+- Node `child_process`로 CLI 실행
+- npm workspaces 기반 monorepo
+
+```
+packages/
+  core/       파이프라인 엔진: 상태 머신, 라우팅, 무결성 검사, git/worktree, 저장 (Electron에 의존하지 않음)
+  adapters/   claude-code / codex / antigravity 어댑터와 이벤트 정규화
+  cli/        개발용 CLI: hq project add, hq run, hq experiment ... (단계 ②)
+  desktop/    Electron 앱 (단계 ③)
+spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
+```
+
+## 13. 가설 검증 (개발 단계 ② 한정)
+
+- 개발용 CLI의 `hq experiment` 명령으로 같은 목표를 파이프라인과 단독 실행으로 각각 돌린다.
+- **단독 실행**
+  - 원래 목표만 입력받고, 별도 worktree에서 혼자 끝까지 처리한다.
+  - 에이전트는 실험할 때마다 고른다(기본 Claude Code).
+  - 설계가 승인된 뒤에 실행한다. 채점에 승인된 기준이 필요하기 때문이다.
+- **채점**: 사람이 승인한 acceptance.json을 기준으로, 파이프라인과 같은 정해진 검사와 같은 검증 에이전트를 쓴다.
+- **지표**: 기준 통과율, 재시도 횟수, 소요 시간, 비용, 사람 개입 횟수
+- 단독 실행 결과는 머지하지 않는다.
+- **MVP 성공 기준**: 실제 저장소의 태스크 3~5개가 사람 개입을 최소로 하고 끝까지 통과한다.
+
+## 14. 개발 순서
+
+1. **기술 검증** (`spikes/`): 세 CLI의 무인 실행, 구조화 출력, 권한, agy 브라우저 검증을 확인한다.
+2. **엔진 + 개발용 CLI**: 실제 저장소로 파이프라인을 끝까지 돌리고, 비교 실험으로 가설을 검증한다.
+3. **Electron UI**: 프로젝트 등록, 게이트(열린 질문 답변, 승인), 진행 모니터링, diff·스크린샷·리포트 보기
+
+## 15. 기술 검증 계획 (①)
+
+| ID | 확인할 것 | 방법 | 통과 기준 |
+|---|---|---|---|
+| S1 | agy 설치, 로그인, 약관 | 사용자가 설치하고 Google 로그인 → `agy -p "hello" --output-format json` | 구독 로그인으로 무인 실행 성공. 약관 §6 다시 확인. |
+| S2 | Claude 설계 단계 | 샘플 저장소에서 `claude -p` + `--json-schema` + 읽기 도구만 허용 | 스키마에 맞는 출력이 나옴. 파일 변경 없음. 구독으로 실행됨. |
+| S3 | Codex 구현 단계 | `codex exec --json -C … -s workspace-write` + 네트워크 허용 설정 + `--output-schema`. `exec resume`가 같은 샌드박스와 작업 폴더를 유지하는지 확인. | worktree 밖 쓰기가 막힘. 패키지 설치 성공. 재개한 세션이 같은 설정으로 동작. |
+| S4 | agy 무인 브라우저 검증 | 샘플 웹앱의 dev 서버를 띄우고 `agy -p`로 E2E 확인을 요청 | 사람 클릭 없이 스크린샷 확보 → 7.2 (a) 채택. 안 되면 (b). |
+| S5 | agy 읽기 전용 | 권한 모드(`--mode plan` 등)에서 파일 수정을 유도 | 수정이 막힘. 막히지 않으면 최소한 앱의 사후 확인으로 잡힘. |
+| S6 | 이벤트 정규화 | 세 CLI의 stream-json/JSONL 출력 샘플 수집 | 세션 ID, 결과, 사용량, 권한 거부 이벤트를 식별할 수 있음 |
+| S7 | 사용 한도 신호 | 각 CLI가 한도에 걸렸을 때 내는 에러와 이벤트 형태를 문서와 이슈로 조사, 가능하면 직접 관찰 | 감지 규칙을 만들 수 있고, 리셋 시각을 뽑을 수 있는지 알게 됨 |
+| S8 | Windows 프로세스 제어 | 취소 시 자식 프로세스 트리 종료, 한글 경로와 출력 인코딩 | 남는 프로세스 없음. 한글 깨짐 없음. |
+
+결과는 `spikes/RESULTS.md`에 기록하고, 결과에 따라 이 문서의 4.2절과 7.2절을 고친다.
+
+## 16. 리스크
+
+| 리스크 | 대응 |
+|---|---|
+| agy가 무인 모드에서 브라우저를 쓰지 못할 수 있음 (CLI `/browser`는 60초 안에 수동 허용 필요) | S4로 확인하고, 안 되면 Playwright 방식으로 대체 |
+| Antigravity 약관이 최근에 바뀌었고 다시 바뀔 수 있음 | 어댑터를 교체할 수 있는 구조로 대비 |
+| 구독으로 자동화하는 것은 회색 지대 (Claude 플랜 한도는 "일반적인 개인 사용"을 가정) | 동시 실행 1개, 사용량 기록 |
+| agy가 권한 거부에도 종료 코드 0으로 끝남 | 이벤트 기반으로 판정 |
+| CLI 출력 형식이 바뀔 수 있음 | 어댑터 안에서 정규화하고, `checkReady`로 버전 확인 |
+
+## 17. 결정 기록
+
+| # | 항목 | 결정 |
+|---|---|---|
+| 1 | 사용자 | 본인 전용 로컬 도구 |
+| 2 | 대상 | 종류를 가리지 않는 범용 (git 저장소) |
+| 3 | 실행 단위 | 기능 1건, 목표→태스크로 확장 가능한 모델 |
+| 4 | 실패 처리 | 구현 재시도(기본 3회) → 설계 복귀(1회) → 사람 |
+| 5 | 게이트 | 설계 승인 + 최종 승인 |
+| 6 | 역할 | 교체 가능한 어댑터, 기본 배치는 Claude/Codex/Antigravity |
+| 7 | 검증 | 정해진 검사는 앱이, 리뷰와 E2E는 읽기 전용 검증 에이전트가 |
+| 8 | 측정 | 실행 기록은 유지. 단독 실행 비교는 개발 단계 ②에서만. |
+| 9 | 인증 | 구독 로그인 재사용 |
+| 10 | 산출물 형식 | spec.md + acceptance.json + report.json |
+| 11 | 정보 전달 | 산출물만 전달 |
+| 12 | 설계 상호작용 | 스펙 + 열린 질문 → 게이트에서 답변 |
+| 13 | 결함 판정 | 검증 에이전트가 판정 |
+| 14 | UI | 데스크톱 앱 (Electron + TypeScript + React) |
+| 15 | 작업 공간 | 실행마다 git worktree + 브랜치 |
+| 16 | 검사 명령 | 등록할 때 Claude가 제안하고 사람이 확정 |
+| 17 | 동시 실행 | MVP는 1개 |
+| 18 | 비교 방식 | 단독 실행은 원래 목표만 입력, 같은 기준으로 채점 |
+| 19 | 비교 대상 | 원할 때만, 에이전트는 매번 선택 |
+| 20 | 완료 처리 | 로컬 머지와 PR 중 선택 (프로젝트별 기본값) |
+| 21 | 구현 권한 | worktree 안에서만 쓰기 + 네트워크 허용 |
+| 22 | 호출 방식 | 공식 CLI 무인 모드 |
+| 23 | Orca | 사용하지 않는 독립 앱 |
+| 24 | E2E | 기술 검증을 먼저 하고 결과를 보고 결정 |
+| 25 | 저장 위치 | 문서는 저장소 `.headquarters/runs/`에 단계마다 커밋, 나머지는 앱 데이터 폴더 |
+| 26 | 기준 보호 | 앱이 해시로 감시하고, 바뀌면 되돌리고 경고 |
+| 27 | 사용 한도 | 일시정지했다가 리셋 시각에 자동 재개 |
+| 28 | 개발 순서 | 기술 검증 → 엔진 → 데스크톱 UI |
+
+문서를 쓰면서 추가로 정한 기본값(검토 필요):
+- 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도
+- base 커밋에서 검사 기준선을 남기고, 새로 생긴 실패만 결함으로 판정
+- 검증 에이전트는 매 회차 새 세션 (이전 report를 보지 않음)
+- 커밋은 앱이 함 (Codex는 커밋하지 않음)
+- 로컬 머지는 `--no-ff`
+- worktree는 앱 데이터 폴더 아래에 만듦
