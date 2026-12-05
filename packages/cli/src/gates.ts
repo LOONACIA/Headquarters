@@ -179,6 +179,11 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     if (report.notes) say(`  메모: ${report.notes}`);
   }
   if (info.risky.length) say(`\n⚠ 위험할 수 있는 파일: ${info.risky.join(', ')}`);
+  if (info.behind > 0) {
+    say(`\n⚠ 이 의뢰를 시작한 뒤 기본 브랜치(${info.defaultBranch})에 커밋 ${info.behind}개가 새로 들어왔습니다. 이 변경은 그 커밋들과 함께 검사되지 않았습니다.`);
+    if (info.conflicts === null) say('  (머지 충돌 여부는 확인하지 못했습니다)');
+    else if (info.conflicts.length) say(`  지금 머지하면 충돌합니다: ${info.conflicts.join(', ')}`);
+  }
   const def = (v: 'merge' | 'pr') => (info.completion === v ? ' (기본)' : '');
   say(`\n[m] 기본 브랜치에 머지${def('merge')}  [p] PR 만들기${def('pr')}${info.remote ? '' : ' (원격 없음)'}  [d] diff 보기  [c] 취소  [q] 나중에`);
   for (;;) {

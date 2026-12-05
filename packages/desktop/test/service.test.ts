@@ -140,20 +140,60 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('cancelled');
   });
 
-  it('동시 진행 수를 넘는 의뢰는 순서를 기다린다', async () => {
+  it('동시 진행 수를 넘는 의뢰는 순서를 기다린다 (다른 거래처)', async () => {
     const { t, service, pushes } = setup({ concurrency: 1 });
-    const project = await addProject(service, t.repo);
-    const a = await service.call('runs.create', { projectId: project.id, goal: '첫 의뢰' });
-    const b = await service.call('runs.create', { projectId: project.id, goal: '둘째 의뢰' });
+    const other = makeTempRepo({ 'README.md': '# 둘째\n' });
+    cleanups.push(() => other.cleanup());
+    const p1 = await addProject(service, t.repo);
+    const p2 = await addProject(service, other.repo);
+    const a = await service.call('runs.create', { projectId: p1.id, goal: '첫 의뢰' });
+    const b = await service.call('runs.create', { projectId: p2.id, goal: '둘째 의뢰' });
     const list = await service.call('runs.list', {});
     expect(list.find((x) => x.run.id === b.id)?.driving).toBe('queued');
     expect(list.find((x) => x.run.id === a.id)?.driving).toBe('running');
     await service.driver.whenIdle();
     const states = await service.call('runs.list', {});
     expect(states.every((x) => x.run.status === 'awaiting_design_approval' && x.driving === null)).toBe(true);
-    // 둘째 의뢰는 첫 의뢰가 게이트에 닿은 뒤에 시작했다
+    // 둘째 의뢰는 첫 의뢰가 게이트에 닿은 뒤에 시작했다 (거래처가 다르면 게이트에서 기다리는 동안 다음 의뢰가 진행한다)
     const order = pushes.flatMap((p) => (p.type === 'driver' && p.driving !== 'queued' ? [`${p.runId === a.id ? 'a' : 'b'}:${p.driving ?? 'idle'}`] : []));
     expect(order).toEqual(['a:running', 'a:idle', 'b:running', 'b:idle']);
+  });
+
+  it('같은 거래처의 의뢰는 앞 의뢰가 끝난 뒤에, 그 결과 위에서 시작한다', async () => {
+    const { t, store, service, pushes } = setup({ concurrency: 2 });
+    const project = await addProject(service, t.repo);
+    const a = await service.call('runs.create', { projectId: project.id, goal: '첫 의뢰' });
+    const b = await service.call('runs.create', { projectId: project.id, goal: '둘째 의뢰' });
+    const c = await service.call('runs.create', { projectId: project.id, goal: '셋째 의뢰' });
+    await service.driver.whenIdle();
+    // 동시 진행 수가 남아도 앞 의뢰가 결재를 기다리는 동안 시작하지 않는다
+    expect(store.getRun(a.id)?.status).toBe('awaiting_design_approval');
+    const list = await service.call('runs.list', {});
+    expect(list.find((x) => x.run.id === b.id)).toMatchObject({ driving: 'waiting', waitingFor: a.id, run: { status: 'queued' } });
+    expect(list.find((x) => x.run.id === c.id)).toMatchObject({ driving: 'waiting', waitingFor: a.id });
+    expect((await service.call('runs.get', { runId: b.id })).waitingFor).toBe(a.id);
+
+    await service.call('runs.decide', { runId: a.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    expect(store.getRun(a.id)?.status).toBe('awaiting_final_approval');
+    expect(store.getRun(b.id)?.status).toBe('queued');
+    await service.call('runs.decide', { runId: a.id, gate: 'final', decision: { action: 'merge' } });
+    await service.driver.whenIdle();
+    const merged = store.getRun(a.id);
+    expect(merged?.status).toBe('done');
+    // 둘째 의뢰는 첫 의뢰의 머지 커밋에서 시작했다. 셋째는 이제 둘째를 기다린다
+    const second = store.getRun(b.id);
+    expect(second?.status).toBe('awaiting_design_approval');
+    expect(second?.baseCommit).toBe(gitRaw(t.repo, ['rev-parse', 'main']).stdout.trim());
+    expect((await service.call('runs.get', { runId: c.id })).waitingFor).toBe(b.id);
+    expect(pushes.some((p) => p.type === 'driver' && p.runId === c.id && p.driving === 'waiting' && p.waitingFor === b.id)).toBe(true);
+
+    // 결재에서 철회해도 (진행기 밖에서 끝나도) 다음 의뢰가 시작한다
+    await service.call('runs.cancel', { runId: b.id });
+    await service.driver.whenIdle();
+    expect(store.getRun(b.id)?.status).toBe('cancelled');
+    expect(store.getRun(c.id)?.status).toBe('awaiting_design_approval');
+    expect((await service.call('runs.get', { runId: c.id })).driving).toBeNull();
   });
 
   it('앱을 다시 열면 결재를 기다리지 않는 끝나지 않은 실행을 이어 간다', async () => {

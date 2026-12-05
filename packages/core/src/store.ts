@@ -491,6 +491,21 @@ export class Store {
     return r && toRun(r);
   }
 
+  /**
+   * 같은 프로젝트에서 이 실행보다 먼저 올라왔는데 아직 끝나지 않은 파이프라인 실행 (가장 앞의 것).
+   * 앞 실행이 머지되기 전에 시작하면 같은 base에서 갈라져, 두 변경이 함께 검사되지 않은 채 머지되기 때문에 순서를 지킨다.
+   */
+  earlierUnfinishedRun(runId: string): Run | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT b.* FROM runs a JOIN runs b ON b.project_id = a.project_id AND b.rowid < a.rowid
+         WHERE a.id = ? AND b.kind = 'pipeline' AND b.status NOT IN ('done', 'failed', 'cancelled')
+         ORDER BY b.rowid LIMIT 1`,
+      )
+      .get(runId) as Row | undefined;
+    return r && toRun(r);
+  }
+
   /** 정확한 ID 또는 끝부분/앞부분이 하나로 맞는 ID */
   resolveRunId(idOrPrefix: string): string | undefined {
     if (this.getRun(idOrPrefix)) return idOrPrefix;

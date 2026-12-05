@@ -39,6 +39,7 @@ export {
   LeaseError,
   MAX_DESIGN_RETURNS,
   splitTrailingJson,
+  baseDrift,
   type EscalationAction,
   type AdvanceResult,
   type DesignDecision,
@@ -46,6 +47,7 @@ export {
   type EscalationDecision,
   type EscalationGateInfo,
   type FinalDecision,
+  type FinalGateInfo,
   type GateDecision,
 } from './engine/engine.js';
 export { checksConfigHash, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';

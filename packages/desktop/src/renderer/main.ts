@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
-import { detailHead, diffTab, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
+import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
 import { CharacterSprite, icon } from './pixel/view.js';
 import { agentName, CHARACTERS, POSE_ICON, POSE_TEXT } from './skin.js';
 import './style.css';
@@ -109,7 +109,7 @@ export function toast(level: 'info' | 'warn' | 'error', message: string): void {
   window.setTimeout(() => t.remove(), level === 'error' ? 12_000 : level === 'warn' ? 8_000 : 4_000);
 }
 
-const ctx: PanelCtx = { toast, refresh: () => scheduleDetail(0) };
+const ctx: PanelCtx = { toast, refresh: () => scheduleDetail(0), select: (runId) => void select(runId) };
 
 // ---------------------------------------------------------------- 게시판
 
@@ -141,7 +141,7 @@ function renderList(): void {
         statusBadge(r.status),
         s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null,
         s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null,
-        s.driving === 'queued' ? h('span', { class: 'chip', title: '앞의 의뢰가 끝나면 시작합니다' }, '순서 대기') : null,
+        drivingChip(s),
         r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null,
       ),
       h('div', { class: 'run-goal' }, shortGoal(r.goal)),
@@ -369,7 +369,7 @@ async function refreshDetail(): Promise<void> {
     if (state.selected !== runId) return;
     state.detail = d;
     const i = state.runs.findIndex((x) => x.run.id === runId);
-    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving };
+    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving, ...(d.waitingFor ? { waitingFor: d.waitingFor } : {}) };
     renderList();
     renderBanner();
     renderHead();
@@ -427,12 +427,16 @@ function onPush(p: Push): void {
   if (p.type === 'event') onEvent(p.event);
   else if (p.type === 'driver') {
     const s = state.runs.find((x) => x.run.id === p.runId);
+    const waiting = p.waitingFor ? { waitingFor: p.waitingFor } : {};
     if (s) {
       s.driving = p.driving;
+      delete s.waitingFor;
+      Object.assign(s, waiting);
       renderList();
     }
     if (p.runId === state.selected && state.detail) {
-      state.detail = { ...state.detail, driving: p.driving };
+      const { waitingFor: _old, ...rest } = state.detail;
+      state.detail = { ...rest, driving: p.driving, ...waiting };
       renderHead();
     }
   } else if (p.message === 'backend:ready') {

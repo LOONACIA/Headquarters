@@ -2,7 +2,7 @@
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
-import type { Decision, RunDetail } from '../shared/rpc.js';
+import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
 import { ask } from './dialogs.js';
 import { errorText, h, replace, type Child } from './dom.js';
@@ -14,6 +14,8 @@ export interface PanelCtx {
   toast(level: 'info' | 'warn' | 'error', message: string): void;
   /** 결정 뒤 상세를 다시 읽는다 */
   refresh(): void;
+  /** 다른 의뢰를 고른다 */
+  select?(runId: string): void;
 }
 
 const TERMINAL = new Set(['done', 'cancelled', 'failed']);
@@ -60,13 +62,21 @@ export function goalTitle(goal: string): string {
 }
 const goalRest = (goal: string) => goal.trim().includes('\n');
 
+/** 순서 대기 / 앞 의뢰 기다림 표시 (진행 중은 따로) */
+export function drivingChip(s: Pick<RunSummary, 'driving' | 'waitingFor'>): HTMLElement | null {
+  if (s.driving === 'queued') return h('span', { class: 'chip', title: '진행 중인 의뢰가 끝나면 시작합니다' }, '순서 대기');
+  if (s.driving === 'waiting') return h('span', { class: 'chip wait', title: `같은 거래처의 앞 의뢰${s.waitingFor ? ` ${s.waitingFor}` : ''}가 끝나면 시작합니다` }, '앞 의뢰 기다림');
+  return null;
+}
+
 export function detailHead(d: RunDetail, project: Project | undefined, ctx: PanelCtx): HTMLElement {
   const r = d.run;
   const terminal = isTerminalStatus(r.status);
   const chips: Child[] = [statusBadge(r.status)];
   if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, `단독 · ${agentName(r.soloAgent ?? '')}`));
   if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
-  if (d.driving === 'queued') chips.push(h('span', { class: 'chip' }, '순서 대기'));
+  const dchip = drivingChip(d);
+  if (dchip) chips.push(dchip);
   chips.push(h('span', { class: 'chip mono', title: '실행 ID' }, r.id));
   const meta: [string, string | null][] = [
     ['거래처', project ? project.name : r.projectId],
@@ -92,6 +102,15 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
     r.statusReason ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    d.driving === 'waiting' && d.waitingFor
+      ? h(
+          'p',
+          { class: 'reason tone-wait' },
+          '같은 거래처의 앞 의뢰 ',
+          h('a', { href: '#', class: 'mono', onclick: (e: Event) => (e.preventDefault(), ctx.select?.(d.waitingFor as string)) }, d.waitingFor),
+          '가 끝나면 시작합니다. 앞 의뢰가 머지된 코드 위에서 설계하려고 기다립니다.',
+        )
+      : null,
     r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
     h(
       'dl',
@@ -104,9 +123,10 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
 
 // ---------------------------------------------------------------- 결재
 
+/** 결재 패널을 다시 그릴지 가르는 열쇠. 의뢰마다 달라야 한다 (결재가 없는 의뢰를 고르면 앞 의뢰의 결재 패널을 지워야 하므로) */
 export function gateKey(d: RunDetail): string {
   const g = d.gateView;
-  if (!g) return '';
+  if (!g) return `${d.run.id}:${d.gate ?? 'none'}`;
   if (g.gate === 'design') return `${d.run.id}:design:${g.round}`;
   if (g.gate === 'final') return `${d.run.id}:final:${g.info.head}`;
   return `${d.run.id}:escalation:${g.info.kind}:${d.run.updatedAt}`;
@@ -223,10 +243,29 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     { class: 'gate gate-final' },
     h('h3', null, icon('bell'), '최종 결재'),
     h('p', { class: 'hint' }, `감정서와 변경을 확인하고 보상을 받으세요. 브랜치 ${info.branch} · 커밋 ${info.commits}개 · ${info.base.slice(0, 7)}..${info.head.slice(0, 7)}`),
+    driftBox(info),
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
     h('div', { class: 'buttons gate-actions' }, merge, pr, cancel),
+  );
+}
+
+/** 의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면: 함께 검사되지 않았다는 것과 충돌 여부 */
+function driftBox(info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'final' }>['info']): HTMLElement | null {
+  if (info.behind <= 0) return null;
+  const conflict =
+    info.conflicts === null
+      ? h('p', { class: 'hint' }, '머지 충돌 여부는 확인하지 못했습니다.')
+      : info.conflicts.length
+        ? h('div', null, h('p', null, '지금 머지하면 충돌합니다:'), h('ul', null, info.conflicts.map((f) => h('li', { class: 'mono' }, f))))
+        : h('p', { class: 'hint' }, '충돌 없이 머지됩니다. 머지한 뒤 검사를 한 번 돌려 보세요.');
+  return h(
+    'div',
+    { class: 'warn-box drift' },
+    h('b', null, icon('warn'), ` 기본 브랜치(${info.defaultBranch})가 앞으로 갔습니다`),
+    h('p', null, `이 의뢰를 시작한 뒤 기본 브랜치에 커밋 ${info.behind}개가 새로 들어왔습니다. 이 변경은 그 커밋들과 함께 검사되지 않았습니다.`),
+    conflict,
   );
 }
 

@@ -20,6 +20,7 @@ describe('엔진 정상 경로', () => {
     const info = h.engine.finalGateInfo(run.id);
     expect(info.commits).toBe(3); // spec, 구현, report
     expect(info.risky).toEqual([]);
+    expect(info).toMatchObject({ defaultBranch: 'main', behind: 0, conflicts: [] });
 
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     r = await h.engine.advance(run.id);
@@ -316,5 +317,24 @@ describe('무결성과 실패 처리', () => {
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     r = await h.engine.advance(run.id);
     expect(r.status).toBe('done');
+  }, 60_000);
+
+  it('의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면 최종 결재에 알리고, 충돌할 파일을 미리 보여 준다', async () => {
+    const h = harness();
+    const run = h.engine.createRun('sample', 'x');
+    await h.engine.advance(run.id);
+    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+    await h.engine.advance(run.id);
+    expect(h.engine.finalGateInfo(run.id)).toMatchObject({ behind: 0, conflicts: [] });
+    // 사용자가 그사이 main에 다른 파일을 커밋함: 충돌은 없지만 함께 검사되지 않았다
+    writeFileSync(path.join(h.t.repo, 'NOTES.md'), '메모\n');
+    git(h.t.repo, 'add', 'NOTES.md');
+    git(h.t.repo, 'commit', '-q', '-m', '메모');
+    expect(h.engine.finalGateInfo(run.id)).toMatchObject({ behind: 1, conflicts: [] });
+    // 같은 파일을 고친 커밋: 지금 머지하면 충돌한다 (사용자 작업 트리는 건드리지 않음)
+    writeFileSync(path.join(h.t.repo, 'src', 'cart.js'), '// main에서 바꿈\n');
+    git(h.t.repo, 'commit', '-q', '-am', '장바구니 바꿈');
+    expect(h.engine.finalGateInfo(run.id)).toMatchObject({ behind: 2, conflicts: ['src/cart.js'] });
+    expect(git(h.t.repo, 'status', '--porcelain')).toBe('');
   }, 60_000);
 });

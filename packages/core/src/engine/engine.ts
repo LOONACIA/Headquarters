@@ -68,6 +68,36 @@ export type DesignDecision =
   | { action: 'approve'; slug?: string }
   | { action: 'revise'; answers: Record<string, string>; feedback: string }
   | { action: 'cancel' };
+/** 최종 게이트 정보 */
+export interface FinalGateInfo {
+  branch: string;
+  base: string;
+  head: string;
+  /** 머지할 기본 브랜치 */
+  defaultBranch: string;
+  /** 이 실행이 시작한 뒤 기본 브랜치에 새로 들어온 커밋 수. 0이 아니면 이 변경은 그 커밋들과 함께 검사되지 않았다 */
+  behind: number;
+  /** behind > 0일 때 지금 머지하면 충돌하는 파일 (없으면 빈 배열, 확인하지 못하면 null) */
+  conflicts: string[] | null;
+  commits: number;
+  stat: string;
+  report: unknown;
+  risky: string[];
+  completion: 'merge' | 'pr';
+  remote: string | null;
+}
+
+/** 기본 브랜치가 base에서 얼마나 앞서 갔는지, 지금 머지하면 충돌하는지 (작업 트리를 건드리지 않는 merge-tree로 확인) */
+export function baseDrift(repo: string, defaultBranch: string, base: string, head: string): { behind: number; conflicts: string[] | null } {
+  const count = gitRaw(repo, ['rev-list', '--count', `${base}..refs/heads/${defaultBranch}`]);
+  const behind = count.code === 0 ? Number(count.stdout.trim()) || 0 : 0;
+  if (behind === 0) return { behind, conflicts: [] };
+  const mt = gitRaw(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', `refs/heads/${defaultBranch}`, head]);
+  if (mt.code !== 0 && mt.code !== 1) return { behind, conflicts: null };
+  const files = mt.stdout.split('\n').slice(1).map((x) => x.trim()).filter(Boolean);
+  return { behind, conflicts: mt.code === 1 ? [...new Set(files)] : [] };
+}
+
 /** merge: 기본 브랜치에 로컬 머지, pr: 브랜치를 push하고 PR (설계 9절) */
 export type FinalDecision = { action: 'merge' } | { action: 'pr' } | { action: 'cancel' };
 
@@ -1775,7 +1805,7 @@ export class Engine {
   }
 
   /** 최종 게이트에 보여 줄 정보 */
-  finalGateInfo(runId: string): { branch: string; base: string; head: string; commits: number; stat: string; report: unknown; risky: string[]; completion: 'merge' | 'pr'; remote: string | null } {
+  finalGateInfo(runId: string): FinalGateInfo {
     const run = this.#mustRun(runId);
     const wt = this.#worktree(run);
     const base = run.baseCommit as string;
@@ -1785,10 +1815,13 @@ export class Engine {
     const report = this.store.lastSucceededStage(runId, 'verify')?.output;
     const project = this.#mustProject(run.projectId);
     const remote = gitRaw(project.repoPath, ['remote', 'get-url', PR_REMOTE]);
+    const drift = baseDrift(project.repoPath, project.defaultBranch, base, head);
     return {
       branch: run.branch ?? '',
       base,
       head,
+      defaultBranch: project.defaultBranch,
+      ...drift,
       commits: Number(git(wt, 'rev-list', '--count', `${base}..HEAD`)),
       stat: git(wt, 'diff', '--stat', `${base}..HEAD`),
       report,
