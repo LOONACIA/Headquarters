@@ -565,7 +565,18 @@ export class Engine {
   #cleanupWorktree(run: Run): void {
     if (!run.worktreePath) return;
     const project = this.store.getProject(run.projectId);
-    if (project && existsSync(run.worktreePath)) removeWorktree(project.repoPath, run.worktreePath);
+    if (project && existsSync(run.worktreePath)) this.#removeWorktree(run, project.repoPath);
+  }
+
+  /** worktree 정리는 뒷정리라서 실패해도 실행을 멈추지 않는다. 남은 폴더는 경고로 알린다 */
+  #removeWorktree(run: Run, repo: string): void {
+    if (!run.worktreePath) return;
+    try {
+      removeWorktree(repo, run.worktreePath);
+    } catch (e) {
+      gitRaw(repo, ['worktree', 'prune']);
+      this.#log(run.id, 'warn', `worktree를 지우지 못했습니다 (${e instanceof Error ? e.message : String(e)}). 다른 프로세스가 쓰고 있을 수 있습니다. 나중에 직접 지우세요: ${run.worktreePath}`);
+    }
   }
 
   /** 단계가 실패했을 때: 1회 자동 재시도, 또 실패하면 사람에게 */
@@ -1391,7 +1402,7 @@ export class Engine {
     }
     this.store.updateRun(run.id, { prUrl: url });
     // PR이 머지될 때까지 브랜치는 남기고 worktree만 정리한다
-    if (run.worktreePath) removeWorktree(repo, run.worktreePath);
+    this.#removeWorktree(run, repo);
     this.#endStage(run, stage, 'pr', { url, branch });
     this.emit(run.id, { type: 'pr.created', url, branch });
     this.#move(run, 'done', {}, `PR을 만들었습니다: ${url}`);
@@ -1448,7 +1459,7 @@ export class Engine {
       return this.#escalate(run, reason, 'merge');
     }
     const mergeCommit = headCommit(repo);
-    if (run.worktreePath) removeWorktree(repo, run.worktreePath);
+    this.#removeWorktree(run, repo);
     gitRaw(repo, ['branch', '-d', branch]);
     this.#endStage(run, stage, 'merged', { mergeCommit, branch });
     this.#move(run, 'done', {}, `${project.defaultBranch}에 머지함 (${mergeCommit.slice(0, 7)})`);

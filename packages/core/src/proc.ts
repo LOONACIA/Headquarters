@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
+import { DescendantWatch } from './orphans.js';
 
 /** 구독 로그인을 강제하려고 자식 환경에서 지우는 API 키 (설계 4.3절). */
 export const SCRUBBED_ENV_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY'] as const;
@@ -49,6 +50,8 @@ export interface SpawnLinesOptions {
   signal?: AbortSignal;
   /** 비어 있지 않은 stdout 줄마다 호출된다 (앞뒤 공백 제거). 예외는 `lineErrors`에 모은다. */
   onLine?: (line: string) => void;
+  /** 끝난 뒤 남은 자손 프로세스를 종료한다 (Windows. 에이전트 CLI용, orphans.ts) */
+  reapOrphans?: boolean;
 }
 
 export interface ProcExit {
@@ -62,6 +65,8 @@ export interface ProcExit {
   stderrTail: string;
   /** onLine 예외, 파이프 정리 같은 내부 경고 */
   warnings: string[];
+  /** 끝난 뒤 남아 있어 종료한 자손 프로세스 (이름 pid) */
+  reaped?: string[];
 }
 
 export interface LineProcess {
@@ -87,6 +92,7 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
   });
   const out = o.stdoutFile ? createWriteStream(o.stdoutFile) : undefined;
   const err = o.stderrFile ? createWriteStream(o.stderrFile) : undefined;
+  const watch = o.reapOrphans && child.pid !== undefined ? new DescendantWatch(child.pid, t0) : undefined;
 
   let buf = '';
   let stderrTail = '';
@@ -152,7 +158,9 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
       if (buf.trim()) emit(buf);
       buf = '';
       await Promise.all([closeStream(out), closeStream(err)]);
-      resolve({ code, signal: sig, durationMs: Date.now() - t0, timedOut, cancelled, spawnError, stderrTail, warnings });
+      const reaped = watch ? (await watch.reap()).map((p) => `${p.name} ${p.pid}`) : [];
+      if (reaped.length) warnings.push(`끝난 뒤 남은 하위 프로세스 ${reaped.length}개를 종료했습니다: ${reaped.join(', ')}`);
+      resolve({ code, signal: sig, durationMs: Date.now() - t0, timedOut, cancelled, spawnError, stderrTail, warnings, ...(reaped.length ? { reaped } : {}) });
     };
     child.on('error', (e) => {
       spawnError = e.message;

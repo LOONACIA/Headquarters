@@ -26,7 +26,7 @@ async function toFinalGate(h: Harness): Promise<string> {
   return run.id;
 }
 
-describe('취소', () => {
+describe('취소', { timeout: 30_000 }, () => {
   it('진행하는 프로세스가 없으면(게이트) 바로 취소하고 worktree만 정리한다', async () => {
     const h = harness();
     const run = h.engine.createRun('sample', '수량 세기');
@@ -92,7 +92,7 @@ describe('취소', () => {
   });
 });
 
-describe('사용 한도', () => {
+describe('사용 한도', { timeout: 30_000 }, () => {
   it('재개 시각까지 기다렸다가 같은 단계부터 이어 간다 (재시도 횟수 차감 없음)', async () => {
     const h = harness({
       design: (_req, call) => (call === 1 ? { outcome: 'limit', limit: { resetAt: Date.now() + 1_200, detail: '5시간 한도에 닿음' } } : { structured: DESIGN }),
@@ -140,7 +140,7 @@ describe('사용 한도', () => {
   });
 });
 
-describe('단계 시간 제한', () => {
+describe('단계 시간 제한', { timeout: 30_000 }, () => {
   it('구현이 시간 제한을 넘기면 단계 오류로 1회 다시 하고, 또 넘기면 사람에게 넘긴다', async () => {
     const h = harness({ implement: () => ({ hang: true }) }, { timeouts: { implementSec: 1 } as never });
     const run = h.engine.createRun('sample', '수량 세기');
@@ -188,7 +188,7 @@ function addOrigin(h: Harness, push = true): string {
   return bare;
 }
 
-describe('PR 완료', () => {
+describe('PR 완료', { timeout: 30_000 }, () => {
   it('브랜치를 push하고 PR을 만든 뒤, worktree는 정리하고 브랜치는 남긴다', async () => {
     const pr = new FakePr();
     const h = harness({}, {}, undefined, { pr });

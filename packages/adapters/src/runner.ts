@@ -98,6 +98,8 @@ export function runProcess<S extends BaseState>(spec: ProcessRunSpec<S>): AgentR
     stderrFile: files.stderr,
     timeoutMs: req.timeoutMs,
     ...(req.signal ? { signal: req.signal } : {}),
+    // Codex의 명령 실행기 등 에이전트가 남긴 프로세스가 worktree를 붙잡지 않게 (M7)
+    reapOrphans: true,
     onLine: (line) => {
       let obj: unknown;
       try {
