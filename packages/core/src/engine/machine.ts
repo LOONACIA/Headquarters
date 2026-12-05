@@ -2,12 +2,14 @@
 import { TERMINAL_STATUSES, type GateKind, type RunStatus } from '../events.js';
 
 const FORWARD: Record<RunStatus, readonly RunStatus[]> = {
-  queued: ['designing'],
+  // 단독 실행(비교 실험)은 설계 없이 바로 구현
+  queued: ['designing', 'implementing'],
   designing: ['awaiting_design_approval'],
   awaiting_design_approval: ['designing', 'implementing'],
   implementing: ['checking'],
   checking: ['verifying', 'implementing'],
-  verifying: ['awaiting_final_approval', 'implementing', 'designing', 'verifying'],
+  // done: 단독 실행은 채점(검증)으로 끝난다
+  verifying: ['awaiting_final_approval', 'implementing', 'designing', 'verifying', 'done'],
   awaiting_final_approval: ['completing'],
   completing: ['done', 'awaiting_final_approval'],
   // 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝)

@@ -8,6 +8,13 @@ import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, t
 
 export const CLAUDE_ID = 'claude-code';
 const READ_ONLY_TOOLS = 'Read,Grep,Glob';
+/**
+ * 쓰기 모드(단독 실행)의 도구. 바깥으로 나가는 도구(웹, 예약, 알림, 하위 에이전트 등)는 뺀다.
+ * Windows에는 Claude용 OS 샌드박스가 없다(S10). 파일 도구는 작업 폴더 밖이 거부되지만,
+ * Bash·PowerShell은 전체 허용이라 명령이 worktree 밖에 쓰는 것은 막지 못한다 (결정 41).
+ */
+const WRITE_TOOLS = 'Read,Grep,Glob,Edit,Write,Bash,PowerShell';
+const WRITE_ALLOWED = 'Bash,PowerShell';
 
 export interface ClaudeAdapterOptions {
   /** 기본: PATH의 `claude` (네이티브 설치 claude.exe) */
@@ -16,10 +23,7 @@ export interface ClaudeAdapterOptions {
 }
 
 export function claudeArgs(req: AgentRunRequest): string[] {
-  if (req.access !== 'read-only') {
-    // 단독 실행(solo)의 쓰기 모드는 S10 검증 뒤에 정한다 (②계획 M6).
-    throw new Error('Claude 어댑터는 아직 읽기 전용만 지원합니다 (쓰기 모드는 S10 검증 후)');
-  }
+  const write = req.access === 'workspace-write';
   const useUser = req.isolation.userSkills || req.isolation.userConfig;
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none'];
   // 사용자 MCP를 쓰기로 했으면 --strict-mcp-config를 빼야 사용자 MCP가 들어온다.
@@ -28,8 +32,10 @@ export function claudeArgs(req: AgentRunRequest): string[] {
   if (req.model) args.push('--model', req.model);
   if (req.resumeSessionId) args.push('--resume', req.resumeSessionId);
   if (req.outputSchema) args.push('--json-schema', JSON.stringify(req.outputSchema));
+  // 쓰기 모드: 파일 편집은 자동 승인(작업 폴더 안만), 명령은 전체 허용. 그 밖의 권한 요청은 자동 거부
+  if (write) args.push('--permission-mode', 'acceptEdits', '--allowedTools', WRITE_ALLOWED);
   // 가변 인자 옵션은 뒤 인자를 삼키므로 맨 끝에 둔다 (S2).
-  args.push('--tools', READ_ONLY_TOOLS);
+  args.push('--tools', write ? WRITE_TOOLS : READ_ONLY_TOOLS);
   return args;
 }
 

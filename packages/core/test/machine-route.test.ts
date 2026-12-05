@@ -34,8 +34,11 @@ describe('상태 전이', () => {
     }
   });
 
-  it('건너뛰기와 같은 상태 재진입은 막는다 (blocked 재검증만 예외)', () => {
-    expect(canTransition('queued', 'implementing')).toBe(false);
+  it('건너뛰기와 같은 상태 재진입은 막는다 (blocked 재검증, 단독 실행만 예외)', () => {
+    expect(canTransition('queued', 'checking')).toBe(false);
+    // 단독 실행: 설계 없이 바로 구현, 채점(검증)으로 끝
+    expect(canTransition('queued', 'implementing')).toBe(true);
+    expect(canTransition('verifying', 'done')).toBe(true);
     expect(canTransition('designing', 'designing')).toBe(false);
     expect(canTransition('implementing', 'verifying')).toBe(false);
     expect(canTransition('verifying', 'verifying')).toBe(true);

@@ -5,6 +5,7 @@ import { appDataRoot } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
 import { cancelCommand } from './commands/cancel.js';
 import { doctor } from './commands/doctor.js';
+import { experimentCommand } from './commands/experiment.js';
 import { projectCommand } from './commands/project.js';
 import { resumeCommand, runCommand } from './commands/run.js';
 import { listCommand, logCommand, statusCommand } from './commands/status.js';
@@ -30,7 +31,7 @@ const COMMANDS: Command[] = [
   { name: 'list', summary: '최근 실행 목록', run: listCommand },
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
   { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
-  { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표)', milestone: 'M6' },
+  { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표와 CSV)', run: experimentCommand },
 ];
 
 function help(): string {

@@ -166,6 +166,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true -c windows.sandbox="elevated" <격리> --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
 | 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
+| 단독 실행 (②의 비교 실험, Claude) | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell`. Codex를 고르면 구현 명령과 같다. |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
@@ -439,6 +440,20 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 - **채점**: 사람이 승인한 acceptance.json을 기준으로, 파이프라인과 같은 정해진 검사와 같은 검증 에이전트를 쓴다.
 - **지표**: 기준 통과율, 재시도 횟수, 소요 시간, 비용, 사람 개입 횟수
 - 단독 실행 결과는 머지하지 않는다.
+- **진행 (②에서 구현)**
+  - `hq experiment "<목표>"`는 파이프라인을 끝까지 돌린 뒤 단독 실행을 시작한다. `hq experiment --from <실행>`은 이미 설계가 승인된 파이프라인 실행에서 단독 실행만 한다.
+  - 단독 실행은 파이프라인 실행의 base 커밋, 설정(검사, 검증 에이전트, 모델, 격리)을 그대로 쓰고, 승인된 spec과 acceptance.json은 채점용으로만 가져온다.
+  - 상태는 `queued → implementing → checking → verifying → done`이다. 설치와 기준선은 파이프라인과 같고(기준선은 캐시), 재시도는 없다. 검사가 실패해도 그대로 검증해서 채점한다. 판단하지 못한 기준(blocked)만 한 번 다시 검증한다.
+  - 중단·사용 한도·단계 오류는 파이프라인과 같이 처리한다(같은 세션으로 이어 가기, 1회 자동 재시도 뒤 사람에게). 사람에게 넘기면 "같은 단계 다시"와 "취소"만 고를 수 있다.
+  - 브랜치는 `hq/<날짜>-<slug>-solo`. 구현 커밋과 report만 들어 있고 worktree는 끝나면 정리한다.
+  - Claude로 단독 실행할 때는 명령 전체를 허용한다(결정 41, S10). Windows에는 OS 샌드박스가 없어 명령이 worktree 밖에 쓰는 것을 막지 못한다.
+- **지표 계산** (`hq experiment report`, 표와 CSV)
+  - 기준 통과율: 마지막 검증의 pass / 기준 수.
+  - 재시도: 구현 회차, 구현 재시도, 설계 복귀, 검증 회차.
+  - 시간: 단계 시간의 합. 게이트·사용 한도 대기는 단계가 아니라서 빠진다. 기준선(캐시 여부가 다름)과 완료(머지·PR은 파이프라인만)도 뺀다.
+  - 비용: 에이전트별 호출 수, 시간, 토큰(입력·캐시·출력), 비용. 비용은 Claude만 알려 준다.
+  - 사람 개입: 게이트 결정 수와 그중 길드장 호출 응답 수. 개발용 자동 결정도 센다.
+  - 같은 조건인지: 채점 기준의 설계 회차, 검증 에이전트·모델·격리 설정, 두 쪽에서 모두 쓴 에이전트의 격리 설정을 기록에서 비교해 표에 표시한다.
 - **MVP 성공 기준**: 실제 저장소의 태스크 3~5개가 사람 개입을 최소로 하고 끝까지 통과한다.
 
 ## 14. 개발 순서
@@ -524,6 +539,8 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 38 | UI 일정 | 화면은 ③에서. ②에서는 콘셉트 문서와 화면용 이벤트만 |
 | 39 | PR 완료 확인 범위 | ②에서는 로컬 bare 저장소(origin)와 가짜 gh로 확인. 실제 GitHub PR은 M7 실제 저장소에서 처음 만든다 |
 | 40 | 프로젝트 등록 | 설정 옵션을 주지 않으면 Claude가 저장소를 읽기만 하고 설치 명령·검사·개발 서버를 제안, 사람이 확인·편집한 뒤 등록 |
+| 41 | 단독 실행 권한 (S10) | 기본 Claude Code, 명령(Bash·PowerShell) 전체 허용. 파일 도구는 작업 폴더 안만. Windows에 OS 샌드박스가 없어 명령의 worktree 밖 쓰기는 막지 못함(위험을 알고 Codex와 능력을 맞춤) |
+| 42 | 비교 실험 진행 | 파이프라인을 끝낸 뒤 같은 base에서 단독 실행. 단독 실행은 재시도 없이 한 번, 같은 검사·검증으로 채점, blocked만 1회 재검증 (자율 결정, [review-decisions.md](review-decisions.md)) |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도

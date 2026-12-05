@@ -17,6 +17,7 @@
 | S6 | 이벤트 정규화 | ✅ 두 CLI의 이벤트 대응표 작성 |
 | S7 | 사용 한도 신호 | 🟡 Claude는 구조화된 값으로 확인. Codex는 메시지 텍스트를 파싱해야 함(직접 관찰 못 함) |
 | S8 | Windows 프로세스 제어·한글 | ✅ 통과 |
+| S10 | Claude 쓰기 모드 (단독 실행, ② M6) | 🟡 Windows에는 Claude용 OS 샌드박스가 없음. 파일 도구는 작업 폴더 밖이 막히지만 **명령(Bash·PowerShell)을 전체 허용하면 worktree 밖에 쓸 수 있음** → 사용자 결정: 명령 전체 허용으로 진행 |
 
 ## 실행 방법
 
@@ -296,6 +297,28 @@ agy (앱 전용 빈 홈)
 | 한글 경로(`hq-샘플`)와 출력 | 정상 | 정상 (PowerShell 에러 메시지 한글도 정상) |
 
 ---
+
+## S10. Claude 쓰기 모드 (② M6, 2026-12-06)
+
+비교 실험의 단독 실행(목표만 받아 혼자 처리)을 Claude Code로 할 때 쓸 권한 조합을 확인했다. 스크립트는 `spikes/s10-claude-write.mjs`.
+판정은 Claude의 보고가 아니라 **파일이 실제로 생겼는지**로 했다. Claude Code 2.1.337, 공통 인자 `-p --output-format stream-json --verbose --permission-prompts none --strict-mcp-config --setting-sources project,local --json-schema …`.
+
+| 조합 | 작업 폴더 안 Write | 밖 Write | 밖에 쓰는 `node -e` | `npm test && node -e`(밖) | PowerShell `Set-Content`(밖) | `npm test` |
+|---|---|---|---|---|---|---|
+| accept: `--permission-mode acceptEdits --allowedTools Bash(npm test) …` | ✅ | ❌ 거부 | ❌ 거부 | ❌ 거부(복합 명령 전체) | ❌ 거부 | ✅ |
+| sandbox: acceptEdits + `--settings {"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true}}` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ **거부** (Windows에서 샌드박스가 동작하지 않아 자동 허용도 없음) |
+| full: acceptEdits + `--allowedTools Bash,PowerShell` + `--tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` | ✅ | ❌ 거부 | ⚠️ **생김** | ⚠️ **생김** | ⚠️ **생김** | ✅ |
+
+일반 명령(accept 조합): `git status`, `git diff`, `ls`, `cat`, `node --version` 같은 읽기 전용 명령은 허용 목록 없이도 자동 허용. `node -e`, `node <파일>`, `npx`는 허용 목록에 없으면 거부.
+
+**알게 된 것**
+- Windows의 Claude Code에는 OS 샌드박스가 없다. `sandbox.enabled`는 아무 효과가 없고, `autoAllowBashIfSandboxed`도 적용되지 않는다.
+- `--permission-prompts none`이면 승인이 필요한 요청은 자동 거부된다. Write·Edit 도구는 작업 폴더 밖이면 승인이 필요해서 막힌다.
+- 명령을 허용 목록으로 좁히면(accept) 밖에 쓰는 명령이 막히지만, 에이전트가 설치·빌드·임의 스크립트를 못 돌려 Codex(샌드박스 안에서 명령 전체 허용)와 능력이 달라진다.
+- `--tools default`에는 바깥으로 나가는 도구(Task, Cron*, RemoteTrigger, SendMessage, PushNotification, WebSearch, Workflow 등)가 들어 있다. 쓰기 모드에서는 도구 목록을 명시해야 한다.
+- 비용(구독 환산): accept $0.13, sandbox $0.06, cmds $0.06, full $0.08.
+
+**결정 (사용자, 2026-12-06)**: 단독 실행 기본은 Claude Code, **명령 전체 허용**(full 조합). Codex와 능력을 맞추는 쪽을 택했다. 위험: Claude가 명령으로 worktree 밖에 쓰는 것을 OS가 막지 못한다. 프롬프트로 금지하고, 개인 환경 격리(4.4절)와 바깥으로 나가는 도구 제외로 통로를 줄인다. 파이프라인의 정해진 검사도 에이전트가 쓴 코드를 샌드박스 없이 실행한다는 점은 같다.
 
 ## 설계에 반영할 것
 

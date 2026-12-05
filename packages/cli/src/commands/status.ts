@@ -51,7 +51,7 @@ const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], stri
 
 function printStatus(store: Store, run: Run): void {
   const lines: string[] = [
-    `실행 ${run.id} · 프로젝트 ${run.projectId}`,
+    `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ` · 단독 실행 (${run.soloAgent}, 채점 기준: ${run.specFrom})` : ''}`,
     `의뢰: ${run.goal}`,
     `상태: ${STATUS_LABEL[run.status]}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
   ];
@@ -114,7 +114,7 @@ export async function listCommand(argv: string[]): Promise<number> {
     for (const r of runs) {
       const t = new Date(r.updatedAt);
       const when = `${t.getMonth() + 1}/${t.getDate()} ${clock(t.getTime()).slice(0, 5)}`;
-      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(STATUS_LABEL[r.status], 20)} ${when.padStart(11)}  ${truncate(r.goal, 50)}`);
+      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(STATUS_LABEL[r.status], 20)} ${when.padStart(11)}  ${r.kind === 'solo' ? `[단독] ` : ''}${truncate(r.goal, r.kind === 'solo' ? 43 : 50)}`);
     }
     return 0;
   } finally {

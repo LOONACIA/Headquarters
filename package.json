@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "hq": "tsc -b && node packages/cli/dist/main.js",
     "smoke": "tsc -b && node scripts/smoke.mjs",
-    "check:cancel": "tsc -b && node scripts/check-cancel.mjs"
+    "check:cancel": "tsc -b && node scripts/check-cancel.mjs",
+    "experiment:sample": "tsc -b && node scripts/experiment-sample.mjs"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

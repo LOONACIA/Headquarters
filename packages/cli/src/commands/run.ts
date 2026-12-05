@@ -38,7 +38,7 @@ const COMMON = {
   help: { type: 'boolean', short: 'h' },
 } as const;
 
-function gateOptions(values: { 'auto-approve-design'?: boolean; 'auto-final'?: string }): GateOptions {
+export function gateOptions(values: { 'auto-approve-design'?: boolean; 'auto-final'?: string }): GateOptions {
   const autoFinal = values['auto-final'];
   if (autoFinal !== undefined && autoFinal !== 'merge' && autoFinal !== 'pr' && autoFinal !== 'cancel') throw new CliError('--auto-final은 merge, pr, cancel 중 하나');
   return { ...(values['auto-approve-design'] ? { autoApproveDesign: true } : {}), ...(autoFinal ? { autoFinal } : {}) };
@@ -50,10 +50,8 @@ export async function runCommand(argv: string[]): Promise<number> {
     console.log(RUN_HELP);
     return 0;
   }
-  let goal = positionals.join(' ');
-  if (!goal && values['goal-file']) goal = readFileSync(values['goal-file'], 'utf8');
-  if (!goal && !process.stdin.isTTY) goal = readFileSync(0, 'utf8');
-  if (!goal.trim()) {
+  const goal = readGoal(positionals, values['goal-file']);
+  if (!goal) {
     console.error(`목표가 없습니다.\n\n${RUN_HELP}`);
     return 2;
   }
@@ -68,6 +66,14 @@ export async function runCommand(argv: string[]): Promise<number> {
   } finally {
     ctx.store.close();
   }
+}
+
+/** 목표: 위치 인자, --goal-file, stdin 순서. 없으면 빈 문자열 */
+export function readGoal(positionals: string[], goalFile: string | undefined): string {
+  let goal = positionals.join(' ');
+  if (!goal && goalFile) goal = readFileSync(goalFile, 'utf8');
+  if (!goal && !process.stdin.isTTY) goal = readFileSync(0, 'utf8');
+  return goal.trim();
 }
 
 export async function resumeCommand(argv: string[]): Promise<number> {
@@ -187,4 +193,5 @@ function printSummary(run: Run): void {
   console.log(`\n실행 ${run.id}: ${STATUS_LABEL[run.status]}${run.statusReason ? ` — ${run.statusReason}` : ''}`);
   if (run.prUrl) console.log(`PR: ${run.prUrl}`);
   if (run.branch) console.log(`브랜치: ${run.branch}${run.runDir ? `, 기록: ${run.runDir}` : ''}`);
+  if (run.kind === 'solo') console.log(`단독 실행 (${run.soloAgent}) · 채점 기준: ${run.specFrom}에서 승인된 것 · 비교 표: hq experiment report ${run.id}`);
 }

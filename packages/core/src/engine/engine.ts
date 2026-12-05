@@ -3,6 +3,7 @@
 // - 게이트 결정은 decisions 테이블에 저장되는 입력값이다. CLI와 ③ 데스크톱 앱이 같은 경로를 쓴다.
 // - 단계 실행기는 멱등이다. 중단된 단계는 같은 회차로 다시 실행한다.
 // - 검사 실패, 검증 fail·blocked는 route()로 구현 재시도, 재검증, 재설계, 사람에게 넘김 중 하나로 보낸다 (설계 3.2절).
+// - 단독 실행(비교 실험, 설계 13절)은 같은 base에서 한 에이전트가 목표만 받아 처리하고, 같은 검사와 검증으로 채점한 뒤 끝난다.
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,6 +34,8 @@ import {
   DesignOutputSchema,
   formatZodError,
   ImplementOutputSchema,
+  SOLO_AGENTS,
+  SoloOutputSchema,
   VerifyOutputSchema,
   type Criterion,
   type DesignOutput,
@@ -47,6 +50,7 @@ import { assertTransition, gateOf, isTerminal } from './machine.js';
 import {
   designPrompt,
   implementPrompt,
+  soloPrompt,
   verifyE2eJudgePrompt,
   verifyE2eWritePrompt,
   verifyPrompt,
@@ -195,11 +199,25 @@ type AgentOutcome<T> =
   | { kind: 'limit'; resetAt?: number; detail: string; agent: string }
   | { kind: 'failed'; message: string };
 
-const ROLE_TIMEOUT: Record<'design' | 'implement' | 'verify', 'designSec' | 'implementSec' | 'verifySec'> = {
-  design: 'designSec',
-  implement: 'implementSec',
-  verify: 'verifySec',
-};
+/** 엔진이 에이전트를 부르는 역할 */
+type EngineRole = 'design' | 'implement' | 'verify' | 'solo';
+
+export type SoloAgent = (typeof SOLO_AGENTS)[number];
+export const DEFAULT_SOLO_AGENT: SoloAgent = 'claude-code';
+
+/** 단독 실행이 채점 기준으로 가져온 승인된 spec (설계 13절) */
+export interface ImportedSpec {
+  from: string;
+  designRound: number;
+  specMarkdown: string;
+  criteria: Criterion[];
+}
+
+/** 역할별 시간 제한(초). 단독 실행은 설계와 구현을 혼자 하므로 둘을 더한다 */
+function roleTimeoutSec(run: Run, role: EngineRole): number {
+  const t = run.config.timeouts;
+  return role === 'design' ? t.designSec : role === 'implement' ? t.implementSec : role === 'verify' ? t.verifySec : t.designSec + t.implementSec;
+}
 
 function defaultIsAlive(pid: number): boolean {
   try {
@@ -239,6 +257,15 @@ function readTail(file: string, bytes: number): string {
 const trimTail = (s: string, n: number) => (s.length > n ? s.slice(-n) : s);
 /** 검사 결과에 남기는 출력 끝부분 (구현 재시도 프롬프트에 넣음) */
 const RETRY_TAIL_CHARS = 4_000;
+
+/** 커밋에 있는 승인된 spec과 acceptance.json */
+export function readSpec(cwd: string, commit: string, runDir: string): { specMarkdown: string; criteria: Criterion[]; designRound: number } {
+  const spec = showFileAt(cwd, commit, `${runDir}/spec.md`);
+  const acceptance = showFileAt(cwd, commit, `${runDir}/acceptance.json`);
+  if (spec === null || acceptance === null) throw new Error(`승인된 spec을 찾을 수 없습니다: ${runDir}`);
+  const a = JSON.parse(acceptance) as { criteria: Criterion[]; designRound?: number };
+  return { specMarkdown: spec, criteria: a.criteria, designRound: a.designRound ?? 0 };
+}
 
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, ' ').trim();
@@ -299,12 +326,43 @@ export class Engine {
     const project = this.store.getProject(projectId);
     if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
     if (!goal.trim()) throw new Error('목표가 비어 있습니다');
+    const id = this.#newRunId();
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config: project.config });
+    this.emit(id, { type: 'run.status', status: 'queued' });
+    return run;
+  }
+
+  #newRunId(): string {
     const date = localDate(this.#now());
     let id = '';
     do id = `${date}-${Math.random().toString(16).slice(2, 6)}`;
     while (this.store.getRun(id));
-    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config: project.config });
-    this.emit(id, { type: 'run.status', status: 'queued' });
+    return id;
+  }
+
+  /**
+   * 비교 실험의 단독 실행을 만든다 (설계 13절).
+   * 설계가 승인된 파이프라인 실행에서 같은 목표, 같은 base 커밋, 같은 설정(검사, 검증 에이전트, 격리)을 쓰고,
+   * 승인된 spec과 완료 기준은 채점용으로만 가져온다 (단독 실행 에이전트에게는 주지 않음).
+   */
+  createSoloRun(fromRunId: string, options: { agent?: string } = {}): Run {
+    const from = this.#mustRun(fromRunId);
+    if (from.kind !== 'pipeline') throw new Error(`파이프라인 실행이 아닙니다: ${from.id}`);
+    if (!from.runDir || !from.baseCommit || !from.lastAppCommit) throw new Error(`설계가 승인되지 않은 실행입니다: ${from.id} (채점할 완료 기준이 없음)`);
+    const agent = options.agent ?? DEFAULT_SOLO_AGENT;
+    if (!(SOLO_AGENTS as readonly string[]).includes(agent)) throw new Error(`단독 실행 에이전트는 ${SOLO_AGENTS.join(', ')} 중 하나입니다: ${agent}`);
+    if (!this.#adapters[agent]) throw new Error(`어댑터가 없습니다: ${agent}`);
+    const project = this.#mustProject(from.projectId);
+    const spec = readSpec(project.repoPath, from.lastAppCommit, from.runDir);
+    const imported: ImportedSpec = { from: from.id, designRound: spec.designRound, specMarkdown: spec.specMarkdown, criteria: spec.criteria };
+    const run = this.store.tx(() => {
+      const id = this.#newRunId();
+      this.store.insertRun({ id, projectId: from.projectId, goal: from.goal, kind: 'solo', config: from.config });
+      const stage = this.store.startStage(id, 'design', 0);
+      this.store.endStage(stage.id, 'succeeded', 'imported', { output: imported, detail: `${from.id}에서 승인된 기준을 가져옴 (채점용)` });
+      return this.store.updateRun(id, { specFrom: from.id, soloAgent: agent, baseCommit: from.baseCommit, slug: from.slug });
+    });
+    this.emit(run.id, { type: 'run.status', status: 'queued' });
     return run;
   }
 
@@ -446,7 +504,8 @@ export class Engine {
   async #step(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
     switch (run.status) {
       case 'queued':
-        this.#prepare(run);
+        if (run.kind === 'solo') this.#prepareSolo(run);
+        else this.#prepare(run);
         return undefined;
       case 'designing':
         return this.#design(run, signal);
@@ -565,6 +624,37 @@ export class Engine {
     this.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base } });
     this.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
     this.#move(run, 'designing', { worktreePath: worktree, baseCommit: base, lastAppCommit: base, designRound: Math.max(run.designRound, 1) });
+  }
+
+  /** 단독 실행 준비: 파이프라인과 같은 base에서 worktree와 브랜치(hq/<날짜>-<slug>-solo)를 만든다 */
+  #prepareSolo(run: Run): void {
+    const project = this.#mustProject(run.projectId);
+    const base = run.baseCommit as string;
+    const stage = this.store.startStage(run.id, 'prepare', 0);
+    this.emit(run.id, { type: 'stage.started', stage: 'prepare', round: 0 });
+    const worktree = run.worktreePath ?? this.paths.worktree(project.id, run.id);
+    if (!(existsSync(worktree) && gitRaw(worktree, ['rev-parse', 'HEAD']).code === 0)) {
+      rmSync(worktree, { recursive: true, force: true });
+      gitRaw(project.repoPath, ['worktree', 'prune']);
+      mkdirSync(path.dirname(worktree), { recursive: true });
+      addWorktreeDetached(project.repoPath, worktree, base);
+    }
+    let { branch, runDir } = run;
+    if (!branch || !runDir) {
+      const date = localDate(this.#now());
+      const stem = `${date}-${run.slug ?? 'goal'}-solo`;
+      let name = stem;
+      for (let n = 2; branchExists(project.repoPath, `hq/${name}`) || existsSync(path.join(project.repoPath, '.headquarters', 'runs', name)); n++) name = `${stem}-${n}`;
+      branch = `hq/${name}`;
+      runDir = `.headquarters/runs/${name}`;
+    }
+    if (currentBranch(worktree) !== branch) {
+      if (branchExists(project.repoPath, branch)) git(worktree, 'switch', '-q', branch);
+      else git(worktree, 'switch', '-q', '-c', branch);
+    }
+    this.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base, branch } });
+    this.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
+    this.#move(run, 'implementing', { worktreePath: worktree, lastAppCommit: base, branch, runDir });
   }
 
   // ---------- 설계 ----------
@@ -701,6 +791,7 @@ export class Engine {
     const newAttempt = run.implAttempt === 0 || !last || last.round !== run.implAttempt || last.status === 'succeeded';
     if (newAttempt) run = this.store.updateRun(run.id, { implAttempt: run.implAttempt + 1 });
     const attempt = run.implAttempt;
+    if (run.kind === 'solo') return this.#solo(run, newAttempt, signal);
     const input = run.stageInput.implement;
     const retry = input && input.kind !== 'respec' ? this.#retryInput(input) : undefined;
     // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도: Codex 자기 스레드(설계 6절). 설계 복귀 뒤: 새 스레드
@@ -724,17 +815,40 @@ export class Engine {
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
 
-    run = this.#mustRun(run.id);
+    this.#afterImplement(run.id, stage, r.data, r.result.sessionId, `hq: implement attempt ${attempt} (run ${run.id})`);
+    return undefined;
+  }
+
+  /** 구현이 끝난 뒤: 보호 파일 복구, 앱 커밋, 검사로 */
+  #afterImplement(runId: string, stage: Stage, data: Record<string, unknown>, sessionId: string | undefined, message: string): void {
+    const run = this.#mustRun(runId);
     const integrity = this.#protectAfterImplement(run);
-    const commit = commitAll(this.#worktree(run), `hq: implement attempt ${attempt} (run ${run.id})`, { exclude: run.setupExcludes });
-    if (!commit) this.#log(run.id, 'warn', `구현 ${attempt}회차에서 바뀐 파일이 없습니다`);
+    const commit = commitAll(this.#worktree(run), message, { exclude: run.setupExcludes });
+    if (!commit) this.#log(run.id, 'warn', `구현 ${stage.round}회차에서 바뀐 파일이 없습니다`);
     this.store.tx(() => {
       const { implement: _done, ...rest } = run.stageInput;
-      const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(r.result.sessionId ? { implSessionId: r.result.sessionId } : {}) });
-      this.#endStage(run, stage, 'ok', { ...r.data, integrity, commit } satisfies ImplementOutput & Record<string, unknown>);
-      this.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.implement, to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
+      const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(sessionId ? { implSessionId: sessionId } : {}) });
+      this.#endStage(run, stage, 'ok', { ...data, integrity, commit });
+      this.emit(run.id, { type: 'artifact.handoff', from: this.#agentFor(run, run.kind === 'solo' ? 'solo' : 'implement'), to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
       this.#move(next, 'checking');
     });
+  }
+
+  /** 단독 실행: 원래 목표만 주고 한 번에 끝까지 (재시도 없음). 중단·오류 뒤에는 같은 세션으로 이어 간다 */
+  async #solo(run: Run, newAttempt: boolean, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    const mode = !newAttempt && run.implSessionId ? 'continue' : 'new';
+    const stage = this.#startStage(run, 'implement', run.implAttempt, 'solo');
+    const prompt = soloPrompt({
+      goal: run.goal,
+      guidelines: this.#guidelines(run),
+      checks: run.config.checks,
+      baselineFailures: this.#baselineFailures(run),
+      ...(run.config.devServer ? { devServer: run.config.devServer } : {}),
+      mode,
+    });
+    const r = await this.#runAgent(run, stage, 'solo', prompt, SoloOutputSchema, 'workspace-write', signal, mode === 'continue' && run.implSessionId ? { resumeSessionId: run.implSessionId } : {});
+    if (r.kind !== 'ok') return this.#agentStop(run, stage, r);
+    this.#afterImplement(run.id, stage, r.data, r.result.sessionId, `hq: solo attempt ${run.implAttempt} (run ${run.id})`);
     return undefined;
   }
 
@@ -872,7 +986,10 @@ export class Engine {
     const failed = results.filter((r) => !r.passed);
     this.store.endStage(stage.id, failed.length ? 'failed' : 'succeeded', failed.length ? 'fail' : 'pass', { output: results });
     this.emit(run.id, { type: 'stage.ended', stage: 'checks', round, outcome: failed.length ? 'fail' : 'pass' });
-    if (failed.length) {
+    if (failed.length && run.kind === 'solo') {
+      // 단독 실행은 재시도하지 않는다. 검사 결과를 그대로 두고 채점(검증)한다
+      this.#log(run.id, 'info', `검사 실패(${failed.map((f) => f.name).join(', ')}). 단독 실행은 재시도 없이 채점합니다`);
+    } else if (failed.length) {
       // 검사가 실패하면 검증 없이 바로 구현 재시도 (설계 7.1절)
       const decision = routeChecksFailure(run.implRetries, run.config.maxImplRetries, failed.map((f) => f.name));
       return this.store.tx(() => this.#applyRoute(run, decision, { kind: 'checks', checks: failed }));
@@ -912,16 +1029,24 @@ export class Engine {
     const counts = countVerdicts(results);
     const implStage = this.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
     const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
-    const decision = route({
-      checksPassed: checks.every((c) => c.passed),
-      results,
-      reverifiedThisAttempt: run.reverifiedAttempt === run.implAttempt,
-      designReturns: run.designReturns,
-      maxDesignReturns: MAX_DESIGN_RETURNS,
-      implRetries: run.implRetries,
-      maxImplRetries: run.config.maxImplRetries,
-    });
+    const solo = run.kind === 'solo';
+    // 단독 실행: 판단하지 못한 기준(blocked)만 한 번 다시 검증하고, 아니면 채점을 끝낸다
+    const soloNext: 'reverify' | 'done' = counts.blocked > 0 && run.reverifiedAttempt !== run.implAttempt ? 'reverify' : 'done';
+    const decision: RouteDecision = solo
+      ? soloNext === 'reverify'
+        ? { action: 'reverify', blocked: results.filter((x) => x.verdict === 'blocked').map((x) => x.id) }
+        : { action: 'final' }
+      : route({
+          checksPassed: checks.every((c) => c.passed),
+          results,
+          reverifiedThisAttempt: run.reverifiedAttempt === run.implAttempt,
+          designReturns: run.designReturns,
+          maxDesignReturns: MAX_DESIGN_RETURNS,
+          implRetries: run.implRetries,
+          maxImplRetries: run.config.maxImplRetries,
+        });
     const report = {
+      ...(solo ? { kind: 'solo' as const, agent: run.soloAgent, specFrom: run.specFrom } : {}),
       runId: run.id,
       round,
       attempt: run.implAttempt,
@@ -939,17 +1064,31 @@ export class Engine {
       notes: v.data.notes,
       integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles: v.verifierModifiedFiles },
       verifier: { agent: run.config.roles.verify, model: v.model },
-      next: decision.action,
+      next: solo ? soloNext : decision.action,
     };
     const reportPath = `${run.runDir}/report-${round}.json`;
+    // 단독 실행은 첫 기록이 report라 폴더가 아직 없다
+    mkdirSync(path.join(wt, run.runDir as string), { recursive: true });
     writeFileSync(path.join(wt, reportPath), `${JSON.stringify(report, null, 2)}\n`);
     const commit = commitPaths(wt, [reportPath], `hq: verify round ${round} (run ${run.id})`) ?? headCommit(wt);
-    return this.store.tx(() => {
+    const record = () => {
       const next = this.store.updateRun(run.id, { lastAppCommit: commit });
       this.#endStage(next, stage, report.verdict, report);
       this.emit(run.id, { type: 'verify.result', round, ...counts });
-      return this.#applyRoute(next, decision, { kind: 'verify', results, reportPath });
-    });
+      return next;
+    };
+    if (solo && soloNext === 'done') {
+      const done = this.store.tx(() => {
+        const next = record();
+        const { verify: _v, ...rest } = next.stageInput;
+        this.emit(run.id, { type: 'artifact.handoff', from: next.config.roles.verify, to: 'guild-master', artifact: 'report', ref: reportPath });
+        return this.#move(next, 'done', { stageInput: rest }, `채점 끝: 기준 ${counts.pass}/${results.length} 통과 (fail ${counts.fail}, blocked ${counts.blocked})`);
+      });
+      // 단독 실행은 머지하지 않는다. worktree만 정리하고 브랜치는 비교용으로 남긴다
+      this.#cleanupWorktree(done);
+      return { runId: run.id, status: 'done' };
+    }
+    return this.store.tx(() => this.#applyRoute(record(), decision, { kind: 'verify', results, reportPath }));
   }
 
   /**
@@ -1396,6 +1535,8 @@ export class Engine {
   escalationOptions(runId: string): EscalationAction[] {
     const run = this.#mustRun(runId);
     if (run.status !== 'escalated') return [];
+    // 단독 실행은 라우팅이 없다: 같은 단계 다시, 또는 취소
+    if (run.kind === 'solo') return ['retry_stage', 'cancel'];
     const kind = run.escalation?.kind ?? 'stage_error';
     const out: EscalationAction[] = [];
     const routed = kind === 'checks' || kind === 'verify';
@@ -1409,9 +1550,13 @@ export class Engine {
   }
 
   // ---------- 에이전트 실행 ----------
-  #startStage(run: Run, kind: StageKind, round: number, role?: 'design' | 'implement' | 'verify'): Stage {
+  #agentFor(run: Run, role: EngineRole): string {
+    return role === 'solo' ? (run.soloAgent ?? DEFAULT_SOLO_AGENT) : run.config.roles[role];
+  }
+
+  #startStage(run: Run, kind: StageKind, round: number, role?: EngineRole): Stage {
     const stage = this.store.startStage(run.id, kind, round);
-    const agent = role ? run.config.roles[role] : undefined;
+    const agent = role ? this.#agentFor(run, role) : undefined;
     this.emit(run.id, { type: 'stage.started', stage: kind, round, ...(role ? { role } : {}), ...(agent ? { agent } : {}) });
     return stage;
   }
@@ -1424,7 +1569,7 @@ export class Engine {
   async #runAgent<T>(
     run: Run,
     stage: Stage,
-    role: 'design' | 'implement' | 'verify',
+    role: EngineRole,
     prompt: string,
     schema: z.ZodType<T>,
     access: AgentAccess,
@@ -1432,7 +1577,7 @@ export class Engine {
     opts: { resumeSessionId?: string; part?: string } = {},
   ): Promise<AgentOutcome<T>> {
     const { resumeSessionId, part } = opts;
-    const agentId = run.config.roles[role];
+    const agentId = this.#agentFor(run, role);
     const adapter = this.#adapters[agentId];
     if (!adapter) return { kind: 'failed', message: `어댑터가 없습니다: ${agentId}` };
     const runPaths = this.paths.run(run.id);
@@ -1455,7 +1600,7 @@ export class Engine {
         isolation,
         logDir: runPaths.agents,
         logName,
-        timeoutMs: run.config.timeouts[ROLE_TIMEOUT[role]] * 1000,
+        timeoutMs: roleTimeoutSec(run, role) * 1000,
         ...(resumeSessionId ? { resumeSessionId } : {}),
         ...(model ? { model } : {}),
         ...(signal ? { signal } : {}),
@@ -1493,7 +1638,7 @@ export class Engine {
       case 'started':
         this.store.setAttemptProcess(attemptId, { sessionId: ev.sessionId });
         // 세션 ID는 받는 즉시 저장한다. 구현 중에 끊겨도 resume으로 이어 갈 수 있게
-        if (role === 'implement') this.store.updateRun(run.id, { implSessionId: ev.sessionId });
+        if (role === 'implement' || role === 'solo') this.store.updateRun(run.id, { implSessionId: ev.sessionId });
         this.#activity(run.id, agent, 'thinking', `세션 시작${ev.model ? ` (${ev.model})` : ''}`, true);
         return;
       case 'activity':
@@ -1575,12 +1720,12 @@ export class Engine {
 
   /** 승인되어 커밋된 spec과 기준 (마지막 앱 커밋 기준이라 에이전트가 고쳐도 영향 없음) */
   #approvedSpec(run: Run): { specMarkdown: string; criteria: Criterion[] } {
-    const wt = this.#worktree(run);
-    const commit = run.lastAppCommit as string;
-    const spec = showFileAt(wt, commit, `${run.runDir}/spec.md`);
-    const acceptance = showFileAt(wt, commit, `${run.runDir}/acceptance.json`);
-    if (spec === null || acceptance === null) throw new Error(`승인된 spec을 찾을 수 없습니다: ${run.runDir}`);
-    return { specMarkdown: spec, criteria: (JSON.parse(acceptance) as { criteria: Criterion[] }).criteria };
+    if (run.kind === 'solo') {
+      const imported = this.store.lastSucceededStage(run.id, 'design', 0)?.output as ImportedSpec | undefined;
+      if (!imported) throw new Error(`단독 실행 ${run.id}에 채점 기준이 없습니다`);
+      return { specMarkdown: imported.specMarkdown, criteria: imported.criteria };
+    }
+    return readSpec(this.#worktree(run), run.lastAppCommit as string, run.runDir as string);
   }
 
   // ---------- 조회 (CLI·화면용) ----------

@@ -34,8 +34,11 @@ describe('claudeArgs', () => {
     expect(args.slice(-2)).toEqual(['--tools', 'Read,Grep,Glob']);
   });
 
-  it('쓰기 모드는 아직 거부한다 (S10 전)', () => {
-    expect(() => claudeArgs(request({ access: 'workspace-write' }))).toThrow(/S10/);
+  it('쓰기 모드(단독 실행): 편집 자동 승인, 명령 전체 허용, 바깥으로 나가는 도구는 뺌 (S10)', () => {
+    const args = claudeArgs(request({ role: 'solo', access: 'workspace-write' }));
+    expect(args.slice(-6)).toEqual(['--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,PowerShell', '--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell']);
+    expect(args).toContain('--strict-mcp-config');
+    expect(args).not.toContain('--dangerously-skip-permissions');
   });
 });
 

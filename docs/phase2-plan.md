@@ -12,8 +12,8 @@
 > | M3 라우팅과 재시도 | 완료 (2026-12-05) |
 > | M4 E2E | 완료 (2026-12-06) |
 > | M5 운영 | 완료 (2026-12-06) |
-> | M6 비교 실험 | 다음 |
-> | M7 | 대기 |
+> | M6 비교 실험 | 완료 (2026-12-06) |
+> | M7 실제 태스크 | 다음 |
 >
 > **M1에서 알게 된 것** (실제 `hq agent-run` 실행, 녹화는 `packages/adapters/test/fixtures/*/m1-*`)
 > - 세 에이전트 모두 샘플 worktree에서 구조화 출력 성공. Claude 기본 모델은 `claude-opus-5-5`, Codex는 `gpt-6.2-sol`(rollout으로 확인), Codex resume도 `workspace-write` 유지.
@@ -56,6 +56,13 @@
 > - **PR 완료**: 최종 결재에서 머지와 PR 중 고른다(프로젝트 설정은 기본값). 원격이 없거나 작업을 시작한 커밋이 `origin/<기본 브랜치>`에 없으면 최종 결재에 머문다. 이미 열린 PR은 다시 쓴다. fetch·push·gh 실패는 1회 자동 재시도 뒤 사람에게(같은 단계 다시, 최종 결재로 돌아가 머지, 취소). 원격 git은 비동기로 실행해 heartbeat를 막지 않는다.
 > - **project add 제안** (실제 Claude, 웹 샘플): 9초, 약 $0.09. 파일 4개를 읽고 설치 명령 없음, 검사 `npm test`, 개발 서버 `node serve.mjs 5199` + `http://127.0.0.1:5199/`를 제안했다. serve.mjs가 127.0.0.1에서만 듣는 것을 보고 localhost 대신 127.0.0.1을 골랐다는 메모를 남겼다. 제안은 등록 전에 보여 주고 이대로·편집기로 고치기·빈 설정·취소 중에서 고른다.
 > - 개발 서버 주소가 `localhost:5199`처럼 스킴 없이 와도 zod `url()`이 통과시키는 것을 발견해 http(s)만 받게 고쳤다.
+>
+> **M6에서 정한 것과 알게 된 것** (사용자 부재 중 자율 결정은 [review-decisions.md](review-decisions.md) D1~D9)
+> - **S10** ([spikes/RESULTS.md](../spikes/RESULTS.md#s10-claude-쓰기-모드--m6-2026-12-06)): Windows의 Claude Code에는 OS 샌드박스가 없다. 파일 도구는 작업 폴더 밖이 막히지만, 명령을 전체 허용하면 명령으로 밖에 쓸 수 있다. 사용자 결정: 단독 실행 기본은 Claude Code, 명령 전체 허용(결정 41).
+> - 단독 실행은 같은 엔진에서 `kind = 'solo'`로 돈다: `queued → implementing → checking → verifying → done`. 파이프라인 실행의 base와 설정을 쓰고, 승인된 기준은 채점용으로만 가져온다(`design` 단계 r0에 `imported`로 기록). 재시도 없음, 검사가 실패해도 채점, blocked만 1회 재검증. 브랜치 `hq/<날짜>-<slug>-solo`는 남기고 머지하지 않는다.
+> - `hq experiment "<목표>"`(파이프라인 → 단독), `hq experiment --from <실행>`, `hq experiment report [ID…] [--csv 파일]`. 점검 스크립트는 `npm run experiment:sample -- --web`.
+> - **실제 비교 1건** (웹 샘플 "쿠폰 제거 버튼", 396초): 파이프라인 7/7 통과(재시도 0, 2분 40초), 단독(Claude) 5/7(fail 1, blocked 1, 3분 54초). 양쪽 검증 에이전트·모델(gemini-4-neon-medium)·격리 설정이 같음을 기록에서 확인했다. 단독 실행도 다시 그리지 않는 함정(`render(true)`)은 피했다(E2E 3개 통과).
+> - **채점의 치우침**: 단독 실행이 놓친 두 기준은 모두 목표에 없고 설계에서 정한 세부였다. 하나는 반환값 규칙("같은 cart 객체를 반환", 단독은 boolean 반환)이고, 다른 하나는 특정 테스트(쿠폰 제거 뒤 다시 적용하는 테스트)다. 승인된 기준으로 채점하면 단독 실행은 "목표 달성"과 별개로 설계 세부에서 불리하다. M7에서 비교를 더 할 때는 기준을 "목표에서 바로 나오는 것"과 "설계에서 정한 세부"로 나눠 보는 방법을 검토한다(review-decisions D9).
 
 ## Context
 기술 검증(①)이 끝났습니다. 세 CLI의 무인 실행, 구조화 출력, 권한, 개인 환경 격리, Playwright 방식 E2E를 `spikes/`에서 확인했고, 결과는 `docs/design.md`(4.2~4.4절, 7.2절)와 `spikes/RESULTS.md`에 반영했습니다.

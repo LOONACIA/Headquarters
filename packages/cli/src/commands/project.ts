@@ -10,7 +10,9 @@ import {
   formatZodError,
   isGitRepo,
   portInUse,
+  PROJECT_ID_PATTERN,
   ProjectConfigSchema,
+  projectIdFrom,
   repoRoot,
   suggestProjectConfig,
   type AgentEvent,
@@ -66,18 +68,7 @@ export async function projectCommand(argv: string[]): Promise<number> {
   }
 }
 
-export function projectIdFrom(repo: string, taken: (id: string) => boolean): string {
-  const base =
-    path
-      .basename(repo)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 24) || 'project';
-  let id = base;
-  for (let n = 2; taken(id); n++) id = `${base}-${n}`;
-  return id;
-}
+export { projectIdFrom };
 
 async function add(ctx: Context, argv: string[]): Promise<number> {
   const { store } = ctx;
@@ -103,7 +94,7 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
   const existing = store.findProjectByRepo(repo);
   if (existing) throw new CliError(`이미 등록된 저장소입니다: ${existing.id} (hq project edit ${existing.id})`);
   const id = values.id ?? projectIdFrom(repo, (x) => store.getProject(x) !== undefined);
-  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) throw new CliError(`프로젝트 ID는 영어 소문자, 숫자, -만 (32자 이내): ${id}`);
+  if (!PROJECT_ID_PATTERN.test(id)) throw new CliError(`프로젝트 ID는 영어 소문자, 숫자, -만 (32자 이내): ${id}`);
   const completion = values.completion ? { completion: values.completion } : {};
 
   let config: ProjectConfig;

@@ -242,6 +242,54 @@ JSON 하나로 답하세요.
 `;
 }
 
+// ---------- 단독 실행 (비교 실험, 설계 13절) ----------
+export interface SoloPromptInput {
+  goal: string;
+  guidelines: readonly Guideline[];
+  checks: readonly CheckConfig[];
+  baselineFailures: readonly BaselineFailure[];
+  devServer?: { command: string; url: string };
+  /** continue: 중단된 작업 이어 가기 */
+  mode: 'new' | 'continue';
+}
+
+export const SOLO_RULES = `- 현재 폴더(작업 사본) 밖의 파일은 만들거나 고치거나 지우지 마세요.
+- \`.headquarters/\` 폴더는 수정하거나 지우지 마세요.
+- git commit, git push, 브랜치 변경을 하지 마세요. 커밋은 앱이 합니다.
+- 목표의 동작마다 자동 테스트를 추가하거나 고치세요.
+- 끝내기 전에 정해진 검사를 직접 실행해 통과하는지 확인하세요.
+- Windows PowerShell에서는 실행 정책 때문에 \`npm\`, \`npx\`가 실패할 수 있습니다. \`npm.cmd\`, \`npx.cmd\`를 쓰세요.
+- git이 "dubious ownership" 오류를 내면 \`git -c safe.directory=* <명령>\`으로 실행하세요.
+- 목표에 없는 기능을 더하지 마세요. 목표가 모호하면 가장 단순한 해석을 따르고 concerns에 적으세요.`;
+
+/** 단독 실행: 원래 목표, 지침, 공통 규칙, 검사 명령만 준다. 명세와 완료 기준은 주지 않는다 (②계획 프롬프트 절) */
+export function soloPrompt(i: SoloPromptInput): string {
+  const head =
+    i.mode === 'continue'
+      ? '이전 작업이 중단되었습니다. 지금까지 한 변경은 작업 폴더에 그대로 있습니다. 아래 목표를 다시 확인하고 남은 작업을 마무리하세요.'
+      : '당신은 아래 목표를 혼자 끝까지 처리합니다. 현재 폴더는 대상 저장소의 작업 사본입니다. 저장소를 읽고, 무엇을 어떻게 만들지 스스로 정하고, 구현하고, 테스트하세요.';
+  const dev = i.devServer ? `## 개발 서버\n\n이 프로젝트의 개발 서버는 \`${i.devServer.command}\`(${i.devServer.url})입니다. 명령과 주소(포트)를 바꾸지 마세요.\n\n` : '';
+  return `${head}
+
+## 목표
+
+${i.goal.trim()}
+
+## 규칙
+
+${SOLO_RULES}
+
+${checksSection(i.checks, i.baselineFailures)}${dev}${guidelinesSection(i.guidelines)}## 최종 응답
+
+JSON 하나로 답하세요.
+- summary: 한 일 요약
+- filesChanged: 바꾼 파일 경로
+- testsAdded: 추가하거나 고친 테스트
+- commandsRun: 실행한 검사 명령
+- concerns: 남은 걱정거리나 목표의 모호한 점 (없으면 빈 배열)
+`;
+}
+
 // ---------- 검증 ----------
 export interface CheckSummary {
   name: string;

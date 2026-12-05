@@ -162,6 +162,19 @@ export function formatZodError(e: z.ZodError): string {
   return e.issues.map((i) => `${i.path.join('.') || '(루트)'}: ${i.message}`).join('; ');
 }
 
+// ---------- 단독 실행 (비교 실험, strict) ----------
+export const SoloOutputSchema = z.object({
+  summary: z.string(),
+  filesChanged: z.array(z.string()),
+  testsAdded: z.array(z.string()),
+  commandsRun: z.array(z.string()),
+  concerns: z.array(z.string()),
+});
+export type SoloOutput = z.infer<typeof SoloOutputSchema>;
+
+/** 단독 실행을 맡을 수 있는 에이전트 (agy는 읽기 전용만) */
+export const SOLO_AGENTS = ['claude-code', 'codex'] as const;
+
 // ---------- 프로젝트 등록 제안 (Claude, 읽기 전용) ----------
 export const ProjectSuggestionSchema = z.object({
   /** worktree를 새로 만든 뒤 실행할 설치 명령. 없으면 null */
