@@ -70,7 +70,7 @@ packages/desktop/
 - 실행: `npm run desktop`(진짜 길드원), `npm run desktop:fake`(가짜 길드원), 화면 자동 점검은 `npm run check:desktop`
 - 자동 점검(가짜 길드원, 약 45초): 거래처 등록 → 새 의뢰 → 설계 결재(질문에 답해 수정 요청 → 2회차 승인) → 구현·검사·감정 → 최종 결재(머지) → 보물고 축하 → 탭 4개 → 가짜 사용 한도(여관에서 휴식 → 스스로 재개) → 가짜 오류 반복(길드장 호출 → 같은 단계 다시) → 앱 닫기 → 다시 열어 장면 복원. 24개 항목 통과, 화면 오류 0. 가짜 상황은 목표에 `[휴식]`, `[호출]`을 넣으면 생긴다(`npm run desktop:fake`에서도)
 - 테스트: 백엔드 서비스 8개, 장면 모델 8개
-- 자율 결정: [review-decisions.md](review-decisions.md) P1~P11
+- 자율 결정: [review-decisions.md](review-decisions.md) P1~P12
 
 **U4 실제 실행** (`npm run check:desktop-live`, run `20261206-03d1`, 4분 14초, 사람 입력은 화면 클릭 3번)
 - 거래처 등록: 엘린이 11초 만에 검사 `npm test`, 개발 서버 `node serve.mjs 5199` + `http://localhost:5199/`를 제안해 그대로 등록했다.
