@@ -1,0 +1,45 @@
+{
+  "runId": "20261206-0c11",
+  "goal": "`hq project list`에 `--json` 옵션을 추가해 줘. 등록된 프로젝트를 JSON 배열로 출력한다(id, name, repoPath, defaultBranch, 설정 요약: 검사 이름 목록, 개발 서버 유무, 완료 방식). 프로젝트가 없으면 빈 배열 `[]`을 출력한다.",
+  "designRound": 1,
+  "criteria": [
+    {
+      "id": "AC-1",
+      "desc": "`hq project list --json`은 각 프로젝트를 `{ id, name, repoPath, defaultBranch, config: { checks: <검사 name 배열(저장 순서)>, hasDevServer: <devServer !== null>, completion: 'merge'|'pr' } }` 형태로 출력하며, 그 밖의 필드(검사 command, setupCommand, createdAt 등)는 포함하지 않는다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-2",
+      "desc": "등록된 프로젝트가 없을 때 `hq project list --json`은 종료 코드 0으로 정확히 `[]` 한 줄만 출력하고 안내 문구는 출력하지 않는다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-3",
+      "desc": "`--json` 출력은 console.log 한 번으로 나오는 유효한 JSON 배열이며, 항목 순서는 store.listProjects()와 같은 id 오름차순이다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-4",
+      "desc": "`--json` 없이 `hq project list`를 실행하면 기존과 같은 텍스트 출력(빈 경우 '등록된 프로젝트가 없습니다…' 안내, 그 밖에는 한 줄씩 요약)이 나온다.",
+      "verify": "test"
+    },
+    {
+      "id": "AC-5",
+      "desc": "PROJECT_HELP의 list 줄에 `--json` 옵션이 표시된다.",
+      "verify": "review"
+    },
+    {
+      "id": "AC-6",
+      "desc": "`npm run build`와 `npm test`가 통과한다.",
+      "verify": "test"
+    }
+  ],
+  "openQuestions": [
+    {
+      "id": "Q1",
+      "question": "설정 요약을 어떤 키 이름·구조로 내보낼까요? (중첩 `config` 객체 vs 최상위 평면 키 `checks`/`hasDevServer`/`completion`, 개발 서버 유무 키 이름 `hasDevServer` vs `devServer`)",
+      "proposal": "`config: { checks: string[], hasDevServer: boolean, completion: 'merge'|'pr' }`로 중첩한다. 저장된 설정 전체(`config`)와 헷갈리지 않도록 불리언에는 `has` 접두를 붙인다.",
+      "decision": "`config: { checks: string[], hasDevServer: boolean, completion: 'merge'|'pr' }`로 중첩한다. 저장된 설정 전체(`config`)와 헷갈리지 않도록 불리언에는 `has` 접두를 붙인다."
+    }
+  ]
+}
