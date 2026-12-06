@@ -159,7 +159,7 @@ describe('검증 결과 라우팅', () => {
     expect(respec?.prompt).toContain('명세가 바뀌었습니다');
     expect(respec?.prompt).toContain('# 고친 명세');
     const subjects = git(run?.worktreePath as string, 'log', '--format=%s');
-    expect(subjects).toContain('chore(hq): 의뢰서 다시 승인, 기준 2개');
+    expect(subjects).toContain('chore(hq): 장바구니 상품 개수 의뢰서와 완료 기준 수정');
     expect(summarize(h.events)).toEqual(expect.arrayContaining(['handoff:report:antigravity>claude-code']));
   }, 90_000);
 

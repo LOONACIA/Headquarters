@@ -97,7 +97,7 @@ describe('단독 실행', { timeout: 30_000 }, () => {
     expect(done.branch).toBe(`${p.branch}-solo`);
     expect(done.branch).toBe('feat/item-count-solo');
     expect(done.statusReason).toBe('채점 끝: 기준 2/2 통과 (fail 0, blocked 0)');
-    expect(git(h.t.repo, 'log', '--format=%s', `${p.baseCommit}..${done.branch}`).split('\n')).toEqual(['chore(hq): 감정 결과, 2개 모두 합격', SOLO_DONE.commitTitle]);
+    expect(git(h.t.repo, 'log', '--format=%s', `${p.baseCommit}..${done.branch}`).split('\n')).toEqual(['chore(hq): 장바구니 상품 개수 감정 보고서', SOLO_DONE.commitTitle]);
     // 커밋 형식은 저장소 기록으로만 안내한다 (설계 담당의 안내에는 명세에 맞춘 예시가 있어 주지 않음). 공동 작성자는 단독 실행 에이전트
     expect(req.prompt).toContain('## 커밋 형식');
     expect(req.prompt).toContain('사람이 남긴 최근 커밋 제목입니다');

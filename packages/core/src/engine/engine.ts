@@ -88,7 +88,6 @@ import {
   mergeBody,
   recordTitle,
   RUN_TRAILER,
-  verifyBody,
   type CommitStyle,
   type RecordCommit,
 } from '../commit-message.js';
@@ -971,7 +970,7 @@ export class Engine {
     };
     writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(mask.deep(acceptance), null, 2)}\n`);
     const first = run.lastAppCommit === run.baseCommit;
-    const message = this.#recordMessage(run, { kind: 'spec', revised: !first, criteria: design.criteria.length }, ['design']);
+    const message = this.#recordMessage(run, { kind: 'spec', revised: !first }, ['design']);
     const commit = commitPaths(wt, [runDir], message) ?? headCommit(wt);
     // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
     const respec = run.implAttempt > 0;
@@ -1363,8 +1362,8 @@ export class Engine {
     mkdirSync(path.join(wt, run.runDir as string), { recursive: true });
     // 저장소의 보고서는 경로를 가린 사본. 앱(DB, 감정서 화면)에는 실제 경로를 남겨 그림을 연다
     writeFileSync(path.join(wt, reportPath), `${JSON.stringify(this.#repoMask(wt).deep(report), null, 2)}\n`);
-    // 감정 담당은 코드를 쓰지 않아 공동 작성자로 붙이지 않는다. 합격하지 못한 기준만 본문에
-    const verifyMessage = this.#recordMessage(run, { kind: 'verify', ...counts }, [], verifyBody(results, this.#commitStyle(run).language));
+    // 담긴 것(감정 보고서)만 적고 판정은 적지 않는다. 감정 담당은 코드를 쓰지 않아 공동 작성자로 붙이지 않는다
+    const verifyMessage = this.#recordMessage(run, { kind: 'verify' }, []);
     const commit = commitPaths(wt, [reportPath], verifyMessage) ?? headCommit(wt);
     const record = () => {
       const next = this.store.updateRun(run.id, { lastAppCommit: commit });
@@ -1779,9 +1778,19 @@ export class Engine {
     return this.#repoMask(this.#worktree(run)).text(message);
   }
 
-  /** 앱 기록 커밋: 의뢰서 승인, 감정 결과, 기본 브랜치 합치기 */
-  #recordMessage(run: Run, r: RecordCommit, roles: readonly EngineRole[], body?: string): string {
-    return this.#commitMessage(run, { title: recordTitle(this.#commitStyle(run), r), ...(body ? { body } : {}), roles });
+  /** 앱 기록 커밋: 의뢰서와 완료 기준, 감정 보고서, 기본 브랜치 합치기 */
+  #recordMessage(run: Run, r: RecordCommit, roles: readonly EngineRole[]): string {
+    return this.#commitMessage(run, { title: recordTitle(this.#commitStyle(run), r), roles });
+  }
+
+  /** 이 의뢰의 구현 커밋 제목 (차례대로, 충돌을 푼 합치기 포함). 머지 본문에 "바뀐 것"으로 적는다 */
+  #implementSubjects(run: Run, repo: string): string[] {
+    return this.store.listStages(run.id).flatMap((s) => {
+      const commit = s.kind === 'implement' && s.status === 'succeeded' ? (s.output as { commit?: unknown } | null)?.commit : undefined;
+      if (typeof commit !== 'string') return [];
+      const r = gitRaw(repo, ['log', '-1', '--format=%s', commit]);
+      return r.code === 0 && r.stdout.trim() ? [r.stdout.trim()] : [];
+    });
   }
 
   /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
@@ -1828,10 +1837,9 @@ export class Engine {
     const synced = this.#syncDefault(run, stage, project.defaultBranch);
     if (synced !== 'current') return synced;
     const style = this.#commitStyle(run);
-    const report = this.#lastReport(run);
     const mergeMessage = this.#commitMessage(run, {
       title: style.title,
-      body: mergeBody({ goal: run.goal, counts: report ? countVerdicts(report.results) : null, runDir: run.runDir as string, language: style.language }),
+      body: mergeBody({ goal: run.goal, changes: this.#implementSubjects(run, repo), runDir: run.runDir as string, language: style.language }),
       roles: run.kind === 'solo' ? ['solo'] : ['design', 'implement'],
     });
     const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', mergeMessage, branch]);

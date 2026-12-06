@@ -15,37 +15,36 @@ import {
   mergeBody,
   recentHumanSubjects,
   recordTitle,
-  verdictSummary,
-  verifyBody,
+  requestName,
   type AgentRunRequest,
   type VerifyOutput,
 } from '@hq/core';
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS } from './harness.js';
 
-const KO = { recordPrefix: 'chore(hq):', language: 'ko' } as const;
-const EN = { recordPrefix: 'chore(hq): ', language: 'en' } as const;
+const KO = { title: 'feat(admin): 현황판 수업별 출석률 표시', recordPrefix: 'chore(hq):', language: 'ko' } as const;
+const EN = { title: 'feat(cart): add item count', recordPrefix: 'chore(hq): ', language: 'en' } as const;
 
 describe('커밋 메시지 조립', () => {
-  it('기록 커밋 제목: 앞머리 + 단계와 결과, 회차 없음', () => {
-    expect(recordTitle(KO, { kind: 'spec', revised: false, criteria: 12 })).toBe('chore(hq): 의뢰서 승인, 기준 12개');
-    expect(recordTitle(KO, { kind: 'spec', revised: true, criteria: 3 })).toBe('chore(hq): 의뢰서 다시 승인, 기준 3개');
-    expect(recordTitle(KO, { kind: 'verify', pass: 12, fail: 0, blocked: 0 })).toBe('chore(hq): 감정 결과, 12개 모두 합격');
-    expect(recordTitle(KO, { kind: 'verify', pass: 10, fail: 1, blocked: 1 })).toBe('chore(hq): 감정 결과, 10개 합격·1개 불합격·1개 판단 못 함');
+  it('기록 커밋 제목: 앞머리 + 의뢰 이름 + 담긴 것. 승인·판정·회차는 없음', () => {
+    expect(recordTitle(KO, { kind: 'spec', revised: false })).toBe('chore(hq): 현황판 수업별 출석률 표시 의뢰서와 완료 기준');
+    expect(recordTitle(KO, { kind: 'spec', revised: true })).toBe('chore(hq): 현황판 수업별 출석률 표시 의뢰서와 완료 기준 수정');
+    expect(recordTitle(KO, { kind: 'verify' })).toBe('chore(hq): 현황판 수업별 출석률 표시 감정 보고서');
     expect(recordTitle(KO, { kind: 'sync', branch: 'main' })).toBe('chore(hq): main 합치기');
-    expect(recordTitle(EN, { kind: 'spec', revised: true, criteria: 2 })).toBe('chore(hq): approve revised spec (2 criteria)');
-    expect(recordTitle(EN, { kind: 'verify', pass: 0, fail: 2, blocked: 0 })).toBe('chore(hq): verification (2 failed)');
+    expect(recordTitle(EN, { kind: 'spec', revised: false })).toBe('chore(hq): spec and acceptance criteria (add item count)');
+    expect(recordTitle(EN, { kind: 'spec', revised: true })).toBe('chore(hq): revised spec and acceptance criteria (add item count)');
+    expect(recordTitle(EN, { kind: 'verify' })).toBe('chore(hq): verification report (add item count)');
     expect(recordTitle(EN, { kind: 'sync', branch: 'develop' })).toBe('chore(hq): merge develop');
-    // 다른 관례의 앞머리, 앞머리 없음, 여러 줄로 온 앞머리
-    expect(recordTitle({ recordPrefix: '의뢰 기록:', language: 'ko' }, { kind: 'spec', revised: false, criteria: 1 })).toBe('의뢰 기록: 의뢰서 승인, 기준 1개');
-    expect(recordTitle({ recordPrefix: '  ', language: 'ko' }, { kind: 'sync', branch: 'main' })).toBe('main 합치기');
-    expect(recordTitle({ recordPrefix: 'chore(hq):\n무시', language: 'ko' }, { kind: 'sync', branch: 'main' })).toBe('chore(hq): main 합치기');
+    // 다른 관례의 앞머리와 제목, 앞머리 없음, 여러 줄로 온 앞머리
+    expect(recordTitle({ title: '공개 페이지: 모바일 대응', recordPrefix: '의뢰 기록:', language: 'ko' }, { kind: 'verify' })).toBe('의뢰 기록: 공개 페이지: 모바일 대응 감정 보고서');
+    expect(recordTitle({ ...KO, recordPrefix: '  ' }, { kind: 'sync', branch: 'main' })).toBe('main 합치기');
+    expect(recordTitle({ ...KO, recordPrefix: 'chore(hq):\n무시' }, { kind: 'sync', branch: 'main' })).toBe('chore(hq): main 합치기');
   });
 
-  it('판정 요약', () => {
-    expect(verdictSummary({ pass: 11, fail: 0, blocked: 1 }, 'ko')).toBe('11개 합격·1개 판단 못 함');
-    expect(verdictSummary({ pass: 0, fail: 0, blocked: 2 }, 'ko')).toBe('2개 판단 못 함');
-    expect(verdictSummary({ pass: 3, fail: 0, blocked: 0 }, 'en')).toBe('all 3 passed');
-    expect(verdictSummary({ pass: 1, fail: 1, blocked: 1 }, 'en')).toBe('1 passed, 1 failed, 1 undecided');
+  it('의뢰 이름: 머지 제목에서 type(scope):를 떼고, 길면 자른다', () => {
+    expect(requestName('feat(admin): 현황판 수업별 출석률 표시')).toBe('현황판 수업별 출석률 표시');
+    expect(requestName('fix!: 깨진 링크')).toBe('깨진 링크');
+    expect(requestName('docs: ')).toBe('docs:');
+    expect(requestName('가'.repeat(80))).toHaveLength(60);
   });
 
   it('에이전트가 쓴 제목은 한 줄로, 본문의 끝 표기 줄은 지운다', () => {
@@ -61,29 +60,16 @@ describe('커밋 메시지 조립', () => {
     expect(coAuthorTrailers(['antigravity'])).toEqual([]);
   });
 
-  it('머지 본문: 목표의 첫 줄, 판정 요약, 기록 위치', () => {
+  it('머지 본문: 목표의 첫 줄, 바뀐 것(구현 커밋 제목), 기록 위치. 판정은 없음', () => {
     // 실제 의뢰처럼 요약 한 줄 + 목록: 목록은 의뢰서에 있으므로 첫 줄만
     const goal = '\n  운영자 현황판에서   수업마다 출석률을 보여 줘.\n- 이미 시작한 수업에는 출석 7/9 (78%)\n- 시작 전이면 보여 주지 않는다';
-    expect(mergeBody({ goal, counts: { pass: 12, fail: 0, blocked: 0 }, runDir: '.headquarters/runs/x', language: 'ko' })).toBe(
-      '목표: 운영자 현황판에서 수업마다 출석률을 보여 줘.\n완료 기준 12개 모두 합격\n기록: .headquarters/runs/x/',
+    // 같은 제목이 두 번(재시도)이면 한 번만
+    const changes = ['feat(admin): 수업 카드에 출석률 표시', 'fix(admin): 출석률 반올림', 'feat(admin): 수업 카드에 출석률 표시'];
+    expect(mergeBody({ goal, changes, runDir: '.headquarters/runs/x', language: 'ko' })).toBe(
+      '목표: 운영자 현황판에서 수업마다 출석률을 보여 줘.\n\n- feat(admin): 수업 카드에 출석률 표시\n- fix(admin): 출석률 반올림\n\n기록: .headquarters/runs/x/',
     );
-    expect(mergeBody({ goal, counts: { pass: 11, fail: 0, blocked: 1 }, runDir: 'r', language: 'ko' })).toContain('완료 기준 12개 중 11개 합격·1개 판단 못 함');
-    expect(mergeBody({ goal: 'Add search', counts: { pass: 2, fail: 0, blocked: 0 }, runDir: 'r', language: 'en' })).toBe('Goal: Add search\nAll 2 acceptance criteria passed\nRecord: r/');
-    expect(mergeBody({ goal: 'x', counts: null, runDir: 'r', language: 'ko' })).toBe('목표: x\n기록: r/');
-  });
-
-  it('감정 본문: 합격하지 못한 기준만 한 줄씩', () => {
-    const results = [
-      { id: 'AC-1', verdict: 'pass' as const, reason: '좋음' },
-      { id: 'AC-7', verdict: 'blocked' as const, reason: "좁은 화면에서\n'요일' 위치를 확인하지 못함" },
-      { id: 'AC-8', verdict: 'fail' as const, reason: '가'.repeat(300) },
-    ];
-    const body = verifyBody(results, 'ko').split('\n');
-    expect(body[0]).toBe("AC-7 판단 못 함: 좁은 화면에서 '요일' 위치를 확인하지 못함");
-    expect(body[1]?.startsWith('AC-8 불합격: 가')).toBe(true);
-    expect(body[1]?.length).toBeLessThan(180);
-    expect(verifyBody(results.slice(0, 1), 'ko')).toBe('');
-    expect(verifyBody(results.slice(1, 2), 'en')).toMatch(/^AC-7 undecided: /);
+    expect(mergeBody({ goal: 'Add search', changes: ['feat: add search'], runDir: 'r', language: 'en' })).toBe('Goal: Add search\n\n- feat: add search\n\nRecord: r/');
+    expect(mergeBody({ goal: 'x', changes: [], runDir: 'r', language: 'ko' })).toBe('목표: x\n\n기록: r/');
   });
 
   it('메시지: 제목, 본문, 끝 표기를 빈 줄로 나눈다', () => {
@@ -177,10 +163,10 @@ describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
     const wt = h.store.getRun(run.id)?.worktreePath as string;
     const codex = 'Co-authored-by: Codex <noreply@openai.com>';
     expect(git(wt, 'log', '-1', '--format=%B', 'HEAD~1')).toBe(`상품 개수\n\n${path.join('<작업 사본>', 'src', 'cart.js')}를 바꿨습니다\n\nHeadquarters-Run: ${run.id}\n${codex}`);
-    expect(git(wt, 'log', '-1', '--format=%s', 'HEAD~2')).toBe('chore(hq): 의뢰서 승인, 기준 2개');
+    expect(git(wt, 'log', '-1', '--format=%s', 'HEAD~2')).toBe('chore(hq): 상품 개수 의뢰서와 완료 기준');
   });
 
-  it('영어 관례면 기록 커밋도 영어로, 감정 커밋 본문에는 합격하지 못한 기준만', async () => {
+  it('영어 관례면 기록 커밋도 영어로. 감정 커밋에는 판정을 적지 않고, 머지 본문에는 바뀐 것을 적는다', async () => {
     const FAIL: VerifyOutput = {
       results: [
         { id: 'AC-1', verdict: 'fail', defect: 'implementation', reason: 'itemCount가 0을 돌려줌', evidence: [] },
@@ -201,8 +187,13 @@ describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
     expect((await h.engine.advance(run.id)).status).toBe('done');
     const subjects = git(h.t.repo, 'log', '--topo-order', '--format=%s', 'main^1..main').split('\n');
     // 재시도에서 바뀐 파일이 없으면 구현 커밋은 생기지 않는다
-    expect(subjects).toEqual(['feat(cart): add item count', 'chore(hq): verification (all 2 passed)', 'chore(hq): verification (1 passed, 1 failed)', IMPLEMENTED.commitTitle, 'chore(hq): approve spec (2 criteria)']);
-    expect(git(h.t.repo, 'log', '-1', '--format=%b', 'main^2~1')).toBe(`AC-1 failed: itemCount가 0을 돌려줌\n\nHeadquarters-Run: ${run.id}`);
-    expect(git(h.t.repo, 'log', '-1', '--format=%b', 'main')).toMatch(/^Goal: Add itemCount to the cart\nAll 2 acceptance criteria passed\nRecord: \.headquarters\/runs\/\d{8}-item-count\/\n\n/);
+    const report = 'chore(hq): verification report (add item count)';
+    expect(subjects).toEqual(['feat(cart): add item count', report, report, IMPLEMENTED.commitTitle, 'chore(hq): spec and acceptance criteria (add item count)']);
+    // 불합격이었던 감정 커밋도 판정 없이 담긴 것만
+    expect(git(h.t.repo, 'log', '-1', '--format=%B', 'main^2~1')).toBe(`${report}\n\nHeadquarters-Run: ${run.id}`);
+    const body = git(h.t.repo, 'log', '-1', '--format=%b', 'main').split('\n\n');
+    expect(body[0]).toBe('Goal: Add itemCount to the cart');
+    expect(body[1]).toBe(`- ${IMPLEMENTED.commitTitle}`);
+    expect(body[2]).toMatch(/^Record: \.headquarters\/runs\/\d{8}-item-count\/$/);
   });
 });

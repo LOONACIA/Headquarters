@@ -1,6 +1,7 @@
 // 앱이 대상 저장소에 남기는 커밋 메시지 (2026-12-06 길드장 결정, 설계 문서 결정 47)
 // - 형식은 의뢰마다 설계 담당이 저장소의 최근 커밋을 보고 정한다. 관례가 없으면 `type(scope): 한국어 메시지`
-// - 구현 커밋의 제목과 본문은 구현 담당이 쓰고, 의뢰서·감정·합치기 기록 커밋은 앱이 쓴다
+// - 구현 커밋의 제목과 본문은 구현 담당이 쓰고, 의뢰서·감정·합치기 기록 커밋은 앱이 쓴다.
+//   기록 커밋에는 담긴 것(의뢰서와 완료 기준, 감정 보고서)을 적고, 승인·판정 같은 진행 단계는 적지 않는다
 // - 회차는 넣지 않는다. 의뢰 번호는 끝 표기(Headquarters-Run)로 남긴다
 // - 공동 작성자는 그 일을 한 에이전트만 각 회사의 공식 표기로 붙인다 (거래처 설정으로 끌 수 있음)
 import type { AgentId } from './agent.js';
@@ -38,8 +39,11 @@ const TITLE_MAX = 100;
 const PREFIX_MAX = 40;
 const BODY_MAX_LINES = 20;
 const BODY_MAX_CHARS = 2_000;
-const REASON_MAX = 160;
 const GOAL_MAX = 300;
+/** 기록 커밋 제목에 넣는 의뢰 이름 */
+const NAME_MAX = 60;
+/** 머지 본문에 적는 구현 커밋 제목 */
+const CHANGES_MAX = 10;
 /** 앱이 붙이는 끝 표기와 겹치는 줄 (에이전트가 본문에 넣으면 지운다) */
 const TRAILER_LINE = /^\s*(co-authored-by|signed-off-by|headquarters-[a-z-]+)\s*:/i;
 
@@ -90,69 +94,48 @@ function prefixOf(p: string): string {
   return t ? `${t} ` : '';
 }
 
-export interface VerdictCounts {
-  pass: number;
-  fail: number;
-  blocked: number;
+/** 기록 커밋에 넣을 의뢰 이름: 머지 제목에서 `type(scope):`를 뗀 것 */
+export function requestName(title: string): string {
+  const t = commitTitle(title);
+  return clip(t.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '') || t, NAME_MAX);
 }
 
-/** "12개 모두 합격", "11개 합격·1개 판단 못 함" */
-export function verdictSummary(c: VerdictCounts, language: CommitLanguage): string {
-  const total = c.pass + c.fail + c.blocked;
-  if (language === 'en') {
-    if (c.pass === total) return `all ${total} passed`;
-    return [c.pass && `${c.pass} passed`, c.fail && `${c.fail} failed`, c.blocked && `${c.blocked} undecided`].filter(Boolean).join(', ');
-  }
-  if (c.pass === total) return `${total}개 모두 합격`;
-  return [c.pass && `${c.pass}개 합격`, c.fail && `${c.fail}개 불합격`, c.blocked && `${c.blocked}개 판단 못 함`].filter(Boolean).join('·');
-}
+export type RecordCommit = { kind: 'spec'; revised: boolean } | { kind: 'verify' } | { kind: 'sync'; branch: string };
 
-export type RecordCommit =
-  | { kind: 'spec'; revised: boolean; criteria: number }
-  | ({ kind: 'verify' } & VerdictCounts)
-  | { kind: 'sync'; branch: string };
-
-/** 앱 기록 커밋 제목 (회차는 넣지 않는다) */
-export function recordTitle(style: Pick<CommitStyle, 'recordPrefix' | 'language'>, r: RecordCommit): string {
+/**
+ * 앱 기록 커밋 제목: 그 커밋에 담긴 것(의뢰서와 완료 기준, 감정 보고서)과 의뢰 이름.
+ * 승인·판정 같은 앱의 진행 단계와 회차는 넣지 않는다 (2026-12-06 길드장 결정)
+ */
+export function recordTitle(style: Pick<CommitStyle, 'title' | 'recordPrefix' | 'language'>, r: RecordCommit): string {
   const en = style.language === 'en';
+  const name = requestName(style.title);
   const text =
     r.kind === 'spec'
       ? en
-        ? `approve ${r.revised ? 'revised ' : ''}spec (${r.criteria} criteria)`
-        : `의뢰서 ${r.revised ? '다시 ' : ''}승인, 기준 ${r.criteria}개`
+        ? `${r.revised ? 'revised ' : ''}spec and acceptance criteria (${name})`
+        : `${name} 의뢰서와 완료 기준${r.revised ? ' 수정' : ''}`
       : r.kind === 'verify'
         ? en
-          ? `verification (${verdictSummary(r, 'en')})`
-          : `감정 결과, ${verdictSummary(r, 'ko')}`
+          ? `verification report (${name})`
+          : `${name} 감정 보고서`
         : en
           ? `merge ${r.branch}`
           : `${r.branch} 합치기`;
   return commitTitle(`${prefixOf(style.recordPrefix)}${text}`);
 }
 
-/** 감정 커밋 본문: 합격하지 못한 기준만 한 줄씩 */
-export function verifyBody(results: readonly { id: string; verdict: 'pass' | 'fail' | 'blocked'; reason: string }[], language: CommitLanguage): string {
-  const label = language === 'en' ? { fail: 'failed', blocked: 'undecided' } : { fail: '불합격', blocked: '판단 못 함' };
-  return results
-    .flatMap((r) => (r.verdict === 'pass' ? [] : [`${r.id} ${label[r.verdict]}: ${clip(r.reason.replace(/\s+/g, ' ').trim(), REASON_MAX)}`]))
-    .join('\n');
-}
-
 /**
- * 머지 커밋 본문: 목표, 판정 요약, 기록 위치.
+ * 머지 커밋 본문: 목표, 이 의뢰에서 바뀐 것(구현 커밋 제목), 기록 위치. 감정 판정은 넣지 않는다.
  * 목표는 첫 줄만 쓴다: 의뢰 목표는 대개 "요약 한 줄 + 목록"이라 다 이으면 긴 한 줄이 된다 (실제 시험에서 발견). 자세한 것은 기록 폴더의 의뢰서에
  */
-export function mergeBody(i: { goal: string; counts: VerdictCounts | null; runDir: string; language: CommitLanguage }): string {
+export function mergeBody(i: { goal: string; changes: readonly string[]; runDir: string; language: CommitLanguage }): string {
   const goal = commitTitleLike(i.goal, GOAL_MAX);
   const en = i.language === 'en';
-  const lines = [en ? `Goal: ${goal}` : `목표: ${goal}`];
-  if (i.counts) {
-    const total = i.counts.pass + i.counts.fail + i.counts.blocked;
-    if (en) lines.push(i.counts.pass === total ? `All ${total} acceptance criteria passed` : `Acceptance criteria (${total}): ${verdictSummary(i.counts, 'en')}`);
-    else lines.push(i.counts.pass === total ? `완료 기준 ${total}개 모두 합격` : `완료 기준 ${total}개 중 ${verdictSummary(i.counts, 'ko')}`);
-  }
-  lines.push(en ? `Record: ${i.runDir}/` : `기록: ${i.runDir}/`);
-  return lines.join('\n');
+  const changes = [...new Set(i.changes.map(commitTitle).filter(Boolean))].slice(0, CHANGES_MAX);
+  const parts = [en ? `Goal: ${goal}` : `목표: ${goal}`];
+  if (changes.length) parts.push(changes.map((c) => `- ${c}`).join('\n'));
+  parts.push(en ? `Record: ${i.runDir}/` : `기록: ${i.runDir}/`);
+  return parts.join('\n\n');
 }
 
 /** 그 일을 한 에이전트들의 공동 작성자 줄 (공식 표기가 없는 에이전트는 빠진다, 중복 없음) */
