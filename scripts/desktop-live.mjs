@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
-import { gitRaw } from '@hq/core';
+import { gitRaw, portInUse } from '@hq/core';
 
 const GOAL =
   "장바구니 화면에 '쿠폰 제거' 버튼을 추가해 줘. 누르면 적용한 쿠폰이 빠지고, 화면의 할인은 0원, 총액은 할인 전 금액으로 바로 보여야 한다. 쿠폰이 없을 때 눌러도 아무 일도 일어나지 않는다.";
@@ -29,6 +29,13 @@ mkdirSync(out, { recursive: true });
 mkdirSync(path.dirname(repo), { recursive: true });
 const made = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-sample-repo.mjs'), repo, '--web'], { encoding: 'utf8' });
 if (made.status !== 0) throw new Error(`샘플 저장소를 만들지 못함: ${made.stderr}`);
+// 샘플 저장소의 E2E 개발 서버 주소를 다른 프로그램이 쓰고 있으면 감정이 같은 오류로 계속 실패한다
+// (넷째 밤에 미리보기용 vite 서버가 이 포트를 잡고 있어 시험 한 번을 날렸다). 요금을 쓰기 전에 멈춘다
+const DEV_URL = 'http://127.0.0.1:5199/';
+if (!values.fake && (await portInUse(DEV_URL))) {
+  console.error(`${DEV_URL} 를 다른 프로그램이 쓰고 있습니다. 샘플 저장소의 개발 서버가 이 주소를 씁니다. 그 프로그램을 끄고 다시 실행하세요.`);
+  process.exit(1);
+}
 
 const env = { ...process.env, HQ_HOME: hqHome, HQ_QUIET: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
