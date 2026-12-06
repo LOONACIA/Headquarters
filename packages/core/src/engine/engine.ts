@@ -1737,7 +1737,7 @@ export class Engine {
       results: this.#lastReport(run)?.results ?? [],
       verifyRound: run.verifyRound,
       implRetries: run.implRetries,
-      checks: checks.map((c) => ({ name: c.name, passed: c.passed })),
+      checks: checks.map((c) => ({ name: c.name, passed: c.passed, ...(c.baselineFailed && (c.exitCode !== 0 || c.timedOut) ? { knownFailure: true } : {}) })),
     });
     const bodyFile = path.join(this.paths.run(run.id).root, 'pr-body.md');
     mkdirSync(path.dirname(bodyFile), { recursive: true });

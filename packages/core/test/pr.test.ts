@@ -93,12 +93,12 @@ describe('PR 제목과 본문', () => {
       results: [{ id: 'AC-1', verdict: 'pass', defect: 'none', reason: '', evidence: [] }],
       verifyRound: 2,
       implRetries: 1,
-      checks: [{ name: 'test', passed: true }],
+      checks: [{ name: 'test', passed: true }, { name: 'lint', passed: true, knownFailure: true }, { name: 'build', passed: false }],
     });
     expect(body).toContain('| AC-1 | ✓ pass | 제거하면 \\| 할인 0 |');
     expect(body).toContain('| AC-2 | - | 판정 없음 |');
     expect(body).toContain('`.headquarters/runs/20261206-coupon/report-2.json`');
     expect(body).toContain('구현 재시도 1번');
-    expect(body).toContain('검사: test ✓');
+    expect(body).toContain('검사: test ✓, lint ✓ (작업 전부터 실패, 새 실패 없음), build ✗');
   });
 });

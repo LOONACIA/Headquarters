@@ -107,7 +107,8 @@ export interface PrBodyInput {
   results: VerifyResult[];
   verifyRound: number;
   implRetries: number;
-  checks: { name: string; passed: boolean }[];
+  /** knownFailure: 작업 전부터 실패하던 검사 (새 실패가 없어 통과로 봄) */
+  checks: { name: string; passed: boolean; knownFailure?: boolean }[];
 }
 
 const MARK: Record<VerifyResult['verdict'], string> = { pass: '✓ pass', fail: '✗ fail', blocked: '? blocked' };
@@ -130,7 +131,7 @@ export function prBody(i: PrBodyInput): string {
     ...rows,
     '',
   ];
-  if (i.checks.length) lines.push(`검사: ${i.checks.map((c) => `${c.name} ${c.passed ? '✓' : '✗'}`).join(', ')}`, '');
+  if (i.checks.length) lines.push(`검사: ${i.checks.map((c) => `${c.name} ${c.passed ? (c.knownFailure ? '✓ (작업 전부터 실패, 새 실패 없음)' : '✓') : '✗'}`).join(', ')}`, '');
   lines.push(
     '## 기록',
     '',
