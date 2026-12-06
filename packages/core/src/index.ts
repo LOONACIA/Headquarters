@@ -61,3 +61,4 @@ export { experimentResult, runMetrics, type AgentUsageSummary, type CriteriaScor
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
 export { localPathMasker, repoPathMasker, type LocalPathMask, type PathMasker } from './redact.js';
 export { planPrune, removeRunWorktree, type PrunePlan, type PruneTarget, type PruneSkip, type PruneRemoval } from './prune.js';
+export { projectRemovalBlockers, removeProject, type ProjectRemoval } from './project-remove.js';

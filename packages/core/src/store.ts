@@ -495,6 +495,23 @@ export class Store {
   }
 
   // ---------- runs ----------
+  /**
+   * 거래처와 그 의뢰의 기록(단계, 길드원 호출, 이벤트, 결재, 기준선)을 모두 지운다. 지운 의뢰 ID를 돌려준다.
+   * 진행 중인 의뢰가 없는지, 작업 사본과 의뢰 폴더는 부르는 쪽(removeProject)이 본다.
+   */
+  deleteProject(id: string): string[] {
+    return this.db.transaction(() => {
+      const runIds = (this.db.prepare('SELECT id FROM runs WHERE project_id = ?').all(id) as { id: string }[]).map((r) => r.id);
+      const ofProject = 'run_id IN (SELECT id FROM runs WHERE project_id = ?)';
+      // attempts가 stages를 참조하므로 먼저
+      for (const table of ['attempts', 'events', 'decisions', 'stages']) this.db.prepare(`DELETE FROM ${table} WHERE ${ofProject}`).run(id);
+      this.db.prepare('DELETE FROM check_baselines WHERE project_id = ?').run(id);
+      this.db.prepare('DELETE FROM runs WHERE project_id = ?').run(id);
+      this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+      return runIds;
+    })();
+  }
+
   insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig }): Run {
     const t = nowIso();
     this.db

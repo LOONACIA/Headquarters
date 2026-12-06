@@ -121,6 +121,8 @@ export interface Methods {
   'projects.add': { params: { repoPath: string; id: string; config: unknown }; result: Project };
   /** 설정 일부를 고친다 (주지 않은 항목은 그대로). 이미 시작한 의뢰에는 적용되지 않는다 */
   'projects.update': { params: { id: string; config: unknown }; result: Project };
+  /** 거래처와 그 의뢰 기록을 앱에서 지운다 (저장소 폴더와 브랜치는 그대로). 끝나지 않은 의뢰가 있으면 거절 */
+  'projects.remove': { params: { id: string }; result: { runs: number; worktrees: number; warnings: string[] } };
   'runs.list': { params: { projectId?: string; limit?: number }; result: RunSummary[] };
   'runs.get': { params: { runId: string }; result: RunDetail };
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };

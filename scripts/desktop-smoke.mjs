@@ -492,6 +492,38 @@ lint=node -e "process.exit(0)"`);
   check('다시 열면 완료 장면 복원', true);
   await again.page.waitForFunction(() => document.querySelectorAll('.run-list > .run-card .gate-dot').length === 3, null, { timeout: 20_000 });
   check('다시 열어도 설계 결재를 기다리는 의뢰 3건', true);
+
+  // 거래처 지우기: 끝나지 않은 의뢰가 있으면 거절, 모두 철회한 뒤에는 앱에서 지운다 (저장소와 브랜치는 그대로)
+  const p2 = again.page;
+  const branchesBefore = gitRaw(t.repo, ['branch', '--list']).stdout.trim();
+  await p2.click('#edit-project');
+  await p2.waitForSelector('dialog >> text=거래처 설정');
+  await p2.click('#remove-project');
+  const blockedToast = await p2.locator('.toast.error').last().innerText({ timeout: 5_000 }).catch(() => '');
+  check('거래처 지우기: 결재를 기다리는 의뢰가 있으면 거절', /끝나지 않은 의뢰 3건/.test(blockedToast), blockedToast);
+  await p2.click('dialog >> button:has-text("닫기")');
+  await p2.waitForSelector('dialog', { state: 'detached' });
+  for (let i = 0; i < 3; i++) {
+    await p2.click('.run-list > .run-card:has(.gate-dot) >> nth=0');
+    await p2.waitForSelector('.gate-design');
+    await p2.click('.gate-design button:has-text("의뢰 철회")');
+    await p2.click('dialog.ask [data-role=ok]');
+    await p2.waitForFunction((n) => document.querySelectorAll('.run-list > .run-card .gate-dot').length === n, 2 - i, { timeout: 30_000 });
+  }
+  await p2.click('#edit-project');
+  await p2.waitForSelector('dialog >> text=거래처 설정');
+  await p2.click('#remove-project');
+  await p2.waitForSelector('dialog.ask');
+  const askText = await p2.locator('dialog.ask').innerText();
+  await shot(p2, 'remove-project');
+  await p2.click('dialog.ask [data-role=ok]');
+  await p2.waitForFunction(() => !document.querySelector('dialog'), null, { timeout: 15_000 });
+  await p2.waitForFunction(() => document.querySelector('.run-list .empty')?.textContent?.includes('먼저 거래처'), null, { timeout: 10_000 }).catch(() => {});
+  check(
+    '거래처 지우기: 모두 철회한 뒤에는 거래처와 의뢰 기록이 앱에서 사라지고 저장소 브랜치는 그대로',
+    /의뢰 기록 8건/.test(askText) && (await p2.locator('.run-card').count()) === 0 && (await p2.locator('.side-filter select option').count()) === 1 && gitRaw(t.repo, ['branch', '--list']).stdout.trim() === branchesBefore,
+    askText.replace(/\s+/g, ' '),
+  );
   await again.app.close();
   check('화면 오류 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
 } catch (e) {

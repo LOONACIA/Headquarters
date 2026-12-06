@@ -2077,3 +2077,8 @@ tr.st-running td {
 .branch-note .bad {
   color: var(--bad);
 }
+
+/* 지우기처럼 되돌릴 수 없는 버튼은 저장·닫기에서 떨어뜨려 오른쪽 끝에 */
+.buttons .push-left {
+  margin-left: auto;
+}

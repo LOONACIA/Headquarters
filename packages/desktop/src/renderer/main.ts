@@ -122,7 +122,19 @@ function editProject(): void {
       renderFilter();
     },
     toast,
+    (id) => void afterRemoveProject(id),
   );
+}
+
+/** 거래처를 지운 뒤: 그 거래처를 고르고 있었으면 모든 거래처로, 보던 의뢰가 그 거래처 것이면 닫는다 */
+async function afterRemoveProject(id: string): Promise<void> {
+  if (state.filter === id) {
+    state.filter = '';
+    localStorage.setItem('hq.filter', '');
+  }
+  if (state.detail?.run.projectId === id) await select(null);
+  await loadProjects();
+  await loadRuns();
 }
 
 // ---------------------------------------------------------------- 알림

@@ -15,6 +15,7 @@ import {
   ProjectConfigSchema,
   projectIdFrom,
   readSpec,
+  removeProject,
   repoRoot,
   runMetrics,
   suggestProjectConfig,
@@ -164,6 +165,10 @@ export class HqService {
         const parsed = ProjectConfigSchema.safeParse({ ...cur.config, ...patch });
         if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
         return o.store.updateProject(id, { config: parsed.data });
+      },
+      'projects.remove': ({ id }) => {
+        const r = removeProject(o.store, o.paths, id);
+        return { runs: r.runs, worktrees: r.worktrees, warnings: r.warnings };
       },
       'runs.list': ({ projectId, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
       'runs.get': ({ runId }) => {

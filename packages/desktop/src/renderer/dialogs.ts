@@ -1,7 +1,7 @@
 // 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
 import type { Project, ProjectConfig, Run } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
-import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft } from '../shared/rpc.js';
+import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
 import { branchNamingForm } from './branch-form.js';
 import { errorText, h, replace } from './dom.js';
@@ -237,12 +237,13 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
   };
 }
 
-/** 등록한 거래처의 설정 고치기. 역할 배정·모델·시간 제한은 CLI(hq project edit)에서 */
-export function openEditProject(project: Project, onSaved: (p: Project) => void, toast: Toast): void {
+/** 등록한 거래처의 설정 고치기와 지우기. 역할 배정·모델·시간 제한은 CLI(hq project edit)에서 */
+export function openEditProject(project: Project, onSaved: (p: Project) => void, toast: Toast, onRemoved?: (id: string) => void): void {
   const form = projectForm({ branch: project.config.branch, repoPath: project.repoPath });
   form.fill(project.config);
   const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
+  const remove = h('button', { class: 'btn danger push-left', type: 'button', id: 'remove-project', title: '이 거래처와 그 의뢰 기록을 앱에서 지웁니다. 저장소 폴더와 브랜치는 그대로 둡니다' }, '거래처 지우기') as HTMLButtonElement;
   const dlg = modal(
     `거래처 설정: ${project.name}`,
     h(
@@ -252,9 +253,36 @@ export function openEditProject(project: Project, onSaved: (p: Project) => void,
       h('p', { class: 'hint' }, '새로 붙이는 의뢰부터 적용됩니다. 이미 시작한 의뢰는 접수할 때의 설정으로 끝까지 갑니다.'),
       h('div', { class: 'fields' }, ...form.fields, form.retriesField),
     ),
-    h('div', { class: 'buttons' }, save, close),
+    h('div', { class: 'buttons' }, save, close, remove),
   );
   close.onclick = () => dlg.close();
+  remove.onclick = async () => {
+    let runs: RunSummary[] = [];
+    try {
+      runs = await api.call('runs.list', { projectId: project.id, limit: 10_000 });
+    } catch (e) {
+      toast('error', errorText(e));
+      return;
+    }
+    const open = runs.filter((s) => !['done', 'cancelled', 'failed'].includes(s.run.status)).length;
+    if (open) {
+      toast('error', `끝나지 않은 의뢰 ${open}건이 있어 지울 수 없습니다. 철회하거나 끝낸 뒤에 지우세요`);
+      return;
+    }
+    const sure = await ask(`'${project.name}' 거래처와 의뢰 기록 ${runs.length}건을 앱에서 지울까요? 장부에서도 빠집니다. 저장소 폴더와 브랜치는 그대로 둡니다. 되돌릴 수 없습니다.`, { ok: '지우기', danger: true, title: '거래처 지우기' });
+    if (!sure) return;
+    remove.disabled = true;
+    try {
+      const r = await api.call('projects.remove', { id: project.id });
+      dlg.close();
+      toast('info', `거래처를 지웠습니다: ${project.name} (의뢰 기록 ${r.runs}건)`);
+      for (const w of r.warnings) toast('warn', w);
+      onRemoved?.(project.id);
+    } catch (e) {
+      toast('error', errorText(e));
+      remove.disabled = false;
+    }
+  };
   save.onclick = async () => {
     save.disabled = true;
     try {

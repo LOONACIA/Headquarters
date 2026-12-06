@@ -13,6 +13,8 @@ import {
   PROJECT_ID_PATTERN,
   ProjectConfigSchema,
   projectIdFrom,
+  projectRemovalBlockers,
+  removeProject,
   repoRoot,
   suggestProjectConfig,
   type AgentEvent,
@@ -28,6 +30,7 @@ export const PROJECT_HELP = `사용법:
   hq project list [--json]              등록된 프로젝트 (--json: JSON 배열)
   hq project show [ID]                  설정 보기 (기본: 현재 폴더의 프로젝트)
   hq project edit [ID]                  설정을 편집기로 고치기 (저장할 때 검사)
+  hq project remove <ID> [--yes]        프로젝트와 그 의뢰 기록을 앱에서 지우기 (저장소 폴더와 브랜치는 그대로)
 
 edit: branch 칸은 브랜치 이름 규칙입니다. null이면 길드 설정(데스크톱 앱의 길드 설정, 기본: AI 추천·날짜 없음)을 따릅니다.
   {"prefix": "ai" | "user" | "custom" | "none", "value": "<접두사, user·custom일 때>", "date": false}
@@ -67,6 +70,8 @@ export async function projectCommand(argv: string[]): Promise<number> {
         return show(ctx.store, rest[0]);
       case 'edit':
         return edit(ctx.store, ctx.paths.root, rest[0]);
+      case 'remove':
+        return await remove(ctx, rest);
       default:
         throw new CliError(`알 수 없는 하위 명령: project ${sub}\n\n${PROJECT_HELP}`);
     }
@@ -289,6 +294,34 @@ function pick(store: Store, id: string | undefined): Project {
   const all = store.listProjects();
   if (all.length === 1 && all[0]) return all[0];
   throw new CliError('프로젝트 ID를 지정하세요 (hq project list)');
+}
+
+/** 프로젝트와 그 의뢰 기록을 앱에서 지운다. 끝나지 않은 의뢰가 있으면 거절한다 */
+async function remove(ctx: Context, argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args: argv, options: { yes: { type: 'boolean', default: false } }, allowPositionals: true });
+  const id = positionals[0];
+  if (!id) throw new CliError('지울 프로젝트 ID를 지정하세요 (hq project list)');
+  const p = ctx.store.getProject(id);
+  if (!p) throw new CliError(`프로젝트가 없습니다: ${id}`);
+  const blockers = projectRemovalBlockers(ctx.store, id);
+  if (blockers.length) throw new CliError(`끝나지 않은 의뢰 ${blockers.length}건이 있어 지울 수 없습니다: ${blockers.map((r) => `${r.id}(${r.status})`).join(', ')}
+  hq cancel <실행 ID>로 철회하거나 끝낸 뒤에 다시 하세요`);
+  const count = ctx.store.listRuns({ projectId: id, limit: 100_000 }).length;
+  console.log(`프로젝트 ${p.id} (${p.repoPath})와 의뢰 기록 ${count}건을 앱에서 지웁니다. 저장소 폴더와 브랜치는 그대로 둡니다.`);
+  if (!values.yes) {
+    if (!process.stdin.isTTY) throw new CliError('터미널이 아니면 --yes를 붙여 주세요');
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = (await rl.question('지울까요? [y/N] ')).trim().toLowerCase();
+    rl.close();
+    if (answer !== 'y' && answer !== 'yes') {
+      console.log('지우지 않았습니다.');
+      return 1;
+    }
+  }
+  const r = removeProject(ctx.store, ctx.paths, id);
+  console.log(`지웠습니다: 의뢰 ${r.runs}건, 남아 있던 작업 사본 ${r.worktrees}개`);
+  for (const w of r.warnings) console.log(`! ${w}`);
+  return 0;
 }
 
 function printProject(p: Project): void {
