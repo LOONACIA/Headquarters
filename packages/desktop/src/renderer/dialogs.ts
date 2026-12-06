@@ -7,6 +7,7 @@ import { branchNamingForm } from './branch-form.js';
 import { errorText, h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
+import { AGENTS, DEFAULT_MODELS, isDefaultRoles, rolesProblem, WRITERS, type Roles } from '../shared/agents.js';
 import { setUsage, usageTable } from './usage-view.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '../shared/goals.js';
 import { STATUS_TEXT, duration, statusTone } from '../shared/labels.js';
@@ -175,6 +176,94 @@ function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } 
   };
 }
 
+type TimeoutKey = keyof ProjectConfig['timeouts'];
+/** 고급 칸의 시간 제한: [키, 이름, 단위(초)] */
+const TIME_LIMITS: [TimeoutKey, string, 60 | 1][] = [
+  ['designSec', '설계', 60],
+  ['implementSec', '구현', 60],
+  ['verifySec', '감정', 60],
+  ['checkSec', '정해진 검사', 60],
+  ['setupSec', '설치 명령', 60],
+  ['devServerSec', '개발 서버 응답', 1],
+  ['e2eTestSec', 'E2E 테스트 하나', 1],
+  ['appWindowSec', '앱 창 기다림', 1],
+];
+const ROLE_TEXT: [keyof Roles, string][] = [
+  ['design', '설계 (전략가)'],
+  ['implement', '구현 (대장장이)'],
+  ['verify', '감정 (감정사)'],
+];
+
+/** 거래처 설정의 접힌 "고급" 칸: 역할 배정·모델·시간 제한 (P13 다시 봄, 2026-12-06 길드장 결정) */
+function advancedForm() {
+  const roleSel = Object.fromEntries(
+    ROLE_TEXT.map(([role]) => [
+      role,
+      h(
+        'select',
+        { class: 'input', dataset: { role } },
+        AGENTS.filter((a) => role !== 'implement' || WRITERS.includes(a)).map((a) => h('option', { value: a }, `${agentName(a)} (${a})`)),
+      ) as HTMLSelectElement,
+    ]),
+  ) as Record<keyof Roles, HTMLSelectElement>;
+  const models = Object.fromEntries(
+    AGENTS.map((a) => [a, h('input', { class: 'input mono', placeholder: DEFAULT_MODELS[a] ? `비우면 ${DEFAULT_MODELS[a]}` : '비우면 CLI 기본 모델', dataset: { model: a } }) as HTMLInputElement]),
+  ) as Record<string, HTMLInputElement>;
+  const times = Object.fromEntries(TIME_LIMITS.map(([k]) => [k, h('input', { class: 'input small', type: 'number', min: '1', step: '1', dataset: { timeout: k } }) as HTMLInputElement])) as Record<TimeoutKey, HTMLInputElement>;
+  const roleNote = h('small', { class: 'hint' });
+  const readRoles = (): Roles => ({ design: roleSel.design.value, implement: roleSel.implement.value, verify: roleSel.verify.value });
+  const showRoleNote = () => {
+    const r = readRoles();
+    const notes: string[] = [];
+    if (!isDefaultRoles(r)) notes.push('기본 조합(엘린 설계 · 도른 구현 · 미라 감정)이 아닙니다. 실제 길드원으로 시험한 조합은 기본 조합뿐입니다.');
+    if (r.verify === r.implement) notes.push(`${agentName(r.verify)}가 만든 것을 스스로 감정하게 됩니다.`);
+    roleNote.textContent = notes.join(' ');
+    roleNote.classList.toggle('bad', notes.length > 0);
+  };
+  for (const sel of Object.values(roleSel)) sel.onchange = showRoleNote;
+  const el = h(
+    'details',
+    { class: 'advanced', dataset: { advanced: '' } },
+    h('summary', null, '고급: 역할 배정 · 모델 · 시간 제한'),
+    h('div', { class: 'adv-title' }, '역할 배정'),
+    h('div', { class: 'adv-grid' }, ROLE_TEXT.map(([role, text]) => h('label', { class: 'field' }, h('span', null, text), roleSel[role]))),
+    roleNote,
+    h('small', { class: 'hint' }, '미라(Antigravity)는 읽기 전용으로만 일해서 구현을 맡지 못합니다. 본부 화면에서는 맡은 역할의 일터로 갑니다.'),
+    h('div', { class: 'adv-title' }, '모델'),
+    h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentName(a)), models[a]))),
+    h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 단계가 실패합니다.'),
+    h('div', { class: 'adv-title' }, '시간 제한'),
+    h(
+      'div',
+      { class: 'adv-grid' },
+      TIME_LIMITS.map(([k, text, unit]) => h('label', { class: 'field inline' }, h('span', null, text), times[k], h('small', { class: 'hint' }, unit === 60 ? '분' : '초'))),
+    ),
+    h('small', { class: 'hint' }, '설계·구현·감정은 길드원을 한 번 부를 때마다, 검사·설치는 명령 하나마다 적용합니다. 검사가 넘기면 불합격으로 보고, 길드원이나 설치 명령이 넘기면 그 단계가 멈추고 길드장을 부릅니다.'),
+  ) as HTMLDetailsElement;
+  return {
+    el,
+    fill(c: ProjectConfig): void {
+      for (const [role] of ROLE_TEXT) roleSel[role].value = c.roles[role];
+      for (const a of AGENTS) models[a]!.value = c.models[a] ?? '';
+      for (const [k, , unit] of TIME_LIMITS) times[k].value = String(Math.round(c.timeouts[k] / unit));
+      showRoleNote();
+    },
+    read(): Record<string, unknown> {
+      const roles = readRoles();
+      const bad = rolesProblem(roles);
+      if (bad) throw new Error(`역할 배정: ${bad}`);
+      const timeouts: Record<string, number> = {};
+      for (const [k, text, unit] of TIME_LIMITS) {
+        const n = Number(times[k].value);
+        if (!Number.isInteger(n) || n < 1) throw new Error(`시간 제한: ${text}은(는) 1 이상의 정수로 적으세요`);
+        timeouts[k] = n * unit;
+      }
+      const picked = Object.fromEntries(AGENTS.flatMap((a) => (models[a]!.value.trim() ? [[a, models[a]!.value.trim()]] : [])));
+      return { roles, models: picked, timeouts };
+    },
+  };
+}
+
 export function openAddProject(onAdded: (p: Project) => void, toast: Toast): void {
   let draft: ProjectDraft | null = null;
   const form = projectForm();
@@ -252,10 +341,12 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
   };
 }
 
-/** 등록한 거래처의 설정 고치기와 지우기. 역할 배정·모델·시간 제한은 CLI(hq project edit)에서 */
+/** 등록한 거래처의 설정 고치기와 지우기. 역할 배정·모델·시간 제한은 접힌 "고급" 칸에 */
 export function openEditProject(project: Project, onSaved: (p: Project) => void, toast: Toast, onRemoved?: (id: string) => void): void {
   const form = projectForm({ branch: project.config.branch, repoPath: project.repoPath });
   form.fill(project.config);
+  const adv = advancedForm();
+  adv.fill(project.config);
   const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const remove = h('button', { class: 'btn danger push-left', type: 'button', id: 'remove-project', title: '이 거래처와 그 의뢰 기록을 앱에서 지웁니다. 저장소 폴더와 브랜치는 그대로 둡니다' }, '거래처 지우기') as HTMLButtonElement;
@@ -266,7 +357,7 @@ export function openEditProject(project: Project, onSaved: (p: Project) => void,
       { class: 'dialog-body' },
       h('div', { class: 'mono path' }, `${project.repoPath} (기본 브랜치 ${project.defaultBranch}, ID ${project.id})`),
       h('p', { class: 'hint' }, '새로 붙이는 의뢰부터 적용됩니다. 이미 시작한 의뢰는 접수할 때의 설정으로 끝까지 갑니다.'),
-      h('div', { class: 'fields' }, ...form.fields, form.retriesField),
+      h('div', { class: 'fields' }, ...form.fields, form.retriesField, adv.el),
     ),
     h('div', { class: 'buttons' }, save, close, remove),
   );
@@ -301,7 +392,7 @@ export function openEditProject(project: Project, onSaved: (p: Project) => void,
   save.onclick = async () => {
     save.disabled = true;
     try {
-      const updated = await api.call('projects.update', { id: project.id, config: form.read(true) });
+      const updated = await api.call('projects.update', { id: project.id, config: { ...form.read(true), ...adv.read() } });
       dlg.close();
       toast('info', `거래처 설정을 저장했습니다: ${updated.name}`);
       onSaved(updated);

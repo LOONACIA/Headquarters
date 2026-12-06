@@ -343,6 +343,20 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect((await service.call('runs.get', { runId: before.id })).run.config.completion).toBe('merge');
     await expect(service.call('projects.update', { id: project.id, config: { maxImplRetries: 99 } })).rejects.toThrow(/올바르지 않습니다/);
     await expect(service.call('projects.update', { id: 'nope', config: {} })).rejects.toThrow(/없는 거래처/);
+
+    // 고급 칸: 역할 배정·모델·시간 제한 (P13 다시 봄)
+    const adv = await service.call('projects.update', {
+      id: project.id,
+      config: { roles: { design: 'codex', implement: 'claude-code', verify: 'antigravity' }, models: { 'claude-code': 'opus' }, timeouts: { ...project.config.timeouts, implementSec: 3600 } },
+    });
+    expect(adv.config.roles).toEqual({ design: 'codex', implement: 'claude-code', verify: 'antigravity' });
+    expect(adv.config.models).toEqual({ 'claude-code': 'opus' });
+    expect(adv.config.timeouts).toEqual({ ...project.config.timeouts, implementSec: 3600 });
+    expect(adv.config.completion).toBe('pr');
+    // agy는 읽기 전용이라 구현을 맡지 못한다
+    await expect(service.call('projects.update', { id: project.id, config: { roles: { design: 'claude-code', implement: 'antigravity', verify: 'codex' } } })).rejects.toThrow(/구현을 맡지 못합니다/);
+    await expect(service.call('projects.update', { id: project.id, config: { timeouts: { ...project.config.timeouts, verifySec: 0 } } })).rejects.toThrow(/올바르지 않습니다/);
+    expect((await service.call('projects.list', {}))[0]?.config.roles.implement).toBe('claude-code');
   });
 
   it('스크린샷은 실행 폴더 안의 그림만 준다', async () => {

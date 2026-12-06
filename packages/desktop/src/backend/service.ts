@@ -27,6 +27,7 @@ import {
 } from '@hq/core';
 import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
 import { finishNotice, gateNotice, sameWaiting, type WaitingGate } from '../shared/attention.js';
+import { rolesProblem } from '../shared/agents.js';
 import { goalHeadline, MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { Driver } from './driver.js';
@@ -155,6 +156,8 @@ export class HqService {
         if (o.store.getProject(id)) throw new Error(`이미 있는 프로젝트 ID입니다: ${id}`);
         const parsed = ProjectConfigSchema.safeParse(config ?? {});
         if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
+        const roles = rolesProblem(parsed.data.roles);
+        if (roles) throw new Error(`역할 배정: ${roles}`);
         return o.store.insertProject({ id, name: draft.name, repoPath: draft.repoPath, defaultBranch: draft.defaultBranch, config: parsed.data });
       },
       'projects.update': ({ id, config }) => {
@@ -163,6 +166,8 @@ export class HqService {
         const patch = config && typeof config === 'object' ? (config as Record<string, unknown>) : {};
         const parsed = ProjectConfigSchema.safeParse({ ...cur.config, ...patch });
         if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
+        const roles = rolesProblem(parsed.data.roles);
+        if (roles) throw new Error(`역할 배정: ${roles}`);
         return o.store.updateProject(id, { config: parsed.data });
       },
       'projects.remove': ({ id }) => {

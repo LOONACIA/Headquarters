@@ -279,6 +279,25 @@ try {
   check('거래처 설정: 커밋 공동 작성자 붙이기는 처음에 켜져 있음', await page.locator('dialog input[data-co-authors]').isChecked());
   const appDataWarning = page.locator('dialog [data-app-data-warning]');
   check('거래처 설정: 앱 실행 명령 아래에 실제 데이터 폴더 경고가 보임 (P40)', (await appDataWarning.isVisible()) && /실제 데이터 폴더/.test(await appDataWarning.innerText()));
+  // 고급 칸: 처음엔 접혀 있고, 펼치면 지금 역할 배정·시간 제한이 채워져 있다. 미라는 구현 후보에 없다
+  const advanced = page.locator('dialog details[data-advanced]');
+  const advFolded = !(await page.locator('dialog select[data-role="design"]').isVisible());
+  await advanced.locator('summary').click();
+  const advValues = [
+    await page.locator('dialog select[data-role="design"]').inputValue(),
+    await page.locator('dialog select[data-role="implement"]').inputValue(),
+    await page.locator('dialog select[data-role="verify"]').inputValue(),
+    await page.locator('dialog input[data-timeout="implementSec"]').inputValue(),
+    await page.locator('dialog input[data-timeout="e2eTestSec"]').inputValue(),
+  ];
+  const implementChoices = await page.locator('dialog select[data-role="implement"] option').allInnerTexts();
+  check(
+    '거래처 설정: 고급 칸에 역할 배정·시간 제한이 채워져 있음, 미라는 구현 후보에 없음',
+    advFolded && advValues.join() === 'claude-code,codex,antigravity,45,30' && implementChoices.length === 2 && !implementChoices.some((x) => x.includes('미라')),
+    `${advValues.join()} / ${implementChoices.join(', ')}`,
+  );
+  await advanced.scrollIntoViewIfNeeded();
+  await shot(page, 'project-advanced');
   await checksBox.fill(`${before}
 lint=node -e "process.exit(0)"`);
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)
