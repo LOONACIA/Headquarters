@@ -43,10 +43,17 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
   const design = (prompt: string): DesignOutput => {
     const goal = goalOf(prompt);
     const respec = prompt.includes('### 검증에서 나온 스펙 결함');
+    // 진짜 설계 담당처럼 작업 종류를 고른다: 안내 파일을 만드는 의뢰는 문서
+    const kind = /안내 파일/.test(goal) ? 'docs' : 'feat';
     return {
       slug: 'fake-request',
-      // 진짜 설계 담당처럼 작업 종류를 고른다: 안내 파일을 만드는 의뢰는 문서
-      branchPrefix: /안내 파일/.test(goal) ? 'docs' : 'feat',
+      branchPrefix: kind,
+      commit: {
+        title: `${kind}: 가짜 의뢰 처리`,
+        recordPrefix: 'chore(hq):',
+        language: 'ko',
+        guide: '`type(scope): 메시지` 형식, 메시지는 한국어. 예: `feat: hq-fake.md 추가`',
+      },
       specMarkdown: `# 가짜 의뢰서\n\n## 목표\n\n${goal}\n\n## 할 일\n\n- \`hq-fake.md\`에 의뢰 내용을 적는다.\n`,
       criteria: [
         { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review' },
@@ -61,8 +68,10 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     mkdirSync(cwd, { recursive: true });
     writeFileSync(path.join(cwd, 'hq-fake.md'), `# 가짜 구현\n\n${text}\n`);
   };
+  const commitText = { commitTitle: 'feat: hq-fake.md 추가', commitBody: '의뢰 내용을 hq-fake.md에 적었습니다.' };
   const implemented: ImplementOutput = {
     summary: 'hq-fake.md를 만들었습니다',
+    ...commitText,
     filesChanged: ['hq-fake.md'],
     testsAdded: [],
     commandsRun: [],
@@ -72,7 +81,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     ],
     concerns: [],
   };
-  const solo: SoloOutput = { summary: 'hq-fake.md를 만들었습니다', filesChanged: ['hq-fake.md'], testsAdded: [], commandsRun: [], concerns: [] };
+  const solo: SoloOutput = { summary: 'hq-fake.md를 만들었습니다', ...commitText, filesChanged: ['hq-fake.md'], testsAdded: [], commandsRun: [], concerns: [] };
   const verify = (cwd: string, prompt: string): { out: VerifyOutput; message: string } => {
     const n = (verifyCalls.get(cwd) ?? 0) + 1;
     verifyCalls.set(cwd, n);

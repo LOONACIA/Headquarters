@@ -122,6 +122,7 @@ function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } 
   const appCmd = h('input', { class: 'input mono', placeholder: '예: dotnet run --project src/App --no-build (없으면 비움)' }) as HTMLInputElement;
   const completion = h('select', { class: 'input' }, h('option', { value: 'merge' }, '로컬 머지 (보상 수령)'), h('option', { value: 'pr' }, 'PR 만들기 (납품)')) as HTMLSelectElement;
   const retries = h('input', { class: 'input small', type: 'number', min: '0', max: '10', step: '1' }) as HTMLInputElement;
+  const coAuthors = h('input', { type: 'checkbox', checked: true, dataset: { coAuthors: '' } }) as HTMLInputElement;
   return {
     setup,
     checks,
@@ -136,6 +137,12 @@ function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } 
       h('label', { class: 'field', title: '감정할 때마다 작업 사본에서 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 감정사와 최종 결재에서 그 화면을 봅니다 (Windows). APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄우지만, .NET·Electron처럼 Windows 폴더 API로 위치를 찾는 앱은 실제 데이터 폴더를 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요 (찍은 화면은 감정사에게도 보입니다)' }, h('span', null, '데스크톱 앱 실행 명령 (감정 때 첫 창을 찍음)'), appCmd),
       h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
       branch.el,
+      h(
+        'label',
+        { class: 'field inline', title: '의뢰서 커밋에는 설계 담당, 구현 커밋에는 구현 담당, 머지 커밋에는 둘 다 붙입니다. 공식 표기가 있는 Claude와 Codex만 붙고, Antigravity(감정)는 붙지 않습니다' },
+        coAuthors,
+        h('span', null, '커밋에 공동 작성자(Co-authored-by) 붙이기'),
+      ),
     ],
     retriesField: h('label', { class: 'field inline' }, h('span', null, '구현 재시도 (0~10번)'), retries),
     fill(c: ProjectConfig): void {
@@ -146,6 +153,7 @@ function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } 
       appCmd.value = c.desktopApp?.command ?? '';
       completion.value = c.completion;
       retries.value = String(c.maxImplRetries);
+      coAuthors.checked = c.commitCoAuthors;
     },
     /** 화면의 값 → 설정 일부 (재시도 칸은 고치기에서만) */
     read(withRetries: boolean): Record<string, unknown> {
@@ -153,7 +161,7 @@ function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } 
       const desktopApp = appCmd.value.trim() ? { command: appCmd.value.trim() } : null;
       const bad = branch.problem();
       if (bad) throw new Error(`브랜치 이름: ${bad}`);
-      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, desktopApp, completion: completion.value, branch: branch.read() };
+      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, desktopApp, completion: completion.value, branch: branch.read(), commitCoAuthors: coAuthors.checked };
       if (withRetries) out.maxImplRetries = Number(retries.value);
       return out;
     },

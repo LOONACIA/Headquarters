@@ -36,10 +36,13 @@ export const DESIGN: DesignOutput = {
     { id: 'AC-2', desc: '기존 total 동작은 바뀌지 않는다', verify: 'review' },
   ],
   openQuestions: [],
+  commit: { title: 'feat(cart): 장바구니 상품 개수', recordPrefix: 'chore(hq):', language: 'ko', guide: '`type(scope): 메시지` 형식, 메시지는 한국어. 예: `feat(cart): itemCount 추가`' },
 };
 
 export const IMPLEMENTED: ImplementOutput = {
   summary: 'itemCount 추가',
+  commitTitle: 'feat(cart): itemCount 추가',
+  commitBody: '장바구니 전체 수량을 돌려주는 itemCount를 추가했습니다.',
   filesChanged: ['src/cart.js', 'test/cart.test.js'],
   testsAdded: ['test/cart.test.js'],
   commandsRun: ['npm.cmd test'],

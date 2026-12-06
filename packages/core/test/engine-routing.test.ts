@@ -62,8 +62,9 @@ describe('정해진 검사 실패 → 구현 재시도', () => {
     expect(summarize(h.events)).toEqual(
       expect.arrayContaining(['check:test:false', 'end:checks:fail', 'handoff:check_result:checks>codex', 'check:test:true', 'end:checks:pass']),
     );
-    const subjects = git(run?.worktreePath as string, 'log', '--format=%s');
-    expect(subjects).toContain('hq: implement attempt 2');
+    // 재시도도 구현 담당이 쓴 제목으로 커밋한다 (회차는 넣지 않음)
+    const subjects = git(run?.worktreePath as string, 'log', '--format=%s').split('\n');
+    expect(subjects.filter((s) => s === 'feat(cart): itemCount 추가')).toHaveLength(2);
   }, 60_000);
 
   it('기준선에서 이미 실패하던 테스트는 결함으로 보지 않고, 새 실패만 잡는다', async () => {
@@ -158,7 +159,7 @@ describe('검증 결과 라우팅', () => {
     expect(respec?.prompt).toContain('명세가 바뀌었습니다');
     expect(respec?.prompt).toContain('# 고친 명세');
     const subjects = git(run?.worktreePath as string, 'log', '--format=%s');
-    expect(subjects).toContain('hq: spec revised');
+    expect(subjects).toContain('chore(hq): 의뢰서 다시 승인, 기준 2개');
     expect(summarize(h.events)).toEqual(expect.arrayContaining(['handoff:report:antigravity>claude-code']));
   }, 90_000);
 

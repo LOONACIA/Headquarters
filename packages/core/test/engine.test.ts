@@ -136,14 +136,20 @@ describe('엔진 정상 경로', () => {
     expect(done?.branch).toBe('feat/item-count');
     expect(done?.runDir).toMatch(/^\.headquarters\/runs\/\d{8}-item-count$/);
     const log = git(repo, 'log', '--topo-order', '--format=%s', 'main');
-    expect(log.split('\n')).toEqual([
-      `hq: merge item-count (run ${run.id})`,
-      `hq: verify round 1 (run ${run.id})`,
-      `hq: implement attempt 1 (run ${run.id})`,
-      `hq: spec approved (run ${run.id})`,
-      'initial',
-    ]);
+    // 커밋 형식은 설계 담당이 정한 것 (결정 47): 머지는 의뢰 제목, 구현은 구현 담당이 쓴 제목, 기록은 앞머리 + 단계와 결과
+    expect(log.split('\n')).toEqual(['feat(cart): 장바구니 상품 개수', 'chore(hq): 감정 결과, 2개 모두 합격', 'feat(cart): itemCount 추가', 'chore(hq): 의뢰서 승인, 기준 2개', 'initial']);
     expect(git(repo, 'rev-list', '--parents', '-n', '1', 'main').split(' ')).toHaveLength(3);
+    // 회차는 넣지 않는다. 끝 표기는 의뢰 번호와 그 일을 한 에이전트 (감정 담당 Antigravity는 공식 표기가 없어 붙지 않음)
+    const message = (ref: string) => git(repo, 'log', '-1', '--format=%B', ref);
+    const claude = 'Co-Authored-By: Claude <noreply@anthropic.com>';
+    const codex = 'Co-authored-by: Codex <noreply@openai.com>';
+    expect(message('main')).toBe(
+      `feat(cart): 장바구니 상품 개수\n\n목표: 장바구니에 전체 수량을 세는 itemCount를 추가해 줘\n완료 기준 2개 모두 합격\n기록: ${done?.runDir}/\n\nHeadquarters-Run: ${run.id}\n${claude}\n${codex}`,
+    );
+    expect(message('main^2')).toBe(`chore(hq): 감정 결과, 2개 모두 합격\n\nHeadquarters-Run: ${run.id}`);
+    expect(message('main^2~1')).toBe(`feat(cart): itemCount 추가\n\n장바구니 전체 수량을 돌려주는 itemCount를 추가했습니다.\n\nHeadquarters-Run: ${run.id}\n${codex}`);
+    expect(message('main^2~2')).toBe(`chore(hq): 의뢰서 승인, 기준 2개\n\nHeadquarters-Run: ${run.id}\n${claude}`);
+    expect(git(repo, 'log', '--format=%(trailers:key=Headquarters-Run,valueonly)', 'main^1..main').split('\n').filter(Boolean)).toEqual(Array(4).fill(run.id));
     const runDir = path.join(repo, done?.runDir as string);
     expect(readFileSync(path.join(runDir, 'spec.md'), 'utf8')).toContain('itemCount');
     expect(JSON.parse(readFileSync(path.join(runDir, 'acceptance.json'), 'utf8')).criteria).toHaveLength(2);
@@ -303,7 +309,7 @@ describe('무결성과 실패 처리', () => {
     expect(kinds).toEqual(['agent_commit', 'protected_files']);
     const cur = h.store.getRun(run.id);
     const wt = cur?.worktreePath as string;
-    expect(git(wt, 'log', '--format=%s', '-1', 'HEAD~1')).toBe(`hq: implement attempt 1 (run ${run.id})`);
+    expect(git(wt, 'log', '--format=%s', '-1', 'HEAD~1')).toBe('feat(cart): itemCount 추가');
     expect(git(wt, 'show', `HEAD:${cur?.runDir}/spec.md`)).toContain('itemCount');
     expect(git(wt, 'show', 'HEAD:src/cart.js')).toContain('itemCount');
     const report = JSON.parse(git(wt, 'show', `HEAD:${cur?.runDir}/report-1.json`));

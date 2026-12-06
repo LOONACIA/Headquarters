@@ -10,6 +10,8 @@ const GOAL = '장바구니에 전체 수량을 세는 itemCount를 추가해 줘
 
 const SOLO_DONE: SoloOutput = {
   summary: 'itemCount 추가',
+  commitTitle: 'feat(cart): 상품 개수 세기',
+  commitBody: '',
   filesChanged: ['src/cart.js', 'test/cart.test.js'],
   testsAdded: ['test/cart.test.js'],
   commandsRun: ['npm.cmd test'],
@@ -95,7 +97,12 @@ describe('단독 실행', { timeout: 30_000 }, () => {
     expect(done.branch).toBe(`${p.branch}-solo`);
     expect(done.branch).toBe('feat/item-count-solo');
     expect(done.statusReason).toBe('채점 끝: 기준 2/2 통과 (fail 0, blocked 0)');
-    expect(git(h.t.repo, 'log', '--format=%s', `${p.baseCommit}..${done.branch}`).split('\n')).toEqual([`hq: verify round 1 (run ${solo.id})`, `hq: solo attempt 1 (run ${solo.id})`]);
+    expect(git(h.t.repo, 'log', '--format=%s', `${p.baseCommit}..${done.branch}`).split('\n')).toEqual(['chore(hq): 감정 결과, 2개 모두 합격', SOLO_DONE.commitTitle]);
+    // 커밋 형식은 저장소 기록으로만 안내한다 (설계 담당의 안내에는 명세에 맞춘 예시가 있어 주지 않음). 공동 작성자는 단독 실행 에이전트
+    expect(req.prompt).toContain('## 커밋 형식');
+    expect(req.prompt).toContain('사람이 남긴 최근 커밋 제목입니다');
+    expect(req.prompt).not.toContain(DESIGN.commit?.guide);
+    expect(git(h.t.repo, 'log', '-1', '--format=%(trailers)', `${done.branch}~1`)).toBe(`Headquarters-Run: ${solo.id}\nCo-Authored-By: Claude <noreply@anthropic.com>`);
     const files = git(h.t.repo, 'ls-tree', '-r', '--name-only', done.branch!).split('\n');
     expect(files).toContain(`${done.runDir}/report-1.json`);
     expect(files.filter((f) => f.endsWith('spec.md') || f.endsWith('acceptance.json'))).toEqual([]);

@@ -51,6 +51,8 @@ export interface DesignPromptInput {
   goal: string;
   /** 브랜치 접두사를 AI가 고를 때: 저장소의 브랜치가 쓰는 접두사와 개수 (빈 배열이면 관례 없음) */
   branchPrefixes?: readonly { prefix: string; count: number }[];
+  /** 기본 브랜치에서 사람이 남긴 최근 커밋 제목 (커밋 형식 관례, 결정 47). 빈 배열이면 관례 없음 */
+  recentCommits?: { branch: string; subjects: readonly string[] };
   guidelines: readonly Guideline[];
   checks: readonly CheckConfig[];
   /** 개발 서버가 설정된 프로젝트만 e2e 기준을 쓸 수 있다 */
@@ -125,6 +127,13 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
 `;
   }
 
+  if (i.recentCommits) {
+    const { branch, subjects } = i.recentCommits;
+    p += subjects.length
+      ? `## 이 저장소의 최근 커밋 제목 (${branch}, 사람이 남긴 것)\n\n${subjects.map((s) => `- ${s}`).join('\n')}\n\n`
+      : `## 이 저장소의 최근 커밋 제목\n\n${branch}에 사람이 남긴 커밋이 거의 없어 관례를 알 수 없습니다.\n\n`;
+  }
+
   p += `## 출력 규칙
 
 - slug: 이 작업을 나타내는 영어 소문자 kebab-case 이름 (3~40자, 예: login-lockout). 브랜치 이름에 씁니다.
@@ -135,6 +144,11 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
 ${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
 ` : ''}${i.appWindow ? `- 감정사는 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
+- commit: 이 의뢰가 저장소에 남길 커밋의 형식. ${i.recentCommits?.subjects.length ? '위 최근 커밋 제목의 관례(형식, 언어, type·scope 쓰는 법)를 따르세요. 관례가 뚜렷하지 않으면' : '관례를 알 수 없으니'} \`type(scope): 한국어 메시지\` 형식을 쓰세요(type은 feat, fix, docs, refactor, test, chore 가운데 하나). 몇 번째 구현·감정인지(회차)나 의뢰 번호는 넣지 마세요.
+  - title: 이 의뢰 전체를 나타내는 커밋 제목 한 줄. 머지 커밋과 PR 제목으로 씁니다.
+  - recordPrefix: 앱이 의뢰서와 감정 기록(\`.headquarters/\`)만 커밋할 때 제목 앞에 붙일 말. type(scope) 관례면 \`chore(hq):\`, 다른 관례면 그에 맞게(예: \`의뢰 기록:\`).
+  - language: 커밋 메시지 언어. ko 또는 en.
+  - guide: 구현 담당이 구현 커밋의 제목과 본문을 쓸 때 따를 안내. 형식, 언어, type·scope 고르는 법, 이 의뢰에 맞는 예시 1~2개. 구현 담당은 이 저장소의 커밋 기록을 보지 않으니 안내만 보고 쓸 수 있게 쓰세요.
 `;
   return p;
 }
@@ -176,7 +190,23 @@ export interface ImplementPromptInput {
   baselineFailures?: readonly BaselineFailure[];
   /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
   devServer?: { command: string; url: string };
+  /** 설계 담당이 정한 커밋 형식 안내 (결정 47) */
+  commitGuide: string;
 }
+
+/** 앱이 구현을 커밋할 때 쓸 제목·본문의 형식 (구현과 단독 실행) */
+function commitSection(guide: string): string {
+  return `## 커밋 형식
+
+커밋은 앱이 합니다. 앱이 쓸 커밋 제목과 본문을 최종 응답의 commitTitle, commitBody에 적어 주세요. 형식 안내:
+
+${guide.trim()}
+
+`;
+}
+
+const COMMIT_ANSWER = `- commitTitle: 이번에 바꾼 내용을 나타내는 커밋 제목 한 줄. 위 "커밋 형식"을 따르고, 몇 번째 시도인지나 의뢰 번호는 넣지 마세요.
+- commitBody: 커밋 본문. 무엇을 왜 바꿨는지 1~5줄. Co-authored-by 같은 끝 표기는 넣지 마세요(앱이 붙입니다).`;
 
 function e2eSection(dev: { command: string; url: string } | undefined, criteria: readonly Criterion[]): string {
   const e2e = criteria.filter((c) => c.verify === 'e2e');
@@ -315,10 +345,11 @@ ${i.specMarkdown.trim()}
 
 ${criteriaList(i.criteria)}
 
-${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, i.criteria)}${guidelinesSection(i.guidelines)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
+${COMMIT_ANSWER}
 - filesChanged: 바꾼 파일 경로
 - testsAdded: 추가하거나 고친 테스트
 - commandsRun: 실행한 검사 명령
@@ -336,6 +367,8 @@ export interface SoloPromptInput {
   devServer?: { command: string; url: string };
   /** continue: 중단된 작업 이어 가기 */
   mode: 'new' | 'continue';
+  /** 커밋 형식 안내 (짝 의뢰의 설계에서 가져옴. 명세·기준은 주지 않는다) */
+  commitGuide: string;
 }
 
 export const SOLO_RULES = `- 현재 폴더(작업 사본) 밖의 파일은 만들거나 고치거나 지우지 마세요.
@@ -366,10 +399,11 @@ ${i.goal.trim()}
 
 ${SOLO_RULES}
 
-${checksSection(i.checks, i.baselineFailures)}${dev}${guidelinesSection(i.guidelines)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${dev}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
+${COMMIT_ANSWER}
 - filesChanged: 바꾼 파일 경로
 - testsAdded: 추가하거나 고친 테스트
 - commandsRun: 실행한 검사 명령

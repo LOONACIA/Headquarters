@@ -230,8 +230,13 @@ try {
 
   const merged = existsSync(path.join(t.repo, 'hq-fake.md')) && gitRaw(t.repo, ['log', '--merges', '--oneline']).stdout.trim() !== '';
   check('대상 저장소에 머지됨', merged);
-  const mergeMsg = gitRaw(t.repo, ['log', '--merges', '-1', '--format=%s']).stdout.trim();
-  check('결재에서 고친 브랜치 이름으로 일하고 머지함', /hq-fake-guide/.test(mergeMsg) && gitRaw(t.repo, ['ls-tree', '-d', '--name-only', 'HEAD', '.headquarters/runs/']).stdout.includes('-hq-fake-guide'), mergeMsg);
+  // 머지 커밋: 설계 담당이 정한 제목, 끝 표기에 의뢰 번호 (결정 47). 브랜치 이름은 기록 폴더 이름으로 확인
+  const mergeMsg = gitRaw(t.repo, ['log', '--merges', '-1', '--format=%s%n%(trailers:key=Headquarters-Run,valueonly)']).stdout.trim();
+  check(
+    '결재에서 고친 브랜치 이름으로 일하고, 설계 담당이 정한 제목으로 머지함',
+    /^(docs|feat): 가짜 의뢰 처리\n\d{8}-\w+$/.test(mergeMsg) && gitRaw(t.repo, ['ls-tree', '-d', '--name-only', 'HEAD', '.headquarters/runs/']).stdout.includes('-hq-fake-guide'),
+    mergeMsg.replace('\n', ' / '),
+  );
   check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
 
   // 거래처 설정 고치기: 검사를 하나 더 넣으면 다음 의뢰부터 시험장 깃발이 둘
@@ -243,6 +248,7 @@ try {
   await page.waitForFunction(() => /AI 추천/.test(document.querySelector('dialog label[data-branch-follow="guild"]')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
   const follow = await page.locator('dialog label[data-branch-follow="guild"]').innerText();
   check('거래처 설정: 브랜치 이름은 길드 설정 따르기 (AI 추천)', (await page.locator('dialog label[data-branch-follow="guild"] input').isChecked()) && /AI 추천 \(예: fix\/cart-total\)/.test(follow), follow);
+  check('거래처 설정: 커밋 공동 작성자 붙이기는 처음에 켜져 있음', await page.locator('dialog input[data-co-authors]').isChecked());
   await checksBox.fill(`${before}
 lint=node -e "process.exit(0)"`);
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)

@@ -26,12 +26,29 @@ export const DesignOutputSchema = z.object({
   specMarkdown: z.string().min(1),
   criteria: z.array(CriterionSchema).min(1),
   openQuestions: z.array(OpenQuestionSchema),
+  /** 이 의뢰의 커밋 형식 (저장소 관례를 따름, 결정 47). 규칙에 맞지 않으면 null로 보고 기본값을 쓴다 */
+  commit: z
+    .object({
+      title: z.string().min(1),
+      recordPrefix: z.string(),
+      language: z.enum(['ko', 'en']),
+      guide: z.string().min(1),
+    })
+    .nullable()
+    .catch(null),
 });
 export type DesignOutput = z.infer<typeof DesignOutputSchema>;
+
+/** 구현 커밋의 제목과 본문 (구현 담당이 커밋 형식 안내대로 씀). 빠지면 앱이 의뢰 제목으로 대신한다 */
+const commitFields = {
+  commitTitle: z.string().catch(''),
+  commitBody: z.string().catch(''),
+};
 
 // ---------- 구현 (Codex, strict: 모든 필드 required) ----------
 export const ImplementOutputSchema = z.object({
   summary: z.string(),
+  ...commitFields,
   filesChanged: z.array(z.string()),
   testsAdded: z.array(z.string()),
   commandsRun: z.array(z.string()),
@@ -157,6 +174,8 @@ export const ProjectConfigSchema = z.object({
   isolation: z.partialRecord(AgentIdSchema, IsolationSchema).default({}),
   /** 브랜치 이름 규칙. 거래처에서는 null이면 길드 설정을 따른다. 의뢰에는 만들 때의 규칙을 저장한다 (null이면 이 기능 전에 만든 의뢰) */
   branch: BranchNamingSchema.nullable().default(null),
+  /** 앱 커밋에 그 일을 한 에이전트(Claude·Codex)를 공동 작성자로 붙인다 (결정 47) */
+  commitCoAuthors: z.boolean().default(true),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
 
@@ -205,6 +224,7 @@ export function formatZodError(e: z.ZodError): string {
 // ---------- 단독 실행 (비교 실험, strict) ----------
 export const SoloOutputSchema = z.object({
   summary: z.string(),
+  ...commitFields,
   filesChanged: z.array(z.string()),
   testsAdded: z.array(z.string()),
   commandsRun: z.array(z.string()),

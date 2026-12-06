@@ -27,6 +27,7 @@ import {
   isAncestor,
   mergeInProgress,
   mergeTree,
+  recentHumanSubjects,
   removeUntracked,
   removeWorktree,
   showFileAt,
@@ -77,6 +78,20 @@ import {
 import { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision } from './route.js';
 import { GhCli, githubRepoOf, prBody, prTitle, type PrDriver } from './pr.js';
 import { repoPathMasker, type PathMasker } from '../redact.js';
+import {
+  coAuthorTrailers,
+  commitBody,
+  commitTitle,
+  defaultCommitStyle,
+  formatCommitMessage,
+  guideFromHistory,
+  mergeBody,
+  recordTitle,
+  RUN_TRAILER,
+  verifyBody,
+  type CommitStyle,
+  type RecordCommit,
+} from '../commit-message.js';
 
 // ---------- 게이트 결정 ----------
 export type DesignDecision =
@@ -280,6 +295,8 @@ export interface ImportedSpec {
   designRound: number;
   specMarkdown: string;
   criteria: Criterion[];
+  /** 짝 의뢰의 커밋 형식 (단독 실행 에이전트에게는 형식 안내만 준다) */
+  commit?: CommitStyle | null;
 }
 
 /** 역할별 시간 제한(초). 단독 실행은 설계와 구현을 혼자 하므로 둘을 더한다 */
@@ -460,7 +477,8 @@ export class Engine {
     if (!this.#adapters[agent]) throw new Error(`어댑터가 없습니다: ${agent}`);
     const project = this.#mustProject(from.projectId);
     const spec = readSpec(project.repoPath, from.lastAppCommit, from.runDir);
-    const imported: ImportedSpec = { from: from.id, designRound: spec.designRound, specMarkdown: spec.specMarkdown, criteria: spec.criteria };
+    const fromDesign = this.store.lastSucceededStage(from.id, 'design', from.designRound)?.output as DesignOutput | undefined;
+    const imported: ImportedSpec = { from: from.id, designRound: spec.designRound, specMarkdown: spec.specMarkdown, criteria: spec.criteria, commit: fromDesign?.commit ?? null };
     const run = this.store.tx(() => {
       const id = this.#newRunId();
       this.store.insertRun({ id, projectId: from.projectId, goal: from.goal, kind: 'solo', config: from.config });
@@ -815,6 +833,7 @@ export class Engine {
       ...(input?.specDefects.length ? { specDefects: input.specDefects } : {}),
       implemented: run.implAttempt > 0,
       ...this.#branchPromptInput(run),
+      recentCommits: this.#recentCommits(run),
     });
     const r = await this.#runAgent(run, stage, 'design', prompt, DesignOutputSchema, 'read-only', signal);
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
@@ -873,6 +892,12 @@ export class Engine {
     if ((run.config.branch ?? LEGACY_BRANCH_NAMING).prefix !== 'ai' || run.branch) return {};
     const project = this.#mustProject(run.projectId);
     return { branchPrefixes: repoBranchPrefixes(project.repoPath, { exclude: this.#appBranches(project.id) }) };
+  }
+
+  /** 설계 담당이 커밋 형식 관례를 읽게: 작업을 시작한 커밋까지 사람이 남긴 최근 커밋 제목 (결정 47) */
+  #recentCommits(run: Run): { branch: string; subjects: string[] } {
+    const project = this.#mustProject(run.projectId);
+    return { branch: project.defaultBranch, subjects: recentHumanSubjects(project.repoPath, run.baseCommit ?? `refs/heads/${project.defaultBranch}`) };
   }
 
   #appBranches(projectId: string): string[] {
@@ -946,7 +971,8 @@ export class Engine {
     };
     writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(mask.deep(acceptance), null, 2)}\n`);
     const first = run.lastAppCommit === run.baseCommit;
-    const commit = commitPaths(wt, [runDir], `hq: ${first ? 'spec approved' : 'spec revised'} (run ${run.id})`) ?? headCommit(wt);
+    const message = this.#recordMessage(run, { kind: 'spec', revised: !first, criteria: design.criteria.length }, ['design']);
+    const commit = commitPaths(wt, [runDir], message) ?? headCommit(wt);
     // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
     const respec = run.implAttempt > 0;
     const stageInput: StageInput = respec ? { implement: { kind: 'respec' } } : {};
@@ -1003,13 +1029,14 @@ export class Engine {
       ...(retry ? { retry } : {}),
       baselineFailures: this.#baselineFailures(run),
       ...(run.config.devServer && spec.criteria.some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
+      commitGuide: this.#commitStyle(run).guide,
     });
     const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, resumeSessionId ? { resumeSessionId } : {});
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
 
-    const err = this.#afterImplement(run.id, stage, r.data, r.result.sessionId, `hq: implement attempt ${attempt} (run ${run.id})`, sync?.conflicts.length ? sync : undefined);
+    const err = this.#afterImplement(run.id, stage, r.data, r.result.sessionId, sync?.conflicts.length ? sync : undefined);
     if (err) return this.#stageFailed(run, stage, err, 'merge');
     return undefined;
   }
@@ -1018,9 +1045,21 @@ export class Engine {
    * 구현이 끝난 뒤: 보호 파일 복구, 앱 커밋, 검사로.
    * sync: 기본 브랜치를 합치다 충돌한 것을 구현 담당이 해결함. 두 부모를 둔 커밋으로 합치기를 마무리한다. 마무리할 수 없으면 오류 문구
    */
-  #afterImplement(runId: string, stage: Stage, data: Record<string, unknown>, sessionId: string | undefined, message: string, sync?: { target: string; conflicts: string[] }): string | undefined {
+  #afterImplement(
+    runId: string,
+    stage: Stage,
+    data: Record<string, unknown> & { commitTitle: string; commitBody: string },
+    sessionId: string | undefined,
+    sync?: { target: string; conflicts: string[] },
+  ): string | undefined {
     const run = this.#mustRun(runId);
     const wt = this.#worktree(run);
+    // 구현 담당이 쓴 제목과 본문 (비었으면 의뢰 제목), 끝 표기는 앱이 붙인다
+    const message = this.#commitMessage(run, {
+      title: commitTitle(data.commitTitle) || this.#commitStyle(run).title,
+      body: commitBody(data.commitBody),
+      roles: [run.kind === 'solo' ? 'solo' : 'implement'],
+    });
     let integrity: { protectedFilesModified: boolean; agentCommitted: boolean };
     let commit: string | null;
     if (sync) {
@@ -1030,7 +1069,7 @@ export class Engine {
       integrity = this.#protectAfterImplement(run, mergeTree(wt, run.lastAppCommit as string, sync.target) ?? undefined);
       const left = filesWithConflictMarkers(wt, sync.conflicts);
       if (left.length) return `충돌 표시가 남아 있습니다: ${left.join(', ')}`;
-      commit = commitMerge(wt, message.replace('implement attempt', `sync ${this.#mustProject(run.projectId).defaultBranch}, implement attempt`), sync.target, { exclude: run.setupExcludes });
+      commit = commitMerge(wt, message, sync.target, { exclude: run.setupExcludes });
     } else {
       integrity = this.#protectAfterImplement(run);
       commit = commitAll(wt, message, { exclude: run.setupExcludes });
@@ -1057,10 +1096,12 @@ export class Engine {
       baselineFailures: this.#baselineFailures(run),
       ...(run.config.devServer ? { devServer: run.config.devServer } : {}),
       mode,
+      // 설계 담당의 안내에는 명세에 맞춘 예시가 들어 있다. 단독 실행에는 저장소 기록만 준다
+      commitGuide: guideFromHistory(this.#recentCommits(run).subjects),
     });
     const r = await this.#runAgent(run, stage, 'solo', prompt, SoloOutputSchema, 'workspace-write', signal, mode === 'continue' && run.implSessionId ? { resumeSessionId: run.implSessionId } : {});
     if (r.kind !== 'ok') return this.#agentStop(run, stage, r);
-    this.#afterImplement(run.id, stage, r.data, r.result.sessionId, `hq: solo attempt ${run.implAttempt} (run ${run.id})`);
+    this.#afterImplement(run.id, stage, r.data, r.result.sessionId);
     return undefined;
   }
 
@@ -1322,7 +1363,9 @@ export class Engine {
     mkdirSync(path.join(wt, run.runDir as string), { recursive: true });
     // 저장소의 보고서는 경로를 가린 사본. 앱(DB, 감정서 화면)에는 실제 경로를 남겨 그림을 연다
     writeFileSync(path.join(wt, reportPath), `${JSON.stringify(this.#repoMask(wt).deep(report), null, 2)}\n`);
-    const commit = commitPaths(wt, [reportPath], `hq: verify round ${round} (run ${run.id})`) ?? headCommit(wt);
+    // 감정 담당은 코드를 쓰지 않아 공동 작성자로 붙이지 않는다. 합격하지 못한 기준만 본문에
+    const verifyMessage = this.#recordMessage(run, { kind: 'verify', ...counts }, [], verifyBody(results, this.#commitStyle(run).language));
+    const commit = commitPaths(wt, [reportPath], verifyMessage) ?? headCommit(wt);
     const record = () => {
       const next = this.store.updateRun(run.id, { lastAppCommit: commit });
       this.#endStage(next, stage, report.verdict, report);
@@ -1717,16 +1760,33 @@ export class Engine {
     return { runId: run.id, status: 'done' };
   }
 
-  /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
   /** 대상 저장소에 커밋하거나 PR로 내보내는 글의 경로 가림 */
   #repoMask(worktree: string): PathMasker {
     return repoPathMasker({ appRoot: this.paths.root, worktrees: this.paths.worktrees, worktree });
   }
 
+  // ---------- 커밋 메시지 (결정 47) ----------
+  /** 이 의뢰의 커밋 형식: 설계 담당이 정한 것. 없으면(이 기능 전의 의뢰, 규칙에 맞지 않는 답) 기본 형식과 spec 첫 제목 */
+  #commitStyle(run: Run): CommitStyle {
+    const out = this.store.lastSucceededStage(run.id, 'design', run.kind === 'solo' ? 0 : run.designRound)?.output as { commit?: CommitStyle | null; specMarkdown?: string } | undefined;
+    return out?.commit ?? defaultCommitStyle(prTitle(out?.specMarkdown ?? null, run.goal));
+  }
+
+  /** 제목과 본문에 끝 표기(의뢰 번호, 그 일을 한 에이전트)를 붙이고 이 컴퓨터의 경로를 가린다. 회차는 넣지 않는다 */
+  #commitMessage(run: Run, m: { title: string; body?: string; roles: readonly EngineRole[] }): string {
+    const coAuthors = run.config.commitCoAuthors ? coAuthorTrailers(m.roles.map((r) => this.#agentFor(run, r))) : [];
+    const message = formatCommitMessage({ title: m.title, ...(m.body ? { body: m.body } : {}), trailers: [`${RUN_TRAILER}: ${run.id}`, ...coAuthors] });
+    return this.#repoMask(this.#worktree(run)).text(message);
+  }
+
+  /** 앱 기록 커밋: 의뢰서 승인, 감정 결과, 기본 브랜치 합치기 */
+  #recordMessage(run: Run, r: RecordCommit, roles: readonly EngineRole[], body?: string): string {
+    return this.#commitMessage(run, { title: recordTitle(this.#commitStyle(run), r), ...(body ? { body } : {}), roles });
+  }
+
+  /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
   #prContent(run: Run): { title: string; bodyFile: string } {
     const runDir = run.runDir as string;
-    const specFile = path.join(this.#worktree(run), runDir, 'spec.md');
-    const spec = existsSync(specFile) ? readFileSync(specFile, 'utf8') : null;
     const design = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
     const checks = (this.store.lastSucceededStage(run.id, 'checks')?.output as CheckVerdict[] | undefined) ?? [];
     const body = prBody({
@@ -1742,7 +1802,8 @@ export class Engine {
     const bodyFile = path.join(this.paths.run(run.id).root, 'pr-body.md');
     mkdirSync(path.dirname(bodyFile), { recursive: true });
     writeFileSync(bodyFile, this.#repoMask(this.#worktree(run)).text(body));
-    return { title: prTitle(spec, run.goal), bodyFile };
+    // PR 제목은 머지 제목과 같다 (설계 담당이 저장소 관례대로 씀, 결정 47). 형식이 없는 예전 의뢰는 spec 첫 제목
+    return { title: this.#repoMask(this.#worktree(run)).text(this.#commitStyle(run).title), bodyFile };
   }
 
   #completeMerge(run: Run): AdvanceResult | undefined {
@@ -1766,7 +1827,14 @@ export class Engine {
     // 의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면 먼저 작업 사본에 합친다 (합친 코드를 검사한 뒤에 머지)
     const synced = this.#syncDefault(run, stage, project.defaultBranch);
     if (synced !== 'current') return synced;
-    const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', `hq: merge ${run.slug ?? branch} (run ${run.id})`, branch]);
+    const style = this.#commitStyle(run);
+    const report = this.#lastReport(run);
+    const mergeMessage = this.#commitMessage(run, {
+      title: style.title,
+      body: mergeBody({ goal: run.goal, counts: report ? countVerdicts(report.results) : null, runDir: run.runDir as string, language: style.language }),
+      roles: run.kind === 'solo' ? ['solo'] : ['design', 'implement'],
+    });
+    const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', mergeMessage, branch]);
     if (merge.code !== 0) {
       gitRaw(repo, ['merge', '--abort']);
       const reason = `머지 실패: ${oneLine(merge.stdout + merge.stderr, 300)}`;
@@ -1801,7 +1869,7 @@ export class Engine {
     if (syncs >= MAX_SYNCS) return fail(`기본 브랜치(${defaultBranch})가 계속 앞으로 가서 ${syncs}번 합쳤지만 아직 머지하지 못했습니다`);
     const behind = commitCount(wt, 'HEAD', target);
     const commits = git(wt, 'log', '--no-merges', '--format=%h %s', '-n', '20', `HEAD..${target}`).split('\n').filter(Boolean);
-    const m = gitRaw(wt, ['merge', '--no-ff', '--no-edit', '-m', `hq: sync ${defaultBranch} (run ${run.id})`, target]);
+    const m = gitRaw(wt, ['merge', '--no-ff', '--no-edit', '-m', this.#recordMessage(run, { kind: 'sync', branch: defaultBranch }, []), target]);
     if (m.code === 0) {
       const head = headCommit(wt);
       this.store.tx(() => {

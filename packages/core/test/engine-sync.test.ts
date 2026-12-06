@@ -73,7 +73,7 @@ describe('머지할 때 기본 브랜치 합치기', () => {
     expect(existsSync(path.join(repo, 'NOTES.md'))).toBe(true);
     expect(readFileSync(path.join(repo, 'src', 'cart.js'), 'utf8')).toContain('itemCount');
     const branchHead = git(repo, 'rev-parse', 'main^2');
-    expect(git(repo, 'log', '-1', '--format=%s', branchHead)).toBe(`hq: sync main (run ${id})`);
+    expect(git(repo, 'log', '-1', '--format=%B', branchHead)).toBe(`chore(hq): main 합치기\n\nHeadquarters-Run: ${id}`);
     expect(git(repo, 'rev-list', '--parents', '-n', '1', branchHead).split(' ')[2]).toBe(target);
     expect(git(repo, 'status', '--porcelain')).toBe('');
   }, 60_000);
@@ -124,6 +124,8 @@ describe('머지할 때 기본 브랜치 합치기', () => {
     expect(merged).not.toMatch(/^(<{7}|>{7})/m);
     expect(existsSync(path.join(h.t.repo, '.headquarters', 'runs', 'other', 'report-1.json'))).toBe(true);
     expect(gitRaw(h.t.repo, ['diff', '--check', 'HEAD~1', 'HEAD']).stdout).not.toContain('conflict marker');
+    // 충돌을 푼 합치기 커밋: 구현 담당이 쓴 제목과 공동 작성자, 두 부모 (회차·"sync" 표시 없음)
+    expect(git(h.t.repo, 'log', '--merges', '-1', '--format=%s%n%(trailers:key=Co-authored-by,valueonly)', 'main^2')).toBe(`${IMPLEMENTED.commitTitle}\nCodex <noreply@openai.com>`);
   }, 60_000);
 
   it('합친 코드가 검사에 실패하면 구현 담당이 고치고 감정을 거쳐 최종 결재로 돌아온다', async () => {

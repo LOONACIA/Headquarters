@@ -209,7 +209,7 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     expect(existsSync(run.worktreePath!)).toBe(false);
     expect(pr.creates).toHaveLength(1);
     const c = pr.creates[0]!;
-    expect(c).toMatchObject({ base: 'main', head: run.branch, title: '상품 개수' });
+    expect(c).toMatchObject({ base: 'main', head: run.branch, title: 'feat(cart): 장바구니 상품 개수' });
     expect(c.githubRepo).toBeUndefined(); // 로컬 bare는 GitHub가 아님
     expect(c.body).toContain('| AC-1 | ✓ pass | itemCount(items)는 qty 합계를 돌려준다 |');
     expect(c.body).toContain(`${run.runDir}/report-1.json`);
@@ -226,7 +226,7 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     h.engine.submitDecision(id, 'final', { action: 'merge' });
     expect((await h.engine.advance(id)).status).toBe('done');
     expect(pr.finds).toHaveLength(0);
-    expect(git(h.t.repo, 'log', '-1', '--format=%s', 'main')).toMatch(/^hq: merge item-count/);
+    expect(git(h.t.repo, 'log', '-1', '--format=%s', 'main')).toBe('feat(cart): 장바구니 상품 개수');
   });
 
   it('PR 본문에서도 이 컴퓨터의 경로(앱 데이터·홈)를 가린다', async () => {

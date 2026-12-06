@@ -187,6 +187,22 @@ export function commitPaths(cwd: string, paths: readonly string[], message: stri
   return headCommit(cwd);
 }
 
+/**
+ * 브랜치에서 사람이 남긴 최근 커밋 제목. 머지 커밋과 앱 커밋(Headquarters-Run 끝 표기, 예전의 "hq: …")은 뺀다.
+ * 설계 담당이 저장소의 커밋 형식 관례를 읽는 데 쓴다 (결정 47). 브랜치가 없으면 빈 배열
+ */
+export function recentHumanSubjects(cwd: string, ref: string, n = 20): string[] {
+  const r = gitRaw(cwd, ['log', '--no-merges', '-n', String(n * 3), '--format=%s%x1f%(trailers:key=Headquarters-Run,valueonly)%x1e', ref, '--']);
+  if (r.code !== 0) return [];
+  const out: string[] = [];
+  for (const entry of r.stdout.split('\x1e')) {
+    const [subject = '', run = ''] = entry.split('\x1f');
+    const s = subject.trim();
+    if (s && !run.trim() && !/^hq: /.test(s)) out.push(s);
+  }
+  return out.slice(0, n);
+}
+
 export function commitCount(cwd: string, from: string, to = 'HEAD'): number {
   return Number(git(cwd, 'rev-list', '--count', `${from}..${to}`));
 }
