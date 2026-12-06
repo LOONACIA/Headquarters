@@ -313,7 +313,8 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
               h(
                 'tr',
                 { class: `ledger-row tone-${statusTone(r.status)}${isFirstTry(r) ? ' first-try' : ''}`, dataset: { run: r.runId }, title: r.goal, onclick: () => (dlg.close(), onSelect(r.runId)) },
-                h('td', { class: 'mono' }, new Date(r.createdAt).toLocaleDateString()),
+                // 같은 날 붙인 의뢰가 많아 시각까지 (예: 12. 6. 10:06)
+                h('td', { class: 'mono' }, new Date(r.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })),
                 h('td', { class: 'ledger-goal' }, goalHeadline(r.goal, 40)),
                 h('td', null, STATUS_TEXT[r.status] ?? r.status),
                 h('td', null, r.criteria ? `${r.criteria.pass}/${r.criteria.total}` : '-'),
