@@ -145,11 +145,22 @@ export class DescendantWatch {
     for (const p of descendantsOf(list, [this.#root, ...this.#known.keys()], this.#since)) this.#known.set(p.pid, p.created);
   }
 
+  /** 기록해 둔 자손과 지금의 자손 가운데 살아 있는 것 (기록은 멈추지 않는다) */
+  async alive(): Promise<ProcInfo[]> {
+    if (process.platform !== 'win32') return [];
+    return this.#alive(await listProcesses());
+  }
+
   /** 기록을 멈추고, 아직 살아 있는 자손을 종료한다. 종료한 프로세스를 돌려준다 */
   async reap(): Promise<ProcInfo[]> {
     this.stop();
     if (process.platform !== 'win32') return [];
-    const list = await listProcesses();
+    const targets = this.#alive(await listProcesses());
+    for (const p of targets) await taskkill(p.pid);
+    return targets;
+  }
+
+  #alive(list: readonly ProcInfo[]): ProcInfo[] {
     const alive = new Map(list.map((p) => [p.pid, p]));
     const targets = new Map<number, ProcInfo>();
     // 기록해 둔 자손 가운데 같은 프로세스(시작 시각이 같음)가 아직 살아 있는 것
@@ -159,7 +170,6 @@ export class DescendantWatch {
     }
     for (const p of descendantsOf(list, [this.#root, ...this.#known.keys()], this.#since)) targets.set(p.pid, p);
     targets.delete(process.pid);
-    for (const p of targets.values()) await taskkill(p.pid);
     return [...targets.values()];
   }
 

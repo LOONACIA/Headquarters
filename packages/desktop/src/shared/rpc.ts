@@ -78,6 +78,8 @@ export interface TryOutState {
   stopsAt: string;
   /** 기다리는 이유, 끈 이유, 실패 이유 */
   note: string | null;
+  /** 상태 순번 (클수록 새 것). 화면은 늦게 온 옛 상태로 새 상태를 덮지 않는다 */
+  rev: number;
 }
 
 export type Decision = { gate: 'design'; decision: DesignDecision } | { gate: 'final'; decision: FinalDecision } | { gate: 'escalation'; decision: EscalationDecision };

@@ -20,6 +20,8 @@ export interface DevServerHandle {
   readyMs: number;
   /** 첫 응답의 HTTP 상태 */
   status: number;
+  /** 개발 서버 프로세스가 끝나면 풀린다 (stop으로 끈 때도) */
+  exited: Promise<{ code: number | null; error?: string }>;
   stop(): Promise<void>;
 }
 
@@ -133,8 +135,10 @@ export async function startDevServer(o: StartDevServerOptions): Promise<DevServe
   child.stderr?.on('data', onData);
   child.stdin?.end();
   let exited: { code: number | null; error?: string } | undefined;
-  child.on('error', (e) => (exited = { code: null, error: e.message }));
-  child.on('exit', (code) => (exited ??= { code }));
+  const ended = new Promise<{ code: number | null; error?: string }>((resolve) => {
+    child.on('error', (e) => resolve((exited = { code: null, error: e.message })));
+    child.on('exit', (code) => resolve((exited ??= { code })));
+  });
 
   let stopped = false;
   const stop = async () => {
@@ -164,7 +168,7 @@ export async function startDevServer(o: StartDevServerOptions): Promise<DevServe
       const res = await fetch(o.url, { signal: AbortSignal.timeout(2_000), redirect: 'manual' });
       await res.body?.cancel();
       log.write(`\n[준비됨: HTTP ${res.status}, ${Date.now() - t0}ms]\n`);
-      return { url: o.url, pid: child.pid, logFile: o.logFile, readyMs: Date.now() - t0, status: res.status, stop };
+      return { url: o.url, pid: child.pid, logFile: o.logFile, readyMs: Date.now() - t0, status: res.status, exited: ended, stop };
     } catch {
       // 아직 듣지 않음
     }

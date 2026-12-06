@@ -4,7 +4,7 @@ import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, clock, describeStored, statusTone, waitedText } from '../shared/labels.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
 import { nextWaiting, windowTitle, type WaitingGate } from '../shared/attention.js';
-import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
+import type { Push, RunDetail, RunSummary, TryOutState } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
@@ -660,7 +660,7 @@ async function select(runId: string | null): Promise<void> {
     const [d, events] = await Promise.all([api.call('runs.get', { runId }), api.call('runs.events', { runId })]);
     if (state.selected !== runId) return;
     if (loading === load) loading = null;
-    state.detail = d;
+    state.detail = withLatestTryOut(d);
     logEvents = events;
     const r = d.run;
     state.scene = buildScene(initialScene({ runId, roles: r.config.roles }), events);
@@ -783,7 +783,7 @@ async function refreshDetail(): Promise<void> {
   const runId = state.selected;
   if (!runId) return;
   try {
-    const d = await api.call('runs.get', { runId });
+    const d = withLatestTryOut(await api.call('runs.get', { runId }));
     if (state.selected !== runId) return;
     state.detail = d;
     const switched = applyGateTab(d);
@@ -851,6 +851,15 @@ function onEvent(se: StoredEvent): void {
   if (DETAIL_EVENTS.has(se.event.type)) scheduleDetail();
 }
 
+/** 직접 써 보기: 의뢰마다 마지막으로 받은 상태 (상세를 불러오는 동안 온 알림이 사라지지 않게) */
+const tryOutSeen = new Map<string, TryOutState>();
+
+/** 불러온 상세와 알림으로 받은 상태 가운데 새 것 */
+function withLatestTryOut(d: RunDetail): RunDetail {
+  const seen = tryOutSeen.get(d.run.id);
+  return seen && (!d.tryOut || seen.rev > d.tryOut.rev) ? { ...d, tryOut: seen } : d;
+}
+
 function onPush(p: Push): void {
   if (p.type === 'event') onEvent(p.event);
   else if (p.type === 'driver') {
@@ -871,9 +880,15 @@ function onPush(p: Push): void {
   } else if (p.type === 'notice') {
     // Windows 알림은 주 프로세스가 띄운다
   } else if (p.type === 'tryout') {
+    // 의뢰를 여는 동안 온 상태도 남겨 두고, 늦게 온 옛 상태로 덮지 않는다
+    const seen = tryOutSeen.get(p.state.runId);
+    if (seen && seen.rev > p.state.rev) return;
+    tryOutSeen.set(p.state.runId, p.state);
     if (state.detail?.run.id === p.state.runId) state.detail = { ...state.detail, tryOut: p.state };
     updateTryOut(p.state);
   } else if (p.message === 'backend:ready') {
+    // 새 백엔드는 지난 백엔드의 써 보기를 모른다
+    tryOutSeen.clear();
     state.backendDown = false;
     els.down.classList.remove('show');
     void boot();
