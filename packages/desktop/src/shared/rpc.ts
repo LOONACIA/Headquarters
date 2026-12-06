@@ -62,6 +62,22 @@ export interface RunDetail extends RunSummary {
   stages: Stage[];
   attempts: Attempt[];
   gateView: GateView | null;
+  /** 직접 써 보기 (최종 결재 동안 작업 폴더에서 띄운 개발 서버·앱) */
+  tryOut: TryOutState | null;
+}
+
+/** 직접 써 보기: 최종 결재를 기다리는 의뢰의 작업 폴더에서 띄운 개발 서버(web)나 데스크톱 앱(app) */
+export interface TryOutState {
+  runId: string;
+  kind: 'web' | 'app';
+  status: 'starting' | 'running' | 'stopped' | 'failed';
+  /** 개발 서버 주소 (web) */
+  url: string | null;
+  startedAt: string;
+  /** 이때 저절로 끈다 */
+  stopsAt: string;
+  /** 기다리는 이유, 끈 이유, 실패 이유 */
+  note: string | null;
 }
 
 export type Decision = { gate: 'design'; decision: DesignDecision } | { gate: 'final'; decision: FinalDecision } | { gate: 'escalation'; decision: EscalationDecision };
@@ -146,6 +162,8 @@ export interface Methods {
   /** diff가 너무 크면 앞부분만 싣고(truncated) 전체 파일 목록(listing)을 함께 준다 */
   'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string; truncated?: boolean; listing?: ListedFile[] } | null };
   'runs.screenshot': { params: { runId: string; file: string }; result: { dataUrl: string } | null };
+  'runs.tryOut': { params: { runId: string }; result: TryOutState };
+  'runs.stopTryOut': { params: { runId: string }; result: { ok: true } };
   /** 장부: 거래처의 의뢰마다 결과·회차·결재 수·시간·비용 (projectId가 없으면 모든 거래처, 오래된 것부터) */
   'projects.ledger': { params: { projectId?: string }; result: LedgerRow[] };
 }
@@ -163,7 +181,9 @@ export type Push =
   /** 결재를 기다리는 의뢰 목록이 바뀜 (게시판의 결재 대기, 창 제목, 트레이) */
   | { type: 'attention'; waiting: WaitingGate[] }
   /** Windows 알림으로 띄울 것 (주 프로세스가 창을 보고 있지 않을 때만 띄움) */
-  | { type: 'notice'; notice: Notice };
+  | { type: 'notice'; notice: Notice }
+  /** 직접 써 보기 상태가 바뀜 */
+  | { type: 'tryout'; state: TryOutState };
 
 /** stdio 한 줄 */
 export type WireIn = { id: number; method: MethodName; params: unknown };

@@ -10,7 +10,7 @@ import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
-import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
+import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
 import { CharacterSprite, icon } from './pixel/view.js';
 import { agentName, CHARACTERS, POSE_ICON, POSE_TEXT } from './skin.js';
 import { setUsage, usageSlot } from './usage-view.js';
@@ -870,6 +870,9 @@ function onPush(p: Push): void {
     setWaiting(p.waiting);
   } else if (p.type === 'notice') {
     // Windows 알림은 주 프로세스가 띄운다
+  } else if (p.type === 'tryout') {
+    if (state.detail?.run.id === p.state.runId) state.detail = { ...state.detail, tryOut: p.state };
+    updateTryOut(p.state);
   } else if (p.message === 'backend:ready') {
     state.backendDown = false;
     els.down.classList.remove('show');

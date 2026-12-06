@@ -41,6 +41,7 @@ import { goalHeadline, MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { diffArtifact } from './diff-artifact.js';
 import { Driver } from './driver.js';
+import { TryOuts } from './tryout.js';
 import { UsageTracker } from './usage.js';
 
 export interface ServiceOptions {
@@ -77,6 +78,7 @@ export class HqService {
   readonly engine: Engine;
   readonly driver: Driver;
   readonly usage: UsageTracker;
+  readonly tryOuts: TryOuts;
   readonly #o: ServiceOptions;
   /** 시작할 때 정해 준 동시 진행 제한 (테스트용). 설정에서 바꾸면 그때부터는 설정을 따른다 */
   #concurrencyOverride: number | null | undefined;
@@ -86,6 +88,7 @@ export class HqService {
     this.#o = o;
     this.#concurrencyOverride = o.concurrency;
     this.engine = new Engine({ store: o.store, paths: o.paths, adapters: o.adapters, ...o.engine });
+    this.tryOuts = new TryOuts({ logDir: (runId) => path.join(o.paths.run(runId).root, 'try-out'), onChange: (state) => o.push({ type: 'tryout', state }) });
     this.usage = new UsageTracker({ adapters: o.adapters, onChange: (usage) => o.push({ type: 'usage', usage }), ...o.usage });
     // 길드원이 일한 단계가 끝나면 그 길드원의 사용량을 다시 읽는다 (stage.ended에는 길드원이 없어 시작 때 기억해 둔다)
     const stageAgents = new Map<string, string>();
@@ -93,6 +96,8 @@ export class HqService {
       o.push({ type: 'event', event });
       const e = event.event;
       this.#onAttentionEvent(event.runId, e);
+      // 최종 결재를 떠나면 (다른 곳에서 결재·철회해도) 직접 써 보기를 끈다
+      if (e.type === 'run.status' && gateOf(e.status) !== 'final') void this.tryOuts.stop(event.runId, '최종 결재를 떠나 껐습니다');
       if (e.type !== 'stage.started' && e.type !== 'stage.ended') return;
       const key = `${event.runId}|${e.stage}|${e.round}`;
       if (e.type === 'stage.started') {
@@ -190,7 +195,7 @@ export class HqService {
       'runs.list': ({ projectId, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
       'runs.get': ({ runId }) => {
         const run = this.#run(runId);
-        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run) };
+        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.tryOuts.get(run.id) };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
       'runs.create': ({ projectId, goal }) => {
@@ -207,16 +212,27 @@ export class HqService {
         for (const run of runs) this.driver.ensure(run.id);
         return runs;
       },
-      'runs.decide': (p) => {
+      'runs.decide': async (p) => {
         const run = this.#run(p.runId);
         const d = p as Params<'runs.decide'> & Decision;
+        // 결재하면 엔진이 작업 폴더를 머지·정리하거나 다시 구현한다. 그 전에 그 폴더에서 띄운 것을 끈다
+        await this.tryOuts.stop(run.id, '결재해서 껐습니다');
         this.engine.submitDecision(run.id, d.gate, d.decision);
         this.driver.ensure(run.id);
         this.#publishAttention();
         return { ok: true };
       },
       'runs.attention': () => (this.#waiting = this.#attention()),
-      'runs.cancel': ({ runId }) => this.engine.requestCancel(this.#run(runId).id),
+      'runs.cancel': async ({ runId }) => {
+        const run = this.#run(runId);
+        await this.tryOuts.stop(run.id, '철회해서 껐습니다');
+        return this.engine.requestCancel(run.id);
+      },
+      'runs.tryOut': ({ runId }) => this.tryOuts.start(this.#run(runId)),
+      'runs.stopTryOut': async ({ runId }) => {
+        await this.tryOuts.stop(this.#run(runId).id, '길드장이 껐습니다');
+        return { ok: true };
+      },
       'runs.resume': ({ runId }) => {
         const run = this.#run(runId);
         if (isTerminal(run.status)) throw new Error(`이미 끝난 실행입니다: ${run.id}`);
@@ -313,6 +329,7 @@ export class HqService {
     if (this.#handoffs) clearInterval(this.#handoffs);
     // 앱이 꺼졌다고 바로 알 수 있게 (hq submit이 "앱이 열려 있지 않음"을 알림)
     if (desktopAlive(this.#o.store)?.pid === process.pid) this.#o.store.setSetting(DESKTOP_ALIVE_KEY, null);
+    await this.tryOuts.stopAll();
     this.usage.stop();
     await this.driver.stopAll();
   }

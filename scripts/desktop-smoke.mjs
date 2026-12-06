@@ -505,6 +505,19 @@ lint=node -e "process.exit(0)"`);
     const unzoomed = await shotImg.evaluate((img) => !img.closest('.shot').classList.contains('zoom'));
     check('스크린샷: 키보드(Enter·Space)로 크게·작게', zoomed && unzoomed, `${zoomed} ${unzoomed}`);
     await shot(page, 'app-window');
+    // 직접 써 보기: 작업 폴더에서 앱을 띄웠다가 멈추기. 그동안 결재 버튼은 그대로 쓸 수 있다
+    await page.click('.gate-final .try-out button:has-text("앱 띄우기")');
+    await page.waitForSelector('.gate-final .try-out .try-note.good', { timeout: 15_000 }).catch(() => {});
+    const tryRunning = await page.locator('.gate-final .try-out').innerText();
+    const gateFree = await page.evaluate(() => [...document.querySelectorAll('.gate-final .gate-actions button')].filter((b) => b.disabled).map((b) => b.textContent?.trim()));
+    await page.click('.gate-final .try-out button:has-text("멈추기")');
+    await page.waitForSelector('.gate-final .try-out button:has-text("앱 띄우기")', { timeout: 15_000 }).catch(() => {});
+    const tryStopped = await page.locator('.gate-final .try-out').innerText();
+    check(
+      '직접 써 보기: 작업 폴더에서 앱을 띄우고 멈춤, 머지·철회 버튼은 잠기지 않음',
+      /앱을 띄웠습니다/.test(tryRunning) && /저절로 끕니다/.test(tryRunning) && /길드장이 껐습니다/.test(tryStopped) && !gateFree.some((t) => /보상 수령|의뢰 철회/.test(t ?? '')),
+      `${tryRunning.replace(/\s+/g, ' ')} → ${tryStopped.replace(/\s+/g, ' ')} · 잠긴 버튼: ${gateFree.join(',')}`,
+    );
     await page.click('#edit-project');
     await page.waitForSelector('dialog >> text=거래처 설정');
     await appCmd.fill('');

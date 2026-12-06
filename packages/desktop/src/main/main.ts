@@ -188,7 +188,10 @@ app.whenReady().then(async () => {
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.handle('hq:openExternal', async (_e, url: string) => {
-    if (/^https?:\/\//.test(url)) await shell.openExternal(url);
+    if (!/^https?:\/\//.test(url)) return;
+    // 자동 점검은 길드장 PC의 브라우저를 열지 않고 알림으로만 남긴다
+    if (QUIET) send({ type: 'log', level: 'info', message: `(점검) 브라우저로 열기: ${url}` });
+    else await shell.openExternal(url);
   });
   ipcMain.handle('hq:restartBackend', async () => {
     if (backend && !backend.exited) return;

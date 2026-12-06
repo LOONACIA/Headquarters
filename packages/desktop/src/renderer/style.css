@@ -1488,6 +1488,38 @@ dialog {
 .step-report > summary .hint {
   font-weight: normal;
 }
+/* 최종 결재: 직접 써 보기 */
+.try-out {
+  background: rgba(111, 179, 210, 0.1);
+  border: 2px solid rgba(111, 179, 210, 0.5);
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+.try-out > b {
+  font-family: var(--px);
+  font-size: 12px;
+}
+.try-out p {
+  margin: 4px 0;
+}
+.try-out .buttons {
+  margin-top: 4px;
+}
+.try-note {
+  font-size: 12.5px;
+}
+.try-note.good {
+  color: #8fe28f;
+}
+.try-note.good a {
+  color: var(--gold);
+}
+.try-note.bad {
+  color: #ff9a9a;
+  white-space: pre-wrap;
+  max-height: 8em;
+  overflow-y: auto;
+}
 .warn-box {
   background: rgba(233, 162, 59, 0.12);
   border: 2px solid rgba(233, 162, 59, 0.6);
