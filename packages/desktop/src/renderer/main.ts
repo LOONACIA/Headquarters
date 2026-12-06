@@ -249,8 +249,19 @@ function shortGoal(goal: string): string {
 }
 
 function renderList(): void {
+  renderSteps();
   if (!state.runs.length) {
-    replace(els.list, h('p', { class: 'empty' }, state.projects.length ? '아직 의뢰가 없습니다. 새 의뢰를 붙이세요.' : '먼저 거래처(대상 저장소)를 등록하세요.'));
+    const has = state.projects.length > 0;
+    // 빈 게시판의 쪽지에서 바로 다음 할 일로 (위쪽 단추와 같은 일)
+    replace(
+      els.list,
+      h(
+        'div',
+        { class: 'empty' },
+        h('p', null, has ? '아직 의뢰가 없습니다. 새 의뢰를 붙이세요.' : '먼저 거래처(대상 저장소)를 등록하세요.'),
+        h('button', { class: 'btn small primary', type: 'button', onclick: () => document.getElementById(has ? 'new-run' : 'add-project')?.click() }, icon(has ? 'pin' : 'castle'), has ? '새 의뢰 붙이기' : '거래처 등록하기'),
+      ),
+    );
     return;
   }
   const card = (s: RunSummary) => {
@@ -329,6 +340,28 @@ function renderBanner(): void {
   );
 }
 
+/** 처음 쓰는 길드장을 위한 순서. 게시판에 의뢰가 하나도 없을 때만 환영 패널에 보인다 */
+function renderSteps(): void {
+  const el = document.querySelector<HTMLElement>('.welcome-steps');
+  if (!el) return;
+  el.hidden = state.runs.length > 0;
+  if (el.hidden) return;
+  const has = state.projects.length > 0;
+  const step = (cls: string, title: string, text: string) => h('li', { class: cls }, h('b', null, title), h('span', null, text));
+  replace(
+    el,
+    h('div', { class: 'steps-title' }, '처음이라면 이 순서로'),
+    h(
+      'ol',
+      null,
+      step(has ? 'done' : 'now', '거래처 등록', '일을 맡길 저장소 폴더를 고릅니다. 검사 명령과 개발 서버는 길드원이 제안합니다.'),
+      step(has ? 'now' : '', '새 의뢰 (Ctrl+N)', '원하는 것을 한두 문장으로 적어 게시판에 붙입니다.'),
+      step('', '설계 결재', '전략가가 쓴 의뢰서와 완료 기준을 읽고 승인 도장을 찍습니다.'),
+      step('', '최종 결재', '감정서와 변경을 보고 보상을 받으면(머지) 끝납니다.'),
+    ),
+  );
+}
+
 function renderHead(): void {
   const d = state.detail;
   if (!d) {
@@ -347,9 +380,11 @@ function renderHead(): void {
             h('div', { class: 'crew-info' }, h('div', { class: 'crew-name' }, h('b', null, c.name), h('span', { class: 'hint mono' }, ` ${id}`)), h('div', { class: 'crew-msg' }, c.bio), usageSlot(id)),
           ),
         ),
+        h('div', { class: 'welcome-steps' }),
         h('p', { class: 'hint' }, '결재가 필요할 때는 ', icon('bell'), ' 표시와 Windows 알림으로 알려 드립니다.'),
       ),
     );
+    renderSteps();
     replace(els.gate);
     replace(els.crew);
     replace(els.next);

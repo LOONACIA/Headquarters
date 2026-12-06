@@ -1229,6 +1229,57 @@ dialog {
 .welcome .crew-msg {
   margin-top: 6px;
 }
+/* 처음 쓰는 순서: 한 일은 흐리게 ✓, 지금 할 일은 금색 */
+.welcome-steps {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  background: #231b28;
+  border: 2px solid var(--edge);
+}
+.steps-title {
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--gold);
+  margin-bottom: 6px;
+}
+.welcome-steps ol {
+  margin: 0;
+  padding-left: 22px;
+}
+.welcome-steps li {
+  margin: 5px 0;
+  font-size: 13px;
+}
+.welcome-steps li b {
+  font-family: var(--px);
+  font-size: 12px;
+  margin-right: 8px;
+}
+.welcome-steps li span {
+  color: var(--muted);
+}
+.welcome-steps li b {
+  color: var(--text);
+}
+.welcome-steps li.now b {
+  color: var(--gold);
+}
+.welcome-steps li.now span {
+  color: var(--text);
+}
+.welcome-steps li.now::marker {
+  color: var(--gold);
+}
+.welcome-steps li.done {
+  opacity: 0.55;
+}
+.welcome-steps li.done b::after {
+  content: ' ✓';
+  color: var(--good, #7bc47f);
+}
+.run-list .empty .btn {
+  margin-top: 8px;
+}
 .detail-head .chips {
   display: flex;
   gap: 6px;

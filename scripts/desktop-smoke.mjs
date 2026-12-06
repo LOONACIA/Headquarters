@@ -59,6 +59,7 @@ try {
   // 구독 사용량: 첫 화면 소개 카드마다 5시간·주간 막대. 가짜 도른의 주간 86%는 주의 색
   await page.waitForFunction(() => document.querySelectorAll('.welcome-card .usage-win').length === 6, null, { timeout: 15_000 }).catch(() => {});
   const welcomeUsage = await page.locator('.welcome-card .usage').allInnerTexts();
+  check('첫 화면: 빈 게시판 쪽지에 거래처 등록 단추, 환영 패널에 처음 쓰는 순서 (지금 할 일: 거래처 등록)', (await page.locator('.run-list .empty .btn').innerText()).includes('거래처 등록하기') && (await page.locator('.welcome-steps li.now').innerText()).includes('거래처 등록'));
   check('첫 화면: 길드원마다 구독 사용량 (5시간·주간)', welcomeUsage.length === 3 && welcomeUsage.every((x) => /5시간/.test(x) && /주간/.test(x)) && (await page.locator('.welcome-card .usage-win.warn').count()) === 1, welcomeUsage.join(' / ').replace(/\s+/g, ' '));
   await shot(page, 'empty');
 
