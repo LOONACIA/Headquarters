@@ -243,7 +243,8 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     { class: 'gate gate-final' },
     h('h3', null, icon('bell'), '최종 결재'),
     h('p', { class: 'hint' }, `감정서와 변경을 확인하고 보상을 받으세요. 브랜치 ${info.branch} · 커밋 ${info.commits}개 · ${info.base.slice(0, 7)}..${info.head.slice(0, 7)}`),
-    driftBox(info),
+    syncedBox(info, agentName(d.run.config.roles.implement)),
+    driftBox(info, agentName(d.run.config.roles.implement)),
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
@@ -266,20 +267,45 @@ function returnedBox(r: NonNullable<DesignGateView['returned']>, implementer: st
 }
 
 /** 의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면: 함께 검사되지 않았다는 것과 충돌 여부 */
-function driftBox(info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'final' }>['info']): HTMLElement | null {
+type FinalInfo = Extract<NonNullable<RunDetail['gateView']>, { gate: 'final' }>['info'];
+
+/** 의뢰를 시작한 뒤(또는 마지막으로 합친 뒤) 기본 브랜치가 앞으로 갔으면: 머지를 누르면 어떻게 되는지 */
+function driftBox(info: FinalInfo, implementer: string): HTMLElement | null {
   if (info.behind <= 0) return null;
+  const pr = info.completion === 'pr';
   const conflict =
     info.conflicts === null
-      ? h('p', { class: 'hint' }, '머지 충돌 여부는 확인하지 못했습니다.')
+      ? h('p', { class: 'hint' }, '충돌 여부는 확인하지 못했습니다. 머지를 누르면 먼저 기본 브랜치를 합쳐 봅니다.')
       : info.conflicts.length
-        ? h('div', null, h('p', null, '지금 머지하면 충돌합니다:'), h('ul', null, info.conflicts.map((f) => h('li', { class: 'mono' }, f))))
-        : h('p', { class: 'hint' }, '충돌 없이 머지됩니다. 머지한 뒤 검사를 한 번 돌려 보세요.');
+        ? h(
+            'div',
+            null,
+            h('p', null, '아래 파일이 충돌합니다:'),
+            h('ul', null, info.conflicts.map((f) => h('li', { class: 'mono' }, f))),
+            h('p', { class: 'hint' }, `머지를 누르면 기본 브랜치를 먼저 합치고, 충돌은 ${josa(implementer, '이', '가')} 해결합니다. 시험과 감정을 다시 거쳐 이 결재로 돌아옵니다.`),
+          )
+        : h('p', { class: 'hint' }, '충돌은 없습니다. 머지를 누르면 기본 브랜치를 먼저 합쳐 시험을 다시 돌리고, 통과하면 그대로 머지합니다.');
   return h(
     'div',
     { class: 'warn-box drift' },
     h('b', null, icon('warn'), ` 기본 브랜치(${info.defaultBranch})가 앞으로 갔습니다`),
-    h('p', null, `이 의뢰를 시작한 뒤 기본 브랜치에 커밋 ${info.behind}개가 새로 들어왔습니다. 이 변경은 그 커밋들과 함께 검사되지 않았습니다.`),
-    conflict,
+    h('p', null, `이 의뢰를 시작한 뒤 기본 브랜치에 커밋 ${info.behind}개가 새로 들어왔습니다. 이 변경은 아직 그 커밋들과 함께 시험하지 않았습니다.`),
+    pr ? h('p', { class: 'hint' }, 'PR로 납품하면 합치기는 PR에서 합니다.') : conflict,
+  );
+}
+
+/** 머지하려고 기본 브랜치를 합쳤고, 충돌이나 시험 실패를 구현 담당이 고친 뒤 감정까지 다시 거침 */
+function syncedBox(info: FinalInfo, implementer: string): HTMLElement | null {
+  const s = info.synced;
+  if (!s) return null;
+  const what = s.conflicts.length ? `충돌 파일 ${s.conflicts.length}개를 ${josa(implementer, '이', '가')} 해결했고` : `합친 코드의 시험 실패를 ${josa(implementer, '이', '가')} 고쳤고`;
+  return h(
+    'div',
+    { class: 'info-box synced' },
+    h('b', null, icon('ok'), ` 기본 브랜치(${info.defaultBranch})를 합쳤습니다`),
+    h('p', null, `새로 들어온 커밋 ${s.behind}개를 이 의뢰에 합쳤습니다. ${what}, 시험과 감정을 다시 거쳤습니다. 아래 변경 요약은 기본 브랜치에 더해지는 부분만입니다.`),
+    s.conflicts.length ? h('ul', null, s.conflicts.map((f) => h('li', { class: 'mono' }, f))) : null,
+    s.commits.length ? h('details', null, h('summary', null, '들어온 커밋'), h('ul', null, s.commits.map((c) => h('li', { class: 'mono' }, c)))) : null,
   );
 }
 

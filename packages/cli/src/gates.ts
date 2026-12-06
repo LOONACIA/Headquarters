@@ -179,10 +179,16 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     if (report.notes) say(`  메모: ${report.notes}`);
   }
   if (info.risky.length) say(`\n⚠ 위험할 수 있는 파일: ${info.risky.join(', ')}`);
+  if (info.synced) {
+    const s = info.synced;
+    const what = s.conflicts.length ? `충돌(${s.conflicts.join(', ')})을 구현 담당이 해결했고` : '합친 코드의 검사 실패를 구현 담당이 고쳤고';
+    say(`\n✓ 기본 브랜치(${info.defaultBranch})의 새 커밋 ${s.behind}개를 합쳤습니다. ${what}, 검사와 검증을 다시 거쳤습니다.`);
+  }
   if (info.behind > 0) {
-    say(`\n⚠ 이 의뢰를 시작한 뒤 기본 브랜치(${info.defaultBranch})에 커밋 ${info.behind}개가 새로 들어왔습니다. 이 변경은 그 커밋들과 함께 검사되지 않았습니다.`);
-    if (info.conflicts === null) say('  (머지 충돌 여부는 확인하지 못했습니다)');
-    else if (info.conflicts.length) say(`  지금 머지하면 충돌합니다: ${info.conflicts.join(', ')}`);
+    say(`\n⚠ 이 의뢰를 시작한 뒤 기본 브랜치(${info.defaultBranch})에 커밋 ${info.behind}개가 새로 들어왔습니다. 아직 그 커밋들과 함께 검사하지 않았습니다.`);
+    if (info.conflicts === null) say('  (충돌 여부는 확인하지 못했습니다)');
+    else if (info.conflicts.length) say(`  충돌하는 파일: ${info.conflicts.join(', ')}. 머지하면 기본 브랜치를 먼저 합치고 충돌은 구현 담당이 해결합니다 (검사·검증 뒤 다시 결재)`);
+    else say('  충돌은 없습니다. 머지하면 기본 브랜치를 먼저 합쳐 검사를 다시 돌리고, 통과하면 그대로 머지합니다');
   }
   const def = (v: 'merge' | 'pr') => (info.completion === v ? ' (기본)' : '');
   say(`\n[m] 기본 브랜치에 머지${def('merge')}  [p] PR 만들기${def('pr')}${info.remote ? '' : ' (원격 없음)'}  [d] diff 보기  [c] 취소  [q] 나중에`);

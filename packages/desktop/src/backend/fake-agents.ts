@@ -5,15 +5,27 @@
 //   [호출]  도른의 구현이 두 번 오류 → 자동 재시도 1회 뒤 길드장 호출 → "같은 단계 다시"로 이어 감
 //   [불합격] 미라의 첫 감정에서 AC-2가 구현 결함으로 불합격 → 도른이 같은 세션으로 다시 구현 → 2회차 감정 합격
 //   [복귀]  미라의 첫 감정에서 AC-2가 명세 결함 → 엘린이 다시 설계(AC-2가 바뀜) → 설계 결재 → 다시 구현 → 합격
-import { mkdirSync, writeFileSync } from 'node:fs';
+// 머지할 때 기본 브랜치와 충돌하면 도른은 충돌 표시를 풀어 두 쪽을 모두 남긴다.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentAdapter, DesignOutput, ImplementOutput, SoloOutput, VerifyOutput } from '@hq/core';
+import { gitRaw, type AgentAdapter, type DesignOutput, type ImplementOutput, type SoloOutput, type VerifyOutput } from '@hq/core';
 import { FakeAdapter } from '@hq/core/testing';
 
 const delayMs = () => Number(process.env.HQ_FAKE_DELAY_MS ?? 1500);
 
 function goalOf(prompt: string): string {
   return /## 목표\s+([\s\S]*?)\n\n/.exec(prompt)?.[1]?.trim() ?? '의뢰';
+}
+
+/** 충돌한 파일마다 충돌 표시를 풀어 "이 의뢰 쪽 + 기본 브랜치 쪽"을 모두 남긴다 */
+function resolveKeepingBoth(cwd: string): string[] {
+  const files = gitRaw(cwd, ['diff', '--name-only', '--diff-filter=U']).stdout.split(/\r?\n/).filter(Boolean);
+  for (const f of files) {
+    const file = path.join(cwd, f);
+    const text = readFileSync(file, 'utf8');
+    writeFileSync(file, text.replace(/^<{7}[^\n]*\n([\s\S]*?)^={7}\r?\n([\s\S]*?)^>{7}[^\n]*\n/gm, (_m, ours: string, theirs: string) => ours + theirs));
+  }
+  return files;
 }
 
 export function createFakeAgents(): Record<string, AgentAdapter> {
@@ -98,6 +110,18 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
       }
       if (sc.kind === 'escalate' && sc.calls <= 2) {
         return { delayMs: delayMs(), events: [{ type: 'message', text: '앗, 망치가 부러졌어요!' }], outcome: 'agent_error', error: '가짜 오류: 망치가 부러짐' };
+      }
+      // 머지하려고 기본 브랜치를 합치다 충돌함: 두 쪽을 모두 살린다
+      if (req.prompt.includes('## 고쳐야 할 문제: 기본 브랜치(')) {
+        return {
+          delayMs: delayMs() * 2,
+          events: [
+            { type: 'tool', name: 'file_change', status: 'started', activity: 'editing', detail: 'hq-fake.md' },
+            { type: 'message', text: '두 쪽 변경을 모두 살려서 합쳤습니다.' },
+          ],
+          structured: implemented,
+          act: (r) => void resolveKeepingBoth(r.cwd),
+        };
       }
       return {
         delayMs: delayMs() * 2,

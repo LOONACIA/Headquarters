@@ -44,6 +44,8 @@ export const RESULT_TEXT: Record<string, string> = {
   cancelled: '취소',
   cached: '이전 결과 재사용',
   conflict: '충돌',
+  synced: '기본 브랜치 합침',
+  'sync-conflict': '기본 브랜치와 충돌',
   merged: '머지',
   pr: 'PR',
   imported: '가져옴',

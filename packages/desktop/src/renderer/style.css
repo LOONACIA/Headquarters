@@ -1299,6 +1299,23 @@ textarea.input {
   margin: 4px 0;
   padding-left: 18px;
 }
+/* 기본 브랜치를 합쳐 다시 거친 것: 경고가 아니라 알림 */
+.info-box {
+  background: rgba(120, 190, 110, 0.1);
+  border: 2px solid rgba(120, 190, 110, 0.55);
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+.info-box b {
+  display: flex;
+  align-items: center;
+  font-family: var(--px);
+  font-size: 12px;
+}
+.info-box ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
 pre.stat,
 pre.error {
   white-space: pre-wrap;

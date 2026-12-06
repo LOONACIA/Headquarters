@@ -4,7 +4,7 @@
 // (그 사이에 같은 거래처의 다음 의뢰가 앞 의뢰를 기다리는지, 기본 브랜치가 앞으로 가면 최종 결재에 알리는지도 본다)
 // 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
 // usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>]
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -213,6 +213,21 @@ lint=node -e "process.exit(0)"`);
   await page.waitForSelector('.gate-final .warn-box.drift', { timeout: 10_000 });
   check('최종 결재: 기본 브랜치가 앞으로 갔다고 알림 (충돌 없음)', /커밋 1개/.test(await page.locator('.gate-final .warn-box.drift').innerText()));
   await shot(page, 'final-drift');
+
+  // 같은 파일을 main에서 다르게 고침 → 머지를 누르면 기본 브랜치를 합치다 충돌 → 도른이 두 쪽을 살려 해결 → 시험·감정 → 최종 결재로 돌아옴
+  writeFileSync(path.join(t.repo, 'hq-fake.md'), '# 가짜 구현\n\n사용자가 main에서 고친 줄\n');
+  gitRaw(t.repo, ['commit', '-q', '-am', '사용자가 같은 파일을 고침']);
+  await page.click('.run-card:has-text("hq-fake.md를 만들어")');
+  await page.click('.run-card:has-text("여관에서 쉬었다가")');
+  await page.waitForFunction(() => /hq-fake\.md/.test(document.querySelector('.gate-final .warn-box.drift')?.textContent ?? ''), null, { timeout: 10_000 });
+  const conflictText = await page.locator('.gate-final .warn-box.drift').innerText();
+  check('최종 결재: 충돌할 파일과 "도른이 해결" 안내', /커밋 2개/.test(conflictText) && /도른이 해결/.test(conflictText), conflictText.replace(/\n/g, ' / '));
+  await page.click('.gate-final button:has-text("보상 수령")');
+  await page.click('dialog.ask [data-role=ok]');
+  await page.waitForSelector('.gate-final .info-box.synced', { timeout: 90_000 });
+  const syncedText = await page.locator('.gate-final .info-box.synced').innerText();
+  check('충돌을 도른이 해결하고 시험·감정을 다시 거쳐 최종 결재로', /충돌 파일 1개를 도른이 해결/.test(syncedText) && (await page.locator('.gate-final .warn-box.drift').count()) === 0, syncedText.replace(/\n/g, ' / '));
+  await shot(page, 'final-synced');
   await withdraw();
 
   // 가짜 상황 2: 오류 반복 → 길드장 호출 → 같은 단계 다시 → 최종 결재에서 철회
