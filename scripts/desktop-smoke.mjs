@@ -81,6 +81,9 @@ try {
   await page.dblclick('.hq-split');
   const h2 = await hqH();
   check('본부 화면: 손잡이로 높이를 바꾸고 두 번 누르면 처음 크기', h1 > h0 + 60 && savedH === String(h1) && h2 === h0, `${h0} → ${h1} → ${h2}`);
+  // 끌지 않고 한 번 누르기만 하면 높이를 정하지 않는다 (화면 비율 맞춤 그대로)
+  await page.click('.hq-split');
+  check('본부 화면: 손잡이를 누르기만 하면 높이를 저장하지 않음', (await page.evaluate(() => localStorage.getItem('hq.viewHeight'))) === null && (await hqH()) === h0);
 
   // 거래처 등록: 폴더 고르기 창은 주 프로세스에서 바꿔 끼운다 (앱 코드는 그대로)
   await app.evaluate(({ dialog }, dir) => {
@@ -268,6 +271,12 @@ try {
   check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
 
   // 거래처 설정 고치기: 검사를 하나 더 넣으면 다음 의뢰부터 시험장 깃발이 둘
+  // (CLI로 넣은 듯한 60의 배수가 아닌 시간 제한: 고급 칸이 분으로 반올림해 몰래 바꾸지 않는지 본다)
+  const pid = await page.evaluate(async () => (await window.hq.call('projects.list', {}))[0].id);
+  await page.evaluate(async (id) => {
+    const p = (await window.hq.call('projects.list', {})).find((x) => x.id === id);
+    await window.hq.call('projects.update', { id, config: { timeouts: { ...p.config.timeouts, designSec: 90 } } });
+  }, pid);
   await page.click('#edit-project');
   await page.waitForSelector('dialog >> text=거래처 설정');
   const checksBox = page.locator('dialog textarea.mono');
@@ -304,8 +313,11 @@ lint=node -e "process.exit(0)"`);
   const appCmd = page.locator('dialog input[placeholder^="예: dotnet run"]');
   const windowsApp = process.platform === 'win32';
   if (windowsApp) await appCmd.fill(`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '샘플 앱'; $f.Width = 480; $f.Height = 320; [void]$f.ShowDialog()"`);
+  const designShown = await page.locator('dialog input[data-timeout="designSec"]').inputValue();
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
+  const designKept = await page.evaluate(async (id) => (await window.hq.call('projects.list', {})).find((x) => x.id === id).config.timeouts.designSec, pid);
+  check('거래처 설정: 고급 칸이 건드리지 않은 시간 제한은 그대로 저장 (90초 → 1.5분으로 보이고 90초 유지)', designShown === '1.5' && designKept === 90, `${designShown}분 → ${designKept}초`);
 
   // 길드 설정: 동시 진행은 기본 제한 없음, 고치면 저장된다 (점검의 나머지는 제한 없이 진행)
   const openGuild = async () => {

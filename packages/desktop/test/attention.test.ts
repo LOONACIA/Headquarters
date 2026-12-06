@@ -67,9 +67,12 @@ describe('길드장 호출 풀이', () => {
     expect(taken).toMatchObject({ recommend: 'retry_stage', checkAgents: false, checkProject: true });
     expect(taken.explain).toMatch(/127\.0\.0\.1:5199/);
     expect(taken.explain).toMatch(/그대로 다시 하면 같은 오류/);
+    // 거래처 설정을 고쳐도 이 의뢰에는 적용되지 않는다 (접수할 때의 설정을 씀)
+    expect(taken.explain).toMatch(/의뢰를 다시 붙여야/);
+    expect(taken.explain).not.toMatch(/주소를 바꾼 뒤 같은 단계를 다시/);
     const other = escalationAdvice('stage_error', '검증 단계가 2번 실패했습니다: 개발 서버: 개발 서버가 60초 안에 http://127.0.0.1:5199/에서 응답하지 않았습니다', all);
     expect(other).toMatchObject({ checkProject: true });
-    expect(other.explain).toMatch(/개발 서버 명령·주소/);
+    expect(other.explain).toMatch(/개발 서버 명령·주소가 틀렸다면.*의뢰를 다시 붙여야/);
   });
   it('검사·감정·머지: 고를 수 있는 것 가운데 권한다', () => {
     expect(escalationAdvice('checks', '구현 재시도(3회)를 모두 썼습니다: 검사 test 실패', all).recommend).toBe('retry_implement');

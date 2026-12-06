@@ -209,7 +209,11 @@ function advancedForm() {
   const models = Object.fromEntries(
     AGENTS.map((a) => [a, h('input', { class: 'input mono', placeholder: DEFAULT_MODELS[a] ? `비우면 ${DEFAULT_MODELS[a]}` : '비우면 CLI 기본 모델', dataset: { model: a } }) as HTMLInputElement]),
   ) as Record<string, HTMLInputElement>;
-  const times = Object.fromEntries(TIME_LIMITS.map(([k]) => [k, h('input', { class: 'input small', type: 'number', min: '1', step: '1', dataset: { timeout: k } }) as HTMLInputElement])) as Record<TimeoutKey, HTMLInputElement>;
+  const times = Object.fromEntries(
+    TIME_LIMITS.map(([k, , unit]) => [k, h('input', { class: 'input small', type: 'number', min: unit === 60 ? '0.1' : '1', step: unit === 60 ? 'any' : '1', dataset: { timeout: k } }) as HTMLInputElement]),
+  ) as Record<TimeoutKey, HTMLInputElement>;
+  /** 채운 값: 칸을 건드리지 않았으면 저장된 초를 그대로 둔다 (60의 배수가 아닌 값을 분으로 반올림해 몰래 바꾸지 않게) */
+  const filled = new Map<TimeoutKey, { text: string; sec: number }>();
   const roleNote = h('small', { class: 'hint' });
   const readRoles = (): Roles => ({ design: roleSel.design.value, implement: roleSel.implement.value, verify: roleSel.verify.value });
   const showRoleNote = () => {
@@ -245,7 +249,13 @@ function advancedForm() {
     fill(c: ProjectConfig): void {
       for (const [role] of ROLE_TEXT) roleSel[role].value = c.roles[role];
       for (const a of AGENTS) models[a]!.value = c.models[a] ?? '';
-      for (const [k, , unit] of TIME_LIMITS) times[k].value = String(Math.round(c.timeouts[k] / unit));
+      for (const [k, , unit] of TIME_LIMITS) {
+        const sec = c.timeouts[k];
+        // 분 칸: 나누어떨어지지 않으면 소수 한 자리까지 (90초 → 1.5분)
+        const text = String(unit === 60 && sec % 60 ? Math.round((sec / 60) * 10) / 10 : sec / unit);
+        times[k].value = text;
+        filled.set(k, { text, sec });
+      }
       showRoleNote();
     },
     read(): Record<string, unknown> {
@@ -254,9 +264,15 @@ function advancedForm() {
       if (bad) throw new Error(`역할 배정: ${bad}`);
       const timeouts: Record<string, number> = {};
       for (const [k, text, unit] of TIME_LIMITS) {
+        const was = filled.get(k);
+        if (was && times[k].value.trim() === was.text) {
+          timeouts[k] = was.sec;
+          continue;
+        }
         const n = Number(times[k].value);
-        if (!Number.isInteger(n) || n < 1) throw new Error(`시간 제한: ${text}은(는) 1 이상의 정수로 적으세요`);
-        timeouts[k] = n * unit;
+        const sec = Math.round(n * unit);
+        if (!times[k].value.trim() || !Number.isFinite(n) || sec < 1) throw new Error(`시간 제한: ${text}을(를) ${unit === 60 ? '분으로 (예: 15, 1.5)' : '1 이상의 정수 초로'} 적으세요`);
+        timeouts[k] = sec;
       }
       const picked = Object.fromEntries(AGENTS.flatMap((a) => (models[a]!.value.trim() ? [[a, models[a]!.value.trim()]] : [])));
       return { roles, models: picked, timeouts };

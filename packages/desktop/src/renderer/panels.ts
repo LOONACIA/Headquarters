@@ -467,7 +467,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
       { class: 'advice' },
       h('p', null, advice.explain),
       advice.checkAgents && ctx.openAgents ? h('button', { class: 'btn small', type: 'button', onclick: () => ctx.openAgents?.() }, icon('crew'), '길드원 상태 보기') : null,
-      advice.checkProject && ctx.editProject ? h('button', { class: 'btn small', type: 'button', onclick: () => ctx.editProject?.(d.run.projectId) }, icon('gear'), '거래처 설정 열기') : null,
+      advice.checkProject && ctx.editProject ? h('button', { class: 'btn small', type: 'button', onclick: () => ctx.editProject?.(d.run.projectId) }, icon('gear'), '거래처 설정 열기 (다음 의뢰부터 적용)') : null,
     ),
     reason ? h('details', { class: 'reason-raw' }, h('summary', null, '자세한 사유'), h('p', { class: 'mono' }, reason)) : null,
     h('p', { class: 'hint' }, `구현 재시도 ${info.implRetries}/${info.maxImplRetries} · 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`),

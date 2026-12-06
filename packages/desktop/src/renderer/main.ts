@@ -71,13 +71,22 @@ function hqSplitter(target: HTMLElement): HTMLElement {
     bar.setPointerCapture(e.pointerId);
     const y0 = e.clientY;
     const h0 = target.getBoundingClientRect().height;
-    const move = (ev: PointerEvent) => apply(h0 + ev.clientY - y0);
+    // 끌었을 때만 높이를 정한다. 누르기만 하면(두 번 누르기의 첫 번째도) 화면 비율 맞춤을 그대로 둔다
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - y0) < 3) return;
+      moved = true;
+      apply(h0 + ev.clientY - y0);
+    };
     const up = () => {
       bar.removeEventListener('pointermove', move);
-      localStorage.setItem(HQ_HEIGHT_KEY, String(Math.round(target.getBoundingClientRect().height)));
+      bar.removeEventListener('pointerup', up);
+      bar.removeEventListener('pointercancel', up);
+      if (moved) localStorage.setItem(HQ_HEIGHT_KEY, String(Math.round(target.getBoundingClientRect().height)));
     };
     bar.addEventListener('pointermove', move);
-    bar.addEventListener('pointerup', up, { once: true });
+    bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
   });
   bar.addEventListener('dblclick', () => {
     localStorage.removeItem(HQ_HEIGHT_KEY);
@@ -131,7 +140,7 @@ function layout(): void {
         'div',
         { class: 'side-filter' },
         els.filter,
-        h('button', { class: 'btn small', id: 'edit-project', title: '고른 거래처의 설치 명령·검사·완료 방식 고치기', onclick: () => editProject() }, icon('gear'), '거래처 설정'),
+        h('button', { class: 'btn small', id: 'edit-project', title: '고른 거래처의 설치 명령·검사·완료 방식 고치기', onclick: () => void editProject() }, icon('gear'), '거래처 설정'),
         h('button', { class: 'btn small', id: 'ledger', title: '장부: 의뢰마다 결과·결재 수·시간·비용', onclick: () => void openLedger(state.projects.find((p) => p.id === state.filter) ?? null, (runId) => void select(runId), toast) }, icon('coin'), '장부'),
       ),
       h('div', { class: 'side-head' }, h('div', { class: 'side-title' }, '의뢰 게시판'), els.inbox),
@@ -153,7 +162,14 @@ function layout(): void {
 
 /** 고른 거래처(목록에서 하나를 골랐거나, 거래처가 하나뿐일 때)의 설정 고치기 */
 /** 거래처 설정 창: projectId가 없으면 위 목록에서 고른 거래처 */
-function editProject(projectId?: string): void {
+async function editProject(projectId?: string): Promise<void> {
+  // 앱을 연 뒤 CLI(hq project edit)로 고친 설정을 덮어쓰지 않게, 열 때마다 백엔드에서 다시 읽는다
+  try {
+    await loadProjects();
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
   const p = state.projects.find((x) => x.id === (projectId ?? state.filter)) ?? (state.projects.length === 1 ? state.projects[0] : undefined);
   if (!p) {
     toast('warn', state.projects.length ? '위 목록에서 거래처를 하나 고르세요' : '먼저 거래처(대상 저장소)를 등록하세요');
@@ -196,7 +212,7 @@ const ctx: PanelCtx = {
   select: (runId) => void select(runId),
   repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, { goal: run.goal }),
   openAgents: () => void openAgentsCheck(toast),
-  editProject: (projectId) => editProject(projectId),
+  editProject: (projectId) => void editProject(projectId),
   decided: (runId) => {
     // 받은 편지함처럼: 결재를 하나 끝내면 오래 기다린 다음 결재를 연다 (토스트를 읽을 틈을 두고)
     window.setTimeout(() => {
