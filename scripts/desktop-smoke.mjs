@@ -275,6 +275,34 @@ lint=node -e "process.exit(0)"`);
   await withdraw();
   check('의뢰 게시판에 5건', (await page.locator('.run-card').count()) === 5);
 
+  // 다시 붙이기: 철회한 의뢰의 내용으로 새 의뢰 창이 열린다
+  await page.click('#repost');
+  await page.waitForSelector('dialog >> text=새 의뢰');
+  check('다시 붙이기: 철회한 의뢰 내용이 채워진 새 의뢰 창', (await page.locator('dialog textarea').inputValue()) === '[복귀] 의뢰서가 모호한 의뢰');
+  await page.click('dialog >> button:has-text("닫기")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+
+  // 여러 건 한 번에: "---" 줄로 나누면 차례로 접수하고, 뒤 의뢰는 앞 의뢰를 기다린다
+  await page.click('#new-run');
+  await page.fill('dialog textarea', '안내 파일 첫째\n---\n안내 파일 둘째\n---\n안내 파일 셋째');
+  check(
+    '여러 건: 미리보기 3건과 버튼 글자',
+    (await page.locator('dialog .goal-list li').count()) === 3 && /3건 붙이기/.test(await page.locator('dialog button.primary').innerText()),
+  );
+  await shot(page, 'many-dialog');
+  await page.click('dialog button.primary');
+  await page.waitForSelector('dialog', { state: 'detached' });
+  await page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 2, null, { timeout: 10_000 });
+  check('여러 건: 8건, 뒤 두 건은 앞 의뢰 기다림', (await page.locator('.run-card').count()) === 8);
+  const openOrder = await page.locator('.run-list > .run-card .run-goal').allInnerTexts();
+  check('여러 건: 진행 중인 의뢰는 붙인 순서대로 (처리 순서)', openOrder.join('|') === '안내 파일 첫째|안내 파일 둘째|안내 파일 셋째', openOrder.join(' | '));
+  await page.waitForSelector('.gate-design', { timeout: 60_000 });
+  await shot(page, 'many-board');
+  await page.click('.gate-design button:has-text("의뢰 철회")');
+  await page.click('dialog.ask [data-role=ok]');
+  await page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 1, null, { timeout: 30_000 });
+  check('여러 건: 첫째를 철회하면 둘째가 시작하고 셋째는 둘째를 기다림', true);
+
   log('앱을 닫습니다');
   const closing = Date.now();
   await app.close();
@@ -287,6 +315,8 @@ lint=node -e "process.exit(0)"`);
   await again.page.waitForSelector('.room-vault.celebrate', { timeout: 20_000 });
   await shot(again.page, 'reopened');
   check('다시 열면 완료 장면 복원', true);
+  await again.page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 1, null, { timeout: 20_000 });
+  check('다시 열어도 셋째 의뢰는 앞 의뢰를 기다림', true);
   await again.app.close();
   check('화면 오류 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
 } catch (e) {

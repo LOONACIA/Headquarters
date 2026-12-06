@@ -77,6 +77,23 @@ h4 {
   color: var(--muted);
   font-size: 12.5px;
 }
+.hint.bad {
+  color: var(--bad);
+}
+/* 새 의뢰 창: 의뢰 여러 건 미리보기 */
+.many-goals .hint {
+  margin: 4px 0;
+}
+.goal-list {
+  margin: 4px 0 0;
+  padding-left: 22px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 13px;
+}
+.goal-list li {
+  margin: 2px 0;
+}
 .empty {
   color: var(--muted);
   padding: 18px 8px;

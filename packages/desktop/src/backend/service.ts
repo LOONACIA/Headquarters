@@ -22,6 +22,7 @@ import {
   type Store,
 } from '@hq/core';
 import type { Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
+import { MAX_GOALS } from '../shared/goals.js';
 import { Driver } from './driver.js';
 
 export interface ServiceOptions {
@@ -108,6 +109,15 @@ export class HqService {
         const run = this.engine.createRun(projectId, goal);
         this.driver.ensure(run.id);
         return run;
+      },
+      'runs.createMany': ({ projectId, goals }) => {
+        const list = (goals ?? []).map((g) => g.trim()).filter(Boolean);
+        if (list.length === 0) throw new Error('붙일 의뢰가 없습니다');
+        if (list.length > MAX_GOALS) throw new Error(`한 번에 ${MAX_GOALS}건까지 붙일 수 있습니다 (${list.length}건)`);
+        if (!o.store.getProject(projectId)) throw new Error(`없는 거래처입니다: ${projectId}`);
+        const runs = list.map((goal) => this.engine.createRun(projectId, goal));
+        for (const run of runs) this.driver.ensure(run.id);
+        return runs;
       },
       'runs.decide': (p) => {
         const run = this.#run(p.runId);

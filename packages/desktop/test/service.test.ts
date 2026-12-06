@@ -222,6 +222,21 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect(store.getRun(a.id)?.status).toBe('awaiting_final_approval');
   });
 
+  it('의뢰 여러 건을 한 번에 붙이면 순서대로 접수하고, 첫 의뢰만 시작한다', async () => {
+    const { t, store, service } = setup({ concurrency: 3 });
+    const project = await addProject(service, t.repo);
+    const runs = await service.call('runs.createMany', { projectId: project.id, goals: ['  첫 의뢰 ', '', '둘째 의뢰', '셋째 의뢰'] });
+    expect(runs.map((r) => r.goal)).toEqual(['첫 의뢰', '둘째 의뢰', '셋째 의뢰']);
+    await service.driver.whenIdle();
+    const [a, b, c] = runs.map((r) => store.getRun(r.id));
+    expect([a?.status, b?.status, c?.status]).toEqual(['awaiting_design_approval', 'queued', 'queued']);
+    const list = await service.call('runs.list', {});
+    expect(list.filter((x) => x.driving === 'waiting').map((x) => x.waitingFor)).toEqual([a?.id, a?.id]);
+    await expect(service.call('runs.createMany', { projectId: project.id, goals: [' ', ''] })).rejects.toThrow(/붙일 의뢰가 없습니다/);
+    await expect(service.call('runs.createMany', { projectId: project.id, goals: Array.from({ length: 21 }, (_, i) => `의뢰 ${i}`) })).rejects.toThrow(/20건까지/);
+    await expect(service.call('runs.createMany', { projectId: 'nope', goals: ['x'] })).rejects.toThrow(/없는 거래처/);
+  });
+
   it('앱을 다시 열면 결재를 기다리지 않는 끝나지 않은 실행을 이어 간다', async () => {
     const { t, store, service } = setup();
     const project = await addProject(service, t.repo);

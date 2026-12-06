@@ -507,8 +507,8 @@ export class Store {
 
   listRuns(options: { projectId?: string; limit?: number } = {}): Run[] {
     const rows = options.projectId
-      ? this.db.prepare('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?').all(options.projectId, options.limit ?? 50)
-      : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT ?').all(options.limit ?? 50);
+      ? this.db.prepare('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(options.projectId, options.limit ?? 50)
+      : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC, rowid DESC LIMIT ?').all(options.limit ?? 50);
     return (rows as Row[]).map(toRun);
   }
 

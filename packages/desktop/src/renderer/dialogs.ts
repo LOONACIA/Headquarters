@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { errorText, h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
+import { goalHeadline, MAX_GOALS, splitGoals } from '../shared/goals.js';
 
 type Toast = (level: 'info' | 'warn' | 'error', message: string) => void;
 
@@ -31,13 +32,16 @@ function modal(title: string, body: HTMLElement, foot: HTMLElement): HTMLDialogE
   return dlg;
 }
 
-export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast): void {
+/** 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal: 처음 채울 내용 (다시 붙이기) */
+export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string } = {}): void {
   if (!projects.length) {
     toast('warn', '먼저 거래처(대상 저장소)를 등록하세요');
     return;
   }
   const select = h('select', { class: 'input' }, projects.map((p) => h('option', { value: p.id, selected: p.id === current }, `${p.name} (${p.id})`))) as HTMLSelectElement;
   const goal = h('textarea', { class: 'input', rows: 6, placeholder: '예: 장바구니 화면에 쿠폰 제거 버튼을 추가해 줘. 누르면 할인이 0원이 되고 총액이 바로 바뀌어야 한다.' }) as HTMLTextAreaElement;
+  if (o.goal) goal.value = o.goal;
+  const many = h('div', { class: 'many-goals' });
   const info = h('p', { class: 'hint' });
   const showRoles = () => {
     const p = projects.find((x) => x.id === select.value);
@@ -48,20 +52,39 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   select.onchange = showRoles;
   showRoles();
   const submit = h('button', { class: 'btn primary', type: 'button' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
+  const label = submit.lastChild as Text;
+  const goals = () => splitGoals(goal.value);
+  const showMany = () => {
+    const list = goals();
+    label.textContent = list.length > 1 ? `게시판에 ${list.length}건 붙이기` : '게시판에 붙이기';
+    replace(
+      many,
+      list.length > 1
+        ? [
+            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로, 앞 의뢰가 끝나면(머지·철회) 다음 의뢰를 시작합니다.`),
+            h('ol', { class: 'goal-list' }, list.map((g) => h('li', null, goalHeadline(g)))),
+          ]
+        : h('p', { class: 'hint' }, '여러 의뢰를 한 번에 붙이려면 의뢰 사이에 --- 만 있는 줄을 넣으세요.'),
+    );
+  };
+  goal.oninput = showMany;
+  showMany();
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
-  const dlg = modal('새 의뢰', h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal)), h('div', { class: 'buttons' }, submit, close));
+  const dlg = modal('새 의뢰', h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal), many), h('div', { class: 'buttons' }, submit, close));
   close.onclick = () => dlg.close();
   submit.onclick = async () => {
-    if (!goal.value.trim()) {
+    const list = goals();
+    if (list.length === 0 || list.length > MAX_GOALS) {
       goal.focus();
       return;
     }
     submit.disabled = true;
     try {
-      const run = await api.call('runs.create', { projectId: select.value, goal: goal.value.trim() });
+      const runs = list.length === 1 ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string })] : await api.call('runs.createMany', { projectId: select.value, goals: list });
+      const first = runs[0] as Run;
       dlg.close();
-      toast('info', `의뢰를 접수했습니다: ${run.id}`);
-      onCreated(run);
+      toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터 차례로` : `의뢰를 접수했습니다: ${first.id}`);
+      onCreated(first);
     } catch (e) {
       toast('error', errorText(e));
       submit.disabled = false;

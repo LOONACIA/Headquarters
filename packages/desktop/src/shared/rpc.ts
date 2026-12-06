@@ -85,6 +85,8 @@ export interface Methods {
   'runs.get': { params: { runId: string }; result: RunDetail };
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };
   'runs.create': { params: { projectId: string; goal: string }; result: Run };
+  /** 의뢰 여러 건을 순서대로 붙인다. 같은 거래처라서 앞 의뢰가 끝난 뒤에 차례로 시작한다 */
+  'runs.createMany': { params: { projectId: string; goals: string[] }; result: Run[] };
   'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
   'runs.cancel': { params: { runId: string }; result: CancelResult };
   'runs.resume': { params: { runId: string }; result: { ok: true } };

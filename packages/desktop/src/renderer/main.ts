@@ -109,7 +109,12 @@ export function toast(level: 'info' | 'warn' | 'error', message: string): void {
   window.setTimeout(() => t.remove(), level === 'error' ? 12_000 : level === 'warn' ? 8_000 : 4_000);
 }
 
-const ctx: PanelCtx = { toast, refresh: () => scheduleDetail(0), select: (runId) => void select(runId) };
+const ctx: PanelCtx = {
+  toast,
+  refresh: () => scheduleDetail(0),
+  select: (runId) => void select(runId),
+  repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r.id), toast, { goal: run.goal }),
+};
 
 // ---------------------------------------------------------------- 게시판
 
@@ -149,7 +154,8 @@ function renderList(): void {
     );
   };
   // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다
-  const open = state.runs.filter((s) => !FINISHED.has(s.run.status));
+  // 진행 중인 의뢰는 붙인 순서(처리하는 순서)로, 끝난 의뢰는 최근 것부터
+  const open = state.runs.filter((s) => !FINISHED.has(s.run.status)).reverse();
   const finished = state.runs.filter((s) => FINISHED.has(s.run.status));
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
   fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');

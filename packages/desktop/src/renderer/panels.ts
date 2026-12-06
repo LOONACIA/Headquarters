@@ -16,6 +16,8 @@ export interface PanelCtx {
   refresh(): void;
   /** 다른 의뢰를 고른다 */
   select?(runId: string): void;
+  /** 끝난 의뢰의 내용으로 새 의뢰 창을 연다 */
+  repost?(run: RunDetail['run']): void;
 }
 
 const TERMINAL = new Set(['done', 'cancelled', 'failed']);
@@ -113,7 +115,11 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
       { class: 'meta' },
       meta.filter(([, v]) => v).map(([k, v]) => [h('dt', null, k), h('dd', { title: v ?? '' }, v)]),
     ),
-    terminal ? null : h('div', { class: 'detail-actions' }, canResume ? resume : null, cancel),
+    terminal
+      ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost
+        ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
+        : null
+      : h('div', { class: 'detail-actions' }, canResume ? resume : null, cancel),
   );
 }
 
