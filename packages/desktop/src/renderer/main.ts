@@ -306,11 +306,26 @@ function renderList(): void {
   const finished = state.runs.filter((s) => FINISHED.has(s.run.status));
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
   fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
-  // 목록을 다시 그려도 키보드로 머물던 카드에 그대로 머문다
-  const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.run-card')?.dataset.run;
+  // 목록을 다시 그려도 머물던 카드(또는 "끝난 의뢰" 제목)에 그대로 머문다
+  const act = document.activeElement as HTMLElement | null;
+  const focused = act?.closest<HTMLElement>('.run-card')?.dataset.run ?? (act?.matches('.run-finished > summary') ? FOLD_FOCUS : undefined);
   replace(els.list, open.map(card), finished.length ? fold : null);
-  if (focused) els.list.querySelector<HTMLElement>(`.run-card[data-run="${CSS.escape(focused)}"]`)?.focus();
+  if (focused) {
+    // 스크롤은 그대로 (마우스로 누른 카드도 포커스를 가져서, 굴려 둔 게시판이 튀어 오르면 안 됨).
+    // 그 카드가 접힌 "끝난 의뢰"로 들어갔으면 접힌 칸 제목으로
+    const el = focused === FOLD_FOCUS ? null : els.list.querySelector<HTMLElement>(`.run-card[data-run="${CSS.escape(focused)}"]`);
+    const target = !el || folded(el) ? els.list.querySelector<HTMLElement>('.run-finished > summary') : el;
+    target?.focus({ preventScroll: true });
+  }
 }
+
+/** 접힌 "끝난 의뢰" 안의 카드인지. 접힌 details 속은 content-visibility로 숨어서 offsetParent로는 알 수 없고 포커스도 받지 못한다 */
+function folded(el: HTMLElement): boolean {
+  return el.closest('details:not([open])') !== null;
+}
+
+/** 포커스가 '끝난 의뢰' 제목에 있었다는 표시 (의뢰 id와 겹치지 않는 값) */
+const FOLD_FOCUS = '#fold';
 
 function cardKey(e: KeyboardEvent): void {
   const el = e.currentTarget as HTMLElement;
@@ -319,7 +334,7 @@ function cardKey(e: KeyboardEvent): void {
     el.click();
   } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     // 접힌 "끝난 의뢰" 안의 카드는 건너뛴다
-    const cards = [...els.list.querySelectorAll<HTMLElement>('.run-card')].filter((c) => c.offsetParent !== null);
+    const cards = [...els.list.querySelectorAll<HTMLElement>('.run-card')].filter((c) => !folded(c));
     const next = cards[cards.indexOf(el) + (e.key === 'ArrowDown' ? 1 : -1)];
     if (next) {
       e.preventDefault();

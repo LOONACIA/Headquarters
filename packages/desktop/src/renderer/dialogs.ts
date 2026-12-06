@@ -64,7 +64,13 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     goal.value = draft.goal;
     if (projects.some((p) => p.id === draft.projectId)) select.value = draft.projectId;
   }
-  const saveDraft = () => (goal.value.trim() ? localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value })) : localStorage.removeItem(DRAFT_KEY));
+  // "다시 붙이기" 창은 철회한 의뢰의 내용으로 열리므로 써 두던 초안을 건드리지 않는다
+  const ownsDraft = !o.goal;
+  const saveDraft = () => {
+    if (!ownsDraft) return;
+    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value }));
+    else localStorage.removeItem(DRAFT_KEY);
+  };
   const restored = draft
     ? h(
         'p',
@@ -121,7 +127,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     try {
       const runs = list.length === 1 ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string })] : await api.call('runs.createMany', { projectId: select.value, goals: list });
       const first = runs[0] as Run;
-      localStorage.removeItem(DRAFT_KEY);
+      if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
       dlg.close();
       toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터` : `의뢰를 접수했습니다: ${first.id}`);
       onCreated(first);

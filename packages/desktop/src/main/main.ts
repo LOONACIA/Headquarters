@@ -15,6 +15,10 @@ const QUIET = process.env.HQ_QUIET === '1';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'hq', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
+// HQ_HOME(점검·실험용 데이터 폴더)을 쓰면 화면 저장소(localStorage: 필터, 본부 높이, 새 의뢰 초안 등)와
+// 단일 실행 잠금도 그 아래로 둔다. 점검이 길드장 앱의 화면 설정을 바꾸지 않고, 앱을 켜 둔 채로도 점검을 돌릴 수 있게
+if (process.env.HQ_HOME) app.setPath('userData', path.join(path.resolve(process.env.HQ_HOME), 'electron'));
+
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win: BrowserWindow | null = null;

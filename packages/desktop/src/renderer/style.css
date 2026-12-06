@@ -589,6 +589,11 @@ dialog {
     background: #fbe7a8;
   }
 }
+/* 고른 카드도 키보드 포커스가 보이게 (.selected의 어두운 테두리를 이긴다). 결재 대기 카드는 배경이 깜빡여 테두리로만 보인다 */
+.run-card.selected:focus-visible,
+.run-card.needs-gate:focus-visible {
+  border-color: var(--gold);
+}
 .run-top {
   display: flex;
   flex-wrap: wrap;
