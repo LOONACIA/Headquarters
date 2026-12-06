@@ -6,6 +6,7 @@
 //   [불합격] 미라의 첫 감정에서 AC-2가 구현 결함으로 불합격 → 도른이 같은 세션으로 다시 구현 → 2회차 감정 합격
 //   [복귀]  미라의 첫 감정에서 AC-2가 명세 결함 → 엘린이 다시 설계(AC-2가 바뀜) → 설계 결재 → 다시 구현 → 합격
 // 머지할 때 기본 브랜치와 충돌하면 도른은 충돌 표시를 풀어 두 쪽을 모두 남긴다.
+// 구독 사용량은 정해 둔 값을 돌려준다.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gitRaw, type AgentAdapter, type DesignOutput, type ImplementOutput, type SoloOutput, type VerifyOutput } from '@hq/core';
@@ -89,7 +90,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     return { out: { results, notes: '' }, message };
   };
 
-  return {
+  const agents = {
     'claude-code': new FakeAdapter('claude-code', (req) =>
       req.logName === 'project-suggest'
         ? { delayMs: delayMs(), structured: { setupCommand: null, checks: [], devServer: null, desktopApp: null, notes: '가짜 에이전트의 제안입니다. 검사를 직접 넣으세요.' } }
@@ -147,4 +148,14 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
       };
     }),
   };
+  // 구독 사용량: 화면 점검이 보도록 정해 둔 값 (도른의 주간은 경고 색이 나오게 높게)
+  const usage: Record<string, [number, number]> = { 'claude-code': [35, 62], codex: [12, 86], antigravity: [0, 8] };
+  for (const [id, a] of Object.entries(agents)) {
+    const [five, week] = usage[id] ?? [0, 0];
+    a.readUsage = () => {
+      const now = Date.now();
+      return Promise.resolve({ agent: id, ok: true, checkedAt: now, windows: [{ label: '5시간', usedPercent: five, resetsAt: now + 2 * 3_600_000 }, { label: '주간', usedPercent: week, resetsAt: now + 3 * 86_400_000 }] });
+    };
+  }
+  return agents;
 }

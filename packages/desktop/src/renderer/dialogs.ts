@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { errorText, h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
+import { setUsage, usageTable } from './usage-view.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '../shared/goals.js';
 import { STATUS_TEXT, duration, statusTone } from '../shared/labels.js';
 import { isFirstTry, ledgerCsv, ledgerTotals, type LedgerRow } from '../shared/ledger.js';
@@ -372,9 +373,24 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
 
 export async function openAgentsCheck(toast: Toast): Promise<void> {
   const body = h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드원(에이전트 CLI) 상태를 확인하는 중…'));
+  const usageBox = h('div', { id: 'usage-box' }, h('p', { class: 'hint' }, '구독 사용량을 읽는 중…'));
+  const refresh = h('button', { class: 'btn small', type: 'button', id: 'usage-refresh', title: '세 길드원의 구독 사용량을 지금 다시 읽습니다 (토큰을 쓰지 않음)' }, '다시 확인') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const dlg = modal('길드원 상태', body, h('div', { class: 'buttons' }, close));
   close.onclick = () => dlg.close();
+  const loadUsage = async (force: boolean) => {
+    refresh.disabled = true;
+    try {
+      const list = await api.call('agents.usage', force ? { refresh: true } : {});
+      setUsage(list);
+      replace(usageBox, usageTable(list));
+    } catch (e) {
+      replace(usageBox, h('p', { class: 'hint' }, `구독 사용량을 읽지 못했습니다: ${errorText(e)}`));
+    } finally {
+      refresh.disabled = false;
+    }
+  };
+  refresh.onclick = () => void loadUsage(true);
   try {
     const [list, info] = await Promise.all([api.call('agents.check', {}), api.call('app.info', {})]);
     replace(
@@ -384,11 +400,15 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
         { class: 'grid' },
         h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentName(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, icon(a.ok ? 'ok' : 'fail')), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
       ),
+      h('div', { class: 'usage-head' }, h('h4', null, '구독 사용량'), refresh),
+      usageBox,
+      h('p', { class: 'hint' }, '직접 쓰는 Claude Code·Codex와 함께 쓰는 구독의 사용량입니다. 보여 주기만 하고 진행을 막지는 않습니다. 한도에 걸리면 길드원은 여관에서 쉬었다가 이어 갑니다.'),
       h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 길드원 모드' : ''}`),
     );
   } catch (e) {
     toast('error', errorText(e));
   }
+  await loadUsage(false);
 }
 
 // ---------------------------------------------------------------- 장부

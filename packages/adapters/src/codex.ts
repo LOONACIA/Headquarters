@@ -8,6 +8,7 @@ import { commandActivity, unwrapShellCommand } from './activity.js';
 import { CODEX_PROFILE, profileArgs, sandboxInstructions, secretPaths, tomlString, WindowsSandboxSelector, type WindowsSandbox } from './codex-sandbox.js';
 import { detectLimitText } from './limits.js';
 import { probeVersion } from './ready.js';
+import { readCodexUsage } from './usage.js';
 import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, type BaseState, type Verdict } from './runner.js';
 
 export const CODEX_ID = 'codex';
@@ -393,6 +394,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
   return {
     id: CODEX_ID,
     displayName: 'Codex',
+    readUsage: () => readCodexUsage(launch),
     async checkReady(): Promise<ReadyStatus> {
       const js = launch.args[0];
       if (js && js.endsWith('.js') && !existsSync(js)) return { ok: false, path: js, detail: 'codex.js가 없습니다 (npm i -g @openai/codex)' };

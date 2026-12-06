@@ -11,6 +11,7 @@ import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
 import { CharacterSprite, icon } from './pixel/view.js';
 import { agentName, CHARACTERS, POSE_ICON, POSE_TEXT } from './skin.js';
+import { setUsage, usageSlot } from './usage-view.js';
 import './style.css';
 
 const GATE_OF: Partial<Record<RunStatus, GateKind>> = { awaiting_design_approval: 'design', awaiting_final_approval: 'final', escalated: 'escalation' };
@@ -233,7 +234,7 @@ function renderHead(): void {
             'div',
             { class: 'welcome-card', style: `--agent-color:${c.color}` },
             h('div', { class: 'crew-avatar' }, crewSprite(id, WELCOME_DUTY[id] ?? [], 'idle').el),
-            h('div', { class: 'crew-info' }, h('div', { class: 'crew-name' }, h('b', null, c.name), h('span', { class: 'hint mono' }, ` ${id}`)), h('div', { class: 'crew-msg' }, c.bio)),
+            h('div', { class: 'crew-info' }, h('div', { class: 'crew-name' }, h('b', null, c.name), h('span', { class: 'hint mono' }, ` ${id}`)), h('div', { class: 'crew-msg' }, c.bio), usageSlot(id)),
           ),
         ),
         h('p', { class: 'hint' }, '결재가 필요할 때는 ', icon('bell'), ' 표시와 Windows 알림으로 알려 드립니다.'),
@@ -301,6 +302,7 @@ function renderCrew(): void {
             h('div', { class: 'crew-pose' }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
             a.message ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
             h('div', { class: 'hint' }, usage(a.id)),
+            usageSlot(a.id),
           ),
         );
       }),
@@ -452,6 +454,8 @@ function onPush(p: Push): void {
       state.detail = { ...state.detail, driving: p.driving };
       renderHead();
     }
+  } else if (p.type === 'usage') {
+    setUsage(p.usage);
   } else if (p.message === 'backend:ready') {
     state.backendDown = false;
     els.down.classList.remove('show');
@@ -475,6 +479,8 @@ async function boot(): Promise<void> {
   try {
     const info = await api.call('app.info', {});
     renderFooter(info);
+    // 구독 사용량은 길드원마다 몇 초 걸려 기다리지 않는다 (오면 카드에 채움)
+    void api.call('agents.usage', {}).then(setUsage, () => setUsage([]));
     await loadProjects();
     await loadRuns();
     if (!booted) {

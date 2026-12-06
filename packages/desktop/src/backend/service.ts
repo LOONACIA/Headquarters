@@ -27,6 +27,7 @@ import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params,
 import { MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { Driver } from './driver.js';
+import { UsageTracker } from './usage.js';
 
 export interface ServiceOptions {
   store: Store;
@@ -39,6 +40,8 @@ export interface ServiceOptions {
   /** Codex 어댑터와 함께 쓰는 샌드박스 고르기 (가짜 길드원 모드면 없음) */
   codexSandbox?: WindowsSandboxSelector;
   push: (p: Push) => void;
+  /** 사용량 읽기 간격 (테스트용) */
+  usage?: Partial<Omit<ConstructorParameters<typeof UsageTracker>[0], 'adapters' | 'onChange'>>;
   /** 엔진 옵션 (테스트용) */
   engine?: Partial<ConstructorParameters<typeof Engine>[0]>;
   resumeMarginMs?: number;
@@ -60,6 +63,7 @@ type Handler<M extends MethodName> = (params: Params<M>) => Promise<Result<M>> |
 export class HqService {
   readonly engine: Engine;
   readonly driver: Driver;
+  readonly usage: UsageTracker;
   readonly #o: ServiceOptions;
   /** 시작할 때 정해 준 동시 진행 제한 (테스트용). 설정에서 바꾸면 그때부터는 설정을 따른다 */
   #concurrencyOverride: number | null | undefined;
@@ -69,7 +73,23 @@ export class HqService {
     this.#o = o;
     this.#concurrencyOverride = o.concurrency;
     this.engine = new Engine({ store: o.store, paths: o.paths, adapters: o.adapters, ...o.engine });
-    this.engine.onEvent((event) => o.push({ type: 'event', event }));
+    this.usage = new UsageTracker({ adapters: o.adapters, onChange: (usage) => o.push({ type: 'usage', usage }), ...o.usage });
+    // 길드원이 일한 단계가 끝나면 그 길드원의 사용량을 다시 읽는다 (stage.ended에는 길드원이 없어 시작 때 기억해 둔다)
+    const stageAgents = new Map<string, string>();
+    this.engine.onEvent((event) => {
+      o.push({ type: 'event', event });
+      const e = event.event;
+      if (e.type !== 'stage.started' && e.type !== 'stage.ended') return;
+      const key = `${event.runId}|${e.stage}|${e.round}`;
+      if (e.type === 'stage.started') {
+        if (e.agent) stageAgents.set(key, e.agent);
+        return;
+      }
+      const agent = e.agent ?? stageAgents.get(key);
+      stageAgents.delete(key);
+      if (agent) this.usage.afterStage(agent);
+    });
+    this.usage.start();
     this.driver = new Driver(this.engine, o.store, {
       concurrency: this.#concurrency(),
       onChange: (runId, driving) => o.push({ type: 'driver', runId, driving }),
@@ -98,6 +118,7 @@ export class HqService {
             }
           }),
         ),
+      'agents.usage': ({ refresh }) => (refresh ? this.usage.refresh({ force: true }) : this.usage.current()),
       'codex.sandbox': async ({ refresh }) => {
         if (!o.codexSandbox) return null;
         if (refresh) o.codexSandbox.invalidate();
@@ -229,6 +250,7 @@ export class HqService {
   }
 
   async close(): Promise<void> {
+    this.usage.stop();
     await this.driver.stopAll();
   }
 

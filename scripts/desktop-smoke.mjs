@@ -51,6 +51,10 @@ try {
   log(`작업 폴더 ${t.root}`);
   const { app, page } = await launch();
   await page.waitForSelector('.welcome');
+  // 구독 사용량: 첫 화면 소개 카드마다 5시간·주간 막대. 가짜 도른의 주간 86%는 주의 색
+  await page.waitForFunction(() => document.querySelectorAll('.welcome-card .usage-win').length === 6, null, { timeout: 15_000 }).catch(() => {});
+  const welcomeUsage = await page.locator('.welcome-card .usage').allInnerTexts();
+  check('첫 화면: 길드원마다 구독 사용량 (5시간·주간)', welcomeUsage.length === 3 && welcomeUsage.every((x) => /5시간/.test(x) && /주간/.test(x)) && (await page.locator('.welcome-card .usage-win.warn').count()) === 1, welcomeUsage.join(' / ').replace(/\s+/g, ' '));
   await shot(page, 'empty');
 
   // 거래처 등록: 폴더 고르기 창은 주 프로세스에서 바꿔 끼운다 (앱 코드는 그대로)
@@ -169,6 +173,17 @@ try {
     await shot(page, `tab-${tab}`);
   }
   check('길드원 카드 3장', (await page.locator('.crew-card').count()) === 3);
+  check('길드원 카드에 구독 사용량', (await page.locator('.crew-card .usage-win').count()) === 6);
+
+  // 길드원 상태 창: 구독 사용량 표와 다시 확인
+  await page.click('button:has-text("길드원 상태")');
+  await page.waitForSelector('dialog .usage-table tr', { timeout: 15_000 });
+  await page.click('#usage-refresh');
+  await page.waitForFunction(() => !document.querySelector('#usage-refresh')?.hasAttribute('disabled'));
+  const usageRows = await page.locator('dialog .usage-table tr').allInnerTexts();
+  check('길드원 상태: 구독 사용량 표와 다시 확인', usageRows.length === 3 && usageRows.every((r) => /다시 채워짐/.test(r)) && (await page.locator('dialog .usage-table td > .usage-win').evaluateAll((els) => els.every((e, i) => i % 2 === 0 || e.getBoundingClientRect().top > els[i - 1].getBoundingClientRect().top))), usageRows.map((r) => r.replace(/\s+/g, ' ')).join(' / '));
+  await shot(page, 'agents-usage');
+  await page.click('dialog button:has-text("닫기")');
 
   const merged = existsSync(path.join(t.repo, 'hq-fake.md')) && gitRaw(t.repo, ['log', '--merges', '--oneline']).stdout.trim() !== '';
   check('대상 저장소에 머지됨', merged);

@@ -4,6 +4,7 @@ import type { AgentAdapter, AgentEvent, AgentRunHandle, AgentRunRequest, Launch,
 import { claudeToolActivity, claudeToolDetail } from './activity.js';
 import { detectLimitText } from './limits.js';
 import { probeVersion } from './ready.js';
+import { readClaudeUsage } from './usage.js';
 import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, type BaseState, type Verdict } from './runner.js';
 
 export const CLAUDE_ID = 'claude-code';
@@ -157,6 +158,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): AgentAd
     id: CLAUDE_ID,
     displayName: 'Claude Code',
     checkReady: (): Promise<ReadyStatus> => probeVersion(launch),
+    readUsage: () => readClaudeUsage(launch),
     run(req: AgentRunRequest): AgentRunHandle {
       const args = claudeArgs(req);
       const files = runFiles(req, CLAUDE_ID);

@@ -1860,3 +1860,64 @@ tr.st-running td {
 .side-foot > * {
   white-space: nowrap;
 }
+
+/* 구독 사용량 (길드원 카드, 길드원 상태 창) */
+.usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.usage-label {
+  color: var(--muted);
+  cursor: help;
+}
+.usage-win {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.usage-bar {
+  display: inline-block;
+  width: 36px;
+  height: 6px;
+  background: #3a2e40;
+  border: 1px solid var(--edge);
+}
+.usage-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--good);
+}
+.usage-win.warn {
+  color: var(--warn);
+}
+.usage-win.warn .usage-bar > i {
+  background: var(--warn);
+}
+.usage-win.danger {
+  color: var(--bad);
+}
+.usage-win.danger .usage-bar > i {
+  background: var(--bad);
+}
+.usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.usage-head h4 {
+  margin: 0;
+  color: var(--gold);
+}
+.usage-table td {
+  vertical-align: top;
+}
+.usage-table td > .usage-win {
+  display: flex;
+}

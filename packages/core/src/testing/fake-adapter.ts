@@ -1,7 +1,7 @@
 // 엔진 테스트용 가짜 에이전트. 역할별 응답 함수로 동작을 정한다.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentAdapter, AgentEvent, AgentOutcome, AgentRunHandle, AgentRunRequest, AgentRunResult, LimitInfo } from '../agent.js';
+import type { AgentAdapter, AgentEvent, AgentOutcome, AgentRunHandle, AgentRunRequest, AgentRunResult, SubscriptionUsage, LimitInfo } from '../agent.js';
 import { AsyncQueue } from '../async-queue.js';
 
 export interface FakeResponse {
@@ -46,6 +46,9 @@ export class FakeAdapter implements AgentAdapter {
   checkReady() {
     return Promise.resolve({ ok: true, version: '0.0.0-fake' });
   }
+
+  /** 구독 사용량 읽기를 흉내 낸다 (정해 두지 않으면 길드원에게 읽을 방법이 없는 것과 같음) */
+  readUsage?: () => Promise<SubscriptionUsage>;
 
   run(req: AgentRunRequest): AgentRunHandle {
     this.requests.push(req);

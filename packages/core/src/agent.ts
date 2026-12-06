@@ -150,9 +150,32 @@ export interface ReadyStatus {
   detail?: string;
 }
 
+/** 구독 사용량의 창 하나 (예: 5시간, 주간) */
+export interface UsageWindow {
+  /** 화면에 보일 이름 (예: 5시간, 주간, 주간 (Fable)) */
+  label: string;
+  /** 쓴 비율 0~100 */
+  usedPercent: number;
+  /** 다시 채워지는 시각 (ms). 모르면 null */
+  resetsAt: number | null;
+}
+
+/** 길드원의 구독 사용량 (토큰을 쓰지 않는 조회로 읽음) */
+export interface SubscriptionUsage {
+  agent: string;
+  ok: boolean;
+  /** 중요한 창이 앞에 온다 (5시간, 주간 순) */
+  windows: UsageWindow[];
+  /** 읽은 시각 (ms) */
+  checkedAt: number;
+  error?: string;
+}
+
 export interface AgentAdapter {
   readonly id: string;
   readonly displayName: string;
   checkReady(): Promise<ReadyStatus>;
   run(req: AgentRunRequest): AgentRunHandle;
+  /** 구독 사용량 읽기. 토큰을 쓰지 않아야 한다. 읽을 방법이 없는 길드원은 없음 */
+  readUsage?(): Promise<SubscriptionUsage>;
 }

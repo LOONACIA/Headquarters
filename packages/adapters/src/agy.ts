@@ -6,6 +6,7 @@ import { appPaths, DEFAULT_AGENT_MODELS, type AgentAdapter, type AgentEvent, typ
 import { agyToolActivity, agyToolDetail } from './activity.js';
 import { detectLimitText } from './limits.js';
 import { probeVersion } from './ready.js';
+import { readAgyUsage } from './usage.js';
 import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, type BaseState, type Verdict } from './runner.js';
 
 export const AGY_ID = 'antigravity';
@@ -196,6 +197,7 @@ export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter 
     id: AGY_ID,
     displayName: 'Antigravity',
     checkReady: (): Promise<ReadyStatus> => probeVersion(launch),
+    readUsage: () => readAgyUsage(launch, appHome),
     run(req: AgentRunRequest): AgentRunHandle {
       const args = agyArgs(req);
       const env = agyEnv(req, appHome);

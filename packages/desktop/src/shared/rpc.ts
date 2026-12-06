@@ -15,6 +15,7 @@ import type {
   Run,
   Stage,
   StoredEvent,
+  SubscriptionUsage,
 } from '@hq/core';
 import type { LedgerRow } from './ledger.js';
 
@@ -95,6 +96,8 @@ export interface Methods {
   'app.info': { params: Record<string, never>; result: { version: string; home: string; fakeAgents: boolean; concurrency: number | null } };
   'app.setConcurrency': { params: { concurrency: number | null }; result: { concurrency: number | null } };
   'agents.check': { params: Record<string, never>; result: AgentStatus[] };
+  /** 길드원 구독 사용량. refresh면 지금 다시 읽는다 (아니면 오래된 값만) */
+  'agents.usage': { params: { refresh?: boolean }; result: SubscriptionUsage[] };
   /** Codex 샌드박스 상태 (가짜 길드원 모드면 null). refresh면 다시 점검한다 */
   'codex.sandbox': { params: { refresh?: boolean }; result: CodexSandboxView | null };
   /** Codex 샌드박스 설정을 바꾸고 다시 점검한다 */
@@ -128,7 +131,8 @@ export type Result<M extends MethodName> = Methods[M]['result'];
 export type Push =
   | { type: 'event'; event: StoredEvent }
   | { type: 'driver'; runId: string; driving: Driving }
-  | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string };
+  | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string }
+  | { type: 'usage'; usage: SubscriptionUsage[] };
 
 /** stdio 한 줄 */
 export type WireIn = { id: number; method: MethodName; params: unknown };
