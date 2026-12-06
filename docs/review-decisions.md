@@ -9,6 +9,16 @@
 > - 마일스톤마다 커밋하고, push는 하지 않는다.
 > - 개인 정보(이름, 이메일, 계정 ID)는 커밋과 픽스처에 넣지 않는다.
 
+## M7 결과 머지 (2026-12-06 오후)
+
+**요청**: "두 브랜치 모두 fast forward로 머지해줘". `feat/codex-sandbox`는 이미 main에 있었고, 남은 브랜치는 `m7-results`(D11)였다.
+
+- `m7-results`는 main과 갈라진 지 53커밋이라 그대로는 fast-forward할 수 없었다. main 위에 다시 쌓고(`git rebase --rebase-merges`, 앱의 `hq: merge …` 커밋 구조 유지) fast-forward했다. `m7-results` 브랜치도 다시 쌓은 커밋을 가리키게 옮겼다.
+- 충돌은 한 곳이었다. `Store.listRuns`에서 main은 정렬에 `rowid DESC`를 더했고, M7은 상태 필터를 더했다. 둘 다 살렸다.
+- **D11에 적어 둔 위험을 재현하고 고쳤다.** M7의 `hq prune`은 `git worktree remove --force`로 지웠다. 작업 사본 안에 바깥 폴더를 가리키는 정션을 두고 시험하니 바깥 파일까지 지워졌다. 앱의 `removeWorktree`(링크 자체만 지움)로 바꿨다. git이 하던 거부(저장소 본체, 잠긴 worktree)는 직접 하게 했다. 재현 테스트와 저장소 본체 테스트를 더했다.
+- 전체 테스트에서 `gates.test.ts`의 길드장 호출 두 개가 부하 때문에 5초 제한을 넘었다(혼자 돌리면 통과). 다른 무거운 CLI 테스트처럼 30초로 늘렸다.
+- **확인**: 테스트 368개 통과(2개 건너뜀). `hq prune`(목록만), `hq list --help`, `hq project list --json`을 실제 데이터에서 돌려 봤다.
+
 ## Codex 샌드박스: 다른 사용자에게 배포할 때 (2026-12-06 오후)
 
 **요청**: "만약 다른 유저들에게 배포한다면, 코덱스 권한 시나리오가 어떻게 동작할까?"
@@ -411,6 +421,7 @@
   - M7 임시 폴더는 재부팅하면 사라질 수 있어서 결과를 보존해 둔다.
 - **가져가려면**: `git merge m7-results`(충돌 없음 확인함). 그다음 `packages/core/src/prune.ts`의 삭제를 `removeWorktree`로 바꾸고 `npm test`를 돌린다.
 - **버리려면**: `git branch -D m7-results`
+- **그 뒤 (2026-12-06 오후)**: 사용자 요청으로 main에 머지했다. 맨 위 "M7 결과 머지" 참고.
 
 ### D12. 남은 하위 프로세스 정리
 - **발견**: Codex가 끝난 뒤에도 Codex의 명령 실행기(`codex-command-runner`)와 그 아래 테스트 서버가 남았다. 이들이 worktree를 붙잡아 머지 뒤 정리가 EBUSY로 실패했고, 실행이 "완료 처리 중"에 멈췄다.

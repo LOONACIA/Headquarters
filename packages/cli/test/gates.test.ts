@@ -137,7 +137,7 @@ async function atEscalation(): Promise<{ engine: Engine; store: Store; run: Run 
   return { engine, store, run: store.getRun(created.id) as Run };
 }
 
-describe('터미널 길드장 호출', () => {
+describe('터미널 길드장 호출', { timeout: 30_000 }, () => {
   it('고를 수 있는 행동만 보여 주고, 재설계는 메모를 받는다', async () => {
     const { engine, store, run } = await atEscalation();
     const s = scripted(['x', 's', 'd', '음수는 0으로']);

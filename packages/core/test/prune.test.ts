@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -109,6 +109,26 @@ describe('removeRunWorktree', { timeout: 30_000 }, () => {
     expect(result).toMatchObject({ ok: false, method: 'none', error: expect.stringMatching(/locked/i) });
     expect(result.error?.length).toBeLessThanOrEqual(300);
     expect(existsSync(path.join(locked, 'README.md'))).toBe(true);
+  });
+
+  it('작업 사본 안의 링크(정션)가 가리키는 바깥 파일은 지우지 않는다 (설치 명령이 만든 node_modules 링크 등)', () => {
+    const { repo, hqHome, managed } = repoFixture();
+    const wt = path.join(managed, 'p', 'linked');
+    addWorktreeDetached(repo, wt, headCommit(repo));
+    const shared = path.join(hqHome, 'shared-cache');
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(path.join(shared, 'keep.txt'), 'keep');
+    symlinkSync(shared, path.join(wt, 'node_modules'), 'junction');
+    expect(removeRunWorktree(repo, wt, managed)).toEqual({ ok: true, method: 'git' });
+    expect(existsSync(wt)).toBe(false);
+    expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain('linked');
+    expect(existsSync(path.join(shared, 'keep.txt'))).toBe(true);
+  });
+
+  it('저장소 본체는 지우지 않는다', () => {
+    const { repo, managed } = repoFixture();
+    expect(removeRunWorktree(repo, repo, managed)).toMatchObject({ ok: false, method: 'none' });
+    expect(existsSync(path.join(repo, 'README.md'))).toBe(true);
   });
 
   it('only deletes unregistered folders inside the managed root and requires a readable Git list', () => {
