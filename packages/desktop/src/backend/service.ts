@@ -24,7 +24,7 @@ import {
 } from '@hq/core';
 import type { Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
 import { MAX_GOALS } from '../shared/goals.js';
-import { LEDGER_EVENT_TYPES, waitTimes, type LedgerRow } from '../shared/ledger.js';
+import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { Driver } from './driver.js';
 
 export interface ServiceOptions {
@@ -142,6 +142,7 @@ export class HqService {
         return runs.map((run): LedgerRow => {
           const m = runMetrics(o.store, run);
           const known = m.agents.filter((a) => a.costUsd !== null);
+          const merges = mainMergeCounts(o.store.listStages(run.id));
           return {
             runId: run.id,
             goal: run.goal,
@@ -151,7 +152,8 @@ export class HqService {
             criteria: m.criteria ? { pass: m.criteria.pass, total: m.criteria.total } : null,
             designRounds: run.designRound,
             designReturns: run.designReturns,
-            implAttempts: run.implAttempt,
+            implAttempts: run.implAttempt - merges.syncImpls,
+            mainMerges: merges.mainMerges,
             verifyRounds: run.verifyRound,
             decisions: m.decisions,
             escalations: m.escalations,

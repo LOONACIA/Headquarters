@@ -1,6 +1,6 @@
 // 장부: 거래처의 의뢰마다 결과, 회차, 결재 수, 일한 시간, 기다린 시간, 비용을 모은다.
 // 의뢰 한 건의 숫자는 엔진 기록(runMetrics)에서 오고, 여기서는 대기 시간 계산과 합계만 한다 (순수 함수).
-import type { RunStatus, StoredEvent } from '@hq/core';
+import type { RunStatus, Stage, StoredEvent } from '@hq/core';
 
 export interface LedgerRow {
   runId: string;
@@ -12,7 +12,10 @@ export interface LedgerRow {
   criteria: { pass: number; total: number } | null;
   designRounds: number;
   designReturns: number;
+  /** 의뢰를 위한 구현 횟수 (머지할 때 기본 브랜치를 합치느라 한 구현은 넣지 않음) */
   implAttempts: number;
+  /** 머지할 때 기본 브랜치를 합친 횟수 */
+  mainMerges: number;
   verifyRounds: number;
   /** 길드장 결재 수 (설계·최종·호출 응답) */
   decisions: number;
@@ -47,6 +50,35 @@ export interface LedgerTotals {
 
 /** 재작업 없이 끝남: 완료했고, 구현 1회, 설계 복귀 없음 (감정 불가 재감정은 재작업으로 보지 않음) */
 export const isFirstTry = (r: Pick<LedgerRow, 'status' | 'implAttempts' | 'designReturns'>): boolean => r.status === 'done' && r.implAttempts === 1 && r.designReturns === 0;
+
+/**
+ * 머지할 때 기본 브랜치를 합친 횟수와, 그 때문에 한 구현 회차 수.
+ * 엔진의 구현 회차(implAttempt)는 합치다 난 충돌을 푼 구현도 센다. 그건 의뢰의 재작업이 아니라서 장부에서는 뺀다.
+ * 구현 단계는 이유를 기록하지 않으므로 단계 순서로 가린다:
+ * 완료 단계가 "합치다 충돌"로 끝났거나, "합침" 뒤의 검사가 실패한 다음에 오는 새 구현 회차가 합치기 때문이다.
+ */
+export function mainMergeCounts(stages: readonly Pick<Stage, 'kind' | 'round' | 'outcome'>[]): { mainMerges: number; syncImpls: number } {
+  let mainMerges = 0;
+  let syncImpls = 0;
+  let pending = false;
+  let direct = false;
+  let lastRound = -1;
+  for (const s of stages) {
+    if (s.kind === 'complete') {
+      if (s.outcome === 'synced' || s.outcome === 'sync-conflict') mainMerges++;
+      pending = s.outcome === 'sync-conflict';
+      direct = s.outcome === 'synced';
+    } else if (s.kind === 'checks' && direct && s.outcome !== null) {
+      pending = s.outcome === 'failing';
+      direct = false;
+    } else if (s.kind === 'implement' && s.round !== lastRound) {
+      lastRound = s.round;
+      if (pending) syncImpls++;
+      pending = false;
+    }
+  }
+  return { mainMerges, syncImpls };
+}
 
 /** 결재 대기와 휴식 시간: gate.waiting → gate.decided, limit.paused → limit.resumed (끝나지 않았으면 now까지) */
 export function waitTimes(events: readonly StoredEvent[], now: number): { gateWaitMs: number; restMs: number } {
@@ -100,7 +132,7 @@ export function ledgerTotals(rows: readonly LedgerRow[]): LedgerTotals {
 
 /** 장부를 CSV로 (엑셀에서 한글이 깨지지 않게 BOM을 붙인다) */
 export function ledgerCsv(rows: readonly LedgerRow[]): string {
-  const head = ['runId', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'verifyRounds', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
+  const head = ['runId', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
   const cell = (v: unknown) => {
     const s = v === null || v === undefined ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -118,6 +150,7 @@ export function ledgerCsv(rows: readonly LedgerRow[]): string {
       r.designRounds,
       r.designReturns,
       r.implAttempts,
+      r.mainMerges,
       r.verifyRounds,
       r.decisions,
       r.escalations,

@@ -318,7 +318,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
                 h('td', { class: 'ledger-goal' }, goalHeadline(r.goal, 40)),
                 h('td', null, STATUS_TEXT[r.status] ?? r.status),
                 h('td', null, r.criteria ? `${r.criteria.pass}/${r.criteria.total}` : '-'),
-                h('td', { title: `설계 ${r.designRounds}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''} · 구현 ${r.implAttempts}회 · 감정 ${r.verifyRounds}회차` }, `${r.designRounds}·${r.implAttempts}·${r.verifyRounds}${r.designReturns ? ' ↩' : ''}`),
+                h('td', { title: `설계 ${r.designRounds}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''} · 구현 ${r.implAttempts}회 · 감정 ${r.verifyRounds}회차${r.mainMerges ? ` · 기본 브랜치 합침 ${r.mainMerges}번` : ''}` }, `${r.designRounds}·${r.implAttempts}·${r.verifyRounds}${r.designReturns ? ' ↩' : ''}${r.mainMerges ? ' ⇄' : ''}`),
                 h('td', null, `${r.decisions}${r.escalations ? ` (호출 ${r.escalations})` : ''}`),
                 h('td', null, duration(r.activeMs)),
                 h('td', null, duration(r.gateWaitMs + r.restMs)),
@@ -329,7 +329,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
         ),
       )
     : h('p', { class: 'empty' }, '아직 의뢰가 없습니다.');
-  const dlg = modal(`장부 · ${project?.name ?? '모든 거래처'}`, h('div', { class: 'dialog-body' }, summary, table, h('p', { class: 'hint' }, '설계·구현·감정: 설계 회차·구현 횟수·감정 회차 (↩ 설계 복귀). 기다림: 결재를 기다린 시간과 사용 한도로 쉰 시간. 줄을 누르면 그 의뢰로 갑니다.')), h('div', { class: 'buttons' }, save, close));
+  const dlg = modal(`장부 · ${project?.name ?? '모든 거래처'}`, h('div', { class: 'dialog-body' }, summary, table, h('p', { class: 'hint' }, '설계·구현·감정: 설계 회차·구현 횟수·감정 회차 (↩ 설계 복귀, ⇄ 머지할 때 기본 브랜치를 합침. 그때 충돌을 푼 구현은 구현 횟수에 넣지 않음). 기다림: 결재를 기다린 시간과 사용 한도로 쉰 시간. 줄을 누르면 그 의뢰로 갑니다.')), h('div', { class: 'buttons' }, save, close));
   dlg.classList.add('wide');
   close.onclick = () => dlg.close();
   save.onclick = () => {

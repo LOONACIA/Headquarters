@@ -1,7 +1,7 @@
 // 장부: 결재·휴식 대기 시간, 합계, CSV
 import { describe, expect, it } from 'vitest';
 import type { HqEvent, StoredEvent } from '@hq/core';
-import { isFirstTry, ledgerCsv, ledgerTotals, waitTimes, type LedgerRow } from '../src/shared/ledger.js';
+import { isFirstTry, ledgerCsv, ledgerTotals, mainMergeCounts, waitTimes, type LedgerRow } from '../src/shared/ledger.js';
 
 const ev = (ts: number, event: HqEvent): StoredEvent => ({ id: ts, runId: 'r', ts, event });
 
@@ -15,6 +15,7 @@ const row = (o: Partial<LedgerRow>): LedgerRow => ({
   designRounds: 1,
   designReturns: 0,
   implAttempts: 1,
+  mainMerges: 0,
   verifyRounds: 1,
   decisions: 2,
   escalations: 0,
@@ -39,6 +40,21 @@ describe('장부', () => {
     expect(waitTimes([...events, ev(25_000, { type: 'run.status', status: 'cancelled' })], 99_000).gateWaitMs).toBe(3_000 + 5_000);
   });
 
+  it('머지할 때 기본 브랜치를 합친 횟수와, 그 때문에 한 구현 회차는 단계 순서로 가린다', () => {
+    const st = (kind: string, round: number, outcome: string | null) => ({ kind, round, outcome }) as Parameters<typeof mainMergeCounts>[0][number];
+    const first = [st('design', 1, 'ok'), st('implement', 1, 'ok'), st('checks', 1, 'ok'), st('verify', 1, 'pass')];
+    expect(mainMergeCounts([...first, st('complete', 0, 'merged')])).toEqual({ mainMerges: 0, syncImpls: 0 });
+    // 충돌 → 도른이 풂(중단됐다가 같은 회차로 이어 감) → 그 뒤 검사 실패로 다시 구현한 것은 보통 재작업
+    expect(
+      mainMergeCounts([...first, st('complete', 0, 'sync-conflict'), st('implement', 2, 'interrupted'), st('implement', 2, 'ok'), st('checks', 2, 'failing'), st('implement', 3, 'ok'), st('checks', 3, 'ok'), st('verify', 2, 'pass'), st('complete', 0, 'merged')]),
+    ).toEqual({ mainMerges: 1, syncImpls: 1 });
+    // 충돌 없이 합침: 검사가 통과하면 구현 없음, 실패하면 그 고침은 합치기 때문
+    expect(mainMergeCounts([...first, st('complete', 0, 'synced'), st('checks', 1, 'ok'), st('complete', 0, 'merged')])).toEqual({ mainMerges: 1, syncImpls: 0 });
+    expect(mainMergeCounts([...first, st('complete', 0, 'synced'), st('checks', 1, 'failing'), st('implement', 2, 'ok'), st('checks', 2, 'ok'), st('verify', 2, 'pass'), st('complete', 0, 'merged')])).toEqual({ mainMerges: 1, syncImpls: 1 });
+    // 감정 불합격 뒤 다시 구현은 합치기와 상관없음
+    expect(mainMergeCounts([...first.slice(0, 3), st('verify', 1, 'fail'), st('implement', 2, 'ok')])).toEqual({ mainMerges: 0, syncImpls: 0 });
+  });
+
   it('재작업 없이 끝난 것: 완료, 구현 1회, 설계 복귀 없음', () => {
     expect(isFirstTry(row({}))).toBe(true);
     expect(isFirstTry(row({ implAttempts: 2 }))).toBe(false);
@@ -57,5 +73,6 @@ describe('장부', () => {
     expect(csv.startsWith('﻿runId,goal,status')).toBe(true);
     expect(csv).toContain('"목록, ""인기"" 배지\n둘째 줄"');
     expect(csv.trim().split('\r\n')[1]?.endsWith(',60,1,0,0.5000')).toBe(true);
+    expect(csv).toContain(',implAttempts,mainMerges,verifyRounds,');
   });
 });

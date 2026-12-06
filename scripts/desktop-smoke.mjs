@@ -310,6 +310,8 @@ lint=node -e "process.exit(0)"`);
     /의뢰 8건/.test(ledgerText) && /완료 1/.test(ledgerText) && /재작업 없이 합격 1\/1건/.test(ledgerText) && /의뢰 완료/.test(firstRow) && (await page.locator('dialog .ledger-row.first-try').count()) === 1 && /1·2·2/.test(await page.locator('dialog .ledger-row:has-text("내용을 빠뜨리는")').innerText()),
     ledgerText.replace(/\n/g, ' / '),
   );
+  const syncedRow = await page.locator('dialog .ledger-row:has-text("여관에서 쉬었다가")').innerText();
+  check('장부: 기본 브랜치와 합치다 푼 충돌은 구현 횟수에 넣지 않고 ⇄로 표시', /1·1·2 ⇄/.test(syncedRow), syncedRow.replace(/\s+/g, ' '));
   await shot(page, 'ledger');
   await page.click('dialog .ledger-row:has-text("내용을 빠뜨리는")');
   await page.waitForSelector('dialog', { state: 'detached' });
