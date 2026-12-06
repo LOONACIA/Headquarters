@@ -58,6 +58,8 @@ const els = {
   footer: h('div', { class: 'side-foot' }),
   /** 게시판 머리의 "결재 대기 N" */
   inbox: h('div', { class: 'inbox' }),
+  /** 제목 표시줄의 "결재 N" (창 틀의 제목 "(N) Headquarters" 대신) */
+  titleWaiting: h('div', { class: 'title-waiting' }),
   /** 결재가 없는 의뢰를 볼 때 다른 결재로 가는 줄 */
   next: h('div', { class: 'next-gate-slot' }),
 };
@@ -66,10 +68,16 @@ function layout(): void {
   const app = $('#app');
   replace(
     app,
+    // 창 틀의 제목 띠 대신 그리는 길드 본부 제목 띠: 끌어서 창을 옮기고, 두 번 누르면 최대화 (오른쪽 단추는 운영체제가 그림)
+    h(
+      'header',
+      { class: 'titlebar' },
+      h('div', { class: 'brand' }, h('span', { class: 'crest' }, icon('crest', 2)), h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부')),
+      els.titleWaiting,
+    ),
     h(
       'aside',
       { class: 'side' },
-      h('div', { class: 'brand' }, h('span', { class: 'crest' }, icon('crest', 3)), h('div', null, h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부'))),
       h(
         'div',
         { class: 'side-tools' },
@@ -420,13 +428,15 @@ function setWaiting(list: WaitingGate[]): void {
 
 function renderInbox(): void {
   const n = state.waiting.length;
+  const titles = ['결재를 기다리는 의뢰 (오래 기다린 것부터)', ...state.waiting.map((w) => `· ${w.title}`)].join('\n');
+  replace(els.titleWaiting, n ? h('button', { class: 'btn small inbox-btn title-chip', id: 'title-waiting', title: titles, onclick: () => void goNext() }, icon('bell'), `결재 ${n}`) : null);
   els.inbox.classList.toggle('show', n > 0);
   replace(
     els.inbox,
     n
       ? h(
           'button',
-          { class: 'btn small inbox-btn', id: 'inbox', title: ['결재를 기다리는 의뢰 (오래 기다린 것부터)', ...state.waiting.map((w) => `· ${w.title}`)].join('\n'), onclick: () => void goNext() },
+          { class: 'btn small inbox-btn', id: 'inbox', title: titles, onclick: () => void goNext() },
           icon('bell'),
           `결재 대기 ${n}`,
         )
@@ -600,3 +610,9 @@ renderBanner();
 renderHead();
 void boot();
 document.title = `Headquarters — 길드 본부`;
+// 제목 표시줄: 창이 뒤로 가면 흐리게 (운영체제 창 틀처럼). macOS는 왼쪽 위 신호등 단추 자리를 비운다
+const syncFocus = () => document.documentElement.classList.toggle('inactive', !document.hasFocus());
+window.addEventListener('focus', syncFocus);
+window.addEventListener('blur', syncFocus);
+syncFocus();
+if (/Mac/.test(navigator.platform)) document.documentElement.classList.add('mac');

@@ -93,6 +93,13 @@ function startBackend(): Backend {
   return b;
 }
 
+/**
+ * 제목 표시줄: 창 틀의 제목 띠는 숨기고 화면이 길드 본부의 제목 띠를 그린다.
+ * 최소화·최대화·닫기는 운영체제 단추를 그대로 쓴다 (Windows 11 스냅 레이아웃, 닫기 단추의 빨간색 등).
+ * 색과 높이는 style.css의 .titlebar와 맞춘다.
+ */
+const TITLE_BAR_OVERLAY = { color: '#3b2418', symbolColor: '#e8d6b4', height: 34 };
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1480,
@@ -101,6 +108,7 @@ function createWindow(): void {
     minHeight: 700,
     title: 'Headquarters — 길드 본부',
     backgroundColor: '#1d1a24',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : { titleBarStyle: 'hidden' as const, titleBarOverlay: TITLE_BAR_OVERLAY }),
     show: false,
     ...(process.platform === 'win32' ? { icon: ICON } : {}),
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false },

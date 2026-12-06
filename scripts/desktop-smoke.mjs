@@ -41,7 +41,7 @@ async function launch() {
   const page = await app.firstWindow();
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  await page.waitForSelector('.brand', { timeout: 30_000 });
+  await page.waitForSelector('.titlebar .brand', { timeout: 30_000 });
   return { app, page };
 }
 let n = 0;
@@ -97,6 +97,20 @@ try {
   await page.waitForFunction(() => document.querySelector('#inbox')?.textContent?.includes('결재 대기 1'), null, { timeout: 5_000 }).catch(() => {});
   check('설계 결재를 열면 가운데에 의뢰서 탭', (await page.locator('.tab.active[data-tab="spec"]').count()) === 1 && (await page.locator('.tab-body .criteria li').count()) >= 1);
   check('게시판에 결재 대기 1, 창 제목에 (1)', (await page.locator('#inbox').innerText()).includes('결재 대기 1') && (await page.title()).startsWith('(1) '), await page.title());
+  // 창 틀 대신 그린 제목 표시줄: 끌기 영역, 오른쪽 운영체제 단추 자리를 비움, 결재 수 단추는 누를 수 있게
+  const bar = await page.evaluate(() => {
+    const el = document.querySelector('.titlebar');
+    const chip = document.querySelector('#title-waiting');
+    const o = navigator.windowControlsOverlay;
+    return {
+      text: el?.textContent ?? '',
+      drag: el ? getComputedStyle(el).getPropertyValue('-webkit-app-region') : '',
+      chip: chip?.textContent ?? '',
+      chipDrag: chip ? getComputedStyle(chip).getPropertyValue('-webkit-app-region') : '',
+      clear: o?.visible ? chip.getBoundingClientRect().right <= o.getTitlebarAreaRect().right : true,
+    };
+  });
+  check('제목 표시줄: 길드 본부 이름과 결재 1, 창 단추와 겹치지 않음', bar.text.includes('Headquarters') && bar.chip === '결재 1' && bar.drag === 'drag' && bar.chipDrag === 'no-drag' && bar.clear, JSON.stringify(bar));
   check('결재 중에는 머리에 철회 버튼이 없음 (결재 패널에만)', (await page.locator('.detail-actions button:has-text("의뢰 철회")').count()) === 0 && (await page.locator('.gate-design button:has-text("철회")').count()) === 1);
   await shot(page, 'design-gate');
   await page.fill('.gate-design .question textarea', '파일 이름은 hq-fake.md 그대로 좋아요. 내용에 날짜도 넣어 주세요');
