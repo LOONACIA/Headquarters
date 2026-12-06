@@ -1,7 +1,7 @@
 // 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone, waitedText } from '../shared/labels.js';
 import { nextWaiting, windowTitle, type WaitingGate } from '../shared/attention.js';
 import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
@@ -257,6 +257,7 @@ function renderList(): void {
         { class: 'run-top' },
         statusBadge(r.status),
         s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null,
+        s.gate ? waitAge(r.id) : null,
         s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null,
         drivingChip(s),
         r.kind === 'solo' ? h('span', { class: 'chip solo', title: '걷어낸 비교 실험의 기록' }, '단독') : null,
@@ -515,7 +516,24 @@ function setWaiting(list: WaitingGate[]): void {
   document.title = windowTitle(list.length);
   renderInbox();
   renderNext();
+  renderList();
 }
+
+/** 게시판 카드의 "결재 기다린 시간" 칩. 자리를 비웠다 돌아왔을 때 오래 기다린 결재가 눈에 띄게 (10분부터) */
+function waitAge(runId: string): HTMLElement | null {
+  const w = state.waiting.find((x) => x.runId === runId);
+  if (!w) return null;
+  const text = waitedText(Date.now() - w.since);
+  // 10분 전에는 비어 있어서 보이지 않는다 (.wait-age:empty)
+  return h('span', { class: 'chip wait-age', dataset: { since: String(w.since) }, title: `${new Date(w.since).toLocaleString()}부터 결재를 기다립니다` }, text ?? '');
+}
+
+// 1분마다 칩 글씨만 고친다 (목록을 다시 그리지 않음)
+setInterval(() => {
+  for (const el of document.querySelectorAll<HTMLElement>('.wait-age')) {
+    el.textContent = waitedText(Date.now() - Number(el.dataset.since)) ?? '';
+  }
+}, 60_000);
 
 function renderInbox(): void {
   const n = state.waiting.length;

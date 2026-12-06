@@ -359,6 +359,13 @@ textarea.input {
 .chip.warn {
   color: var(--warn);
 }
+/* 게시판 카드: 결재를 기다린 시간 (10분부터) */
+.chip.wait-age {
+  color: var(--warn);
+}
+.chip.wait-age:empty {
+  display: none;
+}
 .chip.ok {
   color: var(--good);
 }

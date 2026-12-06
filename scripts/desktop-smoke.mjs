@@ -126,6 +126,8 @@ try {
   await page.waitForSelector('.tab.active[data-tab="spec"]', { timeout: 5_000 }).catch(() => {});
   await page.waitForSelector('.tab-body .criteria li', { timeout: 5_000 }).catch(() => {});
   await page.waitForFunction(() => document.querySelector('#inbox')?.textContent?.includes('결재 대기 1'), null, { timeout: 5_000 }).catch(() => {});
+  // 결재를 기다리는 카드에 기다린 시간 칩 자리가 있다 (10분이 안 되면 비어서 보이지 않음)
+  check('결재 대기 카드: 기다린 시간 칩은 10분 전에는 숨김', (await page.locator('.run-card.needs-gate .wait-age').count()) === 1 && !(await page.locator('.run-card.needs-gate .wait-age').isVisible()));
   check('설계 결재를 열면 가운데에 의뢰서 탭', (await page.locator('.tab.active[data-tab="spec"]').count()) === 1 && (await page.locator('.tab-body .criteria li').count()) >= 1);
   check('게시판에 결재 대기 1, 창 제목에 (1)', (await page.locator('#inbox').innerText()).includes('결재 대기 1') && (await page.title()).startsWith('(1) '), await page.title());
   // 창 틀 대신 그린 제목 표시줄: 끌기 영역, 오른쪽 운영체제 단추 자리를 비움, 결재 수 단추는 누를 수 있게

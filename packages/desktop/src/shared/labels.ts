@@ -180,6 +180,15 @@ export function clock(ts: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
+/** 결재를 기다린 시간 (게시판 카드). 10분이 안 되면 null: 방금 올라온 결재까지 시간을 달면 어수선하다 */
+export function waitedText(ms: number): string | null {
+  const m = Math.floor(ms / 60_000);
+  if (m < 10) return null;
+  if (m < 60) return `${m}분째`;
+  const hrs = Math.floor(m / 60);
+  return hrs < 24 ? `${hrs}시간째` : `${Math.floor(hrs / 24)}일째`;
+}
+
 export function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}초`;

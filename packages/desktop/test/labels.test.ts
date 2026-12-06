@@ -1,6 +1,6 @@
 // 기록 한 줄: 엔진의 영어 값(결과, 결재, 개발 서버 상태)을 한국어로 보여 준다
 import { describe as group, expect, it } from 'vitest';
-import { describe, describeStored, josa, particle } from '../src/shared/labels.js';
+import { describe, describeStored, josa, particle, waitedText } from '../src/shared/labels.js';
 import type { HqEvent } from '@hq/core';
 
 group('기록 문구', () => {
@@ -34,5 +34,17 @@ group('기록 문구', () => {
     expect(josa('20261206-b144', '이', '가')).toBe('20261206-b144가');
     expect(josa('20261206-6a61', '이', '가')).toBe('20261206-6a61이');
     expect(josa('hq/20261206-fake-request', '을', '를')).toBe('hq/20261206-fake-request를');
+  });
+});
+
+group('결재 기다린 시간', () => {
+  it('10분부터 분·시간·일로', () => {
+    const min = 60_000;
+    expect(waitedText(9 * min + 59_000)).toBeNull();
+    expect(waitedText(10 * min)).toBe('10분째');
+    expect(waitedText(59 * min)).toBe('59분째');
+    expect(waitedText(60 * min)).toBe('1시간째');
+    expect(waitedText(7 * 60 * min + 30 * min)).toBe('7시간째');
+    expect(waitedText(49 * 60 * min)).toBe('2일째');
   });
 });
