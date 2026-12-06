@@ -11,7 +11,7 @@ export interface DiffLine {
   new?: number;
 }
 
-export type DiffFileStatus = 'added' | 'deleted' | 'modified' | 'renamed';
+export type DiffFileStatus = 'added' | 'deleted' | 'modified' | 'renamed' | 'copied';
 
 export interface DiffFile {
   path: string;
@@ -22,12 +22,29 @@ export interface DiffFile {
   add: number;
   del: number;
   lines: DiffLine[];
+  /** 권한이 바뀌었으면 "100644 → 100755" */
+  mode?: string;
+  /** diff가 잘려 내용을 하나도 싣지 못함 (목록에서만 앎) */
+  omitted?: boolean;
+  /** diff가 이 파일 중간에서 잘림 */
+  partial?: boolean;
+}
+
+/** 잘린 diff를 채우는 전체 목록 (`--name-status -z`와 `--numstat -z`). 바이너리는 줄 수가 null */
+export interface ListedFile {
+  path: string;
+  from?: string;
+  status: DiffFileStatus;
+  add: number | null;
+  del: number | null;
 }
 
 export interface ParsedDiff {
   files: DiffFile[];
   add: number;
   del: number;
+  /** 앞부분만 실은 diff */
+  truncated?: boolean;
 }
 
 /** git이 따옴표로 감싼 경로("a/\355\225\234.md")를 푼다. 8진수 바이트는 UTF-8로 읽는다. */
@@ -124,7 +141,11 @@ export function parseDiff(text: string): ParsedDiff {
       f.from = unquotePath(line.slice(12));
       f.status = 'renamed';
     } else if (line.startsWith('rename to ')) f.path = unquotePath(line.slice(10));
-    else if (line.startsWith('copy from ')) f.from = unquotePath(line.slice(10));
+    else if (line.startsWith('copy from ')) {
+      f.from = unquotePath(line.slice(10));
+      f.status = 'copied';
+    } else if (line.startsWith('old mode ')) f.mode = line.slice(9);
+    else if (line.startsWith('new mode ')) f.mode = `${f.mode ?? '?'} → ${line.slice(9)}`;
     else if (line.startsWith('copy to ')) f.path = unquotePath(line.slice(8));
     else if (line.startsWith('Binary files ') || line === 'GIT binary patch') f.binary = true;
     else if (line.startsWith('--- ')) {
@@ -138,9 +159,57 @@ export function parseDiff(text: string): ParsedDiff {
   return { files, add: files.reduce((n, x) => n + x.add, 0), del: files.reduce((n, x) => n + x.del, 0) };
 }
 
+/** `git diff --name-status -z`와 `git diff --numstat -z` (같은 이름 바꿈 찾기로 뽑아 순서가 같다) */
+export function parseListing(nameStatus: string, numstat: string): ListedFile[] {
+  const ns = nameStatus.split('\0');
+  const files: ListedFile[] = [];
+  for (let i = 0; i < ns.length; ) {
+    const code = ns[i++];
+    if (!code) continue;
+    const c = code[0];
+    if (c === 'R' || c === 'C') {
+      const from = ns[i++] ?? '';
+      const to = ns[i++] ?? '';
+      files.push({ path: to, from, status: c === 'R' ? 'renamed' : 'copied', add: null, del: null });
+    } else {
+      files.push({ path: ns[i++] ?? '', status: c === 'A' ? 'added' : c === 'D' ? 'deleted' : 'modified', add: null, del: null });
+    }
+  }
+  const nm = numstat.split('\0');
+  const counts = new Map<string, [number | null, number | null]>();
+  for (let i = 0; i < nm.length; ) {
+    const t = nm[i++];
+    if (!t) continue;
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(t);
+    if (!m) continue;
+    // 이름 바꿈·복사는 경로 칸이 비고 다음 두 칸이 옛 경로와 새 경로
+    const p = m[3] ? m[3] : (i++, nm[i++] ?? '');
+    counts.set(p, [m[1] === '-' ? null : Number(m[1]), m[2] === '-' ? null : Number(m[2])]);
+  }
+  for (const f of files) {
+    const c = counts.get(f.path);
+    if (c) [f.add, f.del] = c;
+  }
+  return files;
+}
+
+/** 잘린 diff: 파일 목록과 줄 수는 전체 목록을 따르고, 내용이 빠진 파일은 omitted, 잘린 자리의 파일은 partial로 둔다 */
+export function completeTruncated(d: ParsedDiff, listed: ListedFile[]): ParsedDiff {
+  const byPath = new Map(d.files.map((f) => [f.path, f]));
+  const last = d.files.at(-1);
+  const files = listed.map((l): DiffFile => {
+    const f = byPath.get(l.path);
+    const counts = { add: l.add ?? 0, del: l.del ?? 0 };
+    // 잘린 자리의 파일: 실린 줄 수가 전체보다 적다 (파일 경계에서 잘렸으면 다 실린 것)
+    if (f) return { ...f, ...counts, ...(f === last && l.add !== null && f.add + f.del < counts.add + counts.del ? { partial: true } : {}) };
+    return { path: l.path, ...(l.from ? { from: l.from } : {}), status: l.status, binary: l.add === null, ...counts, lines: [], omitted: true };
+  });
+  return { files, add: files.reduce((n, x) => n + x.add, 0), del: files.reduce((n, x) => n + x.del, 0), truncated: true };
+}
+
 const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|composer\.lock|Gemfile\.lock|go\.sum)$|\.min\.(js|css)$|\.map$|\.snap$/;
 
 /** 처음에 접어 둘 파일: 지운 파일, 잠금·생성 파일, 아주 긴 변경 */
 export function startsFolded(f: DiffFile): boolean {
-  return f.status === 'deleted' || GENERATED.test(f.path) || f.add + f.del > 400;
+  return f.status === 'deleted' || f.omitted === true || GENERATED.test(f.path) || f.add + f.del > 400;
 }

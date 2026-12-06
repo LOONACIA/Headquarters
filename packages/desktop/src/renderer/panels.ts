@@ -3,7 +3,7 @@ import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/cor
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
-import { parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
+import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
 import { ask } from './dialogs.js';
@@ -702,15 +702,27 @@ export async function reportTab(d: RunDetail): Promise<HTMLElement> {
   return h('div', null, rounds.length > 1 ? h('label', { class: 'field inline' }, h('span', null, '회차'), select) : null, body);
 }
 
-const DIFF_STATUS: Record<DiffFile['status'], string> = { added: '새 파일', deleted: '지움', modified: '바뀜', renamed: '이름 바꿈' };
+const DIFF_STATUS: Record<DiffFile['status'], string> = { added: '새 파일', deleted: '지움', modified: '바뀜', renamed: '이름 바꿈', copied: '복사' };
 
-function diffCounts(add: number, del: number): HTMLElement {
-  return h('span', { class: 'diff-counts mono' }, h('span', { class: 'n-add' }, `+${add}`), ' ', h('span', { class: 'n-del' }, `−${del}`));
+function diffCounts(f: { add: number; del: number; binary?: boolean }): HTMLElement {
+  if (f.binary) return h('span', { class: 'diff-counts mono' }, '바이너리');
+  return h('span', { class: 'diff-counts mono' }, h('span', { class: 'n-add' }, `+${f.add}`), ' ', h('span', { class: 'n-del' }, `−${f.del}`));
+}
+
+/** 내용 줄이 없는 파일의 한 줄 설명 */
+function emptyText(f: DiffFile): string {
+  if (f.omitted) return '변경이 너무 커서 이 파일의 내용은 싣지 못했습니다. 저장소에서 브랜치를 직접 보세요.';
+  if (f.binary) return '바이너리 파일이라 내용은 보여 주지 않습니다.';
+  if (f.status === 'renamed') return '내용은 그대로이고 이름만 바뀌었습니다.';
+  if (f.status === 'copied') return '내용 그대로 복사했습니다.';
+  if (f.status === 'added') return '빈 파일입니다.';
+  if (f.status === 'deleted') return '빈 파일을 지웠습니다.';
+  if (f.mode) return '권한만 바뀌었습니다.';
+  return '내용 변경 없음';
 }
 
 function diffBody(f: DiffFile): HTMLElement {
-  if (f.binary) return h('p', { class: 'hint' }, '바이너리 파일이라 내용은 보여 주지 않습니다.');
-  if (!f.lines.length) return h('p', { class: 'hint' }, f.status === 'renamed' ? '내용은 그대로이고 이름만 바뀌었습니다.' : '내용 변경 없음 (파일 권한 등)');
+  if (!f.lines.length) return h('p', { class: 'hint' }, emptyText(f));
   const lines = h('div', { class: 'diff-lines' });
   const frag = document.createDocumentFragment();
   for (const l of f.lines) {
@@ -720,13 +732,20 @@ function diffBody(f: DiffFile): HTMLElement {
         : h('span', { class: l.kind }, h('i', null, l.old === undefined ? '' : String(l.old)), h('i', null, l.new === undefined ? '' : String(l.new)), l.text),
     );
   }
+  if (f.partial) frag.appendChild(h('span', { class: 'note' }, '… 변경이 너무 커서 여기까지만 실었습니다'));
   lines.appendChild(frag);
   return h('pre', { class: 'diff' }, lines);
 }
 
-/** 파일 하나: 접는 칸. 접힌 채로 시작하면 처음 펼칠 때 내용을 그린다 (잠금 파일 같은 큰 변경) */
+/** 접힌 채로 시작한 칸은 처음 펼칠 때 내용을 그린다 (잠금 파일 같은 큰 변경) */
+function ensureBody(box: HTMLDetailsElement, f: DiffFile): void {
+  if (box.childElementCount === 1) box.append(diffBody(f));
+}
+
+/** 파일 하나: 접는 칸 */
 function diffFileBox(f: DiffFile): HTMLDetailsElement {
   const folded = startsFolded(f);
+  const name = f.from ? `${f.from} → ${f.path}` : f.path;
   const box = h(
     'details',
     { class: 'diff-file', open: !folded, dataset: { path: f.path } },
@@ -734,40 +753,57 @@ function diffFileBox(f: DiffFile): HTMLDetailsElement {
       'summary',
       null,
       h('span', { class: `diff-kind ${f.status}` }, DIFF_STATUS[f.status]),
-      h('span', { class: 'diff-path mono', title: f.from ? `${f.from} → ${f.path}` : f.path }, f.from ? `${f.from} → ${f.path}` : f.path),
-      diffCounts(f.add, f.del),
+      h('span', { class: 'diff-path mono', title: name }, name),
+      f.mode ? h('span', { class: 'diff-mode mono', title: '파일 권한' }, f.mode) : null,
+      f.omitted ? h('span', { class: 'diff-mode' }, '내용 생략') : f.partial ? h('span', { class: 'diff-mode' }, '앞부분만') : null,
+      diffCounts(f),
     ),
   ) as HTMLDetailsElement;
-  if (!folded) box.append(diffBody(f));
-  else box.addEventListener('toggle', () => box.open && box.childElementCount === 1 && box.append(diffBody(f)));
+  if (!folded) ensureBody(box, f);
+  else box.addEventListener('toggle', () => box.open && ensureBody(box, f));
   return box;
 }
 
 export async function diffTab(runId: string): Promise<HTMLElement> {
   const a = await api.call('runs.artifact', { runId, kind: 'diff' });
   if (!a || !a.text.trim()) return h('p', { class: 'empty' }, '아직 변경이 없습니다.');
-  const d = parseDiff(a.text);
+  const parsed = parseDiff(a.text);
   // git 오류 글처럼 diff가 아니면 그대로 보여 준다
-  if (!d.files.length) return h('div', null, h('p', { class: 'hint mono' }, a.name), h('pre', { class: 'diff' }, a.text));
+  if (!parsed.files.length && !a.listing?.length) return h('div', null, h('p', { class: 'hint mono' }, a.name), h('pre', { class: 'diff' }, a.text));
+  const d = a.truncated && a.listing ? completeTruncated(parsed, a.listing) : parsed;
   const boxes = d.files.map(diffFileBox);
   const openAll = (open: boolean) => {
-    for (const b of boxes) b.open = open;
+    boxes.forEach((b, i) => {
+      if (open) ensureBody(b, d.files[i]!);
+      b.open = open;
+    });
   };
   const jump = (i: number) => {
     const b = boxes[i]!;
+    // 내용을 먼저 그려야 그 칸을 맨 위까지 올릴 수 있다 (toggle 이벤트는 스크롤 뒤에 온다)
+    ensureBody(b, d.files[i]!);
     b.open = true;
     b.scrollIntoView({ block: 'start' });
     b.querySelector('summary')?.focus({ preventScroll: true });
   };
+  const omitted = d.files.filter((f) => f.omitted).length;
   return h(
     'div',
     { class: 'diff-view' },
     h('p', { class: 'hint mono' }, a.name),
+    a.truncated
+      ? h(
+          'div',
+          { class: 'warn-box diff-truncated' },
+          h('b', null, icon('warn'), ' 변경이 커서 앞부분만 실었습니다'),
+          h('p', null, a.listing ? `파일 목록과 줄 수는 전체입니다. ${omitted ? `뒤쪽 ${omitted}개 파일은 내용을 싣지 못했습니다("내용 생략").` : ''}` : '뒤쪽 파일은 목록에서도 빠졌을 수 있습니다. 결재 패널의 변경 요약(diff --stat)에서 전체 파일을 보세요.'),
+        )
+      : null,
     h(
       'div',
       { class: 'diff-summary' },
       h('b', null, `파일 ${d.files.length}개`),
-      diffCounts(d.add, d.del),
+      diffCounts(d),
       h('span', { class: 'spacer' }),
       d.files.length > 1 ? [h('button', { type: 'button', class: 'btn small', onclick: () => openAll(true) }, '모두 펼치기'), h('button', { type: 'button', class: 'btn small', onclick: () => openAll(false) }, '모두 접기')] : null,
     ),
@@ -784,8 +820,9 @@ export async function diffTab(runId: string): Promise<HTMLElement> {
                 { type: 'button', class: 'linkish', title: f.from ? `${f.from} → ${f.path}` : f.path, onclick: () => jump(i) },
                 h('span', { class: `diff-kind ${f.status}` }, DIFF_STATUS[f.status]),
                 h('span', { class: 'diff-path mono' }, f.path),
+                f.omitted ? h('span', { class: 'diff-mode' }, '내용 생략') : null,
               ),
-              diffCounts(f.add, f.del),
+              diffCounts(f),
             ),
           ),
         )

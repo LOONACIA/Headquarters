@@ -1,0 +1,31 @@
+// 변경 탭의 diff: 기준 커밋과 마지막 앱 커밋 사이. 화면이 파일별로 나누므로 모양을 고정해서 뽑는다.
+import { gitRaw } from '@hq/core';
+import { parseListing, type ListedFile } from '../shared/diff.js';
+
+/** diff 미리보기 최대 크기 */
+export const DIFF_MAX_BYTES = 400_000;
+
+export interface DiffArtifact {
+  name: string;
+  text: string;
+  /** 앞부분만 실음 */
+  truncated?: boolean;
+  /** 잘렸을 때 전체 파일 목록과 줄 수 */
+  listing?: ListedFile[];
+}
+
+export function diffArtifact(repo: string, base: string, head: string, maxBytes = DIFF_MAX_BYTES): DiffArtifact {
+  // 길드장의 git 설정(접두사 없음, 색, 외부 diff 도구, 빈 문맥 줄 생략, 복사 찾기)과 상관없이 같은 모양으로
+  const diff = (...args: string[]) =>
+    gitRaw(repo, ['-c', 'diff.suppressBlankEmpty=false', '-c', 'diff.renames=true', 'diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', ...args, base, head, '--', '.', ':(exclude).headquarters']);
+  const r = diff('--stat', '--patch');
+  if (r.code !== 0) return { name: 'diff', text: r.stderr };
+  const name = `${base.slice(0, 7)}..${head.slice(0, 7)}.diff`;
+  if (r.stdout.length <= maxBytes) return { name, text: r.stdout };
+  // 너무 크면 앞부분만 싣고(줄 경계에서), 빠진 파일도 목록에 남도록 전체 파일 목록과 줄 수를 함께 준다
+  const cut = r.stdout.lastIndexOf('\n', maxBytes);
+  const text = r.stdout.slice(0, cut > 0 ? cut + 1 : maxBytes);
+  const ns = diff('--name-status', '-z');
+  const nm = diff('--numstat', '-z');
+  return { name, text, truncated: true, ...(ns.code === 0 && nm.code === 0 ? { listing: parseListing(ns.stdout, nm.stdout) } : {}) };
+}

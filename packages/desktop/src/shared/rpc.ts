@@ -23,6 +23,7 @@ import type {
 } from '@hq/core';
 import type { Notice, WaitingGate } from './attention.js';
 import type { LedgerRow } from './ledger.js';
+import type { ListedFile } from './diff.js';
 
 export interface RunSummary {
   run: Run;
@@ -137,7 +138,8 @@ export interface Methods {
   'runs.attention': { params: Record<string, never>; result: WaitingGate[] };
   'runs.cancel': { params: { runId: string }; result: CancelResult };
   'runs.resume': { params: { runId: string }; result: { ok: true } };
-  'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string } | null };
+  /** diff가 너무 크면 앞부분만 싣고(truncated) 전체 파일 목록(listing)을 함께 준다 */
+  'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string; truncated?: boolean; listing?: ListedFile[] } | null };
   'runs.screenshot': { params: { runId: string; file: string }; result: { dataUrl: string } | null };
   /** 장부: 거래처의 의뢰마다 결과·회차·결재 수·시간·비용 (projectId가 없으면 모든 거래처, 오래된 것부터) */
   'projects.ledger': { params: { projectId?: string }; result: LedgerRow[] };

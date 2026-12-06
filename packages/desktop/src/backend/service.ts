@@ -30,6 +30,7 @@ import { finishNotice, gateNotice, sameWaiting, type WaitingGate } from '../shar
 import { rolesProblem } from '../shared/agents.js';
 import { goalHeadline, MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
+import { diffArtifact } from './diff-artifact.js';
 import { Driver } from './driver.js';
 import { UsageTracker } from './usage.js';
 
@@ -58,9 +59,6 @@ export const MAX_CONCURRENCY = 10;
 function sandboxView(s: WindowsSandboxStatus): CodexSandboxView {
   return { ...s, secretPaths: s.denyRead ? secretPaths() : [] };
 }
-
-/** diff 미리보기 최대 크기 */
-const DIFF_MAX_BYTES = 400_000;
 
 type Handler<M extends MethodName> = (params: Params<M>) => Promise<Result<M>> | Result<M>;
 
@@ -393,10 +391,7 @@ export class HqService {
       }
       case 'diff': {
         if (!run.baseCommit || !run.lastAppCommit) return null;
-        const r = gitRaw(project.repoPath, ['diff', '--stat', '--patch', run.baseCommit, run.lastAppCommit, '--', '.', ':(exclude).headquarters']);
-        if (r.code !== 0) return { name: 'diff', text: r.stderr };
-        const text = r.stdout.length > DIFF_MAX_BYTES ? `${r.stdout.slice(0, DIFF_MAX_BYTES)}\n…(이하 생략)` : r.stdout;
-        return { name: `${run.baseCommit.slice(0, 7)}..${run.lastAppCommit.slice(0, 7)}.diff`, text };
+        return diffArtifact(project.repoPath, run.baseCommit, run.lastAppCommit);
       }
     }
   }

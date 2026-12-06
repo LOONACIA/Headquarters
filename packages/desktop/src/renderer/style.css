@@ -1838,6 +1838,25 @@ details.diff-file > summary {
 details.diff-file > summary .diff-path {
   flex: 1;
 }
+/* summary를 flex로 두면 기본 삼각형이 사라지므로 접힘·펼침 표시를 직접 그린다 */
+details.diff-file > summary::before {
+  content: '▸';
+  flex: none;
+  width: 1em;
+  color: var(--muted);
+}
+details.diff-file[open] > summary::before {
+  content: '▾';
+}
+.diff-mode {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.diff-truncated p {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
 details.diff-file > summary:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: -2px;

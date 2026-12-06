@@ -217,6 +217,8 @@ export class HqView {
     for (const id of this.#stage.ids()) this.#stage.remove(id);
     for (const el of this.#overlay.querySelectorAll('.item')) el.remove();
     this.#flyAt = 0;
+    for (const t of this.#flyWaits) clearTimeout(t);
+    this.#flyWaits.clear();
     this.#scene = scene;
     this.#render(scene, false);
   }
@@ -411,10 +413,23 @@ export class HqView {
   /** 마지막으로 날린 아이템이 출발하는 시각. 감정서와 시험 결과표처럼 한꺼번에 오는 아이템은 조금씩 늦춰 이름표가 겹치지 않게 한다 */
   #flyAt = 0;
 
+  /** 차례를 기다리는 아이템 (의뢰를 바꾸면 취소) */
+  readonly #flyWaits = new Set<ReturnType<typeof setTimeout>>();
+
   #fly(hf: Handoff): void {
     const now = performance.now();
     const delay = Math.max(0, this.#flyAt + FLY_GAP - now);
     this.#flyAt = now + delay;
+    if (delay === 0) return this.#launch(hf);
+    // 출발할 때 좌표를 잰다: 기다리는 동안 화면을 돌리면 방 자리가 바뀐다
+    const t = setTimeout(() => {
+      this.#flyWaits.delete(t);
+      this.#launch(hf);
+    }, delay);
+    this.#flyWaits.add(t);
+  }
+
+  #launch(hf: Handoff): void {
     const [fx, fy] = this.#stage.toStage(...ZONES[hf.fromRoom].at);
     const [tx, ty] = this.#stage.toStage(...ZONES[hf.toRoom].at);
     const item = h('div', { class: 'item' }, icon(ITEM_ICON[hf.artifact], 3, 'item-icon'), h('span', { class: 'item-label' }, ARTIFACT_TEXT[hf.artifact]));
@@ -428,7 +443,7 @@ export class HqView {
         { left: `${tx}px`, top: `${ty}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.9 },
         { left: `${tx}px`, top: `${ty}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.8)' },
       ],
-      { duration: 2400, delay, easing: 'ease-in-out', fill: 'both' },
+      { duration: 2400, easing: 'ease-in-out', fill: 'forwards' },
     );
     anim.onfinish = () => item.remove();
   }
