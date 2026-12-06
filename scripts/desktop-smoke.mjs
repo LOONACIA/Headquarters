@@ -507,6 +507,7 @@ if (failed.length || exitCode) {
   console.log(`기록: ${existsSync(log2) ? t.hqHome : '(없음)'}`);
   process.exit(1);
 }
-if (!values.keep && !values.out) t.cleanup();
+// 통과하면 임시 저장소를 지운다 (--out이면 스크린샷은 그 폴더에 남음). 실패하거나 --keep이면 남긴다
+if (!values.keep) t.cleanup();
 void readFileSync;
 void os;
