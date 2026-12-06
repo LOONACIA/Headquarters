@@ -6,7 +6,7 @@ import { upscale } from '../pixel/engine.js';
 import { charClip, type CharClip, type CharPose, type Duty } from './chars.js';
 import type { Vox } from './model.js';
 import { BH, BW, drawVox, Frame, fromCam, glow, project, Screen, shadow, type Camera, type Turn } from './render.js';
-import { FIRES, fireFrames, FLOOR, GM_SPOT, MAP_D, MAP_W, route, SPOTS, staticScene, ZONES, type Spot } from './world.js';
+import { FIRES, fireFrames, FLOOR, GM_SPOT, MAP_D, MAP_W, route, SPOTS, staticScene, VISIT, ZONES, type Spot } from './world.js';
 
 /** 도트 화소 하나의 무대 크기 (px) */
 export const ART = 2;
@@ -34,6 +34,53 @@ interface Actor {
   pose: Pose;
   shown: CharPose;
   t0: number;
+}
+
+/** 의뢰인: 정문으로 들어와 창구 앞에서 잠깐 서 있다가 나간다 */
+interface Visitor {
+  look: string;
+  x: number;
+  y: number;
+  rot: number;
+  path: [number, number][];
+  phase: 'in' | 'wait' | 'out';
+  until: number;
+  shown: CharPose;
+  t0: number;
+}
+/** 창구 앞에 서 있는 시간 (ms) */
+const VISIT_WAIT = 3200;
+
+/** 길을 따라 dt초만큼 걷는다. 걸었으면 나아간 방향(회전), 길이 없으면 null */
+function walkAlong(o: { x: number; y: number; path: [number, number][] }, speed: number, dt: number): number | null {
+  if (!o.path.length) return null;
+  let move = speed * dt;
+  let heading: number | null = null;
+  while (move > 0 && o.path.length) {
+    const [tx, ty] = o.path[0]!;
+    const dx = tx - o.x;
+    const dy = ty - o.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0.01) heading = Math.atan2(-dx, dy);
+    if (dist <= move) {
+      o.x = tx;
+      o.y = ty;
+      move -= dist;
+      o.path.shift();
+    } else {
+      o.x += (dx / dist) * move;
+      o.y += (dy / dist) * move;
+      move = 0;
+    }
+  }
+  return heading;
+}
+
+/** 지금 방향에서 goal 쪽으로 최대 TURN_SPEED·dt만큼 돈다 */
+function turnToward(rot: number, goal: number, dt: number): number {
+  const d = Math.atan2(Math.sin(goal - rot), Math.cos(goal - rot));
+  const k = TURN_SPEED * dt;
+  return rot + (Math.abs(d) <= k ? d : Math.sign(d) * k);
 }
 
 /** 자리: 일터의 index째 자리. 자리보다 사람이 많으면 옆으로 비켜 선다 */
@@ -64,6 +111,7 @@ export class VoxelStage {
   readonly #fire = fireFrames();
   readonly #reduced: boolean;
   #gmPose: Pose = 'idle';
+  #visitor: Visitor | null = null;
   #lit: RoomId[] = [];
   #gmT0 = 0;
   /** 마지막 그리기에 걸린 시간 (ms) */
@@ -193,38 +241,52 @@ export class VoxelStage {
   #step(a: Actor, now: number, dt: number): void {
     let goal: number;
     if (a.path.length) {
-      let move = a.speed * dt;
-      goal = a.rot;
-      while (move > 0 && a.path.length) {
-        const [tx, ty] = a.path[0]!;
-        const dx = tx - a.x;
-        const dy = ty - a.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 0.01) goal = Math.atan2(-dx, dy);
-        if (dist <= move) {
-          a.x = tx;
-          a.y = ty;
-          move -= dist;
-          a.path.shift();
-        } else {
-          a.x += (dx / dist) * move;
-          a.y += (dy / dist) * move;
-          move = 0;
-        }
-      }
+      goal = walkAlong(a, a.speed, dt) ?? a.rot;
       if (!a.path.length) {
         a.speed = WALK_SPEED;
         this.#show(a, a.pose, now);
         goal = this.#restRot(a);
       }
     } else goal = this.#restRot(a);
-    if (this.#reduced) {
-      a.rot = goal;
-      return;
-    }
-    const d = Math.atan2(Math.sin(goal - a.rot), Math.cos(goal - a.rot));
-    const k = TURN_SPEED * dt;
-    a.rot += Math.abs(d) <= k ? d : Math.sign(d) * k;
+    a.rot = this.#reduced ? goal : turnToward(a.rot, goal, dt);
+  }
+
+  /** 의뢰인을 정문으로 들여보낸다 (이미 와 있으면 무시). 동작 줄이기면 오지 않는다 */
+  visit(look: string, now: number): boolean {
+    if (this.#visitor || this.#reduced) return false;
+    const [start, ...rest] = VISIT.path;
+    this.#visitor = { look, x: start![0], y: start![1], rot: Math.PI / 2, path: rest.map((p) => [...p] as [number, number]), phase: 'in', until: 0, shown: 'walk', t0: now };
+    return true;
+  }
+
+  /** 의뢰인이 창구 앞에 서 있으면 그 자리 (말풍선을 붙일 곳) */
+  visitorAt(): { x: number; y: number; z: number; waiting: boolean } | null {
+    const v = this.#visitor;
+    return v ? { x: v.x, y: v.y, z: FLOOR, waiting: v.phase === 'wait' } : null;
+  }
+
+  #stepVisitor(now: number, dt: number): void {
+    const v = this.#visitor;
+    if (!v) return;
+    const heading = walkAlong(v, WALK_SPEED, dt);
+    if (heading !== null) v.rot = turnToward(v.rot, heading, dt);
+    if (v.path.length) return;
+    if (v.phase === 'in') {
+      v.phase = 'wait';
+      v.until = now + VISIT_WAIT;
+      v.shown = 'waiting';
+      v.t0 = now;
+    } else if (v.phase === 'wait') {
+      v.rot = turnToward(v.rot, VISIT.rot, dt);
+      if (now < v.until) return;
+      v.phase = 'out';
+      v.path = VISIT.path
+        .slice(0, -1)
+        .reverse()
+        .map((p) => [...p] as [number, number]);
+      v.shown = 'walk';
+      v.t0 = now;
+    } else this.#visitor = null;
   }
 
   #frameOf(c: CharClip, t0: number, now: number): { vox: Vox; lift: number } {
@@ -241,6 +303,7 @@ export class VoxelStage {
   /** 시간을 dt초 진행하고 그린다 */
   frame(now: number, dt: number): void {
     for (const a of this.#actors.values()) this.#step(a, now, dt);
+    this.#stepVisitor(now, dt);
     const t = performance.now();
     const w = this.#work;
     const cam = this.cam;
@@ -249,6 +312,12 @@ export class VoxelStage {
     for (const [i, p] of FIRES.entries()) drawVox(w, cam, this.#fire[this.#reduced ? 0 : (Math.floor(now / 130) + i) % this.#fire.length]!, p);
     shadow(w, cam, GM_SPOT.x, GM_SPOT.y, GM_SPOT.z, 5.5);
     for (const a of this.#actors.values()) shadow(w, cam, a.x, a.y, FLOOR, 5.5);
+    const v = this.#visitor;
+    if (v) {
+      shadow(w, cam, v.x, v.y, FLOOR, 5.5);
+      const f = this.#frameOf(charClip(v.look, null, v.shown), v.t0, now);
+      drawVox(w, cam, f.vox, { x: v.x, y: v.y, z: FLOOR + f.lift, rot: v.rot });
+    }
     const gm = this.#frameOf(charClip('guild-master', null, this.#gmPose), this.#gmT0, now);
     drawVox(w, cam, gm.vox, { x: GM_SPOT.x, y: GM_SPOT.y, z: GM_SPOT.z, rot: this.towardCamera() });
     for (const a of this.#actors.values()) {

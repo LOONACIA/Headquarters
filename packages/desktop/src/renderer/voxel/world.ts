@@ -93,10 +93,11 @@ export const SPOTS: Record<RoomId, Spot[]> = {
     // 접수 창구 앞 (손님 자리)
     { x: 150, y: 80, rot: W, via: [[150, 110]] },
   ],
+  // 주점 탁자 사이 빈터에 화면에서 겹치지 않게 비스듬히 늘어선다
   vault: [
-    { x: 189, y: 66, rot: S, via: [[176, 72]] },
-    { x: 176, y: 72, rot: S },
-    { x: 202, y: 72, rot: S, via: [[176, 72]] },
+    { x: 189, y: 68, rot: S, via: [[166, 76]] },
+    { x: 166, y: 74, rot: S },
+    { x: 214, y: 66, rot: S, via: [[166, 76], [196, 72]] },
   ],
   office: [
     { x: 46, y: AISLE_Y, rot: W },
@@ -170,6 +171,16 @@ export const MARKS = {
   lamp: [133, 188, FLOOR + 12],
   celebrate: [189, 66, 60],
 } as const satisfies Record<string, readonly [number, number, number]>;
+
+/** 의뢰인이 정문 안쪽에서 접수 창구 앞까지 걷는 길 (마지막 점에서 창구를 보고 선다) */
+export const VISIT = {
+  path: [
+    [228, AISLE_Y],
+    [152, AISLE_Y],
+    [152, 92],
+  ] as [number, number][],
+  rot: W,
+};
 
 /** 자리에서 길목까지 가는 점들 (자리 → 길목 순서) */
 function toHub(a: Area, spot: Spot | null): [number, number][] {

@@ -115,12 +115,13 @@ function handoff(): void {
 document.querySelector('.hq-preview-bar')!.append(
   ...Object.entries(SCENES).map(([name, s]) => h('button', { type: 'button', class: 'btn', dataset: { scene: name }, onclick: () => show(name) }, s.label)),
   h('button', { type: 'button', class: 'btn', onclick: handoff }, '산출물 전달'),
+  h('button', { type: 'button', class: 'btn', onclick: () => view.visit('장바구니 합계가 틀리게 나오는 문제를 고쳐 주세요') }, '의뢰인'),
 );
 show('idle', false);
 
 declare global {
   interface Window {
-    __hq: { show: (name: string, animate?: boolean) => void; handoff: () => void; scenes: string[] };
+    __hq: { show: (name: string, animate?: boolean) => void; handoff: () => void; visit: () => void; scenes: string[] };
   }
 }
-window.__hq = { show, handoff, scenes: Object.keys(SCENES) };
+window.__hq = { show, handoff, visit: () => view.visit('장바구니 합계가 틀리게 나오는 문제를 고쳐 주세요'), scenes: Object.keys(SCENES) };

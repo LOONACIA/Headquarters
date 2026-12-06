@@ -34,6 +34,8 @@ interface Look {
   collar?: string;
   /** 등 망토 색. 있으면 깃은 점박이 흰 털 */
   cape?: string;
+  /** 챙 넓은 여행 모자 색 (의뢰인) */
+  hat?: string;
 }
 
 const LOOK: Record<string, Look> = {
@@ -46,6 +48,16 @@ const LOOK: Record<string, Look> = {
   // 길드장: 붉은 망토와 금관
   'guild-master': { robe: '#a8343a', trim: '#f5efe0', belt: '#f2c14e', boots: '#3f2b2b', hair: '#9a6a3e', hairStyle: 'short', iris: '#6a3a26', crown: true, cape: '#7a2230', collar: '#f7f1e6' },
 };
+/** 의뢰인: 정문으로 들어와 접수 창구에 의뢰를 내고 나간다. 이 앱의 오리지널 행인들이다 */
+export const VISITORS = ['visitor-traveler', 'visitor-merchant', 'visitor-villager'] as const;
+Object.assign(LOOK, {
+  // 나그네: 풀색 망토, 밀짚 모자
+  'visitor-traveler': { robe: '#5d7a3e', trim: '#d8c79a', belt: '#7a5232', boots: '#4a3326', hair: '#4a3324', hairStyle: 'short', iris: '#5a4030', hat: '#d9b45a' },
+  // 상인: 자두색 옷, 짙은 모자
+  'visitor-merchant': { robe: '#8a4a6a', trim: '#f0d8a8', belt: '#e0b050', boots: '#3c2a30', hair: '#c7a06a', hairStyle: 'short', iris: '#6a4a2a', hat: '#3d3550', buckle: true },
+  // 마을 사람: 푸른 옷, 땋지 않은 긴 머리
+  'visitor-villager': { robe: '#5f78a8', trim: '#eee4cf', belt: '#eee4cf', boots: '#4a3a30', hair: '#2f2a3a', hairStyle: 'long', iris: '#3a3a5a' },
+} satisfies Record<(typeof VISITORS)[number], Look>);
 const FALLBACK: Look = { robe: '#8c8c99', trim: '#d8d2c4', boots: '#45404a', hair: '#574c55', hairStyle: 'short', iris: '#4a4048' };
 
 const M = {
@@ -64,9 +76,12 @@ const M = {
   glass: mat('#bfe3f0', { noOutline: true }),
   gold: mat('#f2c14e'),
   gem: mat('#d6455b', { noOutline: true }),
+  mug: mat('#d9a05b'),
+  mugBand: mat('#7a5232'),
+  foam: mat('#fbf3e0'),
 };
 
-type Prop = 'scroll' | 'write' | 'hammerUp' | 'hammerDown' | 'lensUp' | 'lensDown' | null;
+type Prop = 'scroll' | 'write' | 'hammerUp' | 'hammerDown' | 'lensUp' | 'lensDown' | 'mug' | null;
 
 interface Spec {
   hands: [P3, P3];
@@ -267,6 +282,15 @@ function build(look: Look, s: Spec): Vox {
     v.capsule(a, b, 0.75, M.feather);
     v.capsule(at(0.45), at(0.9), 1.2, M.feather);
   }
+  if (look.hat) {
+    // 챙 넓은 여행 모자: 납작한 챙, 둥근 머리, 짙은 띠
+    const hat = mat(look.hat);
+    // 챙 위로 삐져나오는 머리카락은 지운다
+    v.recolor((_x, _y, z, m) => (m === hair && z >= 29 ? 0 : m));
+    v.cylinder(CX, CY - 0.2, 28.2, 29.4, 9, 9, 0.95, hat);
+    v.ellipsoid(CX, CY - 0.2, 29.4, 5.6, 5.4, 4.2, hat, (_x, _y, z) => z >= 29);
+    v.recolor((_x, _y, z, m) => (m === hat && z === 30 ? mat(mix(look.hat!, '#1a1020', 0.45)) : m));
+  }
   if (look.crown) {
     v.cylinder(CX, CY - 0.3, 30, 32, 5.4, 5.4, 0.95, M.gold, (x, y) => ((x - CX) / 4.2) ** 2 + ((y - CY + 0.3) / 4) ** 2 > 1);
     for (const a of [0, 1.25, 2.5, 3.75, 5]) v.capsule([CX + Math.sin(a) * 4.8, CY - 0.3 + Math.cos(a) * 4.6, 31.4], [CX + Math.sin(a) * 4.8, CY - 0.3 + Math.cos(a) * 4.6, 33.8], 0.8, M.gold);
@@ -311,6 +335,16 @@ function prop(v: Vox, p: Prop, hl: P3, hr: P3): void {
       v.capsule(hr, [hr[0], hr[1] + 5, hr[2] - 1], 0.8, M.wood);
       v.box(hr[0] - 1.5, hr[1] + 4, hr[2] - 4, hr[0] + 1.5, hr[1] + 7, hr[2] + 1, M.iron);
       return;
+    case 'mug': {
+      // 주점 축하: 오른손에 든 나무 맥주잔 (거품이 넘친다)
+      const [x, y, z] = hr;
+      const cy = y + 0.8;
+      v.cylinder(x, cy, z - 1.5, z + 3.5, 2.4, 2.4, 1, M.mug);
+      // 위아래 쇠테
+      v.recolor((vx, vy, vz, m) => (m === M.mug && (vz === Math.floor(z - 1) || vz === Math.floor(z + 2)) && Math.hypot(vx + 0.5 - x, vy + 0.5 - cy) > 1.6 ? M.mugBand : m));
+      v.ellipsoid(x, cy, z + 3.8, 2.6, 2.6, 1.4, M.foam);
+      return;
+    }
     case 'lensUp':
     case 'lensDown': {
       const c: P3 = [hr[0] - 1, hr[1] + 1.6, hr[2] + 3.2];
@@ -444,8 +478,8 @@ export function charClip(agent: string, duty: Duty, pose: CharPose): CharClip {
       c = frames(
         look,
         [
-          { hands: [[CX - 6.6, CY + 1, 27], [CX + 6.6, CY + 1, 27]] },
-          { hands: [[CX - 7, CY + 1, 25], [CX + 7, CY + 1, 25]], blink: true },
+          { hands: [[CX - 6.6, CY + 1, 27], [CX + 6.6, CY + 1, 27]], prop: 'mug' },
+          { hands: [[CX - 7, CY + 1, 25], [CX + 7, CY + 1, 25]], blink: true, prop: 'mug' },
         ],
         [260, 260],
         [3, 0],

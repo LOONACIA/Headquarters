@@ -1127,6 +1127,15 @@ dialog {
   }
 }
 
+/* 의뢰인 말풍선: 겹층 점(발)에서 위로. transform은 말풍선 모양 움직임에 쓰므로 위치는 left/top */
+.hq-overlay > .visitor-bubble {
+  bottom: auto;
+  margin-top: -104px;
+  translate: 0 -100%;
+  z-index: 900;
+  background: #fff4dc;
+}
+
 /* 산출물 아이템 */
 .hq-overlay > .item {
   z-index: 1100;

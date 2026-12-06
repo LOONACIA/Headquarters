@@ -10,7 +10,7 @@ import { h, replace } from './dom.js';
 import { bellFrames, flagFrames, lampPix } from './pixel/props.js';
 import { clip, icon, Sprite } from './pixel/view.js';
 import { agentName, ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
-import type { Duty } from './voxel/chars.js';
+import { VISITORS, type Duty } from './voxel/chars.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './voxel/stage.js';
 import type { Turn } from './voxel/render.js';
 import { GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
@@ -88,7 +88,8 @@ export class HqView {
     this.#overlay = h('div', { class: 'hq-overlay' });
     this.#stage.canvas.classList.add('hq-canvas');
     this.#stageEl = h('div', { class: 'hq-stage', style: `width:${STAGE_W}px;height:${STAGE_H}px` }, this.#stage.canvas, this.#overlay);
-    this.el = h('div', { class: 'hq-view' }, this.#stageEl);
+    // 화면 읽기 프로그램에는 그림 대신 누가 어디서 무엇을 하는지 글로 알린다 (#render에서 갱신)
+    this.el = h('div', { class: 'hq-view', role: 'group', 'aria-label': '길드 본부' }, this.#stageEl);
     this.#build();
     new ResizeObserver(() => this.#fit()).observe(this.el);
     addEventListener('keydown', (e) => {
@@ -160,6 +161,9 @@ export class HqView {
     this.#dyn.warn = h('div', { class: 'warn-sign' });
     this.#dyn.checking = h('div', { class: 'checking-sign' }, icon('testing'), h('span', null, '시험장에서 검사 돌리는 중'));
     this.#stageEl.append(h('div', { class: 'hq-hud' }, this.#dyn.checking, this.#dyn.warn));
+    // 의뢰인 말풍선 (창구 앞에 서 있는 동안)
+    this.#dyn.visitor = h('div', { class: 'agent-bubble visitor-bubble' });
+    this.#overlay.append(this.#dyn.visitor);
     this.#dyn.tip = h('div', { class: 'zone-tip' });
     this.#overlay.append(this.#dyn.tip);
     this.#stage.canvas.addEventListener('mousemove', (e) => this.#hover(e));
@@ -190,6 +194,14 @@ export class HqView {
       .map((a) => `${agentName(a.id)} ${POSE_TEXT[a.pose]}`);
     replace(tip, h('b', null, ROOM_LABEL[zone]), h('span', null, ZONE_USE[zone]), ...here.map((t) => h('small', null, t)));
     tip.style.transform = `translate(${Math.round(px + 14)}px, ${Math.round(py + 10)}px)`;
+  }
+
+  /** 새 의뢰를 붙였을 때: 의뢰인이 정문으로 들어와 창구에 의뢰를 내고 나간다 */
+  visit(goal: string): void {
+    const look = VISITORS[Math.floor(Math.random() * VISITORS.length)]!;
+    if (!this.#stage.visit(look, performance.now())) return;
+    const text = goal.replace(/\s+/g, ' ').trim();
+    this.#dyn.visitor!.textContent = text.length > 60 ? `${text.slice(0, 58)}…` : text;
   }
 
   /** 다른 실행을 고르거나 처음 열 때: 움직임 없이 그대로 놓는다 */
@@ -240,6 +252,12 @@ export class HqView {
     this.#stage.setLit(active);
     this.#rooms.get('testing')?.classList.toggle('running', scene.status === 'checking');
     this.#renderProps(scene, now);
+    this.el.setAttribute(
+      'aria-label',
+      `길드 본부: ${Object.values(scene.agents)
+        .map((a) => `${agentName(a.id)} ${ROOM_LABEL[a.room]}에서 ${POSE_TEXT[a.pose]}`)
+        .join(', ')}${scene.gate ? '. 길드장 결재를 기다립니다' : ''}`,
+    );
     this.#draw(now, 0);
   }
 
@@ -372,6 +390,14 @@ export class HqView {
       // 가까운(화면 아래) 길드원의 이름표가 위에 오게
       el.root.style.setProperty('--z', String(20 + Math.round(fy / 8)));
       this.#agentClass(id, el);
+    }
+    const v = this.#stage.visitorAt();
+    const vb = this.#dyn.visitor!;
+    vb.classList.toggle('show', !!v?.waiting);
+    if (v) {
+      const [vx, vy] = this.#stage.toStage(v.x, v.y, v.z);
+      vb.style.left = `${Math.round(vx)}px`;
+      vb.style.top = `${Math.round(vy)}px`;
     }
   }
 

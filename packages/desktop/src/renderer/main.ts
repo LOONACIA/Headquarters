@@ -124,7 +124,7 @@ function layout(): void {
       h(
         'div',
         { class: 'side-tools' },
-        h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r.id), toast) }, icon('pin'), '새 의뢰'),
+        h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r), toast) }, icon('pin'), '새 의뢰'),
         h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, icon('castle'), '거래처 등록'),
       ),
       h(
@@ -152,8 +152,9 @@ function layout(): void {
 }
 
 /** 고른 거래처(목록에서 하나를 골랐거나, 거래처가 하나뿐일 때)의 설정 고치기 */
-function editProject(): void {
-  const p = state.projects.find((x) => x.id === state.filter) ?? (state.projects.length === 1 ? state.projects[0] : undefined);
+/** 거래처 설정 창: projectId가 없으면 위 목록에서 고른 거래처 */
+function editProject(projectId?: string): void {
+  const p = state.projects.find((x) => x.id === (projectId ?? state.filter)) ?? (state.projects.length === 1 ? state.projects[0] : undefined);
   if (!p) {
     toast('warn', state.projects.length ? '위 목록에서 거래처를 하나 고르세요' : '먼저 거래처(대상 저장소)를 등록하세요');
     return;
@@ -193,8 +194,9 @@ const ctx: PanelCtx = {
   toast,
   refresh: () => scheduleDetail(0),
   select: (runId) => void select(runId),
-  repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r.id), toast, { goal: run.goal }),
+  repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, { goal: run.goal }),
   openAgents: () => void openAgentsCheck(toast),
+  editProject: (projectId) => editProject(projectId),
   decided: (runId) => {
     // 받은 편지함처럼: 결재를 하나 끝내면 오래 기다린 다음 결재를 연다 (토스트를 읽을 틈을 두고)
     window.setTimeout(() => {
@@ -559,9 +561,11 @@ async function refreshDetail(): Promise<void> {
   }
 }
 
-async function afterCreate(runId: string): Promise<void> {
+async function afterCreate(run: { id: string; goal: string }): Promise<void> {
+  // 의뢰인이 정문으로 들어와 창구에 의뢰를 낸다 (본부 화면의 연출)
+  view.visit(run.goal);
   await loadRuns();
-  await select(runId);
+  await select(run.id);
 }
 
 async function afterAddProject(p: Project): Promise<void> {

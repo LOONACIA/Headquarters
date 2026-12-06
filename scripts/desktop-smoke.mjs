@@ -106,6 +106,12 @@ try {
   await page.waitForTimeout(300);
   await shot(page, 'designing');
   check('전략실에서 설계 중', true);
+  // 의뢰인이 정문으로 들어와 창구 앞에서 의뢰를 말한다
+  const visitorSays = await page
+    .waitForSelector('.visitor-bubble.show', { timeout: 8_000 })
+    .then((e) => e.innerText())
+    .catch(() => '');
+  check('본부 화면: 새 의뢰를 붙이면 의뢰인이 창구에 와서 의뢰를 말함', visitorSays.includes('hq-fake.md'), visitorSays);
 
   // 설계 결재: 질문에 답하면 승인이 막히고 수정 요청이 열린다 → 수정 요청 → 2회차 승인
   await page.waitForSelector('.gate-design', { timeout: 60_000 });
