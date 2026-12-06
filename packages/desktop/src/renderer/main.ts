@@ -31,6 +31,10 @@ const state = {
   /** 이 결재에서 가운데 탭을 이미 바꿨는지 (같은 결재에서 길드장이 고른 탭은 그대로 둔다) */
   autoTabKey: '',
   backendDown: false,
+  /** 게시판을 한 번이라도 읽었는지. 그 전에는 빈 게시판 쪽지와 처음 쓰는 순서를 그리지 않는다 (앱을 열 때 잠깐 보이지 않게) */
+  loaded: false,
+  /** 거래처 필터와 상관없이 의뢰가 하나라도 있는지 (처음 쓰는 순서를 보일지) */
+  anyRun: false,
 };
 
 /** 오른쪽 패널의 한 칸으로 스크롤하고 깜빡인다 */
@@ -250,6 +254,7 @@ function shortGoal(goal: string): string {
 
 function renderList(): void {
   renderSteps();
+  if (!state.loaded) return;
   if (!state.runs.length) {
     const has = state.projects.length > 0;
     // 빈 게시판의 쪽지에서 바로 다음 할 일로 (위쪽 단추와 같은 일)
@@ -312,6 +317,11 @@ async function loadProjects(): Promise<void> {
 
 async function loadRuns(): Promise<void> {
   state.runs = await api.call('runs.list', { ...(state.filter ? { projectId: state.filter } : {}), limit: 200 });
+  // 필터를 건 목록이 비어도 다른 거래처에 의뢰가 있으면 처음 쓰는 길드장이 아니다
+  if (state.runs.length) state.anyRun = true;
+  else if (!state.filter) state.anyRun = false;
+  else if (!state.anyRun) state.anyRun = (await api.call('runs.list', { limit: 1 })).length > 0;
+  state.loaded = true;
   renderList();
 }
 
@@ -344,7 +354,7 @@ function renderBanner(): void {
 function renderSteps(): void {
   const el = document.querySelector<HTMLElement>('.welcome-steps');
   if (!el) return;
-  el.hidden = state.runs.length > 0;
+  el.hidden = !state.loaded || state.anyRun;
   if (el.hidden) return;
   const has = state.projects.length > 0;
   const step = (cls: string, title: string, text: string) => h('li', { class: cls }, h('b', null, title), h('span', null, text));
