@@ -116,6 +116,8 @@ export class VoxelStage {
   #gmT0 = 0;
   /** 마지막 그리기에 걸린 시간 (ms) */
   drawMs = 0;
+  /** 지난 프레임에 걷거나 돈 사람이 있었는지 (없으면 바깥에서 그리는 빈도를 낮춘다) */
+  moving = false;
   /** 방향마다 맵을 처음 그리는 데 걸린 시간 (ms) */
   readonly buildMs: Partial<Record<Turn, number>> = {};
 
@@ -239,6 +241,7 @@ export class VoxelStage {
   }
 
   #step(a: Actor, now: number, dt: number): void {
+    if (a.path.length) this.moving = true;
     let goal: number;
     if (a.path.length) {
       goal = walkAlong(a, a.speed, dt) ?? a.rot;
@@ -248,7 +251,9 @@ export class VoxelStage {
         goal = this.#restRot(a);
       }
     } else goal = this.#restRot(a);
-    a.rot = this.#reduced ? goal : turnToward(a.rot, goal, dt);
+    const rot = this.#reduced ? goal : turnToward(a.rot, goal, dt);
+    if (Math.abs(rot - a.rot) > 1e-3) this.moving = true;
+    a.rot = rot;
   }
 
   /** 의뢰인을 정문으로 들여보낸다 (이미 와 있으면 무시). 동작 줄이기면 오지 않는다 */
@@ -302,6 +307,7 @@ export class VoxelStage {
 
   /** 시간을 dt초 진행하고 그린다 */
   frame(now: number, dt: number): void {
+    this.moving = this.#visitor !== null;
     for (const a of this.#actors.values()) this.#step(a, now, dt);
     this.#stepVisitor(now, dt);
     const t = performance.now();

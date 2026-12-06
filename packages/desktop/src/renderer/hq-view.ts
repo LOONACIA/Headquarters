@@ -18,8 +18,9 @@ import { GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
 export { STAGE_H, STAGE_W };
 
 const BUBBLE_MS = 25_000;
-/** 30fps 정도로 그린다 */
+/** 누가 걷거나 돌면 30fps 정도로, 가만히 있으면 12fps 정도로 그린다 (가장 빠른 몸짓 프레임이 150ms) */
 const FRAME_MS = 32;
+const IDLE_FRAME_MS = 80;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TURN_KEY = 'hq.turn';
 
@@ -372,7 +373,7 @@ export class HqView {
 
   #loop(now: number): void {
     requestAnimationFrame((t) => this.#loop(t));
-    if (now - this.#lastDraw < FRAME_MS || !this.el.isConnected || document.hidden) return;
+    if (now - this.#lastDraw < (this.#stage.moving ? FRAME_MS : IDLE_FRAME_MS) || !this.el.isConnected || document.hidden) return;
     const dt = Math.min(0.1, (now - this.#last) / 1000);
     this.#last = now;
     this.#lastDraw = now;
