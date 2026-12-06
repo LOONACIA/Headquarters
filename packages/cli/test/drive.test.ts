@@ -56,7 +56,8 @@ describe('drive', () => {
     expect(out).toContain('⏸ claude-code 사용 한도');
     expect(out).toMatch(/사용 한도로 멈췄습니다\. .+에 자동으로 이어 갑니다/);
     expect(out).toContain('▶ 사용 한도 해제, 재개');
-  });
+    // 1초를 기다린 뒤 진짜 git으로 머지까지 간다. 다른 일로 바쁠 때 기본 5초를 넘긴 적이 있다
+  }, 20_000);
 
   it('재개 시각을 모르면 기다리지 않고 멈춘다', async () => {
     const s = setup(() => ({ outcome: 'limit', limit: { detail: '한도' } }));
