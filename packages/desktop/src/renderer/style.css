@@ -317,6 +317,9 @@ textarea.input {
 .chip.solo {
   color: #d9b8ff;
 }
+.chip.step {
+  color: #9fd8ff;
+}
 .chip.warn {
   color: var(--warn);
 }
@@ -1334,6 +1337,30 @@ dialog {
   gap: 10px;
   align-items: center;
   margin: 6px 0;
+}
+/* 단계로 나눈 의뢰 (설계 3.3절) */
+.step-plan {
+  background: rgba(159, 216, 255, 0.08);
+  border: 2px solid rgba(159, 216, 255, 0.45);
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+.step-plan b {
+  font-family: var(--px);
+  font-size: 12px;
+}
+.step-plan p {
+  margin: 4px 0 0;
+}
+.step-plan .bad {
+  color: var(--warn);
+}
+.step-head {
+  margin: 10px 0 2px;
+  font-size: 13px;
+}
+.step-report > summary .hint {
+  font-weight: normal;
 }
 .warn-box {
   background: rgba(233, 162, 59, 0.12);

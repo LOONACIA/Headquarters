@@ -3,6 +3,7 @@ import type {
   Attempt,
   BranchNaming,
   DesignGateBranch,
+  DesignGateLock,
   DetectedUserName,
   CancelResult,
   Criterion,
@@ -49,6 +50,8 @@ export type GateView =
       branch: DesignGateBranch;
       /** 구현 뒤에 설계로 돌아온 회차: 감정의 명세 결함과 길드장 호출의 메모 */
       returned?: { specDefects: { id: string; reason: string }[]; feedback: string };
+      /** 단계로 나눈 의뢰가 합격한 단계를 두고 설계로 돌아왔을 때: 승인하면 다시 구현할 첫 단계 (설계 3.3절) */
+      lock?: DesignGateLock;
     }
   | { gate: 'final'; info: FinalGateView }
   | { gate: 'escalation'; info: EscalationGateInfo; reason: string | null };

@@ -441,6 +441,35 @@ lint=node -e "process.exit(0)"`);
   await page.click('dialog >> button:has-text("닫기")');
   await page.waitForSelector('dialog', { state: 'detached' });
 
+  // 가짜 상황 5: 단계로 나눈 의뢰 (설계 3.3절) → 설계 결재에 단계별 기준 → 단계마다 구현·감정 → 최종 결재에 단계별 감정서
+  await page.click('#new-run');
+  await page.fill('dialog textarea', '[단계] 둘로 나눌 의뢰');
+  await page.click('dialog >> text=게시판에 붙이기');
+  await page.waitForSelector('dialog', { state: 'detached' });
+  await page.waitForSelector('.gate-design', { timeout: 60_000 });
+  await page.waitForTimeout(300);
+  const planText = await page.locator('.gate-design .step-plan').innerText();
+  const stepHeads = await page.locator('.gate-design .step-head').allInnerTexts();
+  check(
+    '단계: 설계 결재에 나눈 이유와 단계별 기준',
+    /2단계로 나눔/.test(planText) && /따로 감정하려고/.test(planText) && stepHeads.length === 2 && /^단계 1\. 파일 만들기/.test(stepHeads[0] ?? '') && (await page.locator('.gate-design .step-block >> nth=1').locator('li').count()) === 1,
+    `${planText.replace(/\s+/g, ' ')} // ${stepHeads.join(' | ')}`,
+  );
+  await shot(page, 'design-steps');
+  await page.click('.gate-design button:has-text("승인 도장")');
+  await page.waitForFunction(() => document.querySelector('.run-card.selected .chip.step')?.textContent === '단계 2/2', null, { timeout: 60_000 });
+  check('단계: 단계 1이 합격하면 카드의 단계 칩이 2/2로', true);
+  await page.waitForSelector('.gate-final', { timeout: 60_000 });
+  await page.waitForTimeout(300);
+  const stepReports = await page.locator('.gate-final .step-report > summary').allInnerTexts();
+  check(
+    '단계: 최종 결재에 단계마다 감정서, 머리에 단계 칩',
+    stepReports.length === 2 && /단계 1\. 파일 만들기 감정서.*합격/.test(stepReports[0] ?? '') && /단계 2\. 내용 채우기 감정서.*합격/.test(stepReports[1] ?? '') && (await page.locator('.detail-head .chip.step').innerText()) === '단계 2/2',
+    stepReports.join(' | '),
+  );
+  await shot(page, 'final-steps');
+  await withdraw();
+
   // 여러 건 한 번에: "---" 줄로 나누면 차례로 접수해 함께 진행한다
   await page.click('#new-run');
   await page.fill('dialog textarea', '안내 파일 첫째\n---\n안내 파일 둘째\n---\n안내 파일 셋째');
@@ -451,8 +480,8 @@ lint=node -e "process.exit(0)"`);
   await shot(page, 'many-dialog');
   await page.click('dialog button.primary');
   await page.waitForSelector('dialog', { state: 'detached' });
-  await page.waitForFunction(() => document.querySelectorAll('.run-card').length === 8, null, { timeout: 10_000 });
-  check('여러 건: 8건 접수', true);
+  await page.waitForFunction(() => document.querySelectorAll('.run-card').length === 9, null, { timeout: 10_000 });
+  check('여러 건: 9건 접수', true);
   const openOrder = await page.locator('.run-list > .run-card .run-goal').allInnerTexts();
   check('여러 건: 진행 중인 의뢰는 붙인 순서대로 (처리 순서)', openOrder.join('|') === '안내 파일 첫째|안내 파일 둘째|안내 파일 셋째', openOrder.join(' | '));
   await page.waitForFunction(() => document.querySelectorAll('.run-list > .run-card .gate-dot').length === 3, null, { timeout: 60_000 });
@@ -465,12 +494,15 @@ lint=node -e "process.exit(0)"`);
   const ledgerText = await page.locator('dialog .ledger-summary').innerText();
   const firstRow = await page.locator('dialog .ledger-row >> nth=0').innerText();
   check(
-    '장부: 8건, 첫 줄은 처음 의뢰(완료, 최종 결재에서 고쳐 오게 해서 구현·감정 2회), 불합격 의뢰는 구현 2회',
-    /의뢰 8건/.test(ledgerText) && /완료 1/.test(ledgerText) && /재작업 없이 합격 0\/1건/.test(ledgerText) && /의뢰 완료/.test(firstRow) && /·2·2/.test(firstRow) && (await page.locator('dialog .ledger-row.first-try').count()) === 0 && /1·2·2/.test(await page.locator('dialog .ledger-row:has-text("내용을 빠뜨리는")').innerText()),
+    '장부: 9건, 첫 줄은 처음 의뢰(완료, 최종 결재에서 고쳐 오게 해서 구현·감정 2회), 불합격 의뢰는 구현 2회',
+    /의뢰 9건/.test(ledgerText) && /완료 1/.test(ledgerText) && /재작업 없이 합격 0\/1건/.test(ledgerText) && /의뢰 완료/.test(firstRow) && /·2·2/.test(firstRow) && (await page.locator('dialog .ledger-row.first-try').count()) === 0 && /1·2·2/.test(await page.locator('dialog .ledger-row:has-text("내용을 빠뜨리는")').innerText()),
     `${ledgerText.replace(/\n/g, ' / ')} // 첫 줄: ${firstRow.replace(/\s+/g, ' ')}`,
   );
   const syncedRow = await page.locator('dialog .ledger-row:has-text("여관에서 쉬었다가")').innerText();
   check('장부: 기본 브랜치와 합치다 푼 충돌은 구현 횟수에 넣지 않고 ⇄로 표시', /1·1·2 ⇄/.test(syncedRow), syncedRow.replace(/\s+/g, ' '));
+  const stepRow = page.locator('dialog .ledger-row:has-text("둘로 나눌")');
+  const stepTitle = (await stepRow.locator('td[title*="단계를 합한"]').getAttribute('title').catch(() => null)) ?? '';
+  check('장부: 나눈 의뢰의 회차는 단계를 합한 값', /1·2·2/.test(await stepRow.innerText()) && /2단계를 합한 값/.test(stepTitle), stepTitle);
   // 모든 거래처를 볼 때만 거래처 칸 (한 거래처만 볼 때는 제목에 있으니 뺀다)
   const oneProject = (await page.locator('dialog .ledger-project').count()) === 0;
   await shot(page, 'ledger');
@@ -483,7 +515,7 @@ lint=node -e "process.exit(0)"`);
   await page.click('#ledger');
   await page.waitForSelector('dialog.wide .ledger-project');
   const projectCells = await page.locator('dialog .ledger-project').allInnerTexts();
-  check('장부: 모든 거래처를 볼 때만 줄마다 거래처 이름', oneProject && projectCells.length === 8 && projectCells.every((t) => t === '샘플 저장소') && /장부 · 모든 거래처/.test(await page.locator('dialog.wide').innerText()), `한 거래처일 때 칸 없음=${oneProject} · ${projectCells.length}칸`);
+  check('장부: 모든 거래처를 볼 때만 줄마다 거래처 이름', oneProject && projectCells.length === 9 && projectCells.every((t) => t === '샘플 저장소') && /장부 · 모든 거래처/.test(await page.locator('dialog.wide').innerText()), `한 거래처일 때 칸 없음=${oneProject} · ${projectCells.length}칸`);
   await page.click('dialog.wide button:has-text("닫기")');
 
   log('앱을 닫습니다');
@@ -529,7 +561,7 @@ lint=node -e "process.exit(0)"`);
   await p2.waitForFunction(() => document.querySelector('.run-list .empty')?.textContent?.includes('먼저 거래처'), null, { timeout: 10_000 }).catch(() => {});
   check(
     '거래처 지우기: 모두 철회한 뒤에는 거래처와 의뢰 기록이 앱에서 사라지고 저장소 브랜치는 그대로',
-    /의뢰 기록 8건/.test(askText) && (await p2.locator('.run-card').count()) === 0 && (await p2.locator('.side-filter select option').count()) === 1 && gitRaw(t.repo, ['branch', '--list']).stdout.trim() === branchesBefore,
+    /의뢰 기록 9건/.test(askText) && (await p2.locator('.run-card').count()) === 0 && (await p2.locator('.side-filter select option').count()) === 1 && gitRaw(t.repo, ['branch', '--list']).stdout.trim() === branchesBefore,
     askText.replace(/\s+/g, ' '),
   );
   await again.app.close();

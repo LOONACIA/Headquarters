@@ -141,6 +141,12 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // 단계로 나눈 의뢰 (설계 3.3절): 지금 단계, 단계 수, 단계마다 시작 커밋과 합격 회차
+  `
+  ALTER TABLE runs ADD COLUMN step INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE runs ADD COLUMN step_count INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE runs ADD COLUMN steps_json TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 export interface Project {
@@ -171,6 +177,14 @@ export type ImplementInput =
   | { kind: 'sync'; target: string; commits: string[]; conflicts: string[]; checks: CheckVerdict[] }
   /** 검사와 감정은 통과했지만 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
   | { kind: 'feedback'; feedback: string };
+
+/** 단계로 나눈 의뢰에서 단계 하나의 진행 (설계 3.3절) */
+export interface StepProgress {
+  /** 이 단계를 시작한 커밋 (앞 단계가 합격한 커밋). 감정은 여기부터의 변경만 본다 */
+  base: string;
+  /** 합격한 감정 회차 (아직이면 null) */
+  passedRound: number | null;
+}
 
 /** 다음 단계에 넘길 입력. 단계가 성공하면 지운다 */
 export interface StageInput {
@@ -224,6 +238,12 @@ export interface Run {
   cancelRequestedAt: string | null;
   /** 완료 방식이 PR일 때 만든 PR 주소 */
   prUrl: string | null;
+  /** 지금 단계 (설계 3.3절, 1부터). 나누지 않은 의뢰는 늘 1 */
+  step: number;
+  /** 승인된 의뢰서의 단계 수 (나누지 않았으면 1) */
+  stepCount: number;
+  /** 단계마다 시작 커밋과 합격 회차 (순서대로, 지금 단계까지) */
+  steps: StepProgress[];
   ownerPid: number | null;
   heartbeatAt: number | null;
   createdAt: string;
@@ -311,8 +331,11 @@ const RUN_COLUMNS: Record<string, string> = {
   stageFloor: 'stage_floor',
   cancelRequestedAt: 'cancel_requested_at',
   prUrl: 'pr_url',
+  step: 'step',
+  stepCount: 'step_count',
+  steps: 'steps_json',
 };
-const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput']);
+const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
 
 const nowIso = () => new Date().toISOString();
@@ -350,6 +373,9 @@ function toRun(r: Row): Run {
     stageFloor: r.stage_floor as number,
     cancelRequestedAt: (r.cancel_requested_at as string | null) ?? null,
     prUrl: (r.pr_url as string | null) ?? null,
+    step: (r.step as number | undefined) ?? 1,
+    stepCount: (r.step_count as number | undefined) ?? 1,
+    steps: (parse(r.steps_json) as StepProgress[] | null) ?? [],
     ownerPid: (r.owner_pid as number | null) ?? null,
     heartbeatAt: (r.heartbeat_at as number | null) ?? null,
     createdAt: r.created_at as string,

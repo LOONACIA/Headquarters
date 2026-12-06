@@ -1,5 +1,6 @@
 // 단계별 프롬프트 (설계 6절, ②계획 "단계별 프롬프트"). 순수 함수만 둔다. 사본은 엔진이 저장한다.
-import type { CheckConfig, Criterion, DesignOutput, VerifyResult } from '../schemas.js';
+import type { CheckConfig, Criterion, DesignOutput, StepPlan, VerifyResult } from '../schemas.js';
+import { criteriaOfStep, stepOf } from '../steps.js';
 
 export interface Guideline {
   file: string;
@@ -35,9 +36,30 @@ function checksSection(checks: readonly CheckConfig[], baselineFailures: readonl
 /** 화면 말풍선에 그대로 보이므로, 진행 중에 남기는 말도 한국어로 */
 export const PROGRESS_LANGUAGE = '작업하면서 남기는 짧은 진행 설명과 마지막 요약은 한국어로 쓰세요.';
 
-function criteriaList(criteria: readonly Criterion[]): string {
-  return criteria.map((c) => `- ${c.id} [${c.verify}] ${c.desc}`).join('\n');
+function criteriaList(criteria: readonly Criterion[], withStep = false): string {
+  return criteria.map((c) => `- ${c.id} [${c.verify}]${withStep ? ` (단계 ${stepOf(c)})` : ''} ${c.desc}`).join('\n');
 }
+
+/** 단계 목록 한 줄씩: "1. 이름: 목표" */
+function stepsList(plan: readonly StepPlan[], mark?: (n: number) => string): string {
+  return plan.map((p, i) => `${i + 1}. ${p.name}: ${p.goal}${mark ? mark(i + 1) : ''}`).join('\n');
+}
+
+/** 단계로 나눈 의뢰에서 구현·감정에 넘기는 단계 정보 (설계 3.3절) */
+export interface StepContext {
+  /** 지금 단계 (1부터) */
+  n: number;
+  /** 승인된 단계 계획 (2개 이상) */
+  plan: readonly StepPlan[];
+}
+
+/**
+ * 설계 담당에게 주는 나누기 기준 (설계 3.3절, 길드장 결정): 한도 숫자는 적지 않고 실측만 준다.
+ * 크지만 한도에 닿지 않는 작업이 필요 없이 나뉘거나 범위가 줄지 않게 하려는 것이다
+ */
+export const SPLIT_GUIDE = `한 번의 구현으로 끝내기 어려울 만큼 클 때만 단계로 나누세요. 나누기는 범위를 줄이는 것이 아닙니다. 모든 단계를 합치면 목표 전체가 되어야 합니다.
+
+실측: 지금까지 가장 큰 의뢰(하위 기능 5개, 완료 기준 29개, +2,660줄)도 구현 한 번(11분)에 끝났고 감정도 정확했습니다. 다만 그 변경량은 감정 담당이 한 번에 읽을 수 있는 양의 거의 끝이었습니다.`;
 
 export interface BaselineFailure {
   name: string;
@@ -71,6 +93,8 @@ export interface DesignPromptInput {
   specDefects?: readonly VerifyResult[];
   /** 작업 사본에 이전 명세로 만든 구현이 있음 */
   implemented?: boolean;
+  /** 단계로 나눈 의뢰에서 이미 합격한 단계 수 (설계 복귀 때, 1..lockedSteps는 잠김) */
+  lockedSteps?: number;
 }
 
 /** 브랜치 접두사 고르기: 저장소 관례가 있으면 따르고, 없으면 정해진 종류 가운데서 */
@@ -108,11 +132,20 @@ ${i.implemented ? '\n작업 사본에는 이전 명세로 만든 구현이 이�
 
 ${i.previous.specMarkdown.trim()}
 
-### 이전 완료 기준
+${i.previous.steps.length > 1 ? `### 이전 단계 계획\n\n${stepsList(i.previous.steps)}\n\n` : ''}### 이전 완료 기준
 
-${criteriaList(i.previous.criteria)}
+${criteriaList(i.previous.criteria, i.previous.steps.length > 1)}
 
 `;
+    if (i.lockedSteps) {
+      const range = i.lockedSteps === 1 ? '단계 1' : `단계 1~${i.lockedSteps}`;
+      p += `### 합격한 단계 (잠김)
+
+이미 구현되어 감정에 합격한 단계: ${range}. 이 단계들의 완료 기준(ID, 내용, 확인 방법, 단계 번호)은 그대로 두고, 단계 ${i.lockedSteps + 1}부터만 고치세요.
+잠긴 기준을 바꾸지 않고는 고칠 수 없다고 판단하면 바꿔도 됩니다. 그때는 무엇을 왜 바꾸는지 openQuestions의 첫 항목에 적으세요(proposal에는 "바꾼 대로 진행"). 사람이 결재에서 판단하고, 승인하면 기준이 바뀐 가장 앞 단계부터 다시 구현합니다.
+
+`;
+    }
     if (answers.length) p += `### 열린 질문에 대한 답변\n\n${answers.map(([id, v]) => `- ${id}: ${v.trim()}`).join('\n')}\n\n`;
     if (i.feedback?.trim()) p += `### 사람의 수정 요청\n\n${i.feedback.trim()}\n\n`;
   }
@@ -134,13 +167,25 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
       : `## 이 저장소의 최근 커밋 제목\n\n${branch}에 사람이 남긴 커밋이 거의 없어 관례를 알 수 없습니다.\n\n`;
   }
 
-  p += `## 출력 규칙
+  p += `## 단계로 나누기
+
+${SPLIT_GUIDE}
+
+나누면 이렇게 진행합니다.
+- 단계마다 새 구현 담당이 의뢰서 전체를 받고 그 단계만 구현합니다. 앞 단계의 구현은 이미 작업 폴더에 있습니다.
+- 단계가 끝날 때마다 앱이 정해진 검사를 돌리고, 감정 담당이 그 단계의 변경과 그 단계의 완료 기준만 판정합니다. 합격하면 다음 단계로 갑니다. 사람의 결재는 처음 설계와 마지막 결과에서만 합니다.
+- 각 단계는 끝났을 때 정해진 검사가 통과하는 상태여야 합니다. 뒤 단계가 있어야 확인할 수 있는 기준을 앞 단계에 두지 마세요.
+
+## 출력 규칙
 
 - slug: 이 작업을 나타내는 영어 소문자 kebab-case 이름 (3~40자, 예: login-lockout). 브랜치 이름에 씁니다.
 - branchPrefix: ${branchPrefixRule(i.branchPrefixes)}
 - specMarkdown: 한국어 마크다운. 섹션은 목표, 배경, 설계, 변경 범위, 완료 기준 요약(AC ID로 참조), 범위 밖, 열린 질문.
   구현 담당이 이 문서만 보고 작업할 수 있을 만큼 구체적으로 쓰되, 코드 전체를 쓰지는 마세요.
-- criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나.
+  단계로 나누면 "단계" 섹션을 더해 나눈 이유와, 단계마다 이름, 목표, 변경 범위, 그 단계의 완료 기준(AC ID)을 적으세요.
+- steps: 구현할 차례대로 단계 목록. 각 항목은 {name: 짧은 이름, goal: 그 단계의 목표 한 줄}. 나누지 않으면 항목 하나(이 작업 전체).
+- splitReason: 나눈 이유 한두 문장. 나누지 않으면 빈 문자열.
+- criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나. step은 그 기준을 확인할 단계 번호(1부터, 나누지 않으면 모두 1). 나누면 단계마다 기준이 하나 이상 있어야 합니다.
 ${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
 ` : ''}${i.appWindow ? `- 감정사는 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
@@ -192,6 +237,8 @@ export interface ImplementPromptInput {
   devServer?: { command: string; url: string };
   /** 설계 담당이 정한 커밋 형식 안내 (결정 47) */
   commitGuide: string;
+  /** 단계로 나눈 의뢰: 이번에 할 단계 (설계 3.3절). 없으면 나누지 않은 의뢰 */
+  step?: StepContext;
 }
 
 /** 앱이 구현을 커밋할 때 쓸 제목·본문의 형식 */
@@ -207,6 +254,36 @@ ${guide.trim()}
 
 const COMMIT_ANSWER = `- commitTitle: 이번에 바꾼 내용을 나타내는 커밋 제목 한 줄. 위 "커밋 형식"을 따르고, 몇 번째 시도인지나 의뢰 번호는 넣지 마세요.
 - commitBody: 커밋 본문. 무엇을 왜 바꿨는지 1~5줄. Co-authored-by 같은 끝 표기는 넣지 마세요(앱이 붙입니다).`;
+
+/** 단계로 나눈 의뢰: 단계 목록과 "이번에는 단계 k만" */
+function implementStepSection(step: StepContext, mode: ImplementPromptInput['mode']): string {
+  const { n, plan } = step;
+  const mark = (k: number) => (k < n ? ' (합격, 작업 폴더에 있음)' : k === n ? ' ← 이번 단계' : ' (뒤 단계, 지금 하지 않음)');
+  const before = n > 1 ? `- 앞 단계(${n === 2 ? '단계 1' : `단계 1~${n - 1}`})는 이미 작업 폴더에 구현되어 감정에 합격했습니다. 그 동작과 테스트를 깨지 마세요.\n` : '';
+  // 설계 복귀로 앞 단계부터 다시 하면 작업 폴더에 뒤 단계의 코드가 이미 있을 수 있다
+  const leftover = mode === 'respec' ? ' 작업 폴더에 이전 명세로 만든 뒤 단계의 코드가 있으면 지우지 말고 두세요(뒤 단계에서 새 명세에 맞춥니다).' : '';
+  const after = n < plan.length ? `- 뒤 단계는 다음 구현 담당이 합니다. 미리 구현하지 마세요.${leftover}\n` : '';
+  return `## 단계 (이 의뢰는 ${plan.length}단계로 나뉘어 있습니다)
+
+${stepsList(plan, mark)}
+
+**이번에는 단계 ${n}만 구현하세요.**
+${before}${after}- 이번 단계가 끝났을 때 정해진 검사가 통과해야 합니다.
+- 아래 명세는 의뢰 전체입니다. 이번 단계의 범위는 명세의 "단계" 섹션을 따르세요.
+
+`;
+}
+
+/** 단계로 나눈 의뢰의 완료 기준: 이번 단계, 앞 단계(깨지 않게), 뒤 단계(지금 하지 않음) */
+function steppedCriteria(criteria: readonly Criterion[], n: number): string {
+  const now = criteriaOfStep(criteria, n);
+  const before = criteria.filter((c) => stepOf(c) < n);
+  const after = criteria.filter((c) => stepOf(c) > n);
+  let out = `### 이번 단계 (단계 ${n})\n\n${criteriaList(now)}\n`;
+  if (before.length) out += `\n### 앞 단계 (합격함, 깨지 않게)\n\n${criteriaList(before, true)}\n`;
+  if (after.length) out += `\n### 뒤 단계 (지금 하지 않음)\n\n${criteriaList(after, true)}\n`;
+  return out;
+}
 
 function e2eSection(dev: { command: string; url: string } | undefined, criteria: readonly Criterion[]): string {
   const e2e = criteria.filter((c) => c.verify === 'e2e');
@@ -322,8 +399,11 @@ ${retry.failures.map((f) => `- ${f.id}: ${f.reason}${f.evidence.length ? `\n  �
 }
 
 export function implementPrompt(i: ImplementPromptInput): string {
+  const step = i.step && i.step.plan.length > 1 ? i.step : undefined;
   const head: Record<ImplementPromptInput['mode'], string> = {
-    new: '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요.',
+    new: step
+      ? `당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요. 이 의뢰는 단계로 나뉘어 있고, 이번에 맡을 것은 단계 ${step.n}입니다.${step.n > 1 ? ' 앞 단계는 이미 작업 폴더에 있습니다.' : ''}`
+      : '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요.',
     continue: '이전 작업이 중단되었습니다. 지금까지 한 변경은 작업 폴더에 그대로 있습니다. 아래 명세를 다시 확인하고 남은 작업을 마무리하세요.',
     retry: '이전 구현이 아직 통과하지 못했습니다. 아래 "고쳐야 할 문제"를 해결하세요. 지금까지 한 변경은 작업 폴더에 그대로 있습니다.',
     respec:
@@ -337,15 +417,15 @@ ${PROGRESS_LANGUAGE}
 
 ${IMPLEMENT_RULES}
 
-${i.retry ? retrySection(i.retry) : ''}## 명세 (${i.runDir}/spec.md)
+${step ? implementStepSection(step, i.mode) : ''}${i.retry ? retrySection(i.retry) : ''}## 명세 (${i.runDir}/spec.md)
 
 ${i.specMarkdown.trim()}
 
 ## 완료 기준 (${i.runDir}/acceptance.json)
 
-${criteriaList(i.criteria)}
+${step ? steppedCriteria(i.criteria, step.n) : criteriaList(i.criteria)}
 
-${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
@@ -353,7 +433,7 @@ ${COMMIT_ANSWER}
 - filesChanged: 바꾼 파일 경로
 - testsAdded: 추가하거나 고친 테스트
 - commandsRun: 실행한 검사 명령
-- criteria: 기준마다 {id, status: done | partial | not_done, note}
+- criteria: ${step ? '이번 단계의 ' : ''}기준마다 {id, status: done | partial | not_done, note}
 - concerns: 남은 걱정거리나 명세의 모호한 점 (없으면 빈 배열)
 `;
 }
@@ -385,6 +465,10 @@ export interface VerifyPromptInput {
   guildRequests?: readonly string[];
   /** 데스크톱 앱 첫 화면 (앱이 띄워 찍음). 찍지 못했으면 error */
   appWindow?: AppWindowContext;
+  /** 단계로 나눈 의뢰: 이번에 판정할 단계 (설계 3.3절). criteria는 이번 단계의 기준이고 diff는 이번 단계의 변경이다 */
+  step?: StepContext;
+  /** 앞 단계에서 합격한 E2E를 앱이 다시 돌렸더니 실패한 기준 (criteria에 더해져 있음) */
+  priorFailures?: readonly { id: string; step: number; error: string }[];
 }
 
 export type AppWindowContext = { command: string } & ({ file: string; title: string; width: number; height: number; blank: boolean } | { error: string });
@@ -442,19 +526,41 @@ ${i.guildRequests.map((r) => `- ${r.trim().replace(/\s*\r?\n\s*/g, ' / ')}`).joi
 
 `
     : '';
+  const step = i.step && i.step.plan.length > 1 ? i.step : undefined;
+  const stepNote = step
+    ? `## 단계
+
+이 의뢰는 ${step.plan.length}단계로 나뉘어 있고, 지금 단계 ${step.n}까지 구현했습니다.
+
+${stepsList(step.plan, (k) => (k < step.n ? ' (합격)' : k === step.n ? ' ← 이번 감정' : ' (아직 구현하지 않음)'))}
+
+- 아래 완료 기준(이번 단계의 기준)만 판정하세요. 명세는 의뢰 전체라서 뒤 단계의 일이 아직 없는 것은 정상입니다.
+- 아래 변경 사항은 이번 단계의 변경입니다(${step.n > 1 ? '앞 단계가 합격한 뒤부터' : '작업을 시작한 뒤부터'}). 앞 단계의 코드는 필요하면 파일을 직접 읽으세요.
+
+`
+    : '';
+  const prior = i.priorFailures?.length
+    ? `## 앞 단계 기준의 E2E 다시 실행 (실패)
+
+앞 단계에서 합격한 아래 기준의 E2E 테스트를 앱이 이번 단계 뒤에 다시 돌렸더니 실패했습니다. 이 기준들도 완료 기준에 넣었습니다. 이번 단계의 변경이 이 기준을 깨뜨렸는지 판정하세요. 이번 단계의 정당한 화면 변경 때문에 예전 테스트가 낡았을 수도 있으니, e2e 기준이면 테스트를 새로 작성해 확인하세요.
+
+${i.priorFailures.map((f) => `- ${f.id} (단계 ${f.step}): ${oneLineError(f.error)}`).join('\n')}
+
+`
+    : '';
   return `## 명세
 
 ${i.specMarkdown.trim()}
 
-## 완료 기준
+${stepNote}## 완료 기준
 
 ${criteriaList(i.criteria)}
 
-${requests}## 정해진 검사 결과 (앱이 실행)
+${prior}${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
-${blocked}${appWindowSection(i.appWindow)}${guidelinesSection(i.guidelines)}## 변경 사항 (base..HEAD, \`.headquarters/\`와 lockfile 제외)
+${blocked}${appWindowSection(i.appWindow)}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, \`.headquarters/\`와 lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}
@@ -464,6 +570,12 @@ ${i.diffStat.trim()}
 ${i.diff.trim()}
 \`\`\`
 ${i.diffTruncated ? '\n(diff가 커서 뒷부분을 잘랐습니다. 필요하면 파일을 직접 읽으세요.)\n' : ''}`;
+}
+
+/** 테스트 오류를 한 줄로 (프롬프트에 넣을 길이로) */
+function oneLineError(e: string): string {
+  const t = e.replace(/\s+/g, ' ').trim() || '(오류 메시지 없음)';
+  return t.length > 300 ? `${t.slice(0, 300)}…` : t;
 }
 
 const VERDICT_RULES = `- 완료 기준마다 결과를 하나씩 내세요. 모든 기준 ID를 빠짐없이 포함하세요.

@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface, type Interface } from 'node:readline/promises';
-import { branchSyntaxProblem, describeNaming, type DesignDecision, type Engine, type EscalationAction, type EscalationGateInfo, type GateKind, type Run, type VerifyResult } from '@hq/core';
+import { branchSyntaxProblem, criteriaOfStep, describeNaming, type DesignDecision, type Engine, type EscalationAction, type EscalationGateInfo, type GateKind, type Run, type VerifyResult } from '@hq/core';
 import { openEditor } from './context.js';
 import { displayWidth, padDisplay } from './commands/doctor.js';
 
@@ -109,8 +109,27 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
     say(`의뢰: ${run.goal}`);
     say(`브랜치: ${branch}${gate.branch.fixed ? ' (이미 만든 브랜치)' : branch === gate.branch.name ? `  · 규칙: ${describeNaming(gate.branch.naming)}` : ' (고침)'}`);
     say(`spec: ${specFile}`);
-    say(`\n완료 기준 (${design.criteria.length})`);
-    for (const c of design.criteria) say(`  ${c.id.padEnd(5)} ${padDisplay(`[${c.verify}]`, 8)} ${c.desc}`);
+    const line = (c: (typeof design.criteria)[number]) => say(`  ${c.id.padEnd(5)} ${padDisplay(`[${c.verify}]`, 8)} ${c.desc}`);
+    if (design.steps.length > 1) {
+      // 단계로 나눈 의뢰 (설계 3.3절): 나눈 이유와 단계별 기준
+      say(`\n${design.steps.length}단계로 나눔: ${design.splitReason || '(이유 없음)'}`);
+      if (gate.lock) {
+        const { passed, restart } = gate.lock;
+        say(
+          restart <= passed
+            ? `⚠ 합격한 단계 ${restart}의 기준이 바뀌었습니다. 승인하면 단계 ${restart}부터 다시 구현합니다`
+            : `합격한 단계(${passed === 1 ? '1' : `1~${passed}`})는 그대로 두고, 단계 ${restart}부터 다시 구현합니다`,
+        );
+      }
+      design.steps.forEach((s, i) => {
+        const cs = criteriaOfStep(design.criteria, i + 1);
+        say(`\n단계 ${i + 1}. ${s.name}: ${s.goal} (기준 ${cs.length})`);
+        cs.forEach(line);
+      });
+    } else {
+      say(`\n완료 기준 (${design.criteria.length})`);
+      design.criteria.forEach(line);
+    }
     if (design.openQuestions.length) {
       say(`\n열린 질문 (${design.openQuestions.length}) — 승인하면 제안안대로 진행합니다`);
       for (const q of design.openQuestions) say(`  ${q.id}  ${q.question}\n      제안: ${q.proposal}`);
@@ -175,9 +194,21 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
   if (run.statusReason) say(`! ${run.statusReason}\n`);
   say(`브랜치 ${info.branch} (커밋 ${info.commits}개, base ${info.base.slice(0, 7)} → ${info.head.slice(0, 7)})`);
   say(info.stat);
-  if (report?.results) {
+  const verdicts = (results: VerifyResult[]) => {
+    for (const r of results) say(`  ${r.verdict === 'pass' ? '✓' : '✗'} ${r.id.padEnd(5)} ${r.verdict.padEnd(7)} ${r.reason}`);
+  };
+  if (info.steps) {
+    // 단계로 나눈 의뢰: 단계마다 마지막 감정서 (설계 3.3절)
+    for (const s of info.steps) {
+      const r = s.report as { results?: VerifyResult[]; notes?: string } | null;
+      const state = s.passed ? '합격' : s.round === null ? '아직 구현하지 않음' : '합격하지 못함';
+      say(`\n단계 ${s.step}. ${s.name} · ${state}${s.round === null ? '' : ` (검증 ${s.round}회차)`}`);
+      if (r?.results) verdicts(r.results);
+      if (r?.notes) say(`  메모: ${r.notes}`);
+    }
+  } else if (report?.results) {
     say(`\n감정서 (검증 ${run.verifyRound}회차${report.verifier?.model ? `, ${report.verifier.model}` : ''})`);
-    for (const r of report.results) say(`  ${r.verdict === 'pass' ? '✓' : '✗'} ${r.id.padEnd(5)} ${r.verdict.padEnd(7)} ${r.reason}`);
+    verdicts(report.results);
     if (report.notes) say(`  메모: ${report.notes}`);
   }
   const win = report?.window;

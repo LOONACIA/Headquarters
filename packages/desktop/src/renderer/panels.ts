@@ -86,6 +86,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const terminal = isTerminalStatus(r.status);
   const chips: Child[] = [statusBadge(r.status)];
   if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
+  // 단계로 나눈 의뢰 (설계 3.3절): 진행 중이면 지금 단계, 끝났으면 단계 수
+  if (r.stepCount > 1) chips.push(h('span', { class: 'chip step', title: '의뢰를 단계로 나눠 단계마다 구현·감정합니다' }, terminal ? `${r.stepCount}단계` : `단계 ${r.step}/${r.stepCount}`));
   if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
   const dchip = drivingChip(d);
   if (dchip) chips.push(dchip);
@@ -244,12 +246,42 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
     h('details', { class: 'spec' }, h('summary', null, '의뢰서', h('span', { class: 'hint' }, ' (가운데 의뢰서 탭에 펼쳐 두었습니다)')), markdown(design.specMarkdown)),
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
     previous ? criteriaChangeNote(design.criteria, previous, round) : null,
-    criteriaList(design.criteria, previous && criteriaChanges(design.criteria, previous)),
+    design.steps.length > 1
+      ? stepPlanView(design, previous && criteriaChanges(design.criteria, previous), g.lock)
+      : criteriaList(design.criteria, previous && criteriaChanges(design.criteria, previous)),
     h('label', { class: 'field' }, h('span', null, '브랜치 이름'), branch, branchNote),
     h('label', { class: 'field' }, h('span', null, '수정 요청 메모'), feedback),
     hint,
     h('div', { class: 'buttons gate-actions' }, approve, revise, cancel),
   );
+}
+
+/** 단계로 나눈 의뢰 (설계 3.3절): 나눈 이유, 설계 복귀면 어디부터 다시 하는지, 단계별 기준 */
+function stepPlanView(design: DesignGateView['design'], changes: { mark: Map<string, 'new' | 'changed'> } | undefined, lock: DesignGateView['lock']): Child[] {
+  const range = (n: number) => (n === 1 ? '1' : `1~${n}`);
+  return [
+    h(
+      'div',
+      { class: 'step-plan' },
+      h('b', null, `${design.steps.length}단계로 나눔`),
+      design.splitReason ? h('p', null, design.splitReason) : null,
+      h('p', { class: 'hint' }, '단계마다 구현하고 감정합니다. 단계 사이에는 결재가 없고, 마지막 단계가 합격하면 최종 결재를 올립니다.'),
+      lock
+        ? lock.restart <= lock.passed
+          ? h('p', { class: 'bad' }, `합격한 단계 ${lock.restart}의 기준이 바뀌었습니다. 승인하면 단계 ${lock.restart}부터 다시 구현합니다.`)
+          : h('p', null, `합격한 단계(${range(lock.passed)})는 그대로 두고, 단계 ${lock.restart}부터 다시 구현합니다.`)
+        : null,
+    ),
+    design.steps.map((s, i) => {
+      const cs = design.criteria.filter((c) => (c.step ?? 1) === i + 1);
+      return h(
+        'div',
+        { class: 'step-block' },
+        h('h5', { class: 'step-head' }, `단계 ${i + 1}. ${s.name}`, h('span', { class: 'hint' }, ` · ${s.goal} · 기준 ${cs.length}개`)),
+        criteriaList(cs, changes),
+      );
+    }),
+  ];
 }
 
 function criteriaChangeNote(now: Criterion[], before: Criterion[], round: number): HTMLElement {
@@ -314,7 +346,16 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     syncedBox(info, agentName(d.run.config.roles.implement)),
     driftBox(info, agentName(d.run.config.roles.implement)),
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
-    h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
+    info.steps
+      ? info.steps.map((s) =>
+          h(
+            'details',
+            { class: 'step-report', open: true },
+            h('summary', null, `단계 ${s.step}. ${s.name} 감정서`, h('span', { class: 'hint' }, s.passed ? ' · 합격' : s.round === null ? ' · 아직 구현하지 않음' : ' · 합격하지 못함')),
+            s.report ? reportView(s.report, runId, { compact: true }) : h('p', { class: 'hint' }, '이 단계는 감정하지 않았습니다.'),
+          ),
+        )
+      : h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     implNotesBox(info, agentName(d.run.config.roles.implement)),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
     h('label', { class: 'field' }, h('span', null, '고칠 점 (선택)'), feedback),
@@ -447,6 +488,8 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
 
 interface ReportLike {
   round?: number;
+  /** 단계로 나눈 의뢰만: 이 감정이 판정한 단계 */
+  step?: number;
   verdict?: string;
   kind?: string;
   agent?: string;
@@ -454,7 +497,14 @@ interface ReportLike {
   results?: VerifyResult[];
   /** 데스크톱 앱 첫 화면 (감정 전에 앱이 띄워 찍음) */
   window?: { command: string; screenshot?: string; title?: string; width?: number; height?: number; blank?: boolean; error?: string };
-  e2e?: { url?: string; tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[]; missing?: string[]; notes?: string };
+  e2e?: {
+    url?: string;
+    tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[];
+    missing?: string[];
+    notes?: string;
+    /** 앞 단계에서 합격한 E2E를 앱이 다시 돌린 결과 */
+    prior?: { id: string; pass: boolean; error: string | null; screenshot: string | null }[];
+  };
   notes?: string;
   verifier?: { agent: string; model: string | null };
   next?: string;
@@ -506,7 +556,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       'div',
       { class: 'report-sum' },
       h('span', { class: `vbadge big ${r.verdict ?? ''}` }, VERDICT_TEXT[r.verdict ?? ''] ?? r.verdict ?? '?'),
-      ` ${r.round ?? '?'}회차 · 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
+      ` ${r.step ? `단계 ${r.step} · ` : ''}${r.round ?? '?'}회차 · 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
       r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${agentName(r.verifier.agent)} (${r.verifier.model ?? '모델 모름'})`) : null,
     ),
     r.checks?.length
@@ -540,7 +590,27 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
           ),
         )
       : null,
+    r.e2e?.prior?.length ? priorE2eBox(r.e2e.prior, runId, o.compact) : null,
     r.notes ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
+  );
+}
+
+/** 앞 단계에서 합격한 E2E를 앱이 다시 돌린 결과 (실패한 기준은 이번 감정에서 다시 판정함) */
+function priorE2eBox(prior: NonNullable<NonNullable<ReportLike['e2e']>['prior']>, runId: string, compact = false): HTMLElement {
+  const failed = prior.filter((p) => !p.pass);
+  return h(
+    'details',
+    { class: 'e2e prior', open: !compact || failed.length > 0 },
+    h('summary', null, `앞 단계 E2E 다시 실행 ${prior.length}개 · ${failed.length ? `실패 ${failed.length} (이번 감정에서 다시 판정)` : '모두 통과'}`),
+    prior.map((t) =>
+      h(
+        'div',
+        { class: 'e2e-test' },
+        h('div', null, h('span', { class: 'mono crit-id' }, t.id), h('span', { class: `vbadge ${t.pass ? 'pass' : 'fail'}` }, t.pass ? '통과' : '실패')),
+        t.error ? h('pre', { class: 'error' }, t.error) : null,
+        !t.pass && t.screenshot ? screenshot(runId, t.screenshot) : null,
+      ),
+    ),
   );
 }
 

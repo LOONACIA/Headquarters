@@ -9,8 +9,20 @@ export const CriterionSchema = z.object({
   id: z.string().regex(/^AC-\d+$/, 'AC-1 형식'),
   desc: z.string().min(1),
   verify: z.enum(['test', 'e2e', 'review']),
+  /** 이 기준을 확인하는 단계 (설계 3.3절, 1부터). 단계가 1개인 의뢰와 이 기능 전의 의뢰에는 없다 */
+  step: z.number().int().min(1).optional(),
 });
 export type Criterion = z.infer<typeof CriterionSchema>;
+
+/** 설계 담당이 내는 기준: 단계 번호는 꼭 쓴다 (나누지 않으면 1) */
+const DesignCriterionSchema = CriterionSchema.extend({ step: z.number().int().min(1).catch(1) });
+
+/** 단계로 나눈 의뢰의 단계 하나 (설계 3.3절) */
+export const StepPlanSchema = z.object({
+  name: z.string().min(1),
+  goal: z.string().min(1),
+});
+export type StepPlan = z.infer<typeof StepPlanSchema>;
 
 export const OpenQuestionSchema = z.object({
   id: z.string().min(1),
@@ -24,7 +36,11 @@ export const DesignOutputSchema = z.object({
   /** 브랜치 접두사로 쓸 작업 종류 (AI 추천일 때만 씀). 규칙에 맞지 않으면 null로 보고 기본값을 쓴다 */
   branchPrefix: z.string().regex(BRANCH_PREFIX_RE).max(BRANCH_PREFIX_MAX).nullable().catch(null),
   specMarkdown: z.string().min(1),
-  criteria: z.array(CriterionSchema).min(1),
+  criteria: z.array(DesignCriterionSchema).min(1),
+  /** 구현할 차례대로 단계. 나누지 않으면 1개 (비었거나 규칙에 맞지 않으면 나누지 않은 것으로 본다) */
+  steps: z.array(StepPlanSchema).catch([]),
+  /** 나눈 이유. 나누지 않으면 빈 문자열 */
+  splitReason: z.string().catch(''),
   openQuestions: z.array(OpenQuestionSchema),
   /** 이 의뢰의 커밋 형식 (저장소 관례를 따름, 결정 47). 규칙에 맞지 않으면 null로 보고 기본값을 쓴다 */
   commit: z

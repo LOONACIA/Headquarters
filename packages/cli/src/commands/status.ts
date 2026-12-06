@@ -53,7 +53,7 @@ function printStatus(store: Store, run: Run): void {
   const lines: string[] = [
     `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ' · 단독 실행 (걷어낸 비교 실험의 기록)' : ''}`,
     `의뢰: ${run.goal}`,
-    `상태: ${STATUS_LABEL[run.status]}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
+    `상태: ${STATUS_LABEL[run.status]}${run.stepCount > 1 ? ` · 단계 ${run.step}/${run.stepCount}` : ''}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
   ];
   if (run.branch) lines.push(`브랜치: ${run.branch}  기록: ${run.runDir}`);
   if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
@@ -143,7 +143,9 @@ export async function listCommand(argv: string[]): Promise<number> {
     for (const r of runs) {
       const t = new Date(r.updatedAt);
       const when = `${t.getMonth() + 1}/${t.getDate()} ${clock(t.getTime()).slice(0, 5)}`;
-      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(STATUS_LABEL[r.status], 20)} ${when.padStart(11)}  ${r.kind === 'solo' ? `[단독] ` : ''}${truncate(r.goal, r.kind === 'solo' ? 43 : 50)}`);
+      // 단계로 나눈 의뢰는 진행 중일 때 "단계 2/3" (설계 3.3절)
+      const tag = r.kind === 'solo' ? '[단독] ' : r.stepCount > 1 && !isTerminal(r.status) ? `[${r.step}/${r.stepCount}] ` : '';
+      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(STATUS_LABEL[r.status], 20)} ${when.padStart(11)}  ${tag}${truncate(r.goal, 50 - tag.length)}`);
     }
     return 0;
   } finally {

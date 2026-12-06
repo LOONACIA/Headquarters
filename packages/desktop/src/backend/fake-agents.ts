@@ -5,6 +5,7 @@
 //   [호출]  도른의 구현이 두 번 오류 → 자동 재시도 1회 뒤 길드장 호출 → "같은 단계 다시"로 이어 감
 //   [불합격] 미라의 첫 감정에서 AC-2가 구현 결함으로 불합격 → 도른이 같은 세션으로 다시 구현 → 2회차 감정 합격
 //   [복귀]  미라의 첫 감정에서 AC-2가 명세 결함 → 엘린이 다시 설계(AC-2가 바뀜) → 설계 결재 → 다시 구현 → 합격
+//   [단계]  엘린이 의뢰를 2단계로 나눔(단계 1: AC-1, 단계 2: AC-2) → 단계마다 구현·감정 → 최종 결재
 // 머지할 때 기본 브랜치와 충돌하면 도른은 충돌 표시를 풀어 두 쪽을 모두 남긴다.
 // 구독 사용량은 정해 둔 값을 돌려준다.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -45,6 +46,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     const respec = prompt.includes('### 검증에서 나온 스펙 결함');
     // 진짜 설계 담당처럼 작업 종류를 고른다: 안내 파일을 만드는 의뢰는 문서
     const kind = /안내 파일/.test(goal) ? 'docs' : 'feat';
+    const split = prompt.includes('[단계]');
     return {
       slug: 'fake-request',
       branchPrefix: kind,
@@ -56,11 +58,18 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
       },
       specMarkdown: `# 가짜 의뢰서\n\n## 목표\n\n${goal}\n\n## 할 일\n\n- \`hq-fake.md\`에 의뢰 내용을 적는다.\n`,
       criteria: [
-        { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review' },
-        { id: 'AC-2', desc: respec ? '파일에 의뢰 목표 문장이 그대로 들어 있다' : '파일에 의뢰 내용이 들어 있다', verify: 'review' },
+        { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review', step: 1 },
+        { id: 'AC-2', desc: respec ? '파일에 의뢰 목표 문장이 그대로 들어 있다' : '파일에 의뢰 내용이 들어 있다', verify: 'review', step: split ? 2 : 1 },
         // 다시 설계할 때 답변이 있으면 기준이 하나 는다 (화면의 "새 기준" 표시를 점검)
-        ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '길드장의 답변을 반영한다', verify: 'review' as const }] : []),
+        ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '길드장의 답변을 반영한다', verify: 'review' as const, step: split ? 2 : 1 }] : []),
       ],
+      steps: split
+        ? [
+            { name: '파일 만들기', goal: 'hq-fake.md를 만든다' },
+            { name: '내용 채우기', goal: '파일에 의뢰 내용을 적는다' },
+          ]
+        : [{ name: '가짜 의뢰', goal }],
+      splitReason: split ? '파일을 만드는 일과 내용을 채우는 일을 따로 감정하려고 나눴습니다 (가짜 길드원)' : '',
       openQuestions: prompt.includes('## 다시 설계하기') ? [] : [{ id: 'Q1', question: '파일 이름은 hq-fake.md로 할까요?', proposal: '네, hq-fake.md로 합니다' }],
     };
   };

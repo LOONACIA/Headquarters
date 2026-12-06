@@ -199,6 +199,7 @@ function renderList(): void {
         s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null,
         drivingChip(s),
         r.kind === 'solo' ? h('span', { class: 'chip solo', title: '걷어낸 비교 실험의 기록' }, '단독') : null,
+        r.stepCount > 1 && !FINISHED.has(r.status) ? h('span', { class: 'chip step', title: '의뢰를 단계로 나눠 단계마다 구현·감정합니다' }, `단계 ${r.step}/${r.stepCount}`) : null,
       ),
       h('div', { class: 'run-goal' }, shortGoal(r.goal)),
       h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),

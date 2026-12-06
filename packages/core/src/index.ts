@@ -20,7 +20,7 @@ export { branchProblem, detectUserName, repoBranchPrefixes, uniqueBranch, type B
 export { runShellCommand, shellEnv, type ShellResult } from './shell.js';
 export { decodeOutput, legacyDecoder, LineDecoder } from './text.js';
 export { riskyFiles } from './risky.js';
-export { Store, TransitionConflict, type Attempt, type Decision, type EscalationInfo, type ImplementInput, type Project, type Run, type RunPatch, type Stage, type StageInput, type StageStatus } from './store.js';
+export { Store, TransitionConflict, type Attempt, type Decision, type EscalationInfo, type ImplementInput, type Project, type Run, type RunPatch, type Stage, type StageInput, type StageStatus, type StepProgress } from './store.js';
 export { assertTransition, canTransition, gateOf, isTerminal, STATUS_LABEL } from './engine/machine.js';
 export { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision, type RouteInput } from './engine/route.js';
 export * from './engine/prompts.js';
@@ -32,6 +32,9 @@ export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type P
 export {
   Engine,
   readSpec,
+  type ApprovedSpec,
+  type DesignGateLock,
+  type StepGateInfo,
   CANCEL_REASON,
   PR_REMOTE,
   type CancelResult,
@@ -58,5 +61,6 @@ export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
 export { localPathMasker, repoPathMasker, type LocalPathMask, type PathMasker } from './redact.js';
 export * from './commit-message.js';
+export * from './steps.js';
 export { planPrune, removeRunWorktree, type PrunePlan, type PruneTarget, type PruneSkip, type PruneRemoval } from './prune.js';
 export { projectRemovalBlockers, removeProject, type ProjectRemoval } from './project-remove.js';

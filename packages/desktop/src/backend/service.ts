@@ -227,6 +227,7 @@ export class HqService {
             implAttempts: run.implAttempt - merges.syncImpls,
             mainMerges: merges.mainMerges,
             verifyRounds: run.verifyRound,
+            steps: run.stepCount,
             decisions: m.decisions,
             escalations: m.escalations,
             activeMs: m.activeMs,
@@ -340,7 +341,9 @@ export class HqService {
       const d = this.engine.designForGate(run.id);
       const back = run.stageInput.design;
       const returned = back ? { specDefects: back.specDefects.map((x) => ({ id: x.id, reason: x.reason })), feedback: back.feedback } : undefined;
-      return d ? { gate, round: d.round, design: d.design, branch: d.branch, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}), ...(returned ? { returned } : {}) } : null;
+      return d
+        ? { gate, round: d.round, design: d.design, branch: d.branch, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}), ...(returned ? { returned } : {}), ...(d.lock ? { lock: d.lock } : {}) }
+        : null;
     }
     if (gate === 'final') {
       try {

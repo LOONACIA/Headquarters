@@ -18,7 +18,10 @@ export interface LedgerRow {
   implAttempts: number;
   /** 머지할 때 기본 브랜치를 합친 횟수 */
   mainMerges: number;
+  /** 감정 회차 (단계로 나눈 의뢰는 단계를 합한 값) */
   verifyRounds: number;
+  /** 의뢰를 나눈 단계 수 (나누지 않았으면 1, 설계 3.3절) */
+  steps: number;
   /** 길드장 결재 수 (설계·최종·호출 응답) */
   decisions: number;
   escalations: number;
@@ -50,8 +53,9 @@ export interface LedgerTotals {
   costUsd: number | null;
 }
 
-/** 재작업 없이 끝남: 완료했고, 구현 1회, 설계 복귀 없음 (감정 불가 재감정은 재작업으로 보지 않음) */
-export const isFirstTry = (r: Pick<LedgerRow, 'status' | 'implAttempts' | 'designReturns'>): boolean => r.status === 'done' && r.implAttempts === 1 && r.designReturns === 0;
+/** 재작업 없이 끝남: 완료했고, 단계마다 구현 1회(나누지 않았으면 1회), 설계 복귀 없음 (감정 불가 재감정은 재작업으로 보지 않음) */
+export const isFirstTry = (r: Pick<LedgerRow, 'status' | 'implAttempts' | 'designReturns'> & { steps?: number }): boolean =>
+  r.status === 'done' && r.implAttempts === (r.steps ?? 1) && r.designReturns === 0;
 
 /**
  * 머지할 때 기본 브랜치를 합친 횟수와, 그 때문에 한 구현 회차 수.
@@ -134,7 +138,7 @@ export function ledgerTotals(rows: readonly LedgerRow[]): LedgerTotals {
 
 /** 장부를 CSV로 (엑셀에서 한글이 깨지지 않게 BOM을 붙인다) */
 export function ledgerCsv(rows: readonly LedgerRow[]): string {
-  const head = ['runId', 'project', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
+  const head = ['runId', 'project', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'steps', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
   const cell = (v: unknown) => {
     const s = v === null || v === undefined ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -155,6 +159,7 @@ export function ledgerCsv(rows: readonly LedgerRow[]): string {
       r.implAttempts,
       r.mainMerges,
       r.verifyRounds,
+      r.steps,
       r.decisions,
       r.escalations,
       Math.round(r.activeMs / 1000),

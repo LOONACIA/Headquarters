@@ -3,7 +3,7 @@
 // - 게이트 결정은 decisions 테이블에 저장되는 입력값이다. CLI와 ③ 데스크톱 앱이 같은 경로를 쓴다.
 // - 단계 실행기는 멱등이다. 중단된 단계는 같은 회차로 다시 실행한다.
 // - 검사 실패, 검증 fail·blocked는 route()로 구현 재시도, 재검증, 재설계, 사람에게 넘김 중 하나로 보낸다 (설계 3.2절).
-// - 단독 실행(비교 실험, 설계 13절)은 같은 base에서 한 에이전트가 목표만 받아 처리하고, 같은 검사와 검증으로 채점한 뒤 끝난다.
+// - 단계로 나눈 의뢰(설계 3.3절)는 구현·검사·감정을 단계마다 돌고, 마지막 단계가 합격하면 최종 결재로 간다.
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -51,13 +51,15 @@ import {
   type Criterion,
   type DesignOutput,
   type ImplementOutput,
+  type StepPlan,
   E2eWriteOutputSchema,
   type VerifyOutput,
   type VerifyResult,
 } from '../schemas.js';
 import { runShellCommand } from '../shell.js';
 import { riskyFiles } from '../risky.js';
-import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, Store } from '../store.js';
+import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, StepProgress, Store } from '../store.js';
+import { criteriaOfStep, firstChangedStep, stepCountOf, stepOf, stepProblem } from '../steps.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
 import {
   designPrompt,
@@ -123,6 +125,26 @@ export interface FinalGateInfo {
   synced: { behind: number; commits: string[]; conflicts: string[] } | null;
   /** 마지막 구현 회차에서 구현 담당이 남긴 걱정거리와, 스스로 다 못 했다고 적은 기준 (없으면 null) */
   implNotes: { round: number; concerns: string[]; unfinished: { id: string; status: 'partial' | 'not_done'; note: string }[] } | null;
+  /** 단계로 나눈 의뢰만: 단계마다 마지막 감정서 (설계 3.3절). report는 그 단계의 마지막 감정 회차, 아직 감정하지 않았으면 null */
+  steps?: StepGateInfo[];
+}
+
+export interface StepGateInfo {
+  step: number;
+  name: string;
+  goal: string;
+  /** 합격한 단계 */
+  passed: boolean;
+  round: number | null;
+  report: unknown;
+}
+
+/** 설계 결재: 단계로 나눈 의뢰에서 합격한 단계가 있을 때(설계 복귀) 승인하면 어디부터 다시 하는지 */
+export interface DesignGateLock {
+  /** 합격해 잠긴 단계 수 (1..passed) */
+  passed: number;
+  /** 승인하면 다시 구현할 첫 단계. passed보다 작거나 같으면 합격한 단계의 기준이 바뀐 것이다 */
+  restart: number;
 }
 
 /** 기본 브랜치가 base에서 얼마나 앞서 갔는지, 지금 머지하면 충돌하는지 (작업 트리를 건드리지 않는 merge-tree로 확인) */
@@ -247,12 +269,15 @@ interface E2eReport {
   ignored: string[];
   /** 테스트를 쓸 때 검증자가 남긴 메모 */
   notes: string;
+  /** 단계로 나눈 의뢰: 앞 단계에서 합격한 E2E를 앱이 다시 돌린 결과 (설계 3.3절) */
+  prior?: { id: string; pass: boolean; error: string | null; screenshot: string | null }[];
 }
 
 /** report-N.json의 window 절: 데스크톱 앱 첫 화면 (경로는 run 폴더 기준) */
 type AppWindowReport = { command: string; log: string } & ({ screenshot: string; title: string; width: number; height: number; readyMs: number; blank: boolean } | { error: string });
 
-type VerifyRun = { stop: AdvanceResult | undefined } | { data: VerifyOutput; model: string | null; verifierModifiedFiles: boolean; e2e?: E2eReport };
+/** criteria: 판정한 기준 (앞 단계 E2E가 다시 실패하면 그 기준이 더해짐). 없으면 감정에 넘긴 기준 그대로 */
+type VerifyRun = { stop: AdvanceResult | undefined } | { data: VerifyOutput; model: string | null; verifierModifiedFiles: boolean; e2e?: E2eReport; criteria?: readonly Criterion[] };
 
 const isAbort = (e: unknown) => (e as { name?: string })?.name === 'AbortError';
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -325,13 +350,23 @@ const trimTail = (s: string, n: number) => (s.length > n ? s.slice(-n) : s);
 /** 검사 결과에 남기는 출력 끝부분 (구현 재시도 프롬프트에 넣음) */
 const RETRY_TAIL_CHARS = 4_000;
 
+/** 승인된 의뢰서 (단계는 나눈 의뢰에만 있다, 설계 3.3절) */
+export interface ApprovedSpec {
+  specMarkdown: string;
+  criteria: Criterion[];
+  designRound: number;
+  /** 나누지 않았으면 빈 배열 */
+  steps: StepPlan[];
+  splitReason: string;
+}
+
 /** 커밋에 있는 승인된 spec과 acceptance.json */
-export function readSpec(cwd: string, commit: string, runDir: string): { specMarkdown: string; criteria: Criterion[]; designRound: number } {
+export function readSpec(cwd: string, commit: string, runDir: string): ApprovedSpec {
   const spec = showFileAt(cwd, commit, `${runDir}/spec.md`);
   const acceptance = showFileAt(cwd, commit, `${runDir}/acceptance.json`);
   if (spec === null || acceptance === null) throw new Error(`승인된 spec을 찾을 수 없습니다: ${runDir}`);
-  const a = JSON.parse(acceptance) as { criteria: Criterion[]; designRound?: number };
-  return { specMarkdown: spec, criteria: a.criteria, designRound: a.designRound ?? 0 };
+  const a = JSON.parse(acceptance) as { criteria: Criterion[]; designRound?: number; steps?: StepPlan[]; splitReason?: string };
+  return { specMarkdown: spec, criteria: a.criteria, designRound: a.designRound ?? 0, steps: a.steps ?? [], splitReason: a.splitReason ?? '' };
 }
 
 /**
@@ -754,6 +789,8 @@ export class Engine {
       ...(feedback ? { feedback } : {}),
       ...(input?.specDefects.length ? { specDefects: input.specDefects } : {}),
       implemented: run.implAttempt > 0,
+      // 단계로 나눈 의뢰에서 합격한 단계는 잠근다 (설계 3.3절)
+      ...(run.implAttempt > 0 && run.step > 1 ? { lockedSteps: run.step - 1 } : {}),
       ...this.#branchPromptInput(run),
       recentCommits: this.#recentCommits(run),
     });
@@ -776,10 +813,14 @@ export class Engine {
     return undefined;
   }
 
-  /** 앱이 보증해야 하는 규칙: e2e는 개발 서버가 있을 때만, ID 중복 없음 */
-  #checkDesign(run: Run, d: DesignOutput): DesignOutput | string {
-    const ids = d.criteria.map((c) => c.id);
+  /** 앱이 보증해야 하는 규칙: e2e는 개발 서버가 있을 때만, ID 중복 없음, 나눴으면 단계마다 기준이 있음 */
+  #checkDesign(run: Run, design: DesignOutput): DesignOutput | string {
+    const ids = design.criteria.map((c) => c.id);
     if (new Set(ids).size !== ids.length) return `완료 기준 ID가 중복됩니다: ${ids.join(', ')}`;
+    // 나누지 않았으면(단계 0~1개) 모든 기준을 단계 1로 둔다
+    const d = design.steps.length <= 1 ? { ...design, criteria: design.criteria.map((c) => ({ ...c, step: 1 })) } : design;
+    const problem = stepProblem(d);
+    if (problem) return problem;
     if (run.config.devServer === null && d.criteria.some((c) => c.verify === 'e2e')) {
       // 개발 서버가 없으면 e2e를 review로 바꿔 진행한다 (설계자가 규칙을 어긴 경우)
       this.#log(run.id, 'warn', '개발 서버가 없는데 e2e 기준이 있어 review로 바꿨습니다');
@@ -879,31 +920,50 @@ export class Engine {
       runDir = this.#newRunDir(project.id, project.repoPath, `${date}-${slug}`);
       git(wt, 'switch', '-q', '-c', branch);
     }
+    // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
+    const respec = run.implAttempt > 0;
+    // 단계 (설계 3.3절): 처음이면 단계 1부터. 설계 복귀면 합격한 단계는 그대로 두고 지금 단계부터,
+    // 합격한 단계의 기준이 바뀌었으면(길드장이 결재에서 승인함) 바뀐 가장 앞 단계부터
+    const stepCount = stepCountOf(design);
+    let step = 1;
+    let steps: StepProgress[] = [{ base: run.baseCommit as string, passedRound: null }];
+    if (respec) {
+      const changed = run.step > 1 ? firstChangedStep(this.#approvedSpec(run).criteria, design.criteria, run.step - 1) : null;
+      step = Math.min(changed ?? run.step, stepCount);
+      steps = this.#stepProgress(run)
+        .slice(0, step)
+        .map((p, i) => (i === step - 1 ? { ...p, passedRound: null } : p));
+      if (step < run.step) this.#log(run.id, 'warn', `합격한 단계 ${step}의 기준이 바뀌어 단계 ${step}부터 다시 구현합니다`);
+    }
     const dir = path.join(wt, runDir);
     mkdirSync(dir, { recursive: true });
     // 저장소에 커밋하는 글에는 이 컴퓨터의 경로(사용자 이름이 든 앱 데이터·홈 폴더)를 가린다
     const mask = this.#repoMask(wt);
     writeFileSync(path.join(dir, 'spec.md'), mask.text(design.specMarkdown.endsWith('\n') ? design.specMarkdown : `${design.specMarkdown}\n`));
+    // 나누지 않은 의뢰의 기록은 이 기능 전과 같은 모양 (단계 번호 없음)
     const acceptance = {
       runId: run.id,
       goal: run.goal,
       designRound: run.designRound,
-      criteria: design.criteria,
+      ...(stepCount > 1 ? { steps: design.steps, splitReason: design.splitReason } : {}),
+      criteria: stepCount > 1 ? design.criteria : design.criteria.map(({ step: _s, ...c }) => c),
       openQuestions: design.openQuestions.map((q) => ({ ...q, decision: q.proposal })),
     };
     writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(mask.deep(acceptance), null, 2)}\n`);
     const first = run.lastAppCommit === run.baseCommit;
     const message = this.#recordMessage(run, { kind: 'spec', revised: !first }, ['design']);
     const commit = commitPaths(wt, [runDir], message) ?? headCommit(wt);
-    // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
-    const respec = run.implAttempt > 0;
     const stageInput: StageInput = respec ? { implement: { kind: 'respec' } } : {};
+    if (!respec && stepCount > 1) this.#log(run.id, 'info', `의뢰를 ${stepCount}단계로 나눴습니다: ${design.steps.map((p, i) => `${i + 1}. ${p.name}`).join(', ')}`);
     this.#move(run, 'implementing', {
       slug,
       branch,
       runDir,
       lastAppCommit: commit,
       stageInput,
+      step,
+      stepCount,
+      steps,
       ...(respec ? { implRetries: 0, implSessionId: null } : {}),
     });
     this.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', ref: `${runDir}/spec.md` });
@@ -940,6 +1000,7 @@ export class Engine {
     const resumeSessionId = (mode === 'continue' || mode === 'retry' || mode === 'sync') && run.implSessionId ? run.implSessionId : undefined;
     const stage = this.#startStage(run, 'implement', attempt, 'implement');
     const spec = this.#approvedSpec(run);
+    const stepped = stepCountOf(spec) > 1;
     const prompt = implementPrompt({
       specMarkdown: spec.specMarkdown,
       criteria: spec.criteria,
@@ -949,8 +1010,10 @@ export class Engine {
       mode,
       ...(retry ? { retry } : {}),
       baselineFailures: this.#baselineFailures(run),
-      ...(run.config.devServer && spec.criteria.some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
+      ...(run.config.devServer && this.#stepCriteria(run, spec).some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
       commitGuide: this.#commitStyle(run).guide,
+      // 단계로 나눈 의뢰: 의뢰서 전체와 "이번에는 단계 k만" (설계 3.3절)
+      ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
     });
     const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, resumeSessionId ? { resumeSessionId } : {});
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
@@ -1191,10 +1254,13 @@ export class Engine {
       const x = d.decision as FinalDecision;
       return d.consumed && x.action === 'rework' ? [x.feedback] : [];
     });
-    const diff = diffForReview(wt, this.#diffBase(run));
+    // 단계로 나눈 의뢰: 이번 단계의 기준과 이번 단계의 변경만 판정한다. 의뢰서는 전체를 준다 (설계 3.3절)
+    const stepped = stepCountOf(spec) > 1;
+    const current = this.#stepCriteria(run, spec);
+    const diff = diffForReview(wt, this.#verifyDiffBase(run));
     const context: VerifyPromptInput = {
       specMarkdown: spec.specMarkdown,
-      criteria: spec.criteria,
+      criteria: current,
       checks,
       diff: diff.diff,
       diffTruncated: diff.truncated,
@@ -1202,17 +1268,22 @@ export class Engine {
       guidelines: this.#guidelines(run),
       ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
       ...(guildRequests.length ? { guildRequests } : {}),
+      ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
     };
     // 데스크톱 앱: 감정 전에 첫 창을 찍어 감정사에게 준다
     const shot = await this.#captureWindow(run, stage, signal);
     if (shot === 'aborted') return this.#interrupted(run, stage);
     if (shot) context.appWindow = shot.context;
-    // e2e 기준이 있고 개발 서버가 설정되어 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
-    const useE2e = run.config.devServer !== null && spec.criteria.some((c) => c.verify === 'e2e');
-    const v = useE2e ? await this.#verifyE2e(run, stage, context, signal) : await this.#verifyReview(run, stage, context, signal);
+    // 앞 단계에서 합격한 E2E 테스트: 앱이 다시 돌려 깨지지 않았는지 본다. 이번 단계에 e2e 기준이 없어도 개발 서버를 띄운다
+    const prior = stepped && run.config.devServer !== null ? this.#priorE2eTests(run, spec.criteria) : [];
+    // e2e 기준(또는 다시 돌릴 앞 단계 E2E)이 있고 개발 서버가 설정되어 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
+    const useE2e = run.config.devServer !== null && (current.some((c) => c.verify === 'e2e') || prior.length > 0);
+    const v = useE2e ? await this.#verifyE2e(run, stage, context, signal, { prior, criteria: spec.criteria }) : await this.#verifyReview(run, stage, context, signal);
     if ('stop' in v) return v.stop;
 
-    const results = normalizeResults(spec.criteria, v.data.results);
+    // 앞 단계 E2E가 다시 실패하면 그 기준도 이번에 판정했다
+    const judged = v.criteria ?? current;
+    const results = normalizeResults(judged, v.data.results);
     const counts = countVerdicts(results);
     const implStage = this.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
     const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
@@ -1229,6 +1300,8 @@ export class Engine {
       runId: run.id,
       round,
       attempt: run.implAttempt,
+      // 단계로 나눈 의뢰만: 이 감정이 판정한 단계 (회차는 의뢰 전체로 이어 센다)
+      ...(stepped ? { step: run.step } : {}),
       verdict: counts.fail ? 'fail' : counts.blocked ? 'blocked' : 'pass',
       checks: checks.map((c) => ({
         name: c.name,
@@ -1276,10 +1349,25 @@ export class Engine {
     const roles = run.config.roles;
     const { verify: _v, ...rest } = run.stageInput;
     switch (decision.action) {
-      case 'final':
-        this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', ...(source.kind === 'verify' ? { ref: source.reportPath } : {}) });
-        this.#move(run, 'awaiting_final_approval', { stageInput: rest });
+      case 'final': {
+        const ref = source.kind === 'verify' ? { ref: source.reportPath } : {};
+        // 단계로 나눈 의뢰: 이 단계를 잠그고(합격 회차를 남김) 다음 단계는 새 세션으로. 마지막 단계면 최종 결재로 (설계 3.3절)
+        const steps = run.stepCount > 1 ? this.#stepProgress(run).map((p, i) => (i === run.step - 1 ? { ...p, passedRound: run.verifyRound } : p)) : undefined;
+        if (steps && run.step < run.stepCount) {
+          const next = run.step + 1;
+          this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', ...ref });
+          this.#move(
+            run,
+            'implementing',
+            { step: next, steps: [...steps, { base: run.lastAppCommit as string, passedRound: null }], implRetries: 0, implSessionId: null, stageInput: rest },
+            `단계 ${run.step}/${run.stepCount} 합격. 다음 단계(${next}/${run.stepCount})를 구현합니다`,
+          );
+          return undefined;
+        }
+        this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', ...ref });
+        this.#move(run, 'awaiting_final_approval', { stageInput: rest, ...(steps ? { steps } : {}) });
         return undefined;
+      }
       case 'reverify': {
         const blocked = source.kind === 'verify' ? source.results.filter((x) => x.verdict === 'blocked').map((x) => ({ id: x.id, reason: x.reason })) : [];
         this.#log(run.id, 'info', `판단할 수 없는 기준(${decision.blocked.join(', ')})이 있어 검증을 한 번 더 합니다`);
@@ -1383,19 +1471,28 @@ export class Engine {
   /**
    * E2E (설계 7.2절, S4-P): 개발 서버 → 첫 화면 DOM → ① 검증자가 테스트 작성 → 앱이 별도 프로세스에서 실행 →
    * 개발 서버 끔 → ② 같은 대화를 이어 판정. 개발 서버·러너 실패는 인프라 오류(자동 재시도 1회 후 사람에게).
+   * 단계로 나눈 의뢰(설계 3.3절): 개발 서버를 띄운 뒤 앞 단계에서 합격한 E2E 테스트(prior)를 앱이 먼저 다시 돌린다.
+   * 실패한 것은 그 기준을 이번 감정에 더해 감정사가 테스트를 새로 쓰고 판정한다. 쓸 e2e 테스트가 없으면 개발 서버를 끄고 한 번에 판정한다.
    */
-  async #verifyE2e(run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined): Promise<VerifyRun> {
+  async #verifyE2e(
+    run: Run,
+    stage: Stage,
+    context: VerifyPromptInput,
+    signal: AbortSignal | undefined,
+    opts: { prior?: readonly { id: string; code: string }[]; criteria?: readonly Criterion[] } = {},
+  ): Promise<VerifyRun> {
     const round = stage.round;
     const wt = this.#worktree(run);
     const dev = run.config.devServer as NonNullable<Run['config']['devServer']>;
     const runRoot = this.paths.run(run.id).root;
     const e2eDir = this.paths.run(run.id).e2e(round);
     mkdirSync(e2eDir, { recursive: true });
-    const e2eIds = context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
+    let e2eIds = context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
     const verifier = run.config.roles.verify;
     let modified = false;
     let server: DevServerHandle | undefined;
-    let write: { data: { tests: { id: string; code: string }[]; review: { id: string; observation: string }[]; notes: string }; sessionId: string | undefined };
+    let write: { data: { tests: { id: string; code: string }[]; review: { id: string; observation: string }[]; notes: string }; sessionId: string | undefined } | undefined;
+    let prior: E2eReport['prior'];
     let tests: { id: string; code: string }[] = [];
     let ignored: string[] = [];
     let results: RunnerTestResult[] = [];
@@ -1428,62 +1525,96 @@ export class Engine {
       }
       this.emit(run.id, { type: 'devserver', state: 'ready', url: dev.url, detail: `${(server.readyMs / 1000).toFixed(1)}초, HTTP ${server.status}` });
 
-      let snap;
-      try {
-        snap = await this.#e2e.snapshot(dev.url, { maxChars: DOM_MAX_CHARS, timeoutMs: 120_000, ...(signal ? { signal } : {}) });
-      } catch (e) {
-        if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
-        return { stop: this.#stageFailed(run, stage, `첫 화면 DOM을 뜨지 못했습니다: ${errMessage(e)}`) };
-      }
-      writeFileSync(path.join(e2eDir, 'dom.html'), snap.html);
-
-      // ① 테스트 작성 (리뷰 메모 포함)
-      const before = new Set(this.#untrackedAndModified(wt));
-      const w = await this.#runAgent(
-        run,
-        stage,
-        'verify',
-        verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }),
-        E2eWriteOutputSchema,
-        'read-only',
-        signal,
-        { part: 'write' },
-      );
-      modified = this.#restoreAfterVerify(run, round, before) || modified;
-      if (w.kind !== 'ok') return { stop: this.#agentStop(run, stage, w) };
-      write = { data: w.data, sessionId: w.result.sessionId ?? undefined };
-
-      // e2e 기준 ID만, 기준마다 첫 테스트만 실행한다
-      const seen = new Set<string>();
-      for (const t of w.data.tests) {
-        if (!e2eIds.includes(t.id)) ignored.push(t.id);
-        else if (!seen.has(t.id)) {
-          seen.add(t.id);
-          tests.push({ id: t.id, code: t.code });
-        }
-      }
-      ignored = [...new Set(ignored)];
-      writeFileSync(path.join(e2eDir, 'tests.json'), `${JSON.stringify(w.data, null, 2)}
-`);
-      this.emit(run.id, { type: 'artifact.handoff', from: verifier, to: 'checks', artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
-
-      if (tests.length) {
+      if (opts.prior?.length) {
         const perTest = run.config.timeouts.e2eTestSec * 1000;
+        let rerun: RunnerTestResult[];
         try {
-          results = await this.#e2e.run(dev.url, tests, {
-            shotsDir: e2eDir,
+          rerun = await this.#e2e.run(dev.url, opts.prior, {
+            shotsDir: path.join(e2eDir, 'prior'),
             testTimeoutMs: perTest,
-            timeoutMs: tests.length * (perTest + 20_000) + 60_000,
+            timeoutMs: opts.prior.length * (perTest + 20_000) + 60_000,
             ...(signal ? { signal } : {}),
           });
         } catch (e) {
           if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
-          return { stop: this.#stageFailed(run, stage, `E2E 러너: ${errMessage(e)}`) };
+          return { stop: this.#stageFailed(run, stage, `앞 단계 E2E 다시 실행: ${errMessage(e)}`) };
+        }
+        writeFileSync(path.join(e2eDir, 'prior-results.json'), `${JSON.stringify(rerun, null, 2)}\n`);
+        prior = rerun.map((r) => ({ id: r.id, pass: r.pass, error: r.error, screenshot: r.screenshot ? path.relative(runRoot, r.screenshot).replaceAll('\\', '/') : null }));
+        const failed = rerun.filter((r) => !r.pass);
+        this.#log(
+          run.id,
+          failed.length ? 'warn' : 'info',
+          `앞 단계에서 합격한 E2E ${rerun.length}개를 다시 돌렸습니다: ${failed.length ? `${failed.map((r) => r.id).join(', ')} 실패, 이번 감정에서 다시 판정합니다` : '모두 통과'}`,
+        );
+        if (failed.length) {
+          const ids = new Set(failed.map((r) => r.id));
+          const again = (opts.criteria ?? []).filter((c) => ids.has(c.id) && !context.criteria.some((x) => x.id === c.id));
+          context.criteria = [...context.criteria, ...again];
+          context.priorFailures = failed.map((r) => ({ id: r.id, step: stepOf(again.find((c) => c.id === r.id) ?? {}), error: r.error ?? '' }));
+          e2eIds = context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
         }
       }
-      for (const r of results) this.emit(run.id, { type: 'e2e.result', id: r.id, pass: r.pass, durationMs: r.durationMs, ...(r.error ? { error: oneLine(r.error, 200) } : {}) });
-      writeFileSync(path.join(e2eDir, 'results.json'), `${JSON.stringify(results, null, 2)}
+
+      // 쓸 e2e 테스트가 없으면(이번 단계에 e2e 기준이 없고 앞 단계 E2E가 모두 통과) 개발 서버를 끄고 한 번에 판정한다
+      if (e2eIds.length) {
+        let snap;
+        try {
+          snap = await this.#e2e.snapshot(dev.url, { maxChars: DOM_MAX_CHARS, timeoutMs: 120_000, ...(signal ? { signal } : {}) });
+        } catch (e) {
+          if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
+          return { stop: this.#stageFailed(run, stage, `첫 화면 DOM을 뜨지 못했습니다: ${errMessage(e)}`) };
+        }
+        writeFileSync(path.join(e2eDir, 'dom.html'), snap.html);
+
+        // ① 테스트 작성 (리뷰 메모 포함)
+        const before = new Set(this.#untrackedAndModified(wt));
+        const w = await this.#runAgent(
+          run,
+          stage,
+          'verify',
+          verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }),
+          E2eWriteOutputSchema,
+          'read-only',
+          signal,
+          { part: 'write' },
+        );
+        modified = this.#restoreAfterVerify(run, round, before) || modified;
+        if (w.kind !== 'ok') return { stop: this.#agentStop(run, stage, w) };
+        write = { data: w.data, sessionId: w.result.sessionId ?? undefined };
+
+        // e2e 기준 ID만, 기준마다 첫 테스트만 실행한다
+        const seen = new Set<string>();
+        for (const t of w.data.tests) {
+          if (!e2eIds.includes(t.id)) ignored.push(t.id);
+          else if (!seen.has(t.id)) {
+            seen.add(t.id);
+            tests.push({ id: t.id, code: t.code });
+          }
+        }
+        ignored = [...new Set(ignored)];
+        writeFileSync(path.join(e2eDir, 'tests.json'), `${JSON.stringify(w.data, null, 2)}
 `);
+        this.emit(run.id, { type: 'artifact.handoff', from: verifier, to: 'checks', artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
+
+        if (tests.length) {
+          const perTest = run.config.timeouts.e2eTestSec * 1000;
+          try {
+            results = await this.#e2e.run(dev.url, tests, {
+              shotsDir: e2eDir,
+              testTimeoutMs: perTest,
+              timeoutMs: tests.length * (perTest + 20_000) + 60_000,
+              ...(signal ? { signal } : {}),
+            });
+          } catch (e) {
+            if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
+            return { stop: this.#stageFailed(run, stage, `E2E 러너: ${errMessage(e)}`) };
+          }
+        }
+        for (const r of results) this.emit(run.id, { type: 'e2e.result', id: r.id, pass: r.pass, durationMs: r.durationMs, ...(r.error ? { error: oneLine(r.error, 200) } : {}) });
+        writeFileSync(path.join(e2eDir, 'results.json'), `${JSON.stringify(results, null, 2)}
+`);
+      }
     } finally {
       try {
         if (server) {
@@ -1495,6 +1626,11 @@ export class Engine {
       }
     }
 
+    if (!write) {
+      const r = await this.#verifyReview(run, stage, context, signal);
+      if ('stop' in r) return r;
+      return { ...r, criteria: context.criteria, e2e: { url: dev.url, devServerReadyMs: server?.readyMs ?? 0, tests: [], missing: [], ignored: [], notes: '', ...(prior ? { prior } : {}) } };
+    }
     // ② 같은 대화를 이어 판정 (세션 ID가 없으면 맥락을 다시 넣어 새로 묻는다)
     const missing = e2eIds.filter((id) => !tests.some((t) => t.id === id));
     this.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: verifier, artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'results.json')).replaceAll('\\', '/') });
@@ -1512,6 +1648,7 @@ export class Engine {
       data: j.data,
       model: j.result.meta.model ?? null,
       verifierModifiedFiles: modified,
+      criteria: context.criteria,
       e2e: {
         url: dev.url,
         devServerReadyMs: server?.readyMs ?? 0,
@@ -1527,6 +1664,7 @@ export class Engine {
         missing,
         ignored,
         notes: write.data.notes,
+        ...(prior ? { prior } : {}),
       },
     };
   }
@@ -1682,7 +1820,7 @@ export class Engine {
       runId: run.id,
       runDir,
       criteria: (design?.criteria ?? []).map((c) => ({ id: c.id, desc: c.desc })),
-      results: this.#lastReport(run)?.results ?? [],
+      results: run.stepCount > 1 ? this.#latestResults(run, design?.criteria ?? []) : (this.#lastReport(run)?.results ?? []),
       verifyRound: run.verifyRound,
       implRetries: run.implRetries,
       checks: checks.map((c) => ({ name: c.name, passed: c.passed, ...(c.baselineFailed && (c.exitCode !== 0 || c.timedOut) ? { knownFailure: true } : {}) })),
@@ -1840,7 +1978,9 @@ export class Engine {
       case 'final': {
         this.#abortSync(run);
         const { sync: _s, ...kept } = rest;
-        this.#move(run, 'awaiting_final_approval', { stageInput: kept }, '사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태)');
+        // 단계로 나눈 의뢰를 중간 단계에서 보내면 뒤 단계는 구현하지 않은 상태다 (일부 납품 기능은 두지 않음, 설계 3.3절)
+        const left = run.step < run.stepCount ? `, 단계 ${run.step}/${run.stepCount}에서 멈춰 뒤 단계는 구현하지 않음` : '';
+        this.#move(run, 'awaiting_final_approval', { stageInput: kept }, `사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태${left})`);
         return undefined;
       }
     }
@@ -2064,21 +2204,86 @@ export class Engine {
   }
 
   /** 승인되어 커밋된 spec과 기준 (마지막 앱 커밋 기준이라 에이전트가 고쳐도 영향 없음) */
-  #approvedSpec(run: Run): { specMarkdown: string; criteria: Criterion[] } {
+  #approvedSpec(run: Run): ApprovedSpec {
     return readSpec(this.#worktree(run), run.lastAppCommit as string, run.runDir as string);
+  }
+
+  // ---------- 단계로 나눈 의뢰 (설계 3.3절) ----------
+  /** 이번 단계의 기준. 나누지 않은 의뢰는 모든 기준 */
+  #stepCriteria(run: Run, spec: ApprovedSpec): Criterion[] {
+    return stepCountOf(spec) > 1 ? criteriaOfStep(spec.criteria, run.step) : spec.criteria;
+  }
+
+  /** 지금 단계까지의 진행 기록. 빠진 칸(이 기능 전에 시작한 의뢰)은 처음 base로 채운다 */
+  #stepProgress(run: Run): StepProgress[] {
+    const out = run.steps.slice(0, run.step).map((p) => ({ ...p }));
+    while (out.length < run.step) out.push({ base: (out.at(-1)?.base ?? run.baseCommit) as string, passedRound: null });
+    return out;
+  }
+
+  /**
+   * 감정에 넘길 변경의 기준점: 단계 2부터는 앞 단계가 합격한 커밋 (이번 단계의 변경만).
+   * 기본 브랜치를 합쳤으면(머지 직전, 드묾) 단계와 상관없이 기본 브랜치에 더해지는 변경 전체를 본다. 합친 커밋을 지나는 diff에는 다른 작업의 변경이 섞이기 때문이다
+   */
+  #verifyDiffBase(run: Run): string {
+    const whole = this.#diffBase(run);
+    if (run.step <= 1 || whole !== run.baseCommit) return whole;
+    return this.#stepProgress(run)[run.step - 1]?.base ?? whole;
+  }
+
+  /** 앞 단계에서 합격한 E2E 테스트: 앞 단계 기준마다, 합격한 회차 가운데 가장 나중 것에서 통과한 테스트 코드 */
+  #priorE2eTests(run: Run, criteria: readonly Criterion[]): { id: string; code: string }[] {
+    const ids = new Set(criteria.filter((c) => c.verify === 'e2e' && stepOf(c) < run.step).map((c) => c.id));
+    const byId = new Map<string, { id: string; code: string }>();
+    for (const p of this.#stepProgress(run).slice(0, run.step - 1)) {
+      if (p.passedRound === null) continue;
+      const report = this.store.lastSucceededStage(run.id, 'verify', p.passedRound)?.output as { e2e?: { tests?: { id: string; pass: boolean }[] } } | undefined;
+      const passed = new Set((report?.e2e?.tests ?? []).filter((t) => t.pass).map((t) => t.id));
+      const file = path.join(this.paths.run(run.id).e2e(p.passedRound), 'tests.json');
+      if (!passed.size || !existsSync(file)) continue;
+      let written: { tests?: { id: string; code: string }[] };
+      try {
+        written = JSON.parse(readFileSync(file, 'utf8')) as typeof written;
+      } catch {
+        continue;
+      }
+      // 앱은 기준마다 첫 테스트만 실행했다
+      const seen = new Set<string>();
+      for (const t of written.tests ?? []) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        if (ids.has(t.id) && passed.has(t.id)) byId.set(t.id, { id: t.id, code: t.code });
+      }
+    }
+    return [...byId.values()];
   }
 
   // ---------- 조회 (CLI·화면용) ----------
   /** 설계 게이트에 보여 줄 설계 출력 */
   /** 설계 결재에 보여 줄 설계. 2회차부터는 직전 회차 설계도 준다 (무엇이 바뀌었는지 보여 주려고) */
-  designForGate(runId: string): { round: number; design: DesignOutput; previous?: DesignOutput; branch: DesignGateBranch } | undefined {
+  designForGate(runId: string): { round: number; design: DesignOutput; previous?: DesignOutput; branch: DesignGateBranch; lock?: DesignGateLock } | undefined {
     const run = this.#mustRun(runId);
     const design = this.store.lastSucceededStage(runId, 'design', run.designRound)?.output as DesignOutput | undefined;
     if (!design) return undefined;
     const previous = run.designRound > 1 ? (this.store.lastSucceededStage(runId, 'design', run.designRound - 1)?.output as DesignOutput | undefined) : undefined;
     // 브랜치를 이미 만들었으면(구현 뒤 설계 복귀) 그 이름 그대로
     const branch = run.branch ? { name: run.branch, fixed: true } : { name: this.#suggestBranch(run, design, design.slug), fixed: false };
-    return { round: run.designRound, design, ...(previous ? { previous } : {}), branch: { ...branch, naming: run.config.branch ?? LEGACY_BRANCH_NAMING } };
+    const lock = this.#designLock(run, design);
+    return { round: run.designRound, design, ...(previous ? { previous } : {}), branch: { ...branch, naming: run.config.branch ?? LEGACY_BRANCH_NAMING }, ...(lock ? { lock } : {}) };
+  }
+
+  /** 합격한 단계가 있는 의뢰가 설계로 돌아왔을 때: 승인하면 다시 구현할 첫 단계 (#approveDesign과 같은 계산) */
+  #designLock(run: Run, design: DesignOutput): DesignGateLock | undefined {
+    if (run.implAttempt === 0 || run.step <= 1 || !run.runDir || !run.lastAppCommit || !run.worktreePath) return undefined;
+    const passed = run.step - 1;
+    let before: Criterion[];
+    try {
+      before = this.#approvedSpec(run).criteria;
+    } catch {
+      return undefined;
+    }
+    const changed = firstChangedStep(before, design.criteria, passed);
+    return { passed, restart: Math.min(changed ?? run.step, stepCountOf(design)) };
   }
 
   /** 최종 게이트에 보여 줄 정보 */
@@ -2109,7 +2314,41 @@ export class Engine {
       remote: remote.code === 0 ? remote.stdout.trim() : null,
       synced: sync && !sync.direct ? { behind: sync.behind, commits: sync.commits, conflicts: sync.conflicts } : null,
       implNotes: this.#implNotes(runId),
+      ...(run.stepCount > 1 ? { steps: this.#stepReports(run) } : {}),
     };
+  }
+
+  /** 단계마다 마지막 감정서: 합격한 단계는 합격 회차, 지금 단계는 그 단계의 마지막 감정 */
+  #stepReports(run: Run): StepGateInfo[] {
+    let plan: StepPlan[] = [];
+    try {
+      plan = this.#approvedSpec(run).steps;
+    } catch {
+      // 의뢰서를 읽지 못하면 이름 없이
+    }
+    const progress = this.#stepProgress(run);
+    const verifies = this.store.listStages(run.id).filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0);
+    return Array.from({ length: run.stepCount }, (_, i) => {
+      const step = i + 1;
+      const passedRound = progress[i]?.passedRound ?? null;
+      const last = step === run.step ? verifies.filter((s) => ((s.output as { step?: number } | null)?.step ?? 1) === step).at(-1) : undefined;
+      const round = passedRound ?? last?.round ?? null;
+      const report = round === null ? null : (this.store.lastSucceededStage(run.id, 'verify', round)?.output ?? null);
+      return { step, name: plan[i]?.name ?? `단계 ${step}`, goal: plan[i]?.goal ?? '', passed: passedRound !== null, round, report };
+    });
+  }
+
+  /** 기준마다 가장 나중 판정 (단계로 나눈 의뢰는 단계마다 감정이 따로라서 모아 본다). 나누지 않은 의뢰는 마지막 감정서와 같다 */
+  #latestResults(run: Run, criteria: readonly Criterion[]): VerifyResult[] {
+    const latest = new Map<string, VerifyResult>();
+    for (const s of this.store.listStages(run.id)) {
+      if (s.kind !== 'verify' || s.status !== 'succeeded' || s.round === 0) continue;
+      for (const r of (s.output as { results?: VerifyResult[] } | null)?.results ?? []) latest.set(r.id, r);
+    }
+    return criteria.flatMap((c) => {
+      const r = latest.get(c.id);
+      return r ? [r] : [];
+    });
   }
 
   #implNotes(runId: string): FinalGateInfo['implNotes'] {

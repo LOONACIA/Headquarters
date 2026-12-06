@@ -1,6 +1,6 @@
 // 의뢰 한 건의 지표 (설계 11절 기록, 장부). 원래 비교 실험(걷어냄, 설계 결정 49)에서 쓰던 잣대다.
 // 지표: 기준 통과율, 재시도 횟수, 소요 시간(대기 제외), 비용(에이전트별), 사람 개입 횟수.
-import { readSpec } from './engine/engine.js';
+import { readSpec, type ApprovedSpec } from './engine/engine.js';
 import { countVerdicts } from './engine/route.js';
 import type { RunStatus, StageKind } from './events.js';
 import type { VerifyResult } from './schemas.js';
@@ -38,7 +38,7 @@ export interface RunMetrics {
   statusReason: string | null;
   /** 채점 기준(acceptance.json)의 설계 회차 */
   specRound: number | null;
-  /** 마지막 검증의 판정. 검증을 못 했으면 null */
+  /** 마지막 검증의 판정. 검증을 못 했으면 null. 단계로 나눈 의뢰는 기준마다 가장 나중 판정을 모은 것 (아직 감정하지 않은 단계의 기준은 total에만 셈) */
   criteria: CriteriaScore | null;
   passRate: number | null;
   /** 마지막 정해진 검사의 통과 여부. 검사가 없거나 못 돌렸으면 null */
@@ -59,22 +59,32 @@ export interface RunMetrics {
 
 const uniq = (xs: Iterable<string>) => [...new Set(xs)].sort();
 
-function specRound(store: Store, run: Run): number | null {
+function approvedSpec(store: Store, run: Run): ApprovedSpec | null {
   if (run.kind !== 'pipeline') return null;
   const project = store.getProject(run.projectId);
   if (!project || !run.lastAppCommit || !run.runDir) return null;
   try {
-    return readSpec(project.repoPath, run.lastAppCommit, run.runDir).designRound;
+    return readSpec(project.repoPath, run.lastAppCommit, run.runDir);
   } catch {
     return null;
   }
 }
 
+/** 단계로 나눈 의뢰 (설계 3.3절): 단계마다 감정이 따로라서 기준마다 가장 나중 판정을 모은다 */
+function steppedScore(verifies: readonly { output: unknown }[], spec: ApprovedSpec | null): CriteriaScore | null {
+  const latest = new Map<string, VerifyResult>();
+  for (const s of verifies) for (const r of (s.output as { results?: VerifyResult[] } | null)?.results ?? []) latest.set(r.id, r);
+  if (!latest.size) return null;
+  const ids = spec ? spec.criteria.map((c) => c.id) : [...latest.keys()];
+  return { total: ids.length, ...countVerdicts(ids.flatMap((id) => latest.get(id) ?? [])) };
+}
+
 export function runMetrics(store: Store, run: Run): RunMetrics {
   const stages = store.listStages(run.id);
-  const lastVerify = [...stages].reverse().find((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0);
-  const results = (lastVerify?.output as { results?: VerifyResult[] } | undefined)?.results;
-  const criteria = results ? { total: results.length, ...countVerdicts(results) } : null;
+  const spec = approvedSpec(store, run);
+  const verifies = stages.filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0);
+  const results = (verifies.at(-1)?.output as { results?: VerifyResult[] } | undefined)?.results;
+  const criteria = run.stepCount > 1 ? steppedScore(verifies, spec) : results ? { total: results.length, ...countVerdicts(results) } : null;
   const lastChecks = [...stages].reverse().find((s) => s.kind === 'checks' && (s.status === 'succeeded' || s.status === 'failed'));
   const checksPassed = run.config.checks.length === 0 || !lastChecks ? null : lastChecks.status === 'succeeded';
   let activeMs = 0;
@@ -121,7 +131,7 @@ export function runMetrics(store: Store, run: Run): RunMetrics {
     kind: run.kind,
     status: run.status,
     statusReason: run.statusReason,
-    specRound: specRound(store, run),
+    specRound: spec?.designRound ?? null,
     criteria,
     passRate: criteria && criteria.total ? criteria.pass / criteria.total : null,
     checksPassed,
