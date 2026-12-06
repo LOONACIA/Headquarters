@@ -16,6 +16,7 @@ import type {
   Stage,
   StoredEvent,
 } from '@hq/core';
+import type { LedgerRow } from './ledger.js';
 
 export interface RunSummary {
   run: Run;
@@ -92,6 +93,8 @@ export interface Methods {
   'runs.resume': { params: { runId: string }; result: { ok: true } };
   'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string } | null };
   'runs.screenshot': { params: { runId: string; file: string }; result: { dataUrl: string } | null };
+  /** 장부: 거래처의 의뢰마다 결과·회차·결재 수·시간·비용 (projectId가 없으면 모든 거래처, 오래된 것부터) */
+  'projects.ledger': { params: { projectId?: string }; result: LedgerRow[] };
 }
 
 export type MethodName = keyof Methods;

@@ -14,6 +14,7 @@ import {
   projectIdFrom,
   readSpec,
   repoRoot,
+  runMetrics,
   suggestProjectConfig,
   type AgentAdapter,
   type AppPaths,
@@ -23,6 +24,7 @@ import {
 } from '@hq/core';
 import type { Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
 import { MAX_GOALS } from '../shared/goals.js';
+import { LEDGER_EVENT_TYPES, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { Driver } from './driver.js';
 
 export interface ServiceOptions {
@@ -134,6 +136,31 @@ export class HqService {
         return { ok: true };
       },
       'runs.artifact': ({ runId, kind, round }) => this.#artifact(this.#run(runId), kind, round),
+      'projects.ledger': ({ projectId }) => {
+        const runs = o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: 1000 }).filter((r) => r.kind === 'pipeline').reverse();
+        const now = Date.now();
+        return runs.map((run): LedgerRow => {
+          const m = runMetrics(o.store, run);
+          const known = m.agents.filter((a) => a.costUsd !== null);
+          return {
+            runId: run.id,
+            goal: run.goal,
+            status: run.status,
+            createdAt: run.createdAt,
+            finishedAt: run.finishedAt,
+            criteria: m.criteria ? { pass: m.criteria.pass, total: m.criteria.total } : null,
+            designRounds: run.designRound,
+            designReturns: run.designReturns,
+            implAttempts: run.implAttempt,
+            verifyRounds: run.verifyRound,
+            decisions: m.decisions,
+            escalations: m.escalations,
+            activeMs: m.activeMs,
+            ...waitTimes(o.store.eventsOfType(run.id, LEDGER_EVENT_TYPES), now),
+            costUsd: known.length ? known.reduce((n, a) => n + (a.costUsd ?? 0), 0) : null,
+          };
+        });
+      },
       'runs.screenshot': ({ runId, file }) => {
         const root = path.resolve(o.paths.run(this.#run(runId).id).root);
         const full = path.resolve(root, file);

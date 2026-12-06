@@ -303,6 +303,22 @@ lint=node -e "process.exit(0)"`);
   await page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 1, null, { timeout: 30_000 });
   check('여러 건: 첫째를 철회하면 둘째가 시작하고 셋째는 둘째를 기다림', true);
 
+  // 장부: 의뢰마다 결과·회차·결재 수. 줄을 누르면 그 의뢰로 간다
+  await page.click('#ledger');
+  await page.waitForSelector('dialog.wide .ledger-row');
+  const ledgerText = await page.locator('dialog .ledger-summary').innerText();
+  const firstRow = await page.locator('dialog .ledger-row >> nth=0').innerText();
+  check(
+    '장부: 8건, 첫 줄은 처음 의뢰(완료·재작업 없음), 불합격 의뢰는 구현 2회',
+    /의뢰 8건/.test(ledgerText) && /완료 1/.test(ledgerText) && /재작업 없이 합격 1\/1건/.test(ledgerText) && /의뢰 완료/.test(firstRow) && (await page.locator('dialog .ledger-row.first-try').count()) === 1 && /1·2·2/.test(await page.locator('dialog .ledger-row:has-text("내용을 빠뜨리는")').innerText()),
+    ledgerText.replace(/\n/g, ' / '),
+  );
+  await shot(page, 'ledger');
+  await page.click('dialog .ledger-row:has-text("내용을 빠뜨리는")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('내용을 빠뜨리는'));
+  check('장부: 줄을 누르면 그 의뢰로 감', true);
+
   log('앱을 닫습니다');
   const closing = Date.now();
   await app.close();

@@ -1810,3 +1810,35 @@ tr.st-running td {
   margin: 4px 0;
   line-height: 1.4;
 }
+
+/* ---------- 장부 ---------- */
+.dialog.wide {
+  width: 920px;
+}
+.ledger-summary p {
+  margin: 3px 0;
+  font-size: 13px;
+}
+.ledger-table {
+  max-height: 52vh;
+  overflow: auto;
+  margin: 10px 0 4px;
+}
+.ledger-row {
+  cursor: pointer;
+}
+.ledger-row:hover td {
+  background: rgba(255, 255, 255, 0.05);
+}
+.ledger-row.tone-stopped td {
+  color: var(--muted);
+}
+.ledger-row.first-try td:first-child {
+  box-shadow: inset 3px 0 0 var(--good);
+}
+.ledger-goal {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

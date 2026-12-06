@@ -665,6 +665,13 @@ export class Store {
     return { id: Number(r.lastInsertRowid), runId, ts, event };
   }
 
+  /** 고른 종류의 이벤트만 (장부에서 결재·휴식 대기 시간을 셀 때) */
+  eventsOfType(runId: string, types: readonly HqEvent['type'][]): StoredEvent[] {
+    if (types.length === 0) return [];
+    const rows = this.db.prepare(`SELECT * FROM events WHERE run_id = ? AND type IN (${types.map(() => '?').join(', ')}) ORDER BY id`).all(runId, ...types) as Row[];
+    return rows.map((r) => ({ id: r.id as number, runId, ts: r.ts as number, event: JSON.parse(r.data_json as string) as HqEvent }));
+  }
+
   eventsAfter(runId: string, afterId = 0, limit = 1000): StoredEvent[] {
     const rows = this.db.prepare('SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?').all(runId, afterId, limit) as Row[];
     return rows.map((r) => ({ id: r.id as number, runId, ts: r.ts as number, event: JSON.parse(r.data_json as string) as HqEvent }));

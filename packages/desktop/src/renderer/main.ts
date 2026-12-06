@@ -5,7 +5,7 @@ import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone } from '
 import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
-import { openAddProject, openAgentsCheck, openEditProject, openNewRun } from './dialogs.js';
+import { openAddProject, openAgentsCheck, openEditProject, openLedger, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
@@ -66,7 +66,13 @@ function layout(): void {
         h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r.id), toast) }, icon('pin'), '새 의뢰'),
         h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, icon('castle'), '거래처 등록'),
       ),
-      h('div', { class: 'side-filter' }, els.filter, h('button', { class: 'btn small', id: 'edit-project', title: '거래처 설정', onclick: () => editProject() }, icon('gear'), '설정')),
+      h(
+        'div',
+        { class: 'side-filter' },
+        els.filter,
+        h('button', { class: 'btn small', id: 'edit-project', title: '거래처 설정', onclick: () => editProject() }, icon('gear'), '설정'),
+        h('button', { class: 'btn small', id: 'ledger', title: '장부: 의뢰마다 결과·결재 수·시간·비용', onclick: () => void openLedger(state.projects.find((p) => p.id === state.filter) ?? null, (runId) => void select(runId), toast) }, icon('coin'), '장부'),
+      ),
       h('div', { class: 'side-title' }, '의뢰 게시판'),
       els.list,
       els.footer,

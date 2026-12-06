@@ -237,6 +237,30 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     await expect(service.call('runs.createMany', { projectId: 'nope', goals: ['x'] })).rejects.toThrow(/없는 거래처/);
   });
 
+  it('장부: 의뢰마다 결과·회차·결재 수·시간 (오래된 것부터)', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const a = await service.call('runs.create', { projectId: project.id, goal: '[불합격] 첫 의뢰' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: a.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: a.id, gate: 'final', decision: { action: 'merge' } });
+    await service.driver.whenIdle();
+    const b = await service.call('runs.create', { projectId: project.id, goal: '둘째 의뢰' });
+    await service.driver.whenIdle();
+    await service.call('runs.cancel', { runId: b.id });
+    const rows = await service.call('projects.ledger', { projectId: project.id });
+    expect(rows.map((r) => [r.runId, r.status])).toEqual([
+      [a.id, 'done'],
+      [b.id, 'cancelled'],
+    ]);
+    expect(rows[0]).toMatchObject({ criteria: { pass: 2, total: 2 }, implAttempts: 2, verifyRounds: 2, decisions: 2, escalations: 0, costUsd: null });
+    expect(rows[0]?.activeMs).toBeGreaterThanOrEqual(0);
+    expect(rows[0]?.gateWaitMs).toBeGreaterThanOrEqual(0);
+    expect(rows[1]).toMatchObject({ criteria: null, implAttempts: 0, decisions: 0 });
+    expect(await service.call('projects.ledger', {})).toHaveLength(2);
+  });
+
   it('앱을 다시 열면 결재를 기다리지 않는 끝나지 않은 실행을 이어 간다', async () => {
     const { t, store, service } = setup();
     const project = await addProject(service, t.repo);
