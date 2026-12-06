@@ -49,7 +49,8 @@ body {
 }
 #app {
   display: grid;
-  grid-template-columns: 290px minmax(0, 1fr) 440px;
+  /* 기본 창(1480px)에서는 290px · 440px. 좁은 창(최소 1100px)에서는 양옆이 줄어 가운데 본부 화면이 너무 작아지지 않게 */
+  grid-template-columns: clamp(264px, 19.6vw, 290px) minmax(0, 1fr) clamp(372px, 29.8vw, 440px);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
 }
@@ -460,6 +461,17 @@ dialog {
 .side-filter .btn {
   flex: 1;
   justify-content: center;
+}
+/* 좁은 창에서 왼쪽 칸이 줄어도 단추 글씨가 두 줄로 꺾이지 않게 */
+.side-tools .btn,
+.side-filter .btn {
+  white-space: nowrap;
+}
+@media (max-width: 1400px) {
+  .side-tools .btn,
+  .side-filter .btn {
+    padding-inline: 7px;
+  }
 }
 .side-title {
   margin: 10px 10px 0;
