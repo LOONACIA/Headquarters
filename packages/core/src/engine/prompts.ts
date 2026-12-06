@@ -138,7 +138,9 @@ export type RetryInput =
   | { kind: 'checks'; checks: readonly RetryCheck[] }
   | { kind: 'verify'; failures: readonly VerifyResult[] }
   /** 머지하려고 기본 브랜치를 합침: 충돌 파일이나, 합친 코드에서 실패한 검사 */
-  | { kind: 'sync'; defaultBranch: string; commits: readonly string[]; conflicts: readonly string[]; checks: readonly RetryCheck[] };
+  | { kind: 'sync'; defaultBranch: string; commits: readonly string[]; conflicts: readonly string[]; checks: readonly RetryCheck[] }
+  /** 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
+  | { kind: 'feedback'; feedback: string };
 
 export interface ImplementPromptInput {
   specMarkdown: string;
@@ -223,6 +225,19 @@ ${commits}${conflicts}${checks}끝내기 전에 정해진 검사를 실행해 �
 
 function retrySection(retry: RetryInput): string {
   if (retry.kind === 'sync') return syncSection(retry);
+  if (retry.kind === 'feedback') {
+    return `## 고쳐야 할 문제: 길드장의 수정 요청
+
+정해진 검사와 검증은 통과했지만, 의뢰한 사람이 결과를 직접 보고 아래를 고쳐 달라고 했습니다. 요청을 그대로 반영하세요. 요청이 명세와 어긋나면 요청을 따르고 그 점을 concerns에 적으세요. 고친 동작에 맞게 테스트도 고치거나 더하세요.
+
+${retry.feedback
+  .trim()
+  .split(/\r?\n/)
+  .map((l) => `> ${l}`)
+  .join('\n')}
+
+`;
+  }
   if (retry.kind === 'checks') {
     const parts = retry.checks.map((c) => {
       const tail = c.tail.length > RETRY_OUTPUT_CHARS ? `…${c.tail.slice(-RETRY_OUTPUT_CHARS)}` : c.tail;

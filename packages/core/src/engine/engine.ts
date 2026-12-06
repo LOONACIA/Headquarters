@@ -112,7 +112,8 @@ export function baseDrift(repo: string, defaultBranch: string, head: string): { 
 }
 
 /** merge: 기본 브랜치에 로컬 머지, pr: 브랜치를 push하고 PR (설계 9절) */
-export type FinalDecision = { action: 'merge' } | { action: 'pr' } | { action: 'cancel' };
+/** rework: 길드장이 결과를 보고 고칠 점을 적어 구현 담당에게 다시 맡김 (시험·감정을 다시 거쳐 최종 결재로 돌아옴) */
+export type FinalDecision = { action: 'merge' } | { action: 'pr' } | { action: 'cancel' } | { action: 'rework'; feedback: string };
 
 /** requestCancel 결과 */
 export type CancelResult =
@@ -440,7 +441,9 @@ export class Engine {
     if (gate === 'escalation') {
       const allowed = this.escalationOptions(runId);
       if (!allowed.includes(decision.action as EscalationAction)) throw new Error(`지금 고를 수 없는 행동입니다: ${decision.action} (가능: ${allowed.join(', ')})`);
-    }    // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
+    }
+    if (gate === 'final' && decision.action === 'rework' && !('feedback' in decision && decision.feedback.trim())) throw new Error('고칠 점을 적어 주세요');
+    // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
     if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 의뢰의 차례가 오면 그 결재대로 이어 갑니다');
     this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
   }
@@ -966,6 +969,7 @@ export class Engine {
 
   #retryInput(input: Exclude<ImplementInput, { kind: 'respec' }>, run: Run): RetryInput {
     if (input.kind === 'sync') return { kind: 'sync', defaultBranch: this.#mustProject(run.projectId).defaultBranch, commits: input.commits, conflicts: input.conflicts, checks: input.checks };
+    if (input.kind === 'feedback') return { kind: 'feedback', feedback: input.feedback };
     return input.kind === 'checks' ? { kind: 'checks', checks: input.checks } : { kind: 'verify', failures: input.failures };
   }
 
@@ -1490,6 +1494,18 @@ export class Engine {
     const d = pending.decision as FinalDecision;
     this.emit(run.id, { type: 'gate.decided', gate: 'final', round: run.verifyRound, action: d.action });
     if (d.action === 'cancel') return this.#cancel(run, '최종 결재에서 취소');
+    if (d.action === 'rework') {
+      // 머지하려고 기본 브랜치를 합치던 중이었으면 그 합치기는 접는다 (고친 뒤 머지할 때 다시 합친다)
+      this.#abortSync(run);
+      const { sync: _s, complete: _c, verify: _v, ...rest } = run.stageInput;
+      this.#move(
+        run,
+        'implementing',
+        { implRetries: run.implRetries + 1, stageFloor: this.store.lastStage(run.id)?.id ?? 0, stageInput: { ...rest, implement: { kind: 'feedback', feedback: d.feedback.trim() } } },
+        '길드장이 최종 결재에서 수정을 요청함',
+      );
+      return undefined;
+    }
     this.#move(run, 'completing', { stageInput: { ...run.stageInput, complete: { via: d.action } } });
     return undefined;
   }

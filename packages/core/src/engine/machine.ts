@@ -11,7 +11,7 @@ const FORWARD: Record<RunStatus, readonly RunStatus[]> = {
   checking: ['verifying', 'implementing', 'completing'],
   // done: 단독 실행은 채점(검증)으로 끝난다
   verifying: ['awaiting_final_approval', 'implementing', 'designing', 'verifying', 'done'],
-  awaiting_final_approval: ['completing'],
+  awaiting_final_approval: ['completing', 'implementing'],
   // checking: 기본 브랜치를 충돌 없이 합쳐 검사만 다시. implementing: 합치다 충돌해 구현 담당이 해결
   completing: ['done', 'awaiting_final_approval', 'checking', 'implementing'],
   // 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝)

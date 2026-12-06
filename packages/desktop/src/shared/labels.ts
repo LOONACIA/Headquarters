@@ -90,7 +90,7 @@ export const ESCALATION_KIND_TEXT: Record<string, string> = {
 };
 
 /** 결재에서 고른 것 (호출 응답은 ESCALATION_ACTION_TEXT) */
-export const DECISION_TEXT: Record<string, string> = { approve: '승인', revise: '수정 요청', cancel: '철회', merge: '보상 수령(머지)', pr: '납품(PR)' };
+export const DECISION_TEXT: Record<string, string> = { approve: '승인', revise: '수정 요청', cancel: '철회', merge: '보상 수령(머지)', pr: '납품(PR)', rework: '고쳐 오게 함' };
 export function decisionText(action: string): string {
   return (ESCALATION_ACTION_TEXT as Record<string, { label: string } | undefined>)[action]?.label ?? DECISION_TEXT[action] ?? action;
 }

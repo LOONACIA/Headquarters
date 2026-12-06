@@ -132,6 +132,21 @@ try {
   });
   check('결재를 기다리는 길드원의 말풍선이 방 명패·간판에 가리지 않음', bubbleCover.length === 0, bubbleCover.join(', '));
 
+  // 최종 결재: 고칠 점을 적으면 머지 대신 "고쳐 오게 하기" → 공방·시험장·감정소를 다시 거쳐 최종 결재로
+  const reworkBtn = page.locator('.gate-final button:has-text("고쳐 오게 하기")');
+  const mergeBtn = page.locator('.gate-final button:has-text("보상 수령")');
+  const reworkBefore = [await reworkBtn.isDisabled(), await mergeBtn.isDisabled()];
+  await page.fill('.gate-final textarea', '안내 파일 끝에 빈 줄을 하나 더 넣어 주세요');
+  const typed = [await reworkBtn.isDisabled(), await mergeBtn.isDisabled()];
+  check('최종 결재: 고칠 점을 적으면 머지 대신 고쳐 오게 하기', reworkBefore.join() === 'true,false' && typed.join() === 'false,true', `before=${reworkBefore} typed=${typed}`);
+  await reworkBtn.click();
+  // 결재 패널이 내려갔다가(공방으로) 감정 2회차를 마치고 다시 올라와야 한다
+  await page.waitForSelector('.gate-final', { state: 'detached', timeout: 30_000 });
+  await page.waitForSelector('.gate-final', { timeout: 90_000 });
+  const reworked = await page.locator('.detail .run-meta, .detail dl').first().innerText().catch(() => page.locator('.detail').innerText());
+  const reworkLog = await page.locator('.tab-body').innerText().catch(() => '');
+  check('고쳐 오게 한 의뢰가 시험·감정을 다시 거쳐 최종 결재로 돌아옴', /구현\s*2회차/.test(reworked) && /감정\s*2회차/.test(reworked) && /최종 결재: 고쳐 오게 함/.test(reworkLog), reworked.replace(/\s+/g, ' '));
+
   // 최종 결재: 머지 (확인 상자)
   await page.click('.gate-final button:has-text("보상 수령")');
   await page.click('dialog.ask [data-role=ok]');
@@ -323,9 +338,9 @@ lint=node -e "process.exit(0)"`);
   const ledgerText = await page.locator('dialog .ledger-summary').innerText();
   const firstRow = await page.locator('dialog .ledger-row >> nth=0').innerText();
   check(
-    '장부: 8건, 첫 줄은 처음 의뢰(완료·재작업 없음), 불합격 의뢰는 구현 2회',
-    /의뢰 8건/.test(ledgerText) && /완료 1/.test(ledgerText) && /재작업 없이 합격 1\/1건/.test(ledgerText) && /의뢰 완료/.test(firstRow) && (await page.locator('dialog .ledger-row.first-try').count()) === 1 && /1·2·2/.test(await page.locator('dialog .ledger-row:has-text("내용을 빠뜨리는")').innerText()),
-    ledgerText.replace(/\n/g, ' / '),
+    '장부: 8건, 첫 줄은 처음 의뢰(완료, 최종 결재에서 고쳐 오게 해서 구현·감정 2회), 불합격 의뢰는 구현 2회',
+    /의뢰 8건/.test(ledgerText) && /완료 1/.test(ledgerText) && /재작업 없이 합격 0\/1건/.test(ledgerText) && /의뢰 완료/.test(firstRow) && /·2·2/.test(firstRow) && (await page.locator('dialog .ledger-row.first-try').count()) === 0 && /1·2·2/.test(await page.locator('dialog .ledger-row:has-text("내용을 빠뜨리는")').innerText()),
+    `${ledgerText.replace(/\n/g, ' / ')} // 첫 줄: ${firstRow.replace(/\s+/g, ' ')}`,
   );
   const syncedRow = await page.locator('dialog .ledger-row:has-text("여관에서 쉬었다가")').innerText();
   check('장부: 기본 브랜치와 합치다 푼 충돌은 구현 횟수에 넣지 않고 ⇄로 표시', /1·1·2 ⇄/.test(syncedRow), syncedRow.replace(/\s+/g, ' '));

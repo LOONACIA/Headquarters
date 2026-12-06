@@ -235,6 +235,20 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
   const merge = h('button', { class: `btn ${info.completion === 'merge' ? 'primary' : ''}` }, icon('coin'), '보상 수령 (로컬 머지)') as HTMLButtonElement;
   const pr = h('button', { class: `btn ${info.completion === 'pr' ? 'primary' : ''}`, disabled: info.remote === null, title: info.remote ? `${info.remote}에 push하고 PR을 만듭니다` : '원격 저장소가 없어 PR을 만들 수 없습니다' }, icon('report'), '납품 (PR 만들기)') as HTMLButtonElement;
   const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
+  const implementer = agentName(d.run.config.roles.implement);
+  const feedback = h('textarea', { class: 'input', rows: 2, placeholder: `적으면 ${josa(implementer, '이', '가')} 고친 뒤 시험·감정을 다시 거쳐 돌아옵니다` }) as HTMLTextAreaElement;
+  const rework = h('button', { class: 'btn' }, icon('quill'), '고쳐 오게 하기') as HTMLButtonElement;
+  const syncButtons = () => {
+    const wants = feedback.value.trim() !== '';
+    rework.disabled = !wants;
+    merge.disabled = wants;
+    pr.disabled = wants || info.remote === null;
+  };
+  feedback.oninput = syncButtons;
+  syncButtons();
+  rework.onclick = () => {
+    void act(rework, ctx, () => decide(runId, { gate: 'final', decision: { action: 'rework', feedback: feedback.value.trim() } }), `${implementer}에게 고칠 점을 넘겼습니다`);
+  };
   merge.onclick = async () => {
     if (await ask(`${josa(info.branch, '을', '를')} 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
   };
@@ -255,7 +269,8 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     implNotesBox(info, agentName(d.run.config.roles.implement)),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
-    h('div', { class: 'buttons gate-actions' }, merge, pr, cancel),
+    h('label', { class: 'field' }, h('span', null, '고칠 점 (선택)'), feedback),
+    h('div', { class: 'buttons gate-actions' }, merge, pr, rework, cancel),
   );
 }
 

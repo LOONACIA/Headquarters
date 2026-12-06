@@ -168,7 +168,9 @@ export type ImplementInput =
   /** 설계 복귀 뒤 새 스레드로, 남아 있는 코드를 새 명세에 맞춤 */
   | { kind: 'respec' }
   /** 머지하려고 기본 브랜치를 합치다 충돌했거나, 합친 코드가 검사에 실패함. 구현 재시도 수에는 넣지 않는다 */
-  | { kind: 'sync'; target: string; commits: string[]; conflicts: string[]; checks: CheckVerdict[] };
+  | { kind: 'sync'; target: string; commits: string[]; conflicts: string[]; checks: CheckVerdict[] }
+  /** 검사와 감정은 통과했지만 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
+  | { kind: 'feedback'; feedback: string };
 
 /** 다음 단계에 넘길 입력. 단계가 성공하면 지운다 */
 export interface StageInput {

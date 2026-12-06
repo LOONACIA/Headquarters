@@ -196,7 +196,7 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     for (const c of info.implNotes.concerns) say(`  - ${c}`);
     for (const c of info.implNotes.unfinished) say(`  - ${c.id} (${c.status === 'partial' ? '일부' : '못 함'}) ${c.note}`);
   }
-  say(`\n[m] 기본 브랜치에 머지${def('merge')}  [p] PR 만들기${def('pr')}${info.remote ? '' : ' (원격 없음)'}  [d] diff 보기  [c] 취소  [q] 나중에`);
+  say(`\n[m] 기본 브랜치에 머지${def('merge')}  [p] PR 만들기${def('pr')}${info.remote ? '' : ' (원격 없음)'}  [r] 고쳐 오게 하기  [d] diff 보기  [c] 취소  [q] 나중에`);
   for (;;) {
     const c = (await ask(rl, '> ')).toLowerCase();
     if (c === 'm' || c === 'p') {
@@ -214,8 +214,14 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
       }
       continue;
     }
+    if (c === 'r') {
+      const feedback = (await ask(rl, '고칠 점 (한 줄, 비우면 돌아감): ')).trim();
+      if (!feedback) continue;
+      engine.submitDecision(run.id, 'final', { action: 'rework', feedback });
+      return 'submitted';
+    }
     if (c === 'q') return 'later';
-    say('m, p, d, c, q 중에서 고르세요');
+    say('m, p, r, d, c, q 중에서 고르세요');
   }
 }
 

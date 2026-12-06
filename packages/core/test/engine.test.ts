@@ -5,6 +5,31 @@ import { appPaths, Engine, git, LeaseError, PROGRESS_LANGUAGE, type DesignOutput
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS, summarize } from './harness.js';
 
 describe('엔진 정상 경로', () => {
+  it('최종 결재에서 고칠 점을 적어 돌려보내면 구현 담당이 같은 세션에서 고치고, 시험·감정을 다시 거쳐 최종 결재로 돌아온다', async () => {
+    const h = harness();
+    const run = h.engine.createRun('sample', '장바구니에 전체 수량을 세는 itemCount를 추가해 줘');
+    await h.engine.advance(run.id);
+    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+    expect(await h.engine.advance(run.id)).toMatchObject({ gate: 'final' });
+
+    expect(() => h.engine.submitDecision(run.id, 'final', { action: 'rework', feedback: '  ' })).toThrow('고칠 점을 적어 주세요');
+    h.engine.submitDecision(run.id, 'final', { action: 'rework', feedback: '목록 마지막 열이 잘립니다.\n열 너비를 줄여 주세요' });
+    expect(await h.engine.advance(run.id)).toMatchObject({ status: 'awaiting_final_approval', gate: 'final' });
+
+    expect(h.codex.requests).toHaveLength(2);
+    expect(h.codex.requests[1]?.resumeSessionId).toBe('codex-session-1');
+    expect(h.codex.requests[1]?.prompt).toContain('## 고쳐야 할 문제: 길드장의 수정 요청');
+    expect(h.codex.requests[1]?.prompt).toContain('> 목록 마지막 열이 잘립니다.\n> 열 너비를 줄여 주세요');
+    expect(h.agy.requests).toHaveLength(2);
+    const after = h.store.getRun(run.id);
+    expect(after).toMatchObject({ implAttempt: 2, verifyRound: 2 });
+    expect(after?.stageInput.implement).toBeUndefined();
+    expect(summarize(h.events)).toEqual(expect.arrayContaining(['decided:final:rework']));
+
+    h.engine.submitDecision(run.id, 'final', { action: 'merge' });
+    expect((await h.engine.advance(run.id)).status).toBe('done');
+  }, 90_000);
+
   it('최종 결재에 구현 담당이 남긴 걱정거리와 다 못 했다고 적은 기준을 보여 준다', async () => {
     const h = harness();
     h.codex.setHandler(() => ({
