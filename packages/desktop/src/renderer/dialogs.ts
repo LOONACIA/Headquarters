@@ -63,7 +63,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       many,
       list.length > 1
         ? [
-            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로, 앞 의뢰가 끝나면(머지·철회) 다음 의뢰를 시작합니다.`),
+            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로 접수해 함께 진행합니다. 앞 의뢰의 결과가 필요한 의뢰는 앞 의뢰가 머지된 뒤에 붙이세요.`),
             h('ol', { class: 'goal-list' }, list.map((g) => h('li', null, goalHeadline(g)))),
           ]
         : h('p', { class: 'hint' }, '여러 의뢰를 한 번에 붙이려면 의뢰 사이에 --- 만 있는 줄을 넣으세요.'),
@@ -85,7 +85,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       const runs = list.length === 1 ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string })] : await api.call('runs.createMany', { projectId: select.value, goals: list });
       const first = runs[0] as Run;
       dlg.close();
-      toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터 차례로` : `의뢰를 접수했습니다: ${first.id}`);
+      toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터` : `의뢰를 접수했습니다: ${first.id}`);
       onCreated(first);
     } catch (e) {
       toast('error', errorText(e));

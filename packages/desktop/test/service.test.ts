@@ -229,9 +229,9 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect(runs.map((r) => r.goal)).toEqual(['첫 의뢰', '둘째 의뢰', '셋째 의뢰']);
     await service.driver.whenIdle();
     const [a, b, c] = runs.map((r) => store.getRun(r.id));
-    expect([a?.status, b?.status, c?.status]).toEqual(['awaiting_design_approval', 'queued', 'queued']);
-    const list = await service.call('runs.list', {});
-    expect(list.filter((x) => x.driving === 'waiting').map((x) => x.waitingFor)).toEqual([a?.id, a?.id]);
+    // 서로 기다리지 않는다: 동시 진행 수(1)만큼씩 차례로 설계까지 가고, 모두 같은 base에서 갈라진다
+    expect([a?.status, b?.status, c?.status]).toEqual(['awaiting_design_approval', 'awaiting_design_approval', 'awaiting_design_approval']);
+    expect(new Set([a?.baseCommit, b?.baseCommit, c?.baseCommit]).size).toBe(1);
     await expect(service.call('runs.createMany', { projectId: project.id, goals: [' ', ''] })).rejects.toThrow(/붙일 의뢰가 없습니다/);
     await expect(service.call('runs.createMany', { projectId: project.id, goals: Array.from({ length: 21 }, (_, i) => `의뢰 ${i}`) })).rejects.toThrow(/20건까지/);
     await expect(service.call('runs.createMany', { projectId: 'nope', goals: ['x'] })).rejects.toThrow(/없는 거래처/);

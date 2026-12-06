@@ -1,7 +1,7 @@
 // 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 길드원(HQ_FAKE_AGENTS=1)과 임시 저장소로
 // 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고, 거래처 설정을 고친 뒤
 // 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 단계 다시)를 거친 뒤
-// (그 사이에 같은 거래처의 다음 의뢰가 앞 의뢰를 기다리는지, 기본 브랜치가 앞으로 가면 최종 결재에 알리는지도 본다)
+// (그 사이에 같은 거래처의 다음 의뢰가 앞 의뢰를 기다리지 않는지, 기본 브랜치가 앞으로 가면 최종 결재에 알리는지도 본다)
 // 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
 // usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -282,7 +282,7 @@ lint=node -e "process.exit(0)"`);
   await page.click('dialog >> button:has-text("닫기")');
   await page.waitForSelector('dialog', { state: 'detached' });
 
-  // 여러 건 한 번에: "---" 줄로 나누면 차례로 접수하고, 뒤 의뢰는 앞 의뢰를 기다린다
+  // 여러 건 한 번에: "---" 줄로 나누면 차례로 접수해 함께 진행한다
   await page.click('#new-run');
   await page.fill('dialog textarea', '안내 파일 첫째\n---\n안내 파일 둘째\n---\n안내 파일 셋째');
   check(
@@ -292,16 +292,13 @@ lint=node -e "process.exit(0)"`);
   await shot(page, 'many-dialog');
   await page.click('dialog button.primary');
   await page.waitForSelector('dialog', { state: 'detached' });
-  await page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 2, null, { timeout: 10_000 });
-  check('여러 건: 8건, 뒤 두 건은 앞 의뢰 기다림', (await page.locator('.run-card').count()) === 8);
+  await page.waitForFunction(() => document.querySelectorAll('.run-card').length === 8, null, { timeout: 10_000 });
+  check('여러 건: 8건 접수', true);
   const openOrder = await page.locator('.run-list > .run-card .run-goal').allInnerTexts();
   check('여러 건: 진행 중인 의뢰는 붙인 순서대로 (처리 순서)', openOrder.join('|') === '안내 파일 첫째|안내 파일 둘째|안내 파일 셋째', openOrder.join(' | '));
-  await page.waitForSelector('.gate-design', { timeout: 60_000 });
+  await page.waitForFunction(() => document.querySelectorAll('.run-list > .run-card .gate-dot').length === 3, null, { timeout: 60_000 });
+  check('여러 건: 셋 다 서로 기다리지 않고 설계 결재까지', true);
   await shot(page, 'many-board');
-  await page.click('.gate-design button:has-text("의뢰 철회")');
-  await page.click('dialog.ask [data-role=ok]');
-  await page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 1, null, { timeout: 30_000 });
-  check('여러 건: 첫째를 철회하면 둘째가 시작하고 셋째는 둘째를 기다림', true);
 
   // 장부: 의뢰마다 결과·회차·결재 수. 줄을 누르면 그 의뢰로 간다
   await page.click('#ledger');
@@ -331,8 +328,8 @@ lint=node -e "process.exit(0)"`);
   await again.page.waitForSelector('.room-vault.celebrate', { timeout: 20_000 });
   await shot(again.page, 'reopened');
   check('다시 열면 완료 장면 복원', true);
-  await again.page.waitForFunction(() => document.querySelectorAll('.run-card .chip.wait').length === 1, null, { timeout: 20_000 });
-  check('다시 열어도 셋째 의뢰는 앞 의뢰를 기다림', true);
+  await again.page.waitForFunction(() => document.querySelectorAll('.run-list > .run-card .gate-dot').length === 3, null, { timeout: 20_000 });
+  check('다시 열어도 설계 결재를 기다리는 의뢰 3건', true);
   await again.app.close();
   check('화면 오류 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
 } catch (e) {
