@@ -2176,6 +2176,10 @@ tr.st-running td {
 .ledger-row {
   cursor: pointer;
 }
+/* 값은 한 줄로 (의뢰 완료, 7분 24초가 두 줄로 꺾이면 줄이 두 배로 높아진다). 의뢰·거래처 칸만 줄여 맞춘다 */
+.ledger-row td {
+  white-space: nowrap;
+}
 .ledger-row:hover td {
   background: rgba(255, 255, 255, 0.05);
 }
@@ -2186,7 +2190,7 @@ tr.st-running td {
   box-shadow: inset 3px 0 0 var(--good);
 }
 .ledger-goal {
-  max-width: 300px;
+  max-width: 230px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
