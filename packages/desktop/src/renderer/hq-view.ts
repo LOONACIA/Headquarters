@@ -105,8 +105,9 @@ export class HqView {
     const { clientWidth: w, clientHeight: hh } = this.el;
     if (!w || !hh) return;
     const k = Math.min(w / STAGE_W, hh / STAGE_H);
-    // 좁게 줄어든 본부에서는 이름표의 역할(· 대장장이)을 숨겨 이름표끼리 덜 겹치게
-    this.el.classList.toggle('compact', k < 1);
+    // 좁게 줄어든 본부에서는 이름표의 역할(· 대장장이)을 숨겨 이름표끼리 덜 겹치게.
+    // 무대는 도트 한 칸이 2px이라 k가 작다: 기본 창(1480px)·1366px 창은 0.6을 넘고, 최소 창(1100px)은 약 0.45
+    this.el.classList.toggle('compact', k < 0.6);
     this.#stageEl.style.transform = `translate(${Math.round((w - STAGE_W * k) / 2)}px, ${Math.round((hh - STAGE_H * k) / 2)}px) scale(${k})`;
   }
 
