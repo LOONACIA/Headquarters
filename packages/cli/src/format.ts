@@ -64,6 +64,10 @@ export function describeEvent(e: HqEvent): string | undefined {
       const label = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '끔' }[e.state];
       return `${e.state === 'failed' ? '✗' : '◌'} 개발 서버 ${label}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
     }
+    case 'app.window': {
+      const label = { starting: '띄우는 중', captured: '찍음', failed: '찍지 못함' }[e.state];
+      return `${e.state === 'failed' ? '✗' : '◌'} 앱 첫 화면 ${label}: ${e.command}${e.detail ? ` — ${e.detail}` : ''}`;
+    }
     case 'e2e.result':
       return `${e.pass ? '✓' : '✗'} E2E ${e.id} (${(e.durationMs / 1000).toFixed(1)}초)${e.error ? ` — ${e.error}` : ''}`;
     case 'pr.created':

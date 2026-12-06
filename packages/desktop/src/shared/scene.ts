@@ -239,6 +239,10 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     case 'devserver':
       s.devServer = e.state;
       break;
+    // 데스크톱 앱 첫 화면: 시험장의 등을 같이 쓴다 (찍고 나면 앱을 끄므로 꺼진 등)
+    case 'app.window':
+      s.devServer = e.state === 'captured' ? 'stopped' : e.state;
+      break;
     case 'limit.paused': {
       s.limit = { agent: e.agent, resetAt: e.resetAt ?? null };
       const a = s.agents[e.agent];

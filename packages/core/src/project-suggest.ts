@@ -3,12 +3,13 @@
 import path from 'node:path';
 import { FULL_ISOLATION, type AgentAdapter, type AgentEvent, type IsolationOptions, type LimitInfo } from './agent.js';
 import { projectSuggestPrompt } from './engine/prompts.js';
-import { agentJsonSchema, CheckSchema, DevServerSchema, formatZodError, ProjectSuggestionSchema, type CheckConfig, type DevServerConfig } from './schemas.js';
+import { agentJsonSchema, CheckSchema, DesktopAppSchema, DevServerSchema, formatZodError, ProjectSuggestionSchema, type CheckConfig, type DesktopAppConfig, type DevServerConfig } from './schemas.js';
 
 export interface ProjectSuggestionResult {
   setupCommand: string | null;
   checks: (CheckConfig & { why: string })[];
   devServer: DevServerConfig | null;
+  desktopApp: DesktopAppConfig | null;
   notes: string;
   /** 제안에서 뺀 항목과 이유 */
   dropped: string[];
@@ -76,6 +77,12 @@ function clean(s: (typeof ProjectSuggestionSchema)['_output']): Omit<ProjectSugg
     if (d.success) devServer = d.data;
     else dropped.push(`개발 서버: ${formatZodError(d.error)}`);
   }
+  let desktopApp: DesktopAppConfig | null = null;
+  if (s.desktopApp) {
+    const d = DesktopAppSchema.safeParse({ command: s.desktopApp.command.trim() });
+    if (d.success) desktopApp = d.data;
+    else dropped.push(`데스크톱 앱: ${formatZodError(d.error)}`);
+  }
   const setup = s.setupCommand?.trim();
-  return { setupCommand: setup ? setup : null, checks, devServer, notes: s.notes.trim(), dropped };
+  return { setupCommand: setup ? setup : null, checks, devServer, desktopApp, notes: s.notes.trim(), dropped };
 }

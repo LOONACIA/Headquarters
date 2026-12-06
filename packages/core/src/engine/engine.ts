@@ -36,6 +36,8 @@ import {
 import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
 import { acquireDevServerPort, startDevServer, type DevServerHandle } from '../e2e/devserver.js';
 import { ChromeE2e, type E2eDriver, type RunnerTestResult } from '../e2e/driver.js';
+import { windowsAppCapture, type AppWindowDriver } from '../e2e/window.js';
+import { cleanEnv } from '../proc.js';
 import type { AppPaths } from '../paths.js';
 import {
   agentJsonSchema,
@@ -65,6 +67,7 @@ import {
   verifyPrompt,
   type BaselineFailure,
   type Guideline,
+  type AppWindowContext,
   type RetryInput,
   type VerifyPromptInput,
 } from './prompts.js';
@@ -183,6 +186,8 @@ export interface EngineDeps {
   e2e?: E2eDriver;
   /** PR 만들기 (기본: 설치된 gh) */
   pr?: PrDriver;
+  /** 데스크톱 앱 첫 화면 찍기 (기본: Windows PrintWindow) */
+  appWindow?: AppWindowDriver;
 }
 
 /** 다른 프로세스의 heartbeat가 이보다 오래되면 죽은 것으로 본다 */
@@ -220,6 +225,9 @@ interface E2eReport {
   /** 테스트를 쓸 때 검증자가 남긴 메모 */
   notes: string;
 }
+
+/** report-N.json의 window 절: 데스크톱 앱 첫 화면 (경로는 run 폴더 기준) */
+type AppWindowReport = { command: string; log: string } & ({ screenshot: string; title: string; width: number; height: number; readyMs: number; blank: boolean } | { error: string });
 
 type VerifyRun = { stop: AdvanceResult | undefined } | { data: VerifyOutput; model: string | null; verifierModifiedFiles: boolean; e2e?: E2eReport };
 
@@ -351,6 +359,7 @@ export class Engine {
   /** 이 인스턴스에서 진행 중인 실행 (같은 프로세스에서 취소를 바로 전하려고) */
   readonly #active = new Map<string, AbortController>();
   readonly #e2e: E2eDriver;
+  readonly #appWindow: AppWindowDriver;
   readonly #listeners = new Set<(e: StoredEvent) => void>();
   /** 활동 이벤트 묶기: 에이전트별 마지막 발행 */
   readonly #lastActivity = new Map<string, { activity: string; at: number }>();
@@ -364,6 +373,7 @@ export class Engine {
     this.#isAlive = deps.isAlive ?? defaultIsAlive;
     this.#processImage = deps.processImage ?? defaultProcessImage;
     this.#e2e = deps.e2e ?? new ChromeE2e();
+    this.#appWindow = deps.appWindow ?? windowsAppCapture;
     this.#pr = deps.pr ?? new GhCli();
   }
 
@@ -763,6 +773,7 @@ export class Engine {
       checks: run.config.checks,
       e2eAvailable: run.config.devServer !== null,
       e2eTestSec: run.config.timeouts.e2eTestSec,
+      appWindow: run.config.desktopApp != null,
       ...(previous ? { previous } : {}),
       ...(revise ? { answers: revise.answers } : {}),
       ...(feedback ? { feedback } : {}),
@@ -1167,6 +1178,10 @@ export class Engine {
       ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
       ...(guildRequests.length ? { guildRequests } : {}),
     };
+    // 데스크톱 앱: 감정 전에 첫 창을 찍어 감정사에게 준다
+    const shot = await this.#captureWindow(run, stage, signal);
+    if (shot === 'aborted') return this.#interrupted(run, stage);
+    if (shot) context.appWindow = shot.context;
     // e2e 기준이 있고 개발 서버가 설정되어 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
     const useE2e = run.config.devServer !== null && spec.criteria.some((c) => c.verify === 'e2e');
     const v = useE2e ? await this.#verifyE2e(run, stage, context, signal) : await this.#verifyReview(run, stage, context, signal);
@@ -1210,6 +1225,7 @@ export class Engine {
       })),
       results,
       ...(v.e2e ? { e2e: v.e2e } : {}),
+      ...(shot ? { window: shot.report } : {}),
       notes: v.data.notes,
       integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles: v.verifierModifiedFiles },
       verifier: { agent: run.config.roles.verify, model: v.model },
@@ -1303,6 +1319,46 @@ export class Engine {
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     return this.#stageFailed(run, stage, r.message);
+  }
+
+  /**
+   * 데스크톱 앱: 실행 명령으로 앱을 띄워 첫 창을 찍고 끈다. 찍지 못하면 이유(앱 출력 끝부분 포함)를 감정사에게 넘긴다.
+   * 시작하자마자 죽는 것도 결함일 수 있어 단계를 실패시키지 않고 감정사가 판정하게 한다.
+   */
+  async #captureWindow(run: Run, stage: Stage, signal: AbortSignal | undefined): Promise<{ context: AppWindowContext; report: AppWindowReport } | 'aborted' | undefined> {
+    const app = run.config.desktopApp;
+    if (!app) return undefined;
+    const runRoot = this.paths.run(run.id).root;
+    const dir = this.paths.run(run.id).e2e(stage.round);
+    const rel = (f: string) => path.relative(runRoot, f).replaceAll('\\', '/');
+    const outFile = path.join(dir, `window-s${stage.id}.png`);
+    const logFile = path.join(dir, `app-s${stage.id}.log`);
+    // 앱 데이터 폴더는 회차마다 빈 폴더로: 감정 전의 코드가 사용자의 실제 데이터를 읽거나 고치지 않게 (처음 실행한 화면)
+    const appData = path.join(dir, `appdata-s${stage.id}`);
+    mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
+    mkdirSync(path.join(appData, 'Local'), { recursive: true });
+    this.emit(run.id, { type: 'app.window', state: 'starting', command: app.command });
+    try {
+      const s = await this.#appWindow.capture({
+        command: app.command,
+        cwd: this.#worktree(run),
+        outFile,
+        logFile,
+        timeoutMs: run.config.timeouts.appWindowSec * 1000,
+        env: cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') }),
+        ...(signal ? { signal } : {}),
+      });
+      this.emit(run.id, { type: 'app.window', state: 'captured', command: app.command, detail: `"${s.title}" ${s.width}×${s.height}, ${(s.readyMs / 1000).toFixed(1)}초${s.blank ? ', 한 가지 색뿐' : ''}` });
+      return {
+        context: { command: app.command, file: s.file, title: s.title, width: s.width, height: s.height, blank: s.blank },
+        report: { command: app.command, log: rel(logFile), screenshot: rel(s.file), title: s.title, width: s.width, height: s.height, readyMs: s.readyMs, blank: s.blank },
+      };
+    } catch (e) {
+      if (isAbort(e)) return 'aborted';
+      const error = errMessage(e);
+      this.emit(run.id, { type: 'app.window', state: 'failed', command: app.command, detail: oneLine(error, 300) });
+      return { context: { command: app.command, error }, report: { command: app.command, log: rel(logFile), error } };
+    }
   }
 
   /** 리뷰만: 한 번 호출로 판정 */

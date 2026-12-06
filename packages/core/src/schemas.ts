@@ -99,12 +99,20 @@ export const DevServerSchema = z.object({
 });
 export type DevServerConfig = z.infer<typeof DevServerSchema>;
 
+export const DesktopAppSchema = z.object({
+  /** worktree에서 앱을 띄우는 명령. 정해진 검사(빌드) 뒤에 실행된다 (예: "dotnet run --project src/App --no-build") */
+  command: z.string().min(1),
+});
+export type DesktopAppConfig = z.infer<typeof DesktopAppSchema>;
+
 export const ProjectConfigSchema = z.object({
   /** worktree를 만든 뒤 먼저 실행하는 설치 명령 (예: npm ci) */
   setupCommand: z.string().nullable().default(null),
   checks: z.array(CheckSchema).default([]),
   /** E2E용 개발 서버. 검증 회차마다 worktree에서 띄우고, url이 응답하면 테스트를 돌린 뒤 끈다 (설계 7.2절) */
   devServer: DevServerSchema.nullable().default(null),
+  /** 데스크톱 앱: 감정 회차마다 worktree에서 띄워 첫 창을 찍고 끈다. 감정사와 길드장이 화면을 본다 */
+  desktopApp: DesktopAppSchema.nullable().default(null),
   roles: z
     .object({ design: AgentIdSchema, implement: AgentIdSchema, verify: AgentIdSchema })
     .default({ design: 'claude-code', implement: 'codex', verify: 'antigravity' }),
@@ -124,6 +132,8 @@ export const ProjectConfigSchema = z.object({
       devServerSec: z.number().int().positive().default(120),
       /** E2E 테스트 하나의 시간 제한 */
       e2eTestSec: z.number().int().positive().default(30),
+      /** 데스크톱 앱 창이 나타날 때까지 기다리는 시간 */
+      appWindowSec: z.number().int().positive().default(60),
     })
     .prefault({}),
   isolation: z.partialRecord(AgentIdSchema, IsolationSchema).default({}),
@@ -182,6 +192,8 @@ export const ProjectSuggestionSchema = z.object({
   checks: z.array(z.object({ name: z.string(), command: z.string(), why: z.string() })),
   /** 화면이 있는 웹 앱일 때만 */
   devServer: z.object({ command: z.string(), url: z.string() }).nullable(),
+  /** 창을 띄우는 데스크톱 앱일 때만 */
+  desktopApp: z.object({ command: z.string() }).nullable(),
   notes: z.string(),
 });
 export type ProjectSuggestion = z.infer<typeof ProjectSuggestionSchema>;

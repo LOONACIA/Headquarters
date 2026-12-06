@@ -116,6 +116,7 @@ describe('스키마', () => {
       setupCommand: null,
       checks: [],
       devServer: null,
+      desktopApp: null,
       roles: { design: 'claude-code', implement: 'codex', verify: 'antigravity' },
       maxImplRetries: 3,
       completion: 'merge',

@@ -29,8 +29,8 @@ export const PROJECT_HELP = `사용법:
   hq project show [ID]                  설정 보기 (기본: 현재 폴더의 프로젝트)
   hq project edit [ID]                  설정을 편집기로 고치기 (저장할 때 검사)
 
-add: 설정 옵션(--setup, --check, --dev-server)을 주지 않으면 Claude가 저장소를 읽고(읽기 전용)
-설치 명령, 검사, 개발 서버를 제안합니다. 확인하고 고친 뒤 등록합니다.
+add: 설정 옵션(--setup, --check, --dev-server, --desktop-app)을 주지 않으면 Claude가 저장소를 읽고(읽기 전용)
+설치 명령, 검사, 개발 서버, 데스크톱 앱 실행 명령을 제안합니다. 확인하고 고친 뒤 등록합니다.
 
 add 옵션:
   --id <ID>                 프로젝트 ID (기본: 폴더 이름에서 만듦)
@@ -40,6 +40,8 @@ add 옵션:
   --check <이름>=<명령>     정해진 검사 (여러 번 쓸 수 있음, 예: --check test="npm test")
   --dev-server <명령>       E2E용 개발 서버 명령 (예: "npm run dev -- --port 5199 --strictPort")
   --dev-url <주소>          개발 서버 주소 (예: http://localhost:5199/). --dev-server와 함께
+  --desktop-app <명령>      데스크톱 앱을 띄우는 명령. 감정할 때마다 첫 창을 찍어 감정사에게 보여 줌
+                            (예: "dotnet run --project src/App --no-build", Windows 전용)
   --completion <값>         merge | pr (기본: merge)
   --default-branch <이름>   기본 브랜치 (기본: 자동 감지)`;
 
@@ -83,6 +85,7 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
       'default-branch': { type: 'string' },
       'dev-server': { type: 'string' },
       'dev-url': { type: 'string' },
+      'desktop-app': { type: 'string' },
       'no-suggest': { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
     },
@@ -98,7 +101,7 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
   const completion = values.completion ? { completion: values.completion } : {};
 
   let config: ProjectConfig;
-  const manual = values.setup !== undefined || (values.check?.length ?? 0) > 0 || values['dev-server'] !== undefined;
+  const manual = values.setup !== undefined || (values.check?.length ?? 0) > 0 || values['dev-server'] !== undefined || values['desktop-app'] !== undefined;
   if (manual || values['no-suggest']) {
     const checks = (values.check ?? []).map((c) => {
       const i = c.indexOf('=');
@@ -109,6 +112,7 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
       setupCommand: values.setup ?? null,
       checks,
       ...(values['dev-server'] ? { devServer: { command: values['dev-server'], url: values['dev-url'] } } : {}),
+      ...(values['desktop-app'] ? { desktopApp: { command: values['desktop-app'] } } : {}),
       ...completion,
     });
   } else {
@@ -127,11 +131,11 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
   return 0;
 }
 
-type PartialConfig = Pick<ProjectConfig, 'setupCommand' | 'checks' | 'devServer'>;
+type PartialConfig = Pick<ProjectConfig, 'setupCommand' | 'checks' | 'devServer' | 'desktopApp'>;
 
 /** Claude 제안을 받아 보여 주고, 사람이 고른 설정을 돌려준다. 제안을 받지 못하면 빈 설정 */
 async function suggestAndConfirm(ctx: Context, repo: string, id: string, accept: boolean): Promise<PartialConfig | 'quit'> {
-  const empty: PartialConfig = { setupCommand: null, checks: [], devServer: null };
+  const empty: PartialConfig = { setupCommand: null, checks: [], devServer: null, desktopApp: null };
   console.log('Claude가 저장소를 읽고 설정을 제안합니다 (읽기 전용, 보통 1~3분)…');
   const adapters = createAdapters({ agy: { appHome: ctx.paths.agentHome('agy') } });
   const logDir = path.join(ctx.paths.root, 'project-suggest', `${id}-${Date.now()}`);
@@ -151,7 +155,7 @@ async function suggestAndConfirm(ctx: Context, repo: string, id: string, accept:
   }
   const s = r.suggestion;
   await showSuggestion(s);
-  const config: PartialConfig = { setupCommand: s.setupCommand, checks: s.checks.map(({ name, command }) => ({ name, command })), devServer: s.devServer };
+  const config: PartialConfig = { setupCommand: s.setupCommand, checks: s.checks.map(({ name, command }) => ({ name, command })), devServer: s.devServer, desktopApp: s.desktopApp };
   if (accept) {
     console.log('\n(제안대로 등록)');
     return config;
@@ -200,6 +204,7 @@ async function showSuggestion(s: ProjectSuggestionResult): Promise<void> {
     console.log(`  개발 서버: ${s.devServer.command}\n      주소 ${s.devServer.url}`);
     if (await portInUse(s.devServer.url)) console.log('      ! 지금 그 포트를 다른 프로그램이 쓰고 있습니다. 검증할 때 이 포트가 비어 있어야 합니다');
   } else console.log('  개발 서버: (없음, E2E 검증을 하지 않음)');
+  if (s.desktopApp) console.log(`  데스크톱 앱: ${s.desktopApp.command}\n      감정할 때마다 첫 창을 찍어 감정사에게 보여 줍니다`);
   if (s.notes) console.log(`  메모: ${s.notes}`);
   for (const d of s.dropped) console.log(`  ! 뺀 항목 — ${d}`);
 }
@@ -215,7 +220,7 @@ function editConfig(appRoot: string, id: string, config: PartialConfig): Partial
     if (!text.trim()) return null;
     try {
       const c = parseConfig(JSON.parse(text));
-      return { setupCommand: c.setupCommand, checks: c.checks, devServer: c.devServer };
+      return { setupCommand: c.setupCommand, checks: c.checks, devServer: c.devServer, desktopApp: c.desktopApp };
     } catch (e) {
       console.error(e instanceof CliError ? e.message : `JSON이 올바르지 않습니다: ${(e as Error).message}`);
       console.error('편집기를 다시 엽니다. 그만두려면 파일 내용을 모두 지우고 저장하세요.');

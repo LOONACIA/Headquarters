@@ -113,6 +113,7 @@ function projectForm() {
   const checks = h('textarea', { class: 'input mono', rows: 3, placeholder: 'test=npm test\nbuild=npm run build' }) as HTMLTextAreaElement;
   const devCmd = h('input', { class: 'input mono', placeholder: '예: npm run dev -- --port 5199 --strictPort (없으면 비움)' }) as HTMLInputElement;
   const devUrl = h('input', { class: 'input mono', placeholder: '예: http://127.0.0.1:5199' }) as HTMLInputElement;
+  const appCmd = h('input', { class: 'input mono', placeholder: '예: dotnet run --project src/App --no-build (없으면 비움)' }) as HTMLInputElement;
   const completion = h('select', { class: 'input' }, h('option', { value: 'merge' }, '로컬 머지 (보상 수령)'), h('option', { value: 'pr' }, 'PR 만들기 (납품)')) as HTMLSelectElement;
   const retries = h('input', { class: 'input small', type: 'number', min: '0', max: '10', step: '1' }) as HTMLInputElement;
   return {
@@ -120,11 +121,13 @@ function projectForm() {
     checks,
     devCmd,
     devUrl,
+    appCmd,
     fields: [
       h('label', { class: 'field' }, h('span', null, '설치 명령 (worktree를 만든 뒤 한 번)'), setup),
       h('label', { class: 'field' }, h('span', null, '정해진 검사 (한 줄에 이름=명령)'), checks),
       h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 명령'), devCmd),
       h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 주소'), devUrl),
+      h('label', { class: 'field', title: '감정할 때마다 작업 사본에서 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 감정사와 최종 결재에서 그 화면을 봅니다 (Windows). 앱 데이터 폴더(APPDATA, LOCALAPPDATA)는 매번 빈 폴더로 바꿔 띄우므로 사용자의 실제 데이터는 건드리지 않습니다' }, h('span', null, '데스크톱 앱 실행 명령 (감정 때 첫 창을 찍음)'), appCmd),
       h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
     ],
     retriesField: h('label', { class: 'field inline' }, h('span', null, '구현 재시도 (0~10번)'), retries),
@@ -133,13 +136,15 @@ function projectForm() {
       checks.value = c.checks.map((x) => `${x.name}=${x.command}`).join('\n');
       devCmd.value = c.devServer?.command ?? '';
       devUrl.value = c.devServer?.url ?? '';
+      appCmd.value = c.desktopApp?.command ?? '';
       completion.value = c.completion;
       retries.value = String(c.maxImplRetries);
     },
     /** 화면의 값 → 설정 일부 (재시도 칸은 고치기에서만) */
     read(withRetries: boolean): Record<string, unknown> {
       const devServer = devCmd.value.trim() ? { command: devCmd.value.trim(), url: devUrl.value.trim() } : null;
-      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, completion: completion.value };
+      const desktopApp = appCmd.value.trim() ? { command: appCmd.value.trim() } : null;
+      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, desktopApp, completion: completion.value };
       if (withRetries) out.maxImplRetries = Number(retries.value);
       return out;
     },
@@ -199,6 +204,7 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
       form.checks.value = sg.checks.map((c) => `${c.name}=${c.command}`).join('\n');
       form.devCmd.value = sg.devServer?.command ?? '';
       form.devUrl.value = sg.devServer?.url ?? '';
+      form.appCmd.value = sg.desktopApp?.command ?? '';
       replace(notes, h('div', null, sg.notes), sg.checks.length ? h('ul', null, sg.checks.map((c) => h('li', null, h('b', null, c.name), ` — ${c.why}`))) : null, sg.dropped.length ? h('div', null, `뺀 항목: ${sg.dropped.join('; ')}`) : null);
     } catch (e) {
       notes.textContent = errorText(e);

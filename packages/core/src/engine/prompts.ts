@@ -55,6 +55,8 @@ export interface DesignPromptInput {
   e2eAvailable: boolean;
   /** E2E 테스트 하나의 시간 제한(초). 설계자가 기다려야 하는 시나리오를 e2e로 쓰지 않게 알려 준다 */
   e2eTestSec?: number;
+  /** 데스크톱 앱 첫 화면을 찍어 감정에 쓰는 프로젝트 */
+  appWindow?: boolean;
   /** 다시 설계할 때 직전 설계 */
   previous?: DesignOutput;
   /** 설계 게이트에서 받은 열린 질문 답변 */
@@ -119,6 +121,7 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
   구현 담당이 이 문서만 보고 작업할 수 있을 만큼 구체적으로 쓰되, 코드 전체를 쓰지는 마세요.
 - criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나.
 ${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
+` : ''}${i.appWindow ? `- 감정사는 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(저장된 데이터가 없는 첫 실행에서 조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다.
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
 `;
   return p;
@@ -387,6 +390,34 @@ export interface VerifyPromptInput {
   previouslyBlocked?: readonly { id: string; reason: string }[];
   /** 길드장이 최종 결재에서 고쳐 오게 한 요청 (오래된 것부터) */
   guildRequests?: readonly string[];
+  /** 데스크톱 앱 첫 화면 (앱이 띄워 찍음). 찍지 못했으면 error */
+  appWindow?: AppWindowContext;
+}
+
+export type AppWindowContext = { command: string } & ({ file: string; title: string; width: number; height: number; blank: boolean } | { error: string });
+
+function appWindowSection(w: AppWindowContext | undefined): string {
+  if (!w) return '';
+  if ('error' in w) {
+    return `## 앱 첫 화면 (찍지 못함)
+
+Headquarters가 \`${w.command}\`로 앱을 띄웠지만 첫 창을 찍지 못했습니다.
+
+\`\`\`
+${w.error.trim()}
+\`\`\`
+
+앱이 시작하자마자 끝났거나 창을 띄우지 못했다면 이번 변경 때문인지 코드로 확인하고, 그렇다면 관련 기준을 fail로 판정하세요. 실행 명령이나 환경 문제로 보이면 notes에 적고, 화면에 관한 기준은 코드로 판단하세요.
+
+`;
+  }
+  return `## 앱 첫 화면
+
+Headquarters가 \`${w.command}\`로 앱을 띄워 첫 창을 찍었습니다: ${w.file} (창 제목 "${w.title}", ${w.width}×${w.height})
+${w.blank ? '그림이 한 가지 색뿐입니다. 제대로 찍히지 않았을 수 있으니 이 그림만으로 판정하지 마세요.\n' : ''}
+화면에 관한 기준(배치, 문구, 잘림, 겹침)은 코드와 함께 이 그림을 열어 보고 판정하세요. 앱 데이터 폴더(APPDATA, LOCALAPPDATA)를 빈 폴더로 바꿔 띄웠으므로 저장된 데이터가 없는 첫 실행 화면이고, 조작은 하지 않았습니다. 데이터를 넣거나 조작해야 보이는 화면은 코드로 판단하세요. 근거로 쓰면 evidence에 그림 경로를 넣으세요.
+
+`;
 }
 
 function checkLine(c: CheckSummary): string {
@@ -430,7 +461,7 @@ ${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
-${blocked}${guidelinesSection(i.guidelines)}## 변경 사항 (base..HEAD, \`.headquarters/\`와 lockfile 제외)
+${blocked}${appWindowSection(i.appWindow)}${guidelinesSection(i.guidelines)}## 변경 사항 (base..HEAD, \`.headquarters/\`와 lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}
@@ -599,6 +630,10 @@ package.json의 scripts와 lockfile, README, CI 설정(.github/workflows 등), �
   - 포트를 명령에 고정하고, 그 포트가 이미 쓰이면 다른 포트로 옮겨 가지 말고 실패하게 합니다(예: vite --port 5199 --strictPort).
   - 사용자가 평소 띄우는 개발 서버와 겹치지 않게 흔하지 않은 포트(예: 5199)를 씁니다.
   - 브라우저를 자동으로 열지 않게 합니다. url은 그 포트의 첫 화면 주소입니다(예: http://localhost:5199/).
+- **desktopApp**: 창을 띄우는 데스크톱 앱(WPF, WinForms, WinUI, Avalonia, Electron 등)이면 앱을 띄우는 명령. 아니면 null.
+  - Headquarters가 감정할 때마다 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다(조작은 하지 않음). 감정사와 사람이 그 화면을 봅니다.
+  - 정해진 검사(빌드)가 끝난 작업 사본에서 실행하므로 빌드를 건너뛰는 명령이 좋습니다(예: dotnet run --project src/App --no-build).
+  - 실행 파일이 여럿이면 사용자가 처음 보는 주 창을 띄우는 것 하나만. 앱 데이터 폴더(APPDATA, LOCALAPPDATA)는 매번 빈 폴더로 바뀌므로 처음 실행한 화면이 찍힙니다. 다른 곳(문서 폴더, 레지스트리 등)에 사용자 데이터를 쓰는 앱이면 notes에 적습니다.
 - **notes**: 사람이 등록 전에 확인할 점(한국어, 짧게). 없으면 빈 문자열.
 
 ## 출력

@@ -60,6 +60,8 @@ export type HqEvent =
   | { type: 'verify.result'; round: number; pass: number; fail: number; blocked: number }
   /** E2E 개발 서버 (시험장 불 켜기·끄기) */
   | { type: 'devserver'; state: 'waiting' | 'starting' | 'ready' | 'failed' | 'stopped'; url: string; detail?: string }
+  /** 데스크톱 앱 첫 화면 찍기 (감정 전) */
+  | { type: 'app.window'; state: 'starting' | 'captured' | 'failed'; command: string; detail?: string }
   /** E2E 테스트 하나의 실행 결과 (판정은 검증자가 따로 함) */
   | { type: 'e2e.result'; id: string; pass: boolean; durationMs: number; error?: string }
   /** PR 완료 (보상 수령 대신 의뢰인에게 검수 요청) */

@@ -9,6 +9,7 @@ import {
   Store,
   type AgentRunRequest,
   type DesignOutput,
+  type AppWindowDriver,
   type E2eDriver,
   type PrDriver,
   type HqEvent,
@@ -87,7 +88,7 @@ export function harness(
   handlers: { design?: FakeHandler; implement?: FakeHandler; verify?: FakeHandler } = {},
   config: Partial<ProjectConfig> = {},
   files: Record<string, string> = SAMPLE,
-  extra: { e2e?: E2eDriver; pr?: PrDriver } = {},
+  extra: { e2e?: E2eDriver; pr?: PrDriver; appWindow?: AppWindowDriver } = {},
 ): Harness {
   const t = makeTempRepo(files);
   const dbFile = path.join(t.hqHome, 'hq.db');
@@ -120,7 +121,7 @@ export function harness(
   });
   const events: HqEvent[] = [];
   const make = () => {
-    const engine = new Engine({ store, adapters, paths, isAlive: (pid) => pid === process.pid, ...(extra.e2e ? { e2e: extra.e2e } : {}), ...(extra.pr ? { pr: extra.pr } : {}) });
+    const engine = new Engine({ store, adapters, paths, isAlive: (pid) => pid === process.pid, ...(extra.e2e ? { e2e: extra.e2e } : {}), ...(extra.pr ? { pr: extra.pr } : {}), ...(extra.appWindow ? { appWindow: extra.appWindow } : {}) });
     engine.onEvent((e) => events.push(e.event));
     return engine;
   };

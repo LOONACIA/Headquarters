@@ -395,6 +395,8 @@ interface ReportLike {
   agent?: string;
   checks?: { name: string; command?: string; exitCode: number | null; newFailures: string[]; baselineFailed?: boolean; knownFailures?: string[]; warning?: string }[];
   results?: VerifyResult[];
+  /** 데스크톱 앱 첫 화면 (감정 전에 앱이 띄워 찍음) */
+  window?: { command: string; screenshot?: string; title?: string; width?: number; height?: number; blank?: boolean; error?: string };
   e2e?: { url?: string; tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[]; missing?: string[]; notes?: string };
   notes?: string;
   verifier?: { agent: string; model: string | null };
@@ -464,6 +466,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
     o.compact && results.length > 0 && count('pass') === results.length
       ? h('details', { class: 'results-fold' }, h('summary', null, `기준별 결과 ${results.length}개 (모두 합격)`), resultsList(results, false))
       : resultsList(results, false),
+    appWindowBox(r.window, runId),
     r.e2e?.tests.length
       ? h(
           'details',
@@ -481,6 +484,27 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
         )
       : null,
     r.notes ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
+  );
+}
+
+/** 데스크톱 앱 첫 화면: 감정사가 본 것과 같은 그림. 결재 패널에서도 펼쳐 둔다 (화면 결함은 길드장이 한눈에 봐야 함) */
+function appWindowBox(w: ReportLike['window'], runId: string): HTMLElement | null {
+  if (!w) return null;
+  if (!w.screenshot) {
+    return h(
+      'details',
+      { class: 'app-window failed', open: true },
+      h('summary', null, '앱 첫 화면: 찍지 못함'),
+      h('pre', { class: 'error' }, w.error ?? '이유를 모릅니다'),
+      h('p', { class: 'hint', title: w.command }, '감정사도 이 내용을 보고 판정했습니다. 실행 명령은 거래처 설정에서 고칠 수 있습니다.'),
+    );
+  }
+  return h(
+    'details',
+    { class: 'app-window', open: true },
+    h('summary', null, `앱 첫 화면 · ${w.title ? `"${w.title}" ` : ''}${w.width}×${w.height}${w.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : ''}`),
+    screenshot(runId, w.screenshot),
+    h('p', { class: 'hint', title: w.command }, '감정 전에 앱을 띄운 직후의 화면입니다 (조작 없음). 감정사도 같은 그림을 봤습니다. 눌러서 크게 보기'),
   );
 }
 

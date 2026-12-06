@@ -96,6 +96,7 @@ export function decisionText(action: string): string {
 }
 
 export const DEVSERVER_TEXT: Record<string, string> = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '내림' };
+export const APP_WINDOW_TEXT: Record<string, string> = { starting: '띄우는 중', captured: '찍음', failed: '찍지 못함' };
 
 export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사', solo: '단독 수행' };
 
@@ -152,6 +153,8 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
       return `감정 ${e.round}회차: 합격 ${e.pass} · 불합격 ${e.fail} · 감정 불가 ${e.blocked}`;
     case 'devserver':
       return `개발 서버 ${DEVSERVER_TEXT[e.state] ?? e.state}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
+    case 'app.window':
+      return `앱 첫 화면 ${APP_WINDOW_TEXT[e.state] ?? e.state}: ${e.command}${e.detail ? ` — ${e.detail}` : ''}`;
     case 'e2e.result':
       return `E2E ${e.id}: ${e.pass ? '통과' : '실패'}${e.error ? ` — ${e.error}` : ''}`;
     case 'pr.created':

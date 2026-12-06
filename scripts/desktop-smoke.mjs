@@ -182,6 +182,10 @@ try {
   check('설정 창에 지금 설정이 채워져 있음', before.includes('check='), before);
   await checksBox.fill(`${before}
 lint=node -e "process.exit(0)"`);
+  // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)
+  const appCmd = page.locator('dialog input[placeholder^="예: dotnet run"]');
+  const windowsApp = process.platform === 'win32';
+  if (windowsApp) await appCmd.fill(`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '샘플 앱'; $f.Width = 480; $f.Height = 320; [void]$f.ShowDialog()"`);
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
 
@@ -225,6 +229,18 @@ lint=node -e "process.exit(0)"`);
   check('사용 한도: 도른이 여관에서 휴식, 일어날 시각 표시', /일어남/.test(innSign), innSign);
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   check('사용 한도: 스스로 재개해 최종 결재까지', true);
+  if (windowsApp) {
+    await page.waitForSelector('.gate-final .app-window img', { timeout: 15_000 }).catch(() => {});
+    const appWindow = await page.locator('.gate-final .app-window').innerText().catch(() => '');
+    check('데스크톱 앱: 최종 결재에 감정 전에 찍은 첫 화면', /"샘플 앱"/.test(appWindow) && (await page.locator('.gate-final .app-window img').count()) === 1, appWindow.replace(/\s+/g, ' ').slice(0, 120));
+    await page.locator('.gate-final .app-window').scrollIntoViewIfNeeded();
+    await shot(page, 'app-window');
+    await page.click('#edit-project');
+    await page.waitForSelector('dialog >> text=거래처 설정');
+    await appCmd.fill('');
+    await page.click('dialog >> button:has-text("저장")');
+    await page.waitForSelector('dialog', { state: 'detached' });
+  }
   check('고친 설정이 새 의뢰에 적용 (시험장 깃발 2개)', (await page.locator('.flags .flag').count()) === 2, `${await page.locator('.flags .flag').count()}개`);
 
   // 같은 거래처의 다음 의뢰도 앞 의뢰를 기다리지 않고 최신 기본 브랜치에서 바로 시작한다.

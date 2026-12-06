@@ -92,7 +92,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
   return {
     'claude-code': new FakeAdapter('claude-code', (req) =>
       req.logName === 'project-suggest'
-        ? { delayMs: delayMs(), structured: { setupCommand: null, checks: [], devServer: null, notes: '가짜 에이전트의 제안입니다. 검사를 직접 넣으세요.' } }
+        ? { delayMs: delayMs(), structured: { setupCommand: null, checks: [], devServer: null, desktopApp: null, notes: '가짜 에이전트의 제안입니다. 검사를 직접 넣으세요.' } }
         : {
             delayMs: delayMs() * 2,
             events: [

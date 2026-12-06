@@ -168,7 +168,7 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
 
 async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Promise<GateAnswer> {
   const info = engine.finalGateInfo(run.id);
-  const report = info.report as { results?: VerifyResult[]; notes?: string; verifier?: { model?: string } } | undefined;
+  const report = info.report as { results?: VerifyResult[]; notes?: string; verifier?: { model?: string }; window?: { screenshot?: string; title?: string; width?: number; height?: number; error?: string } } | undefined;
   say(rule(`최종 결재 · run ${run.id}`));
   if (run.statusReason) say(`! ${run.statusReason}\n`);
   say(`브랜치 ${info.branch} (커밋 ${info.commits}개, base ${info.base.slice(0, 7)} → ${info.head.slice(0, 7)})`);
@@ -178,6 +178,9 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     for (const r of report.results) say(`  ${r.verdict === 'pass' ? '✓' : '✗'} ${r.id.padEnd(5)} ${r.verdict.padEnd(7)} ${r.reason}`);
     if (report.notes) say(`  메모: ${report.notes}`);
   }
+  const win = report?.window;
+  if (win?.screenshot) say(`\n앱 첫 화면: ${path.join(engine.paths.run(run.id).root, win.screenshot)} ("${win.title ?? ''}" ${win.width}×${win.height})`);
+  else if (win?.error) say(`\n앱 첫 화면을 찍지 못함: ${win.error.split('\n')[0]}`);
   if (info.risky.length) say(`\n⚠ 위험할 수 있는 파일: ${info.risky.join(', ')}`);
   if (info.synced) {
     const s = info.synced;
