@@ -97,7 +97,7 @@ describe('정해진 검사 실패 → 구현 재시도', () => {
 
     const run = h.store.getRun(id);
     const report = JSON.parse(git(run?.worktreePath as string, 'show', `HEAD:${run?.runDir}/report-1.json`));
-    expect(report.checks).toEqual([{ name: 'test', command: 'node --test', exitCode: 1, newFailures: [], baselineFailed: true }]);
+    expect(report.checks).toEqual([{ name: 'test', command: 'node --test', exitCode: 1, newFailures: [], baselineFailed: true, knownFailures: ['test: known bug: 반올림'] }]);
 
     // 같은 base, 같은 검사 설정이면 기준선을 다시 돌리지 않는다
     h.codex.setHandler(() => ({ structured: IMPLEMENTED, act: implementItemCount }));

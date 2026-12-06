@@ -70,7 +70,7 @@ function layout(): void {
         'div',
         { class: 'side-filter' },
         els.filter,
-        h('button', { class: 'btn small', id: 'edit-project', title: '거래처 설정', onclick: () => editProject() }, icon('gear'), '설정'),
+        h('button', { class: 'btn small', id: 'edit-project', title: '고른 거래처의 설치 명령·검사·완료 방식 고치기', onclick: () => editProject() }, icon('gear'), '거래처 설정'),
         h('button', { class: 'btn small', id: 'ledger', title: '장부: 의뢰마다 결과·결재 수·시간·비용', onclick: () => void openLedger(state.projects.find((p) => p.id === state.filter) ?? null, (runId) => void select(runId), toast) }, icon('coin'), '장부'),
       ),
       h('div', { class: 'side-title' }, '의뢰 게시판'),
@@ -84,6 +84,7 @@ function layout(): void {
   els.filter.onchange = () => {
     state.filter = els.filter.value;
     localStorage.setItem('hq.filter', state.filter);
+    renderFilter();
     void loadRuns();
   };
   replace(els.detail, els.head, els.gate, els.crew);
@@ -128,6 +129,9 @@ function renderFilter(): void {
   replace(els.filter, h('option', { value: '' }, '모든 거래처'), state.projects.map((p) => h('option', { value: p.id, selected: p.id === state.filter }, p.name)));
   if (state.filter && !state.projects.some((p) => p.id === state.filter)) state.filter = '';
   els.filter.value = state.filter;
+  // 이름이 길면 칸에서 잘리므로 전체 이름과 저장소 경로를 풍선 도움말로
+  const cur = state.projects.find((p) => p.id === state.filter);
+  els.filter.title = cur ? `거래처: ${cur.name}\n${cur.repoPath}` : '거래처: 모두';
 }
 
 function shortGoal(goal: string): string {

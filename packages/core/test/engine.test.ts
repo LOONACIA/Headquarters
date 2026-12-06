@@ -5,6 +5,34 @@ import { appPaths, Engine, git, LeaseError, PROGRESS_LANGUAGE, type DesignOutput
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS, summarize } from './harness.js';
 
 describe('엔진 정상 경로', () => {
+  it('최종 결재에 구현 담당이 남긴 걱정거리와 다 못 했다고 적은 기준을 보여 준다', async () => {
+    const h = harness();
+    h.codex.setHandler(() => ({
+      structured: {
+        ...IMPLEMENTED,
+        criteria: [
+          { id: 'AC-1', status: 'done', note: '' },
+          { id: 'AC-2', status: 'partial', note: '샌드박스에서 검사 명령이 권한 오류로 실패해 옵션을 붙여 확인함' },
+        ],
+        concerns: ['  샌드박스에서 SDK 폴더를 읽지 못함  ', ''],
+      },
+      act: implementItemCount,
+    }));
+    const run = h.engine.createRun('sample', '장바구니에 전체 수량을 세는 itemCount를 추가해 줘');
+    await h.engine.advance(run.id);
+    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+    expect(await h.engine.advance(run.id)).toMatchObject({ gate: 'final' });
+    expect(h.engine.finalGateInfo(run.id).implNotes).toEqual({
+      round: 1,
+      concerns: ['샌드박스에서 SDK 폴더를 읽지 못함'],
+      unfinished: [{ id: 'AC-2', status: 'partial', note: '샌드박스에서 검사 명령이 권한 오류로 실패해 옵션을 붙여 확인함' }],
+    });
+    expect(h.codex.requests[0]?.prompt).toContain('샌드박스 제약입니다');
+    // JSON만 내고 끝내는 구현 담당의 마지막 말은 요약이다 (작업 중간의 말이 남지 않게)
+    const said = h.events.flatMap((e) => (e.type === 'agent.message' && e.agent === 'codex' ? [e.text] : []));
+    expect(said.at(-1)).toBe('itemCount 추가');
+  }, 60_000);
+
   it('설계 → 결재 → 구현 → 검사 → 검증 → 결재 → 머지', async () => {
     const h = harness();
     const run = h.engine.createRun('sample', '장바구니에 전체 수량을 세는 itemCount를 추가해 줘');
@@ -20,7 +48,7 @@ describe('엔진 정상 경로', () => {
     const info = h.engine.finalGateInfo(run.id);
     expect(info.commits).toBe(3); // spec, 구현, report
     expect(info.risky).toEqual([]);
-    expect(info).toMatchObject({ defaultBranch: 'main', behind: 0, conflicts: [] });
+    expect(info).toMatchObject({ defaultBranch: 'main', behind: 0, conflicts: [], implNotes: null });
 
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     r = await h.engine.advance(run.id);

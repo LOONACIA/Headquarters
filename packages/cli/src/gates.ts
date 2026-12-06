@@ -191,6 +191,11 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     else say('  충돌은 없습니다. 머지하면 기본 브랜치를 먼저 합쳐 검사를 다시 돌리고, 통과하면 그대로 머지합니다');
   }
   const def = (v: 'merge' | 'pr') => (info.completion === v ? ' (기본)' : '');
+  if (info.implNotes) {
+    say('\n구현 담당의 메모:');
+    for (const c of info.implNotes.concerns) say(`  - ${c}`);
+    for (const c of info.implNotes.unfinished) say(`  - ${c.id} (${c.status === 'partial' ? '일부' : '못 함'}) ${c.note}`);
+  }
   say(`\n[m] 기본 브랜치에 머지${def('merge')}  [p] PR 만들기${def('pr')}${info.remote ? '' : ' (원격 없음)'}  [d] diff 보기  [c] 취소  [q] 나중에`);
   for (;;) {
     const c = (await ask(rl, '> ')).toLowerCase();

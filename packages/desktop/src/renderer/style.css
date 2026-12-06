@@ -374,12 +374,18 @@ textarea.input {
 }
 .side-filter {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 4px 10px;
 }
+/* 거래처 이름이 잘리지 않게 고르는 칸은 한 줄을 다 쓰고, 버튼 둘은 아래 줄을 나눠 쓴다 */
 .side-filter select {
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
+}
+.side-filter .btn {
+  flex: 1;
+  justify-content: center;
 }
 .side-title {
   margin: 10px 10px 0;

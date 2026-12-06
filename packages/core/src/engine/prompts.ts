@@ -177,6 +177,7 @@ export const IMPLEMENT_RULES = `- \`.headquarters/\` 폴더는 읽기만 하고 
 - git commit, git push, 브랜치 변경을 하지 마세요. 커밋은 앱이 합니다.
 - verify가 test인 완료 기준마다 자동 테스트를 추가하거나 고치세요.
 - 끝내기 전에 정해진 검사를 직접 실행해 통과하는지 확인하세요.
+- 검사가 작업 폴더 밖 경로의 권한 오류(Access denied 등)로 실패하면 샌드박스 제약입니다. 프로젝트 파일이나 설정을 바꿔 우회하지 마세요. 명령줄 옵션으로 확인했다면 그렇게 했다고 concerns에 적으세요. 앱이 샌드박스 밖에서 정해진 검사를 그대로 다시 돌립니다.
 - Windows PowerShell에서는 실행 정책 때문에 \`npm\`, \`npx\`가 실패할 수 있습니다. \`npm.cmd\`, \`npx.cmd\`를 쓰세요.
 - git이 "dubious ownership" 오류를 내면 \`git -c safe.directory=* <명령>\`으로 실행하세요.
 - 명세에 없는 기능을 더하지 마세요. 명세가 모호하면 가장 단순한 해석을 따르고 concerns에 적으세요.`;
@@ -312,6 +313,7 @@ export const SOLO_RULES = `- 현재 폴더(작업 사본) 밖의 파일은 만�
 - git commit, git push, 브랜치 변경을 하지 마세요. 커밋은 앱이 합니다.
 - 목표의 동작마다 자동 테스트를 추가하거나 고치세요.
 - 끝내기 전에 정해진 검사를 직접 실행해 통과하는지 확인하세요.
+- 검사가 작업 폴더 밖 경로의 권한 오류(Access denied 등)로 실패하면 샌드박스 제약입니다. 프로젝트 파일이나 설정을 바꿔 우회하지 마세요. 명령줄 옵션으로 확인했다면 그렇게 했다고 concerns에 적으세요. 앱이 샌드박스 밖에서 정해진 검사를 그대로 다시 돌립니다.
 - Windows PowerShell에서는 실행 정책 때문에 \`npm\`, \`npx\`가 실패할 수 있습니다. \`npm.cmd\`, \`npx.cmd\`를 쓰세요.
 - git이 "dubious ownership" 오류를 내면 \`git -c safe.directory=* <명령>\`으로 실행하세요.
 - 목표에 없는 기능을 더하지 마세요. 목표가 모호하면 가장 단순한 해석을 따르고 concerns에 적으세요.`;

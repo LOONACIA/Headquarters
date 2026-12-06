@@ -253,6 +253,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     driftBox(info, agentName(d.run.config.roles.implement)),
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
     h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
+    implNotesBox(info, agentName(d.run.config.roles.implement)),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
     h('div', { class: 'buttons gate-actions' }, merge, pr, cancel),
   );
@@ -297,6 +298,26 @@ function driftBox(info: FinalInfo, implementer: string): HTMLElement | null {
     h('b', null, icon('warn'), ` 기본 브랜치(${info.defaultBranch})가 앞으로 갔습니다`),
     h('p', null, `이 의뢰를 시작한 뒤 기본 브랜치에 커밋 ${info.behind}개가 새로 들어왔습니다. 이 변경은 아직 그 커밋들과 함께 시험하지 않았습니다.`),
     pr ? h('p', { class: 'hint' }, 'PR로 납품하면 합치기는 PR에서 합니다.') : conflict,
+  );
+}
+
+/** 구현 담당이 마지막 회차에 남긴 걱정거리와 스스로 다 못 했다고 적은 기준. 감정 결과와 별개로 길드장이 읽어 볼 말 */
+function implNotesBox(info: FinalInfo, implementer: string): HTMLElement | null {
+  const n = info.implNotes;
+  if (!n) return null;
+  const status = { partial: '일부', not_done: '못 함' } as const;
+  return h(
+    'details',
+    { class: 'impl-notes', open: true },
+    h('summary', null, `${implementer}의 메모 (구현 ${n.round}회차)`),
+    h('p', { class: 'hint' }, '구현을 마치며 남긴 말입니다. 정해진 검사는 길드가 샌드박스 밖에서 그대로 다시 돌렸고(위 시험 결과), 합격 여부는 감정서가 정합니다.'),
+    n.concerns.length ? h('ul', null, n.concerns.map((c) => h('li', null, c))) : null,
+    n.unfinished.length
+      ? [
+          h('p', null, '스스로 다 못 했다고 적은 기준:'),
+          h('ul', null, n.unfinished.map((c) => h('li', null, h('b', { class: 'mono' }, c.id), ` (${status[c.status]}) ${c.note}`))),
+        ]
+      : null,
   );
 }
 
@@ -357,7 +378,7 @@ interface ReportLike {
   verdict?: string;
   kind?: string;
   agent?: string;
-  checks?: { name: string; command?: string; exitCode: number | null; newFailures: string[]; baselineFailed?: boolean; warning?: string }[];
+  checks?: { name: string; command?: string; exitCode: number | null; newFailures: string[]; baselineFailed?: boolean; knownFailures?: string[]; warning?: string }[];
   results?: VerifyResult[];
   e2e?: { url?: string; tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[]; missing?: string[]; notes?: string };
   notes?: string;
@@ -423,6 +444,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
           ),
         )
       : null,
+    knownFailuresBox(r.checks ?? []),
     // 결재 패널에서는 모두 합격이면 기준별 결과를 접어 둔다 (결재 버튼이 멀리 밀리지 않게)
     o.compact && results.length > 0 && count('pass') === results.length
       ? h('details', { class: 'results-fold' }, h('summary', null, `기준별 결과 ${results.length}개 (모두 합격)`), resultsList(results, false))
@@ -444,6 +466,26 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
         )
       : null,
     r.notes ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
+  );
+}
+
+/** 작업 전부터 실패하던 항목 (새 실패로 보지 않은 것). 해석하지 못해 이름이 없으면 경고만 */
+function knownFailuresBox(checks: NonNullable<ReportLike['checks']>): HTMLElement | null {
+  const known = checks.filter((c) => c.knownFailures?.length || (c.baselineFailed && c.warning));
+  if (!known.length) return null;
+  return h(
+    'details',
+    { class: 'known-failures' },
+    h('summary', null, `작업 전부터 실패하던 항목 (새 실패로 보지 않음)`),
+    known.map((c) =>
+      h(
+        'div',
+        null,
+        h('span', { class: 'mono' }, c.name),
+        c.knownFailures?.length ? h('ul', null, c.knownFailures.slice(0, 12).map((f) => h('li', { class: 'mono' }, f)), c.knownFailures.length > 12 ? h('li', { class: 'hint' }, `외 ${c.knownFailures.length - 12}개`) : null) : null,
+        c.warning ? h('p', { class: 'hint' }, c.warning) : null,
+      ),
+    ),
   );
 }
 

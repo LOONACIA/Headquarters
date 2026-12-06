@@ -53,6 +53,7 @@ import {
   type VerifyResult,
 } from '../schemas.js';
 import { runShellCommand } from '../shell.js';
+import { riskyFiles } from '../risky.js';
 import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, Store } from '../store.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
 import {
@@ -94,6 +95,8 @@ export interface FinalGateInfo {
   remote: string | null;
   /** 머지하려고 기본 브랜치를 합쳤고, 충돌이나 검사 실패를 구현 담당이 고친 뒤 감정까지 다시 거침 */
   synced: { behind: number; commits: string[]; conflicts: string[] } | null;
+  /** 마지막 구현 회차에서 구현 담당이 남긴 걱정거리와, 스스로 다 못 했다고 적은 기준 (없으면 null) */
+  implNotes: { round: number; concerns: string[]; unfinished: { id: string; status: 'partial' | 'not_done'; note: string }[] } | null;
 }
 
 /** 기본 브랜치가 base에서 얼마나 앞서 갔는지, 지금 머지하면 충돌하는지 (작업 트리를 건드리지 않는 merge-tree로 확인) */
@@ -437,8 +440,7 @@ export class Engine {
     if (gate === 'escalation') {
       const allowed = this.escalationOptions(runId);
       if (!allowed.includes(decision.action as EscalationAction)) throw new Error(`지금 고를 수 없는 행동입니다: ${decision.action} (가능: ${allowed.join(', ')})`);
-    }
-    // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
+    }    // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
     if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 의뢰의 차례가 오면 그 결재대로 이어 갑니다');
     this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
   }
@@ -1192,6 +1194,8 @@ export class Engine {
         exitCode: c.exitCode,
         newFailures: c.newFailures,
         ...(c.baselineFailed ? { baselineFailed: true } : {}),
+        // 작업 전부터 실패하던 항목: 길드장이 무엇을 눈감아 줬는지 볼 수 있게
+        ...(c.baselineFailed && c.exitCode !== 0 && c.failures.some((f) => !c.newFailures.includes(f)) ? { knownFailures: c.failures.filter((f) => !c.newFailures.includes(f)) } : {}),
         ...(c.warning ? { warning: c.warning } : {}),
       })),
       results,
@@ -1841,6 +1845,9 @@ export class Engine {
     if (!r.ok) return { kind: 'failed', message: `${agentId} ${r.outcome}: ${r.error ?? ''}`.trim() };
     const parsed = schema.safeParse(r.structured);
     if (!parsed.success) return { kind: 'failed', message: `${agentId} 출력이 스키마와 맞지 않습니다: ${formatZodError(parsed.error)}` };
+    // 구조화 출력(JSON)만 내고 끝내는 에이전트는 마지막 말이 작업 중간의 말("…확인하고 있습니다")로 남는다. 요약이 있으면 그것을 마지막 말로
+    const summary = (parsed.data as { summary?: unknown }).summary;
+    if (typeof summary === 'string' && summary.trim()) this.emit(run.id, { type: 'agent.message', agent: agentId, text: oneLine(summary, 200) });
     return { kind: 'ok', data: parsed.data, result: r };
   }
 
@@ -1961,7 +1968,7 @@ export class Engine {
     const base = this.#diffBase(run);
     const head = headCommit(wt);
     const files = git(wt, 'diff', '--name-only', `${base}..HEAD`).split('\n').filter(Boolean);
-    const risky = files.filter((f) => /(^|\/)\.env($|\.)|(^|\/)(dist|build|out|node_modules|\.next|coverage)\/|\.(pem|key|pfx|p12)$/i.test(f));
+    const risky = riskyFiles(files);
     const report = this.store.lastSucceededStage(runId, 'verify')?.output;
     const project = this.#mustProject(run.projectId);
     const remote = gitRaw(project.repoPath, ['remote', 'get-url', PR_REMOTE]);
@@ -1980,7 +1987,17 @@ export class Engine {
       completion: run.config.completion,
       remote: remote.code === 0 ? remote.stdout.trim() : null,
       synced: sync && !sync.direct ? { behind: sync.behind, commits: sync.commits, conflicts: sync.conflicts } : null,
+      implNotes: this.#implNotes(runId),
     };
+  }
+
+  #implNotes(runId: string): FinalGateInfo['implNotes'] {
+    const stage = this.store.lastSucceededStage(runId, 'implement');
+    const parsed = ImplementOutputSchema.safeParse(stage?.output);
+    if (!stage || !parsed.success) return null;
+    const concerns = parsed.data.concerns.map((c) => c.trim()).filter(Boolean);
+    const unfinished = parsed.data.criteria.flatMap((c) => (c.status === 'done' ? [] : [{ id: c.id, status: c.status, note: c.note }]));
+    return concerns.length || unfinished.length ? { round: stage.round, concerns, unfinished } : null;
   }
 
   /** 변경을 보여 줄 기준: 기본 브랜치와 만나는 지점 (기본 브랜치를 합쳤으면 합친 커밋). 그보다 앞이면 처음 base */
