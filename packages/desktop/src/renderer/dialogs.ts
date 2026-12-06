@@ -7,7 +7,7 @@ import { branchNamingForm } from './branch-form.js';
 import { errorText, h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
-import { AGENTS, DEFAULT_MODELS, isDefaultRoles, rolesProblem, WRITERS, type Roles } from '../shared/agents.js';
+import { AGENTS, DEFAULT_MODELS, DEFAULT_ROLES, isDefaultRoles, isTestedRoles, rolesProblem, TESTED_ROLES, WRITERS, type Roles } from '../shared/agents.js';
 import { setUsage, usageTable } from './usage-view.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '../shared/goals.js';
 import { STATUS_TEXT, duration, statusTone } from '../shared/labels.js';
@@ -139,6 +139,12 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   goal.focus();
 }
 
+/** 주격 조사를 붙인다: 받침이 있으면 '이', 없으면 '가' (엘린이, 미라가) */
+function withSubject(name: string): string {
+  const c = name.charCodeAt(name.length - 1) - 0xac00;
+  return name + (c >= 0 && c < 11172 && c % 28 !== 0 ? '이' : '가');
+}
+
 function parseChecks(text: string): { name: string; command: string }[] {
   return text
     .split('\n')
@@ -254,15 +260,25 @@ function advancedForm() {
   ) as Record<TimeoutKey, HTMLInputElement>;
   /** 채운 값: 칸을 건드리지 않았으면 저장된 초를 그대로 둔다 (60의 배수가 아닌 값을 분으로 반올림해 몰래 바꾸지 않게) */
   const filled = new Map<TimeoutKey, { text: string; sec: number }>();
-  const roleNote = h('small', { class: 'hint' });
+  const rolesText = (x: Roles) => `${agentName(x.design)} 설계 · ${agentName(x.implement)} 구현 · ${agentName(x.verify)} 감정`;
+  const roleNote = h('small', { class: 'hint', dataset: { roleNote: '' } });
   const readRoles = (): Roles => ({ design: roleSel.design.value, implement: roleSel.implement.value, verify: roleSel.verify.value });
   const showRoleNote = () => {
     const r = readRoles();
     const notes: string[] = [];
-    if (!isDefaultRoles(r)) notes.push('기본 조합(엘린 설계 · 도른 구현 · 미라 감정)이 아닙니다. 실제 길드원으로 시험한 조합은 기본 조합뿐입니다.');
-    if (r.verify === r.implement) notes.push(`${agentName(r.verify)}가 만든 것을 스스로 감정하게 됩니다.`);
+    // 시험해 지나간 조합은 알리기만, 시험하지 않은 조합과 스스로 감정은 경고
+    let warn = false;
+    if (isTestedRoles(r)) notes.push('기본 조합은 아니지만 실제 길드원으로 한 번 시험해 머지까지 지나간 조합입니다.');
+    else if (!isDefaultRoles(r)) {
+      notes.push(`실제 길드원으로 시험하지 않은 조합입니다. 시험한 조합은 기본 조합(${rolesText(DEFAULT_ROLES)})${TESTED_ROLES.map((t) => `과 ${rolesText(t)}`).join('')}입니다.`);
+      warn = true;
+    }
+    if (r.verify === r.implement) {
+      notes.push(`${withSubject(agentName(r.verify))} 만든 것을 스스로 감정하게 됩니다.`);
+      warn = true;
+    }
     roleNote.textContent = notes.join(' ');
-    roleNote.classList.toggle('bad', notes.length > 0);
+    roleNote.classList.toggle('bad', warn);
   };
   for (const sel of Object.values(roleSel)) sel.onchange = showRoleNote;
   const el = h(

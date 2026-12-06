@@ -310,6 +310,32 @@ try {
     advFolded && advValues.join() === 'claude-code,codex,antigravity,45,30' && implementChoices.length === 2 && !implementChoices.some((x) => x.includes('미라')),
     `${advValues.join()} / ${implementChoices.join(', ')}`,
   );
+  // 역할 배정 안내: 기본 조합은 안내 없음, 시험해 지나간 조합(도른 설계 · 엘린 구현)은 알리기만, 시험하지 않은 조합과 스스로 감정은 경고
+  const roleNote = async () => {
+    const el = page.locator('dialog small[data-role-note]');
+    return [(await el.innerText()).trim(), await el.evaluate((x) => x.classList.contains('bad'))];
+  };
+  const setRoles = async (design, implement, verify) => {
+    await page.selectOption('dialog select[data-role="design"]', design);
+    await page.selectOption('dialog select[data-role="implement"]', implement);
+    await page.selectOption('dialog select[data-role="verify"]', verify);
+  };
+  await setRoles('codex', 'claude-code', 'antigravity');
+  const testedNote = await roleNote();
+  await setRoles('antigravity', 'codex', 'antigravity');
+  const untestedNote = await roleNote();
+  await setRoles('codex', 'claude-code', 'claude-code');
+  const selfNote = await roleNote();
+  await setRoles('claude-code', 'codex', 'antigravity');
+  const defaultNote = await roleNote();
+  check(
+    '거래처 설정: 역할 배정 안내 (시험한 조합은 알리기만, 시험하지 않은 조합·스스로 감정은 경고)',
+    /한 번 시험해 머지까지/.test(testedNote[0]) && !testedNote[1] &&
+      /시험하지 않은 조합/.test(untestedNote[0]) && /도른 설계 · 엘린 구현 · 미라 감정/.test(untestedNote[0]) && untestedNote[1] &&
+      /엘린이 만든 것을 스스로 감정/.test(selfNote[0]) && selfNote[1] &&
+      defaultNote[0] === '' && !defaultNote[1],
+    [testedNote, untestedNote, selfNote, defaultNote].map((x) => `${x[1] ? '경고' : '알림'} "${x[0]}"`).join(' / '),
+  );
   await advanced.scrollIntoViewIfNeeded();
   await shot(page, 'project-advanced');
   await checksBox.fill(`${before}

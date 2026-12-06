@@ -24,5 +24,16 @@ export function rolesProblem(r: Roles): string | null {
 }
 
 export function isDefaultRoles(r: Roles): boolean {
-  return r.design === DEFAULT_ROLES.design && r.implement === DEFAULT_ROLES.implement && r.verify === DEFAULT_ROLES.verify;
+  return sameRoles(r, DEFAULT_ROLES);
+}
+
+function sameRoles(a: Roles, b: Roles): boolean {
+  return a.design === b.design && a.implement === b.implement && a.verify === b.verify;
+}
+
+/** 기본 조합 말고 실제 길드원으로 머지까지 지나간 역할 배정 (2026-12-07 시험, 문서 overnight-2026-12-07.md ⑦) */
+export const TESTED_ROLES: readonly Roles[] = [{ design: 'codex', implement: 'claude-code', verify: 'antigravity' }];
+
+export function isTestedRoles(r: Roles): boolean {
+  return TESTED_ROLES.some((t) => sameRoles(r, t));
 }
