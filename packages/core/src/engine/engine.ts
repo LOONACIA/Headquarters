@@ -76,6 +76,7 @@ import {
 } from './prompts.js';
 import { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision } from './route.js';
 import { GhCli, githubRepoOf, prBody, prTitle, type PrDriver } from './pr.js';
+import { repoPathMasker, type PathMasker } from '../redact.js';
 
 // ---------- 게이트 결정 ----------
 export type DesignDecision =
@@ -933,7 +934,9 @@ export class Engine {
     }
     const dir = path.join(wt, runDir);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, 'spec.md'), design.specMarkdown.endsWith('\n') ? design.specMarkdown : `${design.specMarkdown}\n`);
+    // 저장소에 커밋하는 글에는 이 컴퓨터의 경로(사용자 이름이 든 앱 데이터·홈 폴더)를 가린다
+    const mask = this.#repoMask(wt);
+    writeFileSync(path.join(dir, 'spec.md'), mask.text(design.specMarkdown.endsWith('\n') ? design.specMarkdown : `${design.specMarkdown}\n`));
     const acceptance = {
       runId: run.id,
       goal: run.goal,
@@ -941,7 +944,7 @@ export class Engine {
       criteria: design.criteria,
       openQuestions: design.openQuestions.map((q) => ({ ...q, decision: q.proposal })),
     };
-    writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(acceptance, null, 2)}\n`);
+    writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(mask.deep(acceptance), null, 2)}\n`);
     const first = run.lastAppCommit === run.baseCommit;
     const commit = commitPaths(wt, [runDir], `hq: ${first ? 'spec approved' : 'spec revised'} (run ${run.id})`) ?? headCommit(wt);
     // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
@@ -1317,7 +1320,8 @@ export class Engine {
     const reportPath = `${run.runDir}/report-${round}.json`;
     // 단독 실행은 첫 기록이 report라 폴더가 아직 없다
     mkdirSync(path.join(wt, run.runDir as string), { recursive: true });
-    writeFileSync(path.join(wt, reportPath), `${JSON.stringify(report, null, 2)}\n`);
+    // 저장소의 보고서는 경로를 가린 사본. 앱(DB, 감정서 화면)에는 실제 경로를 남겨 그림을 연다
+    writeFileSync(path.join(wt, reportPath), `${JSON.stringify(this.#repoMask(wt).deep(report), null, 2)}\n`);
     const commit = commitPaths(wt, [reportPath], `hq: verify round ${round} (run ${run.id})`) ?? headCommit(wt);
     const record = () => {
       const next = this.store.updateRun(run.id, { lastAppCommit: commit });
@@ -1714,6 +1718,11 @@ export class Engine {
   }
 
   /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
+  /** 대상 저장소에 커밋하거나 PR로 내보내는 글의 경로 가림 */
+  #repoMask(worktree: string): PathMasker {
+    return repoPathMasker({ appRoot: this.paths.root, worktrees: this.paths.worktrees, worktree });
+  }
+
   #prContent(run: Run): { title: string; bodyFile: string } {
     const runDir = run.runDir as string;
     const specFile = path.join(this.#worktree(run), runDir, 'spec.md');
@@ -1732,7 +1741,7 @@ export class Engine {
     });
     const bodyFile = path.join(this.paths.run(run.id).root, 'pr-body.md');
     mkdirSync(path.dirname(bodyFile), { recursive: true });
-    writeFileSync(bodyFile, body);
+    writeFileSync(bodyFile, this.#repoMask(this.#worktree(run)).text(body));
     return { title: prTitle(spec, run.goal), bodyFile };
   }
 

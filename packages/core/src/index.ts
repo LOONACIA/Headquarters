@@ -59,4 +59,5 @@ export {
 export { checksConfigHash, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { experimentResult, runMetrics, type AgentUsageSummary, type CriteriaScore, type ExperimentResult, type RunMetrics } from './experiment.js';
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
+export { localPathMasker, repoPathMasker, type LocalPathMask, type PathMasker } from './redact.js';
 export { planPrune, removeRunWorktree, type PrunePlan, type PruneTarget, type PruneSkip, type PruneRemoval } from './prune.js';

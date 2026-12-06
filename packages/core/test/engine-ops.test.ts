@@ -229,6 +229,21 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     expect(git(h.t.repo, 'log', '-1', '--format=%s', 'main')).toMatch(/^hq: merge item-count/);
   });
 
+  it('PR 본문에서도 이 컴퓨터의 경로(앱 데이터·홈)를 가린다', async () => {
+    const pr = new FakePr();
+    const h = harness({}, {}, undefined, { pr });
+    addOrigin(h);
+    const run = h.engine.createRun('sample', `수량 세기 (로그: ${path.join(h.t.hqHome, 'logs')})`);
+    await h.engine.advance(run.id);
+    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+    await h.engine.advance(run.id);
+    h.engine.submitDecision(run.id, 'final', { action: 'pr' });
+    expect((await h.engine.advance(run.id)).status).toBe('done');
+    const body = pr.creates[0]!.body;
+    expect(body).toContain(`수량 세기 (로그: ${path.join('<앱 데이터>', 'logs')})`);
+    expect(body.toLowerCase()).not.toContain(h.t.hqHome.toLowerCase());
+  });
+
   it('원격이 없으면 최종 결재에 머문다', async () => {
     const h = harness({}, {}, undefined, { pr: new FakePr() });
     const id = await toFinalGate(h);
