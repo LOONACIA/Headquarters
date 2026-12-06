@@ -33,15 +33,58 @@ const state = {
   backendDown: false,
 };
 
-const view = new HqView((agent) => {
-  const card = els.crew.querySelector<HTMLElement>(`[data-agent="${agent}"]`);
-  card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  card?.classList.remove('flash');
-  void card?.offsetWidth;
-  card?.classList.add('flash');
-});
+/** 오른쪽 패널의 한 칸으로 스크롤하고 깜빡인다 */
+function flashInto(el: HTMLElement | null | undefined): void {
+  el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  el?.classList.remove('flash');
+  void el?.offsetWidth;
+  el?.classList.add('flash');
+}
+
+const view = new HqView(
+  (agent) => flashInto(els.crew.querySelector<HTMLElement>(`[data-agent="${agent}"]`)),
+  // 길드장(나)이나 결재 종을 누르면 결재 패널로
+  () => flashInto(els.gate.querySelector<HTMLElement>('.gate')),
+);
 
 // ---------------------------------------------------------------- 뼈대
+
+const HQ_HEIGHT_KEY = 'hq.viewHeight';
+/** 본부 화면과 아래 탭 사이의 손잡이: 끌어서 본부 화면 높이를 바꾸고(기억함), 두 번 누르면 처음 크기로 */
+function hqSplitter(target: HTMLElement): HTMLElement {
+  const apply = (px: number | null) => {
+    if (px === null) {
+      target.style.removeProperty('height');
+      target.style.removeProperty('max-height');
+      target.style.removeProperty('aspect-ratio');
+      return;
+    }
+    const max = (target.parentElement?.clientHeight ?? innerHeight) - 160;
+    const v = Math.round(Math.max(180, Math.min(max, px)));
+    Object.assign(target.style, { height: `${v}px`, maxHeight: 'none', aspectRatio: 'auto' });
+  };
+  const saved = Number(localStorage.getItem(HQ_HEIGHT_KEY));
+  if (saved > 0) requestAnimationFrame(() => apply(saved));
+  const bar = h('div', { class: 'hq-split', role: 'separator', 'aria-orientation': 'horizontal', title: '끌어서 본부 화면 크기 바꾸기 (두 번 누르면 처음 크기)' });
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    const y0 = e.clientY;
+    const h0 = target.getBoundingClientRect().height;
+    const move = (ev: PointerEvent) => apply(h0 + ev.clientY - y0);
+    const up = () => {
+      bar.removeEventListener('pointermove', move);
+      localStorage.setItem(HQ_HEIGHT_KEY, String(Math.round(target.getBoundingClientRect().height)));
+    };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up, { once: true });
+  });
+  bar.addEventListener('dblclick', () => {
+    localStorage.removeItem(HQ_HEIGHT_KEY);
+    apply(null);
+  });
+  return bar;
+}
 
 const els = {
   list: h('div', { class: 'run-list' }),
@@ -95,7 +138,7 @@ function layout(): void {
       els.list,
       els.footer,
     ),
-    h('main', { class: 'center' }, els.down, els.banner, view.el, h('div', { class: 'center-bottom' }, els.tabs, els.tabBody)),
+    h('main', { class: 'center' }, els.down, els.banner, view.el, hqSplitter(view.el), h('div', { class: 'center-bottom' }, els.tabs, els.tabBody)),
     h('section', { class: 'right' }, els.detail),
     els.toasts,
   );

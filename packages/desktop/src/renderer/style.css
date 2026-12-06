@@ -625,6 +625,32 @@ dialog {
   /* 3D 맵 둘레의 밤하늘 (시제품 페이지와 같은 색) */
   background: radial-gradient(ellipse at 50% 45%, #3a2f45 0%, #1c1724 70%);
 }
+.hq-split {
+  flex: 0 0 auto;
+  height: 8px;
+  margin: -4px 0;
+  position: relative;
+  z-index: 5;
+  cursor: row-resize;
+  touch-action: none;
+}
+.hq-split::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  background: var(--wood, #6e4a2c);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.hq-split:hover::after,
+.hq-split:active::after {
+  opacity: 1;
+}
 .center-bottom {
   flex: 1;
   min-height: 140px;
@@ -718,7 +744,19 @@ dialog {
   white-space: nowrap;
 }
 .zone-tip.show {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.zone-tip span,
+.zone-tip small {
+  font-family: system-ui, 'Malgun Gothic', sans-serif;
+  font-weight: 400;
+  font-size: 12px;
+  color: #e8d9bd;
+}
+.zone-tip small {
+  color: #bfe3a6;
 }
 
 /* 길드장 */
@@ -742,7 +780,18 @@ dialog {
     translate: 0 -2px;
   }
 }
+/* 겹층은 아래 가운데가 붙인 점이라 상자 아래가 길드장 발이다 */
+.gm-hit {
+  width: 40px;
+  height: 78px;
+  z-index: 18;
+  pointer-events: auto;
+}
+.gm-hit.ringing {
+  cursor: pointer;
+}
 .bell {
+  cursor: pointer;
   z-index: 10;
   filter: saturate(0.4) brightness(0.85);
   pointer-events: auto;
@@ -1745,6 +1794,16 @@ tr.st-running td {
 }
 .crew-card.flash {
   animation: flash 0.9s steps(3);
+}
+/* 본부 화면에서 길드장·결재 종을 누르면 결재 패널을 깜빡여 알린다 */
+.gate.flash {
+  animation: gate-flash 0.9s steps(3);
+}
+@keyframes gate-flash {
+  from {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+  }
 }
 @keyframes flash {
   from {

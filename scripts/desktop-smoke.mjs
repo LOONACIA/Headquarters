@@ -62,6 +62,26 @@ try {
   check('첫 화면: 길드원마다 구독 사용량 (5시간·주간)', welcomeUsage.length === 3 && welcomeUsage.every((x) => /5시간/.test(x) && /주간/.test(x)) && (await page.locator('.welcome-card .usage-win.warn').count()) === 1, welcomeUsage.join(' / ').replace(/\s+/g, ' '));
   await shot(page, 'empty');
 
+  // 본부 화면(3D): 카메라를 돌리면 길드원 겹층도 옮겨 가고, 손잡이로 높이를 바꾸면 기억하며 두 번 누르면 처음 크기
+  const elinAt = () => page.locator('.agent[data-agent="claude-code"]').evaluate((e) => e.style.transform);
+  const elin0 = await elinAt();
+  await page.click('.hq-turn-btn >> nth=1');
+  const turned = await elinAt();
+  await page.click('.hq-turn-btn >> nth=0');
+  check('본부 화면: 돌리기 단추로 카메라가 돌고 이름표가 따라감', turned !== elin0 && (await elinAt()) === elin0, `${elin0} → ${turned}`);
+  const hqH = () => page.locator('.hq-view').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+  const h0 = await hqH();
+  const split = await page.locator('.hq-split').boundingBox();
+  await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2 + 90, { steps: 4 });
+  await page.mouse.up();
+  const h1 = await hqH();
+  const savedH = await page.evaluate(() => localStorage.getItem('hq.viewHeight'));
+  await page.dblclick('.hq-split');
+  const h2 = await hqH();
+  check('본부 화면: 손잡이로 높이를 바꾸고 두 번 누르면 처음 크기', h1 > h0 + 60 && savedH === String(h1) && h2 === h0, `${h0} → ${h1} → ${h2}`);
+
   // 거래처 등록: 폴더 고르기 창은 주 프로세스에서 바꿔 끼운다 (앱 코드는 그대로)
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
@@ -92,6 +112,8 @@ try {
   const gm = await page.locator('.agent[data-agent="claude-code"]').getAttribute('class');
   check('전략가가 집무실 앞에서 기다림', /pose-waiting/.test(gm ?? ''), gm ?? '');
   check('결재 종이 울림', (await page.locator('.bell.ringing').count()) === 1);
+  await page.click('.gm-hit');
+  check('본부 화면: 길드장을 누르면 결재 패널을 깜빡여 알림', (await page.locator('.gate-design.flash').count()) === 1);
   await page.waitForSelector('.tab.active[data-tab="spec"]', { timeout: 5_000 }).catch(() => {});
   await page.waitForSelector('.tab-body .criteria li', { timeout: 5_000 }).catch(() => {});
   await page.waitForFunction(() => document.querySelector('#inbox')?.textContent?.includes('결재 대기 1'), null, { timeout: 5_000 }).catch(() => {});

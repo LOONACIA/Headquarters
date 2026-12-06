@@ -12,7 +12,8 @@ import { clip, icon, Sprite } from './pixel/view.js';
 import { agentName, ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
 import type { Duty } from './voxel/chars.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './voxel/stage.js';
-import { MARKS, ZONES, zoneAt } from './voxel/world.js';
+import type { Turn } from './voxel/render.js';
+import { GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
 
 export { STAGE_H, STAGE_W };
 
@@ -20,6 +21,19 @@ const BUBBLE_MS = 25_000;
 /** 30fps 정도로 그린다 */
 const FRAME_MS = 32;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TURN_KEY = 'hq.turn';
+
+/** 마우스를 올린 일터의 쓰임 */
+const ZONE_USE: Record<RoomId, string> = {
+  reception: '의뢰 접수와 준비',
+  strategy: '설계 (의뢰서와 완료 기준)',
+  workshop: '구현',
+  testing: '정해진 검사',
+  appraisal: '검증 (리뷰, E2E 테스트)',
+  office: '길드장 결재',
+  vault: '의뢰 완료 축하',
+  inn: '사용 한도 휴식',
+};
 
 type Anchor = readonly [number, number, number];
 
@@ -61,11 +75,16 @@ export class HqView {
   #lamp: Sprite | null = null;
   #scene: SceneState | null = null;
   #onAgentClick: (agent: string) => void;
+  #onGuildMaster: () => void;
   #last = 0;
   #lastDraw = 0;
 
-  constructor(onAgentClick: (agent: string) => void = () => {}) {
+  /** onGuildMaster: 길드장이나 결재 종을 눌렀을 때 (결재 패널로 가기) */
+  constructor(onAgentClick: (agent: string) => void = () => {}, onGuildMaster: () => void = () => {}) {
     this.#onAgentClick = onAgentClick;
+    this.#onGuildMaster = onGuildMaster;
+    const saved = Number(localStorage.getItem(TURN_KEY));
+    if (saved >= 1 && saved <= 3) this.#stage.setTurn(saved as Turn);
     this.#overlay = h('div', { class: 'hq-overlay' });
     this.#stage.canvas.classList.add('hq-canvas');
     this.#stageEl = h('div', { class: 'hq-stage', style: `width:${STAGE_W}px;height:${STAGE_H}px` }, this.#stage.canvas, this.#overlay);
@@ -114,7 +133,9 @@ export class HqView {
     this.#dyn.officeSign = this.#mark(h('div', { class: 'office-sign' }), MARKS.officeSign);
     const still = bellFrames().still;
     this.#bell = new Sprite(still.w, still.h, 'bell-art');
-    this.#dyn.bell = this.#mark(h('div', { class: 'bell', title: '결재 종' }, this.#bell.el), MARKS.bell);
+    this.#dyn.bell = this.#mark(h('div', { class: 'bell', title: '결재 종', onclick: () => this.#onGuildMaster() }, this.#bell.el), MARKS.bell);
+    // 길드장 몸을 덮는 투명 상자: 누르면 결재 패널로
+    this.#dyn.gm = this.#mark(h('div', { class: 'gm-hit', title: '길드장 (나)', onclick: () => this.#onGuildMaster() }), [GM_SPOT.x, GM_SPOT.y, GM_SPOT.z]);
 
     this.#dyn.innSign = this.#mark(h('div', { class: 'inn-sign' }), MARKS.innSign);
     this.#dyn.stamp = this.#mark(h('div', { class: 'stamp' }), MARKS.stamp);
@@ -150,6 +171,7 @@ export class HqView {
   /** 카메라를 90도 돌린다 */
   rotate(by: 1 | -1): void {
     this.#stage.rotate(by);
+    localStorage.setItem(TURN_KEY, String(this.#stage.turn));
     this.#placeMarks();
     this.#draw(performance.now(), 0);
   }
@@ -163,7 +185,10 @@ export class HqView {
     const zone = at && zoneAt(at[0], at[1]);
     tip.classList.toggle('show', !!zone);
     if (!zone) return;
-    tip.textContent = ROOM_LABEL[zone];
+    const here = Object.values(this.#scene?.agents ?? {})
+      .filter((a) => a.room === zone)
+      .map((a) => `${agentName(a.id)} ${POSE_TEXT[a.pose]}`);
+    replace(tip, h('b', null, ROOM_LABEL[zone]), h('span', null, ZONE_USE[zone]), ...here.map((t) => h('small', null, t)));
     tip.style.transform = `translate(${Math.round(px + 14)}px, ${Math.round(py + 10)}px)`;
   }
 
@@ -277,6 +302,10 @@ export class HqView {
       }),
     );
     d.gmName?.classList.toggle('alert', ringing);
+    if (d.gm) {
+      d.gm.title = ringing ? '길드장 (나): 결재가 기다립니다. 누르면 결재 패널로' : '길드장 (나)';
+      d.gm.classList.toggle('ringing', ringing);
+    }
     this.#stage.setGm(ringing ? 'waiting' : 'idle', now);
     if (d.officeSign) {
       d.officeSign.textContent = sc.gate ? `${josa(GATE_TEXT[sc.gate], '을', '를')} 기다립니다` : '';
