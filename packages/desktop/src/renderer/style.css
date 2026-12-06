@@ -308,6 +308,9 @@ textarea.input {
 .chip.bad {
   color: var(--bad);
 }
+.chip.decided {
+  color: var(--good);
+}
 
 /* ---------- 왼쪽: 의뢰 게시판 (나무 벽과 코르크 판) ---------- */
 .side {
@@ -1163,6 +1166,9 @@ textarea.input {
 }
 .reason a {
   color: inherit;
+}
+.reason.tone-decided {
+  color: var(--good);
 }
 .meta {
   display: grid;

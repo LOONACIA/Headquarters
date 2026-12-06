@@ -1,6 +1,6 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
@@ -62,10 +62,15 @@ export function goalTitle(goal: string): string {
 }
 const goalRest = (goal: string) => goal.trim().includes('\n');
 
-/** 순서 대기 표시 (진행 중은 따로) */
-export function drivingChip(s: Pick<RunSummary, 'driving'>): HTMLElement | null {
+/** 순서 대기, 결재함 표시 (진행 중은 따로) */
+export function drivingChip(s: Pick<RunSummary, 'driving' | 'decided'>): HTMLElement | null {
+  if (s.decided) return h('span', { class: 'chip decided', title: decidedText(s.decided) }, `${decisionText(s.decided.action)} · 차례 기다림`);
   if (s.driving === 'queued') return h('span', { class: 'chip', title: '동시에 진행할 수 있는 의뢰 수가 차 있습니다. 진행 중인 의뢰가 결재나 끝에 닿으면 시작합니다' }, '순서 대기');
   return null;
+}
+
+function decidedText(d: NonNullable<RunSummary['decided']>): string {
+  return `${josa(decisionText(d.action), '으로', '로')} 결재했습니다. 다른 의뢰가 진행 중이라, 그 의뢰가 결재나 끝에 닿으면 이 결재대로 이어 갑니다.`;
 }
 
 export function detailHead(d: RunDetail, project: Project | undefined, ctx: PanelCtx): HTMLElement {
@@ -100,7 +105,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h('div', { class: 'chips' }, chips),
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
-    r.statusReason ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    r.statusReason && !d.decided ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    d.decided ? h('p', { class: 'reason tone-decided' }, decidedText(d.decided)) : null,
     r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
     h(
       'dl',

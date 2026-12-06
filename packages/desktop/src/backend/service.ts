@@ -164,7 +164,8 @@ export class HqService {
   }
 
   #summary(run: Run): RunSummary {
-    return { run, gate: gateOf(run.status) ?? null, driving: this.driver.state(run.id) };
+    const decided = this.engine.decidedGate(run.id);
+    return { run, gate: decided ? null : (gateOf(run.status) ?? null), driving: this.driver.state(run.id), ...(decided ? { decided } : {}) };
   }
 
   #inspect(dir: string) {
@@ -182,6 +183,7 @@ export class HqService {
   }
 
   #gateView(run: Run): GateView | null {
+    if (this.engine.decidedGate(run.id)) return null;
     const gate = gateOf(run.status);
     if (gate === 'design') {
       const d = this.engine.designForGate(run.id);

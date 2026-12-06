@@ -191,6 +191,25 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     if (d.gateView?.gate === 'final') expect(d.gateView.info.behind).toBeGreaterThan(0);
   });
 
+  it('결재했지만 차례를 기다리는 의뢰는 결재 패널 대신 결재함으로 보이고, 두 번 결재할 수 없다', async () => {
+    const { t, service } = setup();
+    const project = await addProject(service, t.repo);
+    const a = await service.call('runs.create', { projectId: project.id, goal: '첫 의뢰' });
+    await service.driver.whenIdle();
+    // 진행기가 다른 의뢰를 돌리는 동안 결재한 것과 같다 (아직 이 의뢰를 잡지 않음)
+    service.engine.submitDecision(a.id, 'design', { action: 'approve' });
+    const d = await service.call('runs.get', { runId: a.id });
+    expect(d.run.status).toBe('awaiting_design_approval');
+    expect(d).toMatchObject({ gate: null, gateView: null, decided: { gate: 'design', action: 'approve' } });
+    expect((await service.call('runs.list', {}))[0]).toMatchObject({ gate: null, decided: { action: 'approve' } });
+    await expect(service.call('runs.decide', { runId: a.id, gate: 'design', decision: { action: 'revise', answers: {}, feedback: '다시' } })).rejects.toThrow(/이미 결재/);
+    service.driver.ensure(a.id);
+    await service.driver.whenIdle();
+    const after = await service.call('runs.get', { runId: a.id });
+    expect(after).toMatchObject({ gate: 'final', run: { status: 'awaiting_final_approval' } });
+    expect(after.decided).toBeUndefined();
+  });
+
   it('앱을 다시 열면 결재를 기다리지 않는 끝나지 않은 실행을 이어 간다', async () => {
     const { t, store, service } = setup();
     const project = await addProject(service, t.repo);

@@ -23,6 +23,8 @@ export interface RunSummary {
   gate: GateKind | null;
   /** 백엔드가 진행 중 (또는 동시 진행 수가 차서 순서를 기다림) */
   driving: Driving;
+  /** 결재는 했지만 아직 반영되지 않음 (차례를 기다리는 동안). 이때 gate는 null */
+  decided?: { gate: GateKind; action: string };
 }
 
 export type Driving = 'running' | 'queued' | null;

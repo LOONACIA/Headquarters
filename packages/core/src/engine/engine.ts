@@ -426,7 +426,18 @@ export class Engine {
       const allowed = this.escalationOptions(runId);
       if (!allowed.includes(decision.action as EscalationAction)) throw new Error(`지금 고를 수 없는 행동입니다: ${decision.action} (가능: ${allowed.join(', ')})`);
     }
+    // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
+    if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 의뢰의 차례가 오면 그 결재대로 이어 갑니다');
     this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
+  }
+
+  /** 결재는 했지만 아직 반영되지 않은 결정 (다른 의뢰가 진행 중이라 차례를 기다리는 동안) */
+  decidedGate(runId: string): { gate: GateKind; action: string } | undefined {
+    const run = this.#mustRun(runId);
+    const gate = gateOf(run.status);
+    if (!gate) return undefined;
+    const pending = this.store.pendingDecision(runId, gate, this.#gateRound(run, gate));
+    return pending ? { gate, action: (pending.decision as { action: string }).action } : undefined;
   }
 
   #gateRound(run: Run, gate: GateKind): number {
