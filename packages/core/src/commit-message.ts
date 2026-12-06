@@ -64,8 +64,12 @@ export function defaultCommitStyle(title: string): CommitStyle {
 
 /** 한 줄 제목: 첫 줄만, 공백을 정리하고 길면 자른다 */
 export function commitTitle(s: string): string {
+  return commitTitleLike(s, TITLE_MAX);
+}
+
+function commitTitleLike(s: string, max: number): string {
   const line = s.split(/\r?\n/).find((l) => l.trim()) ?? '';
-  return clip(line.trim().replace(/\s+/g, ' '), TITLE_MAX);
+  return clip(line.trim().replace(/\s+/g, ' '), max);
 }
 
 /** 에이전트가 쓴 본문: 공동 작성자 같은 끝 표기 줄은 앱이 붙이므로 지우고, 빈 줄과 길이를 정리한다 */
@@ -134,10 +138,12 @@ export function verifyBody(results: readonly { id: string; verdict: 'pass' | 'fa
     .join('\n');
 }
 
-/** 머지 커밋 본문: 목표, 판정 요약, 기록 위치 */
+/**
+ * 머지 커밋 본문: 목표, 판정 요약, 기록 위치.
+ * 목표는 첫 줄만 쓴다: 의뢰 목표는 대개 "요약 한 줄 + 목록"이라 다 이으면 긴 한 줄이 된다 (실제 시험에서 발견). 자세한 것은 기록 폴더의 의뢰서에
+ */
 export function mergeBody(i: { goal: string; counts: VerdictCounts | null; runDir: string; language: CommitLanguage }): string {
-  const paragraph = i.goal.replace(/\r\n?/g, '\n').trim().split(/\n\s*\n/)[0] ?? '';
-  const goal = clip(paragraph.replace(/\s+/g, ' ').trim(), GOAL_MAX);
+  const goal = commitTitleLike(i.goal, GOAL_MAX);
   const en = i.language === 'en';
   const lines = [en ? `Goal: ${goal}` : `목표: ${goal}`];
   if (i.counts) {

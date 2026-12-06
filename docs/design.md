@@ -244,7 +244,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
   | 구현 | 구현 담당이 쓴 `commitTitle` (비면 머지 제목) | 구현 담당이 쓴 `commitBody` | 의뢰 번호, 구현 담당 |
   | 감정 결과 | 앞머리 + "감정 결과, 11개 합격·1개 판단 못 함" | 합격하지 못한 기준만 한 줄씩 | 의뢰 번호 |
   | 기본 브랜치 합치기 | 앞머리 + "main 합치기" (충돌을 구현 담당이 풀면 구현 커밋과 같음) | 없음 | 의뢰 번호 |
-  | 머지 | 설계 담당이 쓴 `title` | 목표의 첫 문단, 판정 요약, 기록 폴더 | 의뢰 번호, 설계·구현 담당 |
+  | 머지 | 설계 담당이 쓴 `title` | 목표의 첫 줄, 판정 요약, 기록 폴더 | 의뢰 번호, 설계·구현 담당 |
 
 - **회차**는 제목·본문·끝 표기 어디에도 넣지 않는다. 회차는 `report-<N>.json`과 앱 기록에 남는다.
 - **끝 표기**: 의뢰 번호 `Headquarters-Run: <run-id>`(`git log --grep`으로 한 의뢰의 커밋을 모은다)와 공동 작성자. 공동 작성자는 그 커밋의 일을 한 에이전트만 각 회사의 공식 표기로 붙인다: Claude `Co-Authored-By: Claude <noreply@anthropic.com>`, Codex `Co-authored-by: Codex <noreply@openai.com>`(Codex 실행 파일에 든 표기). Antigravity는 공식 표기가 없어 붙이지 않는다. 역할 배정을 바꾸면 따라 바뀌고, 거래처 설정 `commitCoAuthors`로 끈다(기본 켬).

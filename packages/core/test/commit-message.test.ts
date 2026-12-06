@@ -61,10 +61,11 @@ describe('커밋 메시지 조립', () => {
     expect(coAuthorTrailers(['antigravity'])).toEqual([]);
   });
 
-  it('머지 본문: 목표의 첫 문단, 판정 요약, 기록 위치', () => {
-    const goal = '모바일에서 수업을\n찾게 해 줘\n\n자세한 설명은 생략';
+  it('머지 본문: 목표의 첫 줄, 판정 요약, 기록 위치', () => {
+    // 실제 의뢰처럼 요약 한 줄 + 목록: 목록은 의뢰서에 있으므로 첫 줄만
+    const goal = '\n  운영자 현황판에서   수업마다 출석률을 보여 줘.\n- 이미 시작한 수업에는 출석 7/9 (78%)\n- 시작 전이면 보여 주지 않는다';
     expect(mergeBody({ goal, counts: { pass: 12, fail: 0, blocked: 0 }, runDir: '.headquarters/runs/x', language: 'ko' })).toBe(
-      '목표: 모바일에서 수업을 찾게 해 줘\n완료 기준 12개 모두 합격\n기록: .headquarters/runs/x/',
+      '목표: 운영자 현황판에서 수업마다 출석률을 보여 줘.\n완료 기준 12개 모두 합격\n기록: .headquarters/runs/x/',
     );
     expect(mergeBody({ goal, counts: { pass: 11, fail: 0, blocked: 1 }, runDir: 'r', language: 'ko' })).toContain('완료 기준 12개 중 11개 합격·1개 판단 못 함');
     expect(mergeBody({ goal: 'Add search', counts: { pass: 2, fail: 0, blocked: 0 }, runDir: 'r', language: 'en' })).toBe('Goal: Add search\nAll 2 acceptance criteria passed\nRecord: r/');
