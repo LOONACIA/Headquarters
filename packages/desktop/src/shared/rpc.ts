@@ -70,6 +70,23 @@ export interface AgentStatus {
   error?: string;
 }
 
+/** Codex Windows 샌드박스 (길드 설정). 어댑터의 WindowsSandboxStatus와 같은 모양 */
+export type CodexSandboxSetting = 'auto' | 'mxc' | 'elevated' | 'unelevated';
+export type CodexSandboxMode = 'mxc' | 'elevated' | 'unelevated';
+export interface CodexSandboxView {
+  setting: CodexSandboxSetting;
+  windows: boolean;
+  /** 쓰는 모드. Windows에서 쓸 수 있는 것이 없으면 null */
+  mode: CodexSandboxMode | null;
+  /** 점검한 차례와 결과 */
+  checks: { mode: CodexSandboxMode; ok: boolean; detail?: string }[];
+  /** 비밀 경로를 막는가 */
+  denyRead: boolean;
+  /** 막는 경로 (이 컴퓨터에 있는 것만) */
+  secretPaths: string[];
+  advice?: string;
+}
+
 /** 산출물 */
 export type ArtifactKind = 'spec' | 'acceptance' | 'report' | 'diff';
 
@@ -78,6 +95,10 @@ export interface Methods {
   'app.info': { params: Record<string, never>; result: { version: string; home: string; fakeAgents: boolean; concurrency: number | null } };
   'app.setConcurrency': { params: { concurrency: number | null }; result: { concurrency: number | null } };
   'agents.check': { params: Record<string, never>; result: AgentStatus[] };
+  /** Codex 샌드박스 상태 (가짜 길드원 모드면 null). refresh면 다시 점검한다 */
+  'codex.sandbox': { params: { refresh?: boolean }; result: CodexSandboxView | null };
+  /** Codex 샌드박스 설정을 바꾸고 다시 점검한다 */
+  'codex.setSandbox': { params: { setting: CodexSandboxSetting }; result: CodexSandboxView | null };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.inspect': { params: { path: string }; result: ProjectDraft };
   'projects.suggest': { params: { repoPath: string }; result: { ok: true; suggestion: ProjectSuggestionResult } | { ok: false; error: string } };

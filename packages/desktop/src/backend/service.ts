@@ -1,6 +1,7 @@
 // 백엔드 서비스: 화면이 부르는 메서드를 엔진과 저장소 호출로 바꾼다. stdio와 상관없이 테스트할 수 있다.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { CODEX_SANDBOX_SETTING_KEY, isWindowsSandboxSetting, secretPaths, type WindowsSandboxSelector, type WindowsSandboxStatus } from '@hq/adapters';
 import {
   defaultBranch,
   Engine,
@@ -22,7 +23,7 @@ import {
   type Run,
   type Store,
 } from '@hq/core';
-import type { Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
+import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
 import { MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { Driver } from './driver.js';
@@ -35,6 +36,8 @@ export interface ServiceOptions {
   fakeAgents?: boolean;
   /** 동시에 진행하는 실행 수를 이 값으로 정한다 (테스트용). 없으면 앱 설정(기본: 제한 없음) */
   concurrency?: number | null;
+  /** Codex 어댑터와 함께 쓰는 샌드박스 고르기 (가짜 길드원 모드면 없음) */
+  codexSandbox?: WindowsSandboxSelector;
   push: (p: Push) => void;
   /** 엔진 옵션 (테스트용) */
   engine?: Partial<ConstructorParameters<typeof Engine>[0]>;
@@ -44,6 +47,10 @@ export interface ServiceOptions {
 /** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
 const CONCURRENCY_KEY = 'concurrency';
 export const MAX_CONCURRENCY = 10;
+
+function sandboxView(s: WindowsSandboxStatus): CodexSandboxView {
+  return { ...s, secretPaths: s.denyRead ? secretPaths() : [] };
+}
 
 /** diff 미리보기 최대 크기 */
 const DIFF_MAX_BYTES = 400_000;
@@ -91,6 +98,18 @@ export class HqService {
             }
           }),
         ),
+      'codex.sandbox': async ({ refresh }) => {
+        if (!o.codexSandbox) return null;
+        if (refresh) o.codexSandbox.invalidate();
+        return sandboxView(await o.codexSandbox.status());
+      },
+      'codex.setSandbox': async ({ setting }) => {
+        if (!isWindowsSandboxSetting(setting)) throw new Error(`Codex 샌드박스는 auto, mxc, elevated, unelevated 가운데 하나여야 합니다: ${String(setting)}`);
+        if (!o.codexSandbox) return null;
+        o.store.setSetting(CODEX_SANDBOX_SETTING_KEY, setting);
+        o.codexSandbox.invalidate();
+        return sandboxView(await o.codexSandbox.status());
+      },
       'projects.list': () => o.store.listProjects(),
       'projects.inspect': ({ path: dir }) => this.#inspect(dir),
       'projects.suggest': async ({ repoPath }) => {

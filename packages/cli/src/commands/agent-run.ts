@@ -2,7 +2,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { createAdapters, DEFAULT_AGY_MODEL, resolveAgentId } from '@hq/adapters';
+import { DEFAULT_AGY_MODEL, resolveAgentId } from '@hq/adapters';
+import { cliAdapters } from '../context.js';
 import { appDataRoot, type AgentAccess, type AgentEvent, type AgentRole, type AgentRunResult, type AgentId } from '@hq/core';
 
 export const AGENT_RUN_HELP = `사용법: hq agent-run <claude|codex|agy> [옵션] [프롬프트]
@@ -79,7 +80,7 @@ export async function agentRun(argv: string[]): Promise<number> {
   const cwd = path.resolve(values.cwd ?? process.cwd());
   const outputSchema = values.schema ? (JSON.parse(readFileSync(values.schema, 'utf8')) as object) : undefined;
 
-  const adapter = createAdapters()[agent];
+  const adapter = cliAdapters()[agent];
   const controller = new AbortController();
   let handle;
   try {

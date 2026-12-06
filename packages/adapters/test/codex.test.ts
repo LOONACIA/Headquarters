@@ -31,13 +31,21 @@ describe('codexEnv (Windows 샌드박스 안의 git과 PowerShell)', () => {
 });
 
 describe('codexArgs', () => {
-  const ctx = { userSkillFiles: ['C:\\Users\\u\\.agents\\skills\\orca-cli\\SKILL.md'], schemaFile: 'C:\\logs\\codex.schema.json', lastFile: 'C:\\logs\\codex.last.json' };
+  const profile = ['-c', 'default_permissions="headquarters"', '-c', 'permissions.headquarters.extends=":workspace"', '-c', 'permissions.headquarters.network.enabled=true'];
+  const fs = `permissions.headquarters.filesystem={ 'C:\\Users\\u\\.ssh' = "deny", ":workspace_roots" = { ".git" = "read", ".headquarters" = "read", ".agents" = "read", ".codex" = "read" } }`;
+  const ctx = {
+    userSkillFiles: ['C:\\Users\\u\\.agents\\skills\\orca-cli\\SKILL.md'],
+    schemaFile: 'C:\\logs\\codex.schema.json',
+    lastFile: 'C:\\logs\\codex.last.json',
+    windowsSandbox: 'mxc' as const,
+    denyRead: ['C:\\Users\\u\\.ssh'],
+  };
 
-  it('새 세션: 샌드박스, 네트워크, windows.sandbox, 격리, 스키마, stdin', () => {
+  it('새 세션: 권한 프로필(작업 폴더 쓰기, 네트워크, 비밀 경로 막기), 고른 Windows 샌드박스, 격리, 스키마, stdin', () => {
     expect(codexArgs(implement(), ctx)).toEqual([
-      'exec', '--json', '-C', 'C:\\wt\\run1', '-s', 'workspace-write',
-      '-c', 'sandbox_workspace_write.network_access=true',
-      '-c', 'windows.sandbox="elevated"',
+      'exec', '--json', '-C', 'C:\\wt\\run1',
+      ...profile, '-c', fs,
+      '-c', 'windows.sandbox="mxc"',
       '--ignore-user-config', '--disable', 'plugins', '--disable', 'apps',
       '-c', "skills.config=[{path='C:\\Users\\u\\.agents\\skills\\orca-cli\\SKILL.md',enabled=false}]",
       '--output-schema', 'C:\\logs\\codex.schema.json',
@@ -45,34 +53,46 @@ describe('codexArgs', () => {
     ]);
   });
 
-  it('resume에는 샌드박스 설정 세 개를 항상 다시 넘긴다', () => {
+  it('resume에도 권한 프로필과 Windows 샌드박스를 항상 다시 넘긴다 (예전 -s, sandbox_mode는 쓰지 않음)', () => {
     const args = codexArgs(implement({ resumeSessionId: 'T1' }), ctx);
-    expect(args.slice(0, 6)).toEqual(['exec', 'resume', 'T1', '--json', '-c', 'sandbox_mode="workspace-write"']);
+    expect(args.slice(0, 4 + profile.length)).toEqual(['exec', 'resume', 'T1', '--json', ...profile]);
     expect(args).not.toContain('-C');
-    expect(args).toEqual(expect.arrayContaining(['sandbox_workspace_write.network_access=true', 'windows.sandbox="elevated"']));
+    expect(args).not.toContain('-s');
+    expect(args.join(' ')).not.toContain('sandbox_mode');
+    expect(args).toEqual(expect.arrayContaining([fs, 'windows.sandbox="mxc"']));
   });
 
-  it('읽기 전용이면 네트워크 설정 없이 read-only, windows.sandbox는 유지', () => {
-    const args = codexArgs(request({ access: 'read-only' }), { userSkillFiles: [], lastFile: 'l' });
-    expect(args).toEqual(expect.arrayContaining(['-s', 'read-only', 'windows.sandbox="elevated"']));
-    expect(args).not.toContain('sandbox_workspace_write.network_access=true');
+  it('읽기 전용이면 :read-only 프로필, 네트워크 없음', () => {
+    const args = codexArgs(request({ access: 'read-only' }), { userSkillFiles: [], lastFile: 'l', windowsSandbox: 'elevated', denyRead: [] });
+    expect(args).toEqual(expect.arrayContaining(['permissions.headquarters.extends=":read-only"', 'windows.sandbox="elevated"']));
+    expect(args.join(' ')).not.toContain('network');
     expect(args.join(' ')).not.toContain('skills.config');
     expect(args).not.toContain('--output-schema');
+  });
+
+  it('Windows가 아니면 windows.sandbox를 넘기지 않는다', () => {
+    expect(codexArgs(implement(), { ...ctx, windowsSandbox: null }).join(' ')).not.toContain('windows.sandbox');
   });
 
   it('격리 토글: 사용자 설정과 사용자 스킬을 따로 적용한다', () => {
     const userConfig = codexArgs(implement({ isolation: { userSkills: false, userConfig: true } }), ctx);
     expect(userConfig).not.toContain('--ignore-user-config');
     expect(userConfig.join(' ')).toContain('skills.config');
-    expect(userConfig).toContain('windows.sandbox="elevated"');
+    expect(userConfig).toContain('windows.sandbox="mxc"');
+    expect(userConfig).toContain('default_permissions="headquarters"');
     const userSkills = codexArgs(implement({ isolation: { userSkills: true, userConfig: false } }), ctx);
     expect(userSkills).toContain('--ignore-user-config');
     expect(userSkills.join(' ')).not.toContain('skills.config');
   });
 
   it('작은따옴표가 든 경로는 basic string으로 넘긴다', () => {
-    const args = codexArgs(implement(), { userSkillFiles: ["C:\\it's\\SKILL.md"], lastFile: 'l' });
+    const args = codexArgs(implement(), { ...ctx, userSkillFiles: ["C:\\it's\\SKILL.md"] });
     expect(args).toContain('skills.config=[{path="C:\\\\it\'s\\\\SKILL.md",enabled=false}]');
+  });
+
+  it('샌드박스 안내는 developer_instructions로 넘긴다 (실행 인자 기록에 남는다)', () => {
+    expect(codexArgs(implement(), { ...ctx, instructions: 'dotnet은 -m:1' })).toEqual(expect.arrayContaining(['-c', "developer_instructions='dotnet은 -m:1'"]));
+    expect(codexArgs(implement(), ctx).join(' ')).not.toContain('developer_instructions');
   });
 
   it('모델 지정', () => {
@@ -188,6 +208,87 @@ describe('rollout', () => {
   it('turn.completed 없이 끝나면 agent_error', async () => {
     const v = await decideCodex(codexState(), { ...cleanExit, code: 1, stderrTail: 'boom' }, { req: implement(), codexHome: os.tmpdir(), lastFile: 'x' });
     expect(v).toMatchObject({ outcome: 'agent_error', error: expect.stringContaining('boom') });
+  });
+
+  describe('권한 프로필과 비밀 경로 막기 (2026-12-06 실제 rollout의 모양)', () => {
+    const threadId = '01a249c5-0000-7f52-a20c-895631e2c2e5';
+    const secret = path.join(os.tmpdir(), 'hq-secret', '.ssh');
+    function homeWith(profile: string, denied: string[]): string {
+      const home = mkdtempSync(path.join(os.tmpdir(), 'hq-codex-home-'));
+      const day = path.join(home, 'sessions', '2026', '12', '06');
+      mkdirSync(day, { recursive: true });
+      const entries = [
+        { path: { type: 'special', value: { kind: 'root' } }, access: 'read' },
+        { path: { type: 'path', path: 'C:\\wt\\run1' }, access: 'write' },
+        ...denied.map((p) => ({ path: { type: 'path', path: p }, access: 'deny' })),
+      ];
+      const lines = [
+        { type: 'session_meta', payload: { id: threadId, cli_version: '0.172.0' } },
+        {
+          type: 'turn_context',
+          payload: {
+            model: 'gpt-6.2-sol',
+            sandbox_policy: { type: 'workspace-write', network_access: true },
+            active_permission_profile: { id: profile, extends: ':workspace' },
+            permission_profile: { type: 'managed', file_system: { type: 'restricted', entries }, network: 'enabled' },
+          },
+        },
+      ];
+      writeFileSync(path.join(day, `rollout-2026-12-06T14-13-03-${threadId}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n'));
+      return home;
+    }
+    const done = () => {
+      const s = codexState();
+      parseCodex({ type: 'thread.started', thread_id: threadId }, s);
+      parseCodex({ type: 'turn.completed', usage: {} }, s);
+      return s;
+    };
+
+    it('rollout에서 프로필 이름과 막힌 경로를 읽는다', () => {
+      const home = homeWith('headquarters', [secret]);
+      expect(readRollout(findRollout(home, threadId) as string)).toMatchObject({ profile: 'headquarters', denied: [secret], sandbox: 'workspace-write' });
+    });
+
+    it('정상: 기록에 고른 Windows 샌드박스를 함께 적는다 (Codex는 이것을 기록하지 않음)', async () => {
+      const home = homeWith('headquarters', [secret]);
+      const v = await decideCodex(done(), cleanExit, { req: implement(), codexHome: home, lastFile: 'x', windowsSandbox: 'mxc', denyRead: [secret.toUpperCase()] });
+      expect(v).toMatchObject({ outcome: 'ok', sandbox: 'workspace-write · mxc' });
+    });
+
+    it('다른 프로필이 적용됐으면 (사용자 설정의 sandbox_mode 등) sandbox_mismatch', async () => {
+      const home = homeWith(':workspace', [secret]);
+      const v = await decideCodex(done(), cleanExit, { req: implement(), codexHome: home, lastFile: 'x', windowsSandbox: 'mxc', denyRead: [secret] });
+      expect(v).toMatchObject({ outcome: 'sandbox_mismatch', error: expect.stringContaining(':workspace') });
+    });
+
+    it('막으라고 한 경로가 빠졌으면 sandbox_mismatch', async () => {
+      const home = homeWith('headquarters', []);
+      const v = await decideCodex(done(), cleanExit, { req: implement(), codexHome: home, lastFile: 'x', windowsSandbox: 'elevated', denyRead: [secret] });
+      expect(v).toMatchObject({ outcome: 'sandbox_mismatch', error: `비밀 경로 막기가 적용되지 않음: ${secret}` });
+    });
+
+    it('프로필이 무시되고 예전 방식(-s, sandbox_mode)으로 돌았으면 막기가 없어 sandbox_mismatch (녹화한 예전 rollout)', async () => {
+      const home = mkdtempSync(path.join(os.tmpdir(), 'hq-codex-home-'));
+      const day = path.join(home, 'sessions', '2026', '12', '05');
+      mkdirSync(day, { recursive: true });
+      cpSync(fixture('codex/rollout/s3a-impl.jsonl'), path.join(day, 'rollout-2026-12-05T13-10-28-01a24629-6d0c-7811-aa9f-a6fd2613bd2b.jsonl'));
+      const s = codexState();
+      replay('codex/s3a-codex-impl.jsonl', parseCodex, s);
+      const v = await decideCodex(s, cleanExit, { req: implement({ outputSchema: { type: 'object' } }), codexHome: home, lastFile: path.join(home, 'x'), denyRead: [secret] });
+      expect(v).toMatchObject({ outcome: 'sandbox_mismatch', error: expect.stringContaining('비밀 경로 막기가 적용되지 않음') });
+      expect(s.warnings).toContain('rollout 파일에서 권한 프로필을 확인하지 못했습니다');
+    });
+
+    it('권한 기록이 아예 없는 rollout은 경고만 남긴다', async () => {
+      const home = mkdtempSync(path.join(os.tmpdir(), 'hq-codex-home-'));
+      const day = path.join(home, 'sessions', '2026', '12', '06');
+      mkdirSync(day, { recursive: true });
+      writeFileSync(path.join(day, `rollout-x-${threadId}.jsonl`), JSON.stringify({ type: 'turn_context', payload: { model: 'm', sandbox_policy: { type: 'workspace-write' } } }));
+      const s = done();
+      const v = await decideCodex(s, cleanExit, { req: implement(), codexHome: home, lastFile: 'x', denyRead: [secret] });
+      expect(v.outcome).toBe('ok');
+      expect(s.warnings).toEqual(expect.arrayContaining(['rollout 파일에서 권한 프로필을 확인하지 못했습니다', 'rollout 파일에서 비밀 경로 막기를 확인하지 못했습니다']));
+    });
   });
 });
 

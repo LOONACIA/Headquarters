@@ -1,6 +1,6 @@
 // 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
 import type { Project, ProjectConfig, Run } from '@hq/core';
-import type { ProjectDraft } from '../shared/rpc.js';
+import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft } from '../shared/rpc.js';
 import { api } from './api.js';
 import { errorText, h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
@@ -262,7 +262,23 @@ export function openEditProject(project: Project, onSaved: (p: Project) => void,
 
 const concurrencyText = (n: number | null): string => (n === null ? '제한 없음' : `${n}건까지`);
 
-/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수 */
+const SANDBOX_OPTIONS: [CodexSandboxSetting, string][] = [
+  ['auto', '자동 (권장): MXC, 안 되면 elevated'],
+  ['mxc', 'MXC만'],
+  ['elevated', 'elevated만'],
+  ['unelevated', 'unelevated (격리 약함, 비밀 경로 막기 안 됨)'],
+];
+
+/** 길드 설정에 보여 줄 Codex 샌드박스 상태 */
+export function sandboxSummary(v: CodexSandboxView): { text: string; bad: boolean } {
+  if (!v.windows) return { text: 'Windows가 아니라 Codex 기본 샌드박스를 씁니다. 비밀 경로를 막습니다.', bad: false };
+  const tried = v.checks.map((c) => `${c.mode} ${c.ok ? '됨' : `안 됨 (${c.detail ?? '?'})`}`).join(' · ');
+  if (!v.mode) return { text: `쓸 수 있는 샌드박스가 없어 대장장이가 일하지 못합니다. ${tried ? `점검: ${tried}. ` : ''}${v.advice ?? ''}`, bad: true };
+  const deny = v.denyRead ? `비밀 경로 ${v.secretPaths.length}곳을 막습니다.` : '비밀 경로를 막지 못합니다 (unelevated).';
+  return { text: `지금 쓰는 샌드박스: ${v.mode}. ${deny}${tried ? ` 점검: ${tried}` : ''}`, bad: v.mode === 'unelevated' };
+}
+
+/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수, Codex 샌드박스 */
 export async function openGuildSettings(toast: Toast): Promise<void> {
   let info;
   try {
@@ -278,6 +294,34 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     ...Array.from({ length: 10 }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}건까지`)),
   ) as HTMLSelectElement;
   limit.value = info.concurrency === null ? '' : String(info.concurrency);
+  const sandbox = h('select', { class: 'input', id: 'codex-sandbox', disabled: true }, ...SANDBOX_OPTIONS.map(([v, label]) => h('option', { value: v }, label))) as HTMLSelectElement;
+  const sandboxState = h('p', { class: 'hint', id: 'codex-sandbox-state' }, 'Codex 샌드박스를 확인하는 중…');
+  const recheck = h('button', { class: 'btn', type: 'button', disabled: true }, '다시 점검') as HTMLButtonElement;
+  let sandboxView: CodexSandboxView | null = null;
+  const showSandbox = (v: CodexSandboxView | null) => {
+    sandboxView = v;
+    if (!v) {
+      replace(sandboxState, '가짜 길드원 모드에서는 Codex 샌드박스를 쓰지 않습니다.');
+      return;
+    }
+    sandbox.value = v.setting;
+    sandbox.disabled = false;
+    recheck.disabled = false;
+    const sum = sandboxSummary(v);
+    sandboxState.className = sum.bad ? 'hint bad' : 'hint';
+    replace(sandboxState, sum.text);
+  };
+  const loadSandbox = (refresh: boolean) => {
+    recheck.disabled = true;
+    replace(sandboxState, 'Codex 샌드박스를 점검하는 중… (몇 초 걸립니다)');
+    api.call('codex.sandbox', refresh ? { refresh: true } : {}).then(showSandbox, (e: unknown) => {
+      recheck.disabled = false;
+      sandboxState.className = 'hint bad';
+      replace(sandboxState, errorText(e));
+    });
+  };
+  recheck.onclick = () => loadSandbox(true);
+  loadSandbox(false);
   const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const dlg = modal(
@@ -292,6 +336,13 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
       ),
       h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
+      h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, 'Codex 샌드박스'), sandbox, recheck)),
+      sandboxState,
+      h(
+        'p',
+        { class: 'hint' },
+        '대장장이(Codex)가 실행하는 명령을 가두는 방식입니다. MXC는 관리자 승인 없이 되고 Windows 11 24H2 이상이 필요합니다. elevated는 관리자 승인을 받아 한 번 설치해야 합니다. 둘 다 작업 폴더 밖에 쓰지 못하게 하고, 로그인 정보 같은 비밀 경로를 읽지 못하게 막습니다.',
+      ),
     ),
     h('div', { class: 'buttons' }, save, close),
   );
@@ -300,10 +351,20 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     save.disabled = true;
     try {
       const r = await api.call('app.setConcurrency', { concurrency: limit.value ? Number(limit.value) : null });
+      let sandboxText = '';
+      if (sandboxView && sandbox.value !== sandboxView.setting) {
+        replace(save, '샌드박스 점검 중…');
+        const v = await api.call('codex.setSandbox', { setting: sandbox.value as CodexSandboxSetting });
+        if (v) {
+          sandboxText = ` · Codex 샌드박스: ${v.mode ?? '쓸 수 없음'}`;
+          if (!v.mode || v.mode === 'unelevated') toast('error', sandboxSummary(v).text);
+        }
+      }
       dlg.close();
-      toast('info', `동시 진행: ${concurrencyText(r.concurrency)}`);
+      toast('info', `동시 진행: ${concurrencyText(r.concurrency)}${sandboxText}`);
     } catch (e) {
       toast('error', errorText(e));
+      replace(save, '저장');
       save.disabled = false;
     }
   };

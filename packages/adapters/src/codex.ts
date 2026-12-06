@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter, AgentEvent, AgentRunHandle, AgentRunRequest, Launch, LimitInfo, ProcExit, ReadyStatus } from '@hq/core';
 import { commandActivity, unwrapShellCommand } from './activity.js';
+import { CODEX_PROFILE, profileArgs, sandboxInstructions, secretPaths, tomlString, WindowsSandboxSelector, type WindowsSandbox } from './codex-sandbox.js';
 import { detectLimitText } from './limits.js';
 import { probeVersion } from './ready.js';
 import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, type BaseState, type Verdict } from './runner.js';
@@ -38,29 +39,28 @@ export function findUserSkillFiles(roots: readonly string[]): string[] {
   return files;
 }
 
-/** TOML 문자열. 작은따옴표가 없으면 literal string(역슬래시 그대로), 있으면 basic string. */
-function tomlString(s: string): string {
-  return s.includes("'") ? JSON.stringify(s) : `'${s}'`;
-}
-
 export interface CodexArgsContext {
   userSkillFiles: readonly string[];
   schemaFile?: string;
   lastFile: string;
+  /** Windows 샌드박스 (Windows가 아니면 null) */
+  windowsSandbox: WindowsSandbox | null;
+  /** 샌드박스 안에서 읽지 못하게 막을 경로 */
+  denyRead: readonly string[];
+  /** 샌드박스 때문에 달라지는 것 (developer_instructions) */
+  instructions?: string;
 }
 
 export function codexArgs(req: AgentRunRequest, ctx: CodexArgsContext): string[] {
-  const sandbox = req.access === 'workspace-write' ? 'workspace-write' : 'read-only';
+  const access = req.access === 'workspace-write' ? 'workspace-write' : 'read-only';
   const args = ['exec'];
-  if (req.resumeSessionId) {
-    // resume는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 매번 다시 넘긴다 (S3).
-    args.push('resume', req.resumeSessionId, '--json', '-c', `sandbox_mode="${sandbox}"`);
-  } else {
-    args.push('--json', '-C', req.cwd, '-s', sandbox);
-  }
-  if (sandbox === 'workspace-write') args.push('-c', 'sandbox_workspace_write.network_access=true');
-  // 사용자 config.toml을 빼면 이 값이 사라져 read-only로 떨어지므로 항상 넘긴다 (S9-B).
-  args.push('-c', 'windows.sandbox="elevated"');
+  if (req.resumeSessionId) args.push('resume', req.resumeSessionId, '--json');
+  else args.push('--json', '-C', req.cwd);
+  // 권한은 프로필로 넘긴다 (codex-sandbox.ts). resume는 권한을 이어받지 않고 (S3),
+  // 사용자 config.toml을 빼면 Windows 샌드박스 설정이 사라지므로 (S9-B) 둘 다 매번 명령줄로 넘긴다.
+  args.push(...profileArgs(access, ctx.denyRead));
+  if (ctx.windowsSandbox) args.push('-c', `windows.sandbox="${ctx.windowsSandbox}"`);
+  if (ctx.instructions) args.push('-c', `developer_instructions=${tomlString(ctx.instructions)}`);
   if (req.model) args.push('-m', req.model);
   if (!req.isolation.userConfig) args.push('--ignore-user-config', '--disable', 'plugins', '--disable', 'apps');
   if (!req.isolation.userSkills && ctx.userSkillFiles.length > 0) {
@@ -204,6 +204,10 @@ export interface RolloutInfo {
   model?: string;
   sandbox?: string;
   cliVersion?: string;
+  /** 적용된 권한 프로필 이름 (active_permission_profile.id) */
+  profile?: string;
+  /** 막힌 경로 (permission_profile의 deny 항목). 프로필 기록이 없으면 undefined */
+  denied?: string[];
 }
 
 /** `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<thread_id>.jsonl`. 최근 폴더부터 찾는다. */
@@ -247,6 +251,12 @@ export function readRollout(file: string): RolloutInfo {
     if (o.type === 'turn_context') {
       info.model = str(o.payload.model) ?? info.model;
       if (isRecord(o.payload.sandbox_policy)) info.sandbox = str(o.payload.sandbox_policy.type) ?? info.sandbox;
+      if (isRecord(o.payload.active_permission_profile)) info.profile = str(o.payload.active_permission_profile.id) ?? info.profile;
+      const pp = o.payload.permission_profile;
+      if (isRecord(pp) && isRecord(pp.file_system)) {
+        const entries = Array.isArray(pp.file_system.entries) ? pp.file_system.entries : [];
+        info.denied = entries.flatMap((e) => (isRecord(e) && e.access === 'deny' && isRecord(e.path) ? (str(e.path.path) ?? []) : []));
+      }
     }
   }
   return info;
@@ -264,7 +274,7 @@ function parseJson(text: string | undefined): { ok: true; value: unknown } | { o
 export async function decideCodex(
   s: CodexState,
   exit: ProcExit,
-  ctx: { req: AgentRunRequest; codexHome: string; lastFile: string },
+  ctx: { req: AgentRunRequest; codexHome: string; lastFile: string; windowsSandbox?: WindowsSandbox | null; denyRead?: readonly string[] },
 ): Promise<Verdict> {
   let rollout: RolloutInfo | undefined;
   if (s.sessionId) {
@@ -275,7 +285,9 @@ export async function decideCodex(
       if (file) rollout = readRollout(file);
     }
   }
-  const meta = { ...(rollout?.model ? { model: rollout.model } : {}), ...(rollout?.sandbox ? { sandbox: rollout.sandbox } : {}), ...(rollout?.cliVersion ? { cliVersion: rollout.cliVersion } : {}) };
+  // Codex는 어느 Windows 샌드박스로 돌았는지 기록하지 않아, 실행 전에 점검해 고른 것을 함께 적는다.
+  const sandbox = rollout?.sandbox && ctx.windowsSandbox ? `${rollout.sandbox} · ${ctx.windowsSandbox}` : rollout?.sandbox;
+  const meta = { ...(rollout?.model ? { model: rollout.model } : {}), ...(sandbox ? { sandbox } : {}), ...(rollout?.cliVersion ? { cliVersion: rollout.cliVersion } : {}) };
   if (!rollout?.sandbox) s.warnings.push('rollout 파일에서 실제 모델·샌드박스를 확인하지 못했습니다');
 
   if (!s.turnCompleted && s.pendingLimit) {
@@ -286,6 +298,19 @@ export async function decideCodex(
   if (rollout?.sandbox && rollout.sandbox !== ctx.req.access) {
     return { outcome: 'sandbox_mismatch', error: `샌드박스가 ${rollout.sandbox}로 적용됨 (요청: ${ctx.req.access})`, ...meta };
   }
+  if (rollout?.sandbox) {
+    // 사용자 설정의 sandbox_mode가 있으면 프로필이 무시된다 (Codex 문서). 그러면 비밀 경로 막기도 빠진다.
+    if (rollout.profile === undefined) s.warnings.push('rollout 파일에서 권한 프로필을 확인하지 못했습니다');
+    else if (rollout.profile !== CODEX_PROFILE) {
+      return { outcome: 'sandbox_mismatch', error: `권한 프로필이 ${rollout.profile}로 적용됨 (요청: ${CODEX_PROFILE})`, ...meta };
+    }
+    const deny = ctx.denyRead ?? [];
+    if (deny.length && rollout.denied === undefined) s.warnings.push('rollout 파일에서 비밀 경로 막기를 확인하지 못했습니다');
+    else if (rollout.denied) {
+      const missing = deny.filter((p) => !rollout.denied?.some((d) => samePath(d, p)));
+      if (missing.length) return { outcome: 'sandbox_mismatch', error: `비밀 경로 막기가 적용되지 않음: ${missing.join(', ')}`, ...meta };
+    }
+  }
   if (ctx.req.outputSchema) {
     const last = existsSync(ctx.lastFile) ? readFileSync(ctx.lastFile, 'utf8') : undefined;
     const parsed = [parseJson(last), parseJson(s.text)].find((p) => p.ok);
@@ -293,6 +318,11 @@ export async function decideCodex(
     return { outcome: 'ok', structured: parsed.value, ...meta };
   }
   return { outcome: 'ok', ...meta };
+}
+
+function samePath(a: string, b: string): boolean {
+  const n = (p: string) => path.resolve(p).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
 }
 
 const POLICIES = new Set(['restricted', 'allsigned', 'remotesigned', 'unrestricted', 'bypass']);
@@ -338,12 +368,27 @@ export interface CodexAdapterOptions {
   baseEnv?: NodeJS.ProcessEnv;
   /** 테스트용. 기본은 레지스트리에서 읽은 사용자 정책 */
   executionPolicy?: string | null;
+  /** Windows 샌드박스 고르기. 앱이 설정 화면과 함께 쓰려면 codexSandboxSelector()로 만들어 넘긴다. 기본: 자동 */
+  sandbox?: WindowsSandboxSelector;
+  /** 막을 비밀 경로. 기본: secretPaths() */
+  secretPaths?: () => string[];
+}
+
+export function defaultCodexLaunch(): Launch {
+  return { command: process.execPath, args: [defaultCodexJs()] };
+}
+
+/** 앱 설정(자동/mxc/elevated/unelevated)을 따르는 샌드박스 고르기 */
+export function codexSandboxSelector(o: { launch?: Launch; codexHome?: string; setting?: () => unknown } = {}): WindowsSandboxSelector {
+  return new WindowsSandboxSelector({ launch: o.launch ?? defaultCodexLaunch(), codexHome: o.codexHome ?? defaultCodexHome(), ...(o.setting ? { setting: o.setting } : {}) });
 }
 
 export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdapter {
-  const launch = options.launch ?? { command: process.execPath, args: [defaultCodexJs()] };
+  const launch = options.launch ?? defaultCodexLaunch();
   let policy = options.executionPolicy;
   const codexHome = options.codexHome ?? defaultCodexHome();
+  const selector = options.sandbox ?? codexSandboxSelector({ launch, codexHome });
+  const secrets = options.secretPaths ?? (() => secretPaths());
   const skillRoots = options.userSkillRoots ?? [path.join(os.homedir(), '.agents', 'skills'), path.join(codexHome, 'skills')];
   return {
     id: CODEX_ID,
@@ -351,9 +396,22 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
     async checkReady(): Promise<ReadyStatus> {
       const js = launch.args[0];
       if (js && js.endsWith('.js') && !existsSync(js)) return { ok: false, path: js, detail: 'codex.js가 없습니다 (npm i -g @openai/codex)' };
-      return probeVersion(launch);
+      const ready = await probeVersion(launch);
+      if (!ready.ok) return ready;
+      // 쓸 샌드박스를 이때 미리 정해 둔다 (점검에 몇 초 걸림)
+      const sandbox = await selector.status();
+      if (sandbox.windows && !sandbox.mode) {
+        const checks = sandbox.checks.map((c) => `${c.mode}: ${c.detail ?? '실패'}`).join('; ');
+        return { ...ready, ok: false, detail: `${sandbox.advice}${checks ? ` (점검: ${checks})` : ''}` };
+      }
+      return ready;
     },
     run(req: AgentRunRequest): AgentRunHandle {
+      const sandbox = selector.current();
+      // 쓸 수 있는 샌드박스가 없으면 샌드박스 없이 돌리지 않는다
+      if (sandbox.windows && !sandbox.mode) throw new Error(sandbox.advice ?? 'Codex 샌드박스를 쓸 수 없습니다');
+      const denyRead = sandbox.denyRead ? secrets() : [];
+      const instructions = sandboxInstructions(sandbox.mode);
       const files = runFiles(req, CODEX_ID, { last: req.outputSchema ? '.last.json' : '.last.txt' });
       const lastFile = files.last as string;
       mkdirSync(req.logDir, { recursive: true });
@@ -364,6 +422,9 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
         userSkillFiles: req.isolation.userSkills ? [] : findUserSkillFiles(skillRoots),
         ...(files.schema ? { schemaFile: files.schema } : {}),
         lastFile,
+        windowsSandbox: sandbox.mode,
+        denyRead,
+        ...(instructions ? { instructions } : {}),
       });
       return runProcess({
         agent: CODEX_ID,
@@ -376,7 +437,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
         files,
         state: codexState(),
         parse: parseCodex,
-        decide: (s, exit) => decideCodex(s, exit, { req, codexHome, lastFile }),
+        decide: (s, exit) => decideCodex(s, exit, { req, codexHome, lastFile, windowsSandbox: sandbox.mode, denyRead }),
       });
     },
   };

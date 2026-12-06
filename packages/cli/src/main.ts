@@ -22,7 +22,7 @@ interface Command {
 }
 
 const COMMANDS: Command[] = [
-  { name: 'doctor', summary: '세 CLI의 설치·버전, git 긴 경로, Chrome, gh 상태를 확인한다', run: doctor },
+  { name: 'doctor', summary: '세 CLI의 설치·버전, Codex 샌드박스, git 긴 경로, Chrome, gh 상태를 확인한다 (--codex-sandbox로 샌드박스 설정 변경)', run: doctor },
   { name: 'agent-run', summary: '(디버그) 어댑터 하나를 단독으로 실행한다', run: agentRun },
   { name: 'project', summary: '프로젝트 등록과 설정 (add, list, show, edit)', run: projectCommand },
   { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', run: runCommand },

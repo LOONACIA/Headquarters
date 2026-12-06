@@ -1,7 +1,8 @@
 // CLI 공통: 저장소·엔진 열기, 실행과 프로젝트 찾기, 편집기.
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { createAdapters } from '@hq/adapters';
+import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters, type WindowsSandboxSelector } from '@hq/adapters';
 import { appPaths, Engine, git, gitRaw, isGitRepo, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
 
 export class CliError extends Error {
@@ -24,8 +25,29 @@ export function openContext(): Context {
   return { store: Store.open(paths.db), paths };
 }
 
+/** 길드 설정의 Codex 샌드박스를 따르는 고르기. 저장소를 열지 않은 명령은 앱 데이터에 DB가 있을 때만 읽는다 */
+export function cliSandboxSelector(ctx?: Context): WindowsSandboxSelector {
+  return codexSandboxSelector({
+    setting: () => {
+      if (ctx) return ctx.store.getSetting(CODEX_SANDBOX_SETTING_KEY);
+      const db = appPaths().db;
+      if (!existsSync(db)) return undefined;
+      const store = Store.open(db);
+      try {
+        return store.getSetting(CODEX_SANDBOX_SETTING_KEY);
+      } finally {
+        store.close();
+      }
+    },
+  });
+}
+
+export function cliAdapters(ctx?: Context, sandbox = cliSandboxSelector(ctx)) {
+  return createAdapters({ codex: { sandbox }, ...(ctx ? { agy: { appHome: ctx.paths.agentHome('agy') } } : {}) });
+}
+
 export function openEngine(ctx: Context): Engine {
-  return new Engine({ store: ctx.store, paths: ctx.paths, adapters: createAdapters({ agy: { appHome: ctx.paths.agentHome('agy') } }) });
+  return new Engine({ store: ctx.store, paths: ctx.paths, adapters: cliAdapters(ctx) });
 }
 
 /** 인자가 없으면 끝나지 않은 가장 최근 실행, 그것도 없으면 가장 최근 실행 */

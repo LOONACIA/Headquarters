@@ -201,6 +201,9 @@ lint=node -e "process.exit(0)"`);
   await page.waitForSelector('dialog', { state: 'detached' });
   const limitSaved = await openGuild();
   check('길드 설정: 동시 진행은 기본 제한 없음, 고치면 저장됨', limitDefault === '' && limitSaved === '2', `${limitDefault || '제한 없음'} → ${limitSaved}`);
+  // Codex 샌드박스 칸: 가짜 길드원 모드에서는 쓰지 않는다고 알린다 (실제 점검은 단위 테스트와 hq doctor로 확인)
+  const sandboxState = await page.locator('#codex-sandbox-state').filter({ hasText: '가짜 길드원' }).textContent({ timeout: 10_000 }).catch(() => '');
+  check('길드 설정: Codex 샌드박스 칸 (가짜 길드원 모드 안내)', !!sandboxState && (await page.locator('#codex-sandbox').isDisabled()), sandboxState ?? '');
   await shot(page, 'guild-settings');
   await page.selectOption('#concurrency', '');
   await page.click('dialog >> button:has-text("저장")');

@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { CODEX_SANDBOX_SETTING_KEY, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 import { appPaths, gitRaw, Store } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/backend/fake-agents.js';
@@ -181,6 +182,34 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     const again = new HqService({ store, paths, adapters: createFakeAgents(), version: '0.0.0-test', push: () => {}, engine: { isAlive: (pid: number) => pid === process.pid } });
     cleanups.push(() => again.close());
     expect((await again.call('app.info', {})).concurrency).toBe(3);
+  });
+
+  it('Codex 샌드박스: 길드 설정을 저장하고 다시 점검한다. 가짜 길드원 모드에서는 null', async () => {
+    const { store, paths, service } = setup();
+    expect(await service.call('codex.sandbox', {})).toBeNull();
+    const probed: WindowsSandbox[] = [];
+    const codexSandbox = new WindowsSandboxSelector({
+      launch: { command: 'x', args: [] },
+      codexHome: paths.root,
+      platform: 'win32',
+      setting: () => store.getSetting(CODEX_SANDBOX_SETTING_KEY),
+      elevatedInstalled: () => false,
+      probe: async (m) => (probed.push(m), m === 'mxc' ? { ok: false, detail: '이 Windows에서 지원하지 않음' } : { ok: true }),
+    });
+    const real = new HqService({ store, paths, adapters: createFakeAgents(), version: '0.0.0-test', push: () => {}, codexSandbox, engine: { isAlive: (pid: number) => pid === process.pid } });
+    cleanups.push(() => real.close());
+
+    const auto = await real.call('codex.sandbox', {});
+    expect(auto).toMatchObject({ setting: 'auto', mode: null, denyRead: false, secretPaths: [], advice: expect.stringContaining('codex sandbox setup --elevated') });
+    expect(auto?.checks.map((c) => c.mode)).toEqual(['mxc', 'elevated']);
+    await expect(real.call('codex.setSandbox', { setting: 'full' as never })).rejects.toThrow(/auto, mxc, elevated, unelevated/);
+
+    expect(await real.call('codex.setSandbox', { setting: 'unelevated' })).toMatchObject({ setting: 'unelevated', mode: 'unelevated', denyRead: false });
+    expect(store.getSetting(CODEX_SANDBOX_SETTING_KEY)).toBe('unelevated');
+    await real.call('codex.sandbox', {});
+    expect(probed).toEqual(['mxc', 'unelevated']);
+    await real.call('codex.sandbox', { refresh: true });
+    expect(probed).toEqual(['mxc', 'unelevated', 'unelevated']);
   });
 
   it('같은 거래처의 의뢰도 서로 기다리지 않고, 각자 시작할 때의 최신 기본 브랜치에서 갈라진다', async () => {

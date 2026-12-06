@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { WindowsSandboxSelector } from '@hq/adapters';
 import type { AgentEvent, AgentRunRequest } from '@hq/core';
 
 export const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
@@ -38,4 +39,17 @@ export function countTypes(events: AgentEvent[]): Record<string, number> {
   const m: Record<string, number> = {};
   for (const e of events) m[e.type] = (m[e.type] ?? 0) + 1;
   return m;
+}
+
+/** 점검하지 않고 정해진 모드를 쓰는 샌드박스 고르기 (테스트용) */
+export function fixedSandbox(mode: 'mxc' | 'elevated' | 'unelevated' | null = 'mxc'): WindowsSandboxSelector {
+  return new WindowsSandboxSelector({
+    launch: { command: 'hq-no-codex', args: [] },
+    codexHome: 'C:\none',
+    platform: 'win32',
+    setting: () => mode ?? 'mxc',
+    elevatedInstalled: () => true,
+    probe: async () => ({ ok: mode !== null }),
+    probeSync: () => ({ ok: mode !== null, ...(mode === null ? { detail: '안 됨' } : {}) }),
+  });
 }

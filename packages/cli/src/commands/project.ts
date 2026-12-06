@@ -4,7 +4,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { createAdapters } from '@hq/adapters';
 import {
   defaultBranch,
   formatZodError,
@@ -21,7 +20,7 @@ import {
   type ProjectSuggestionResult,
   type Store,
 } from '@hq/core';
-import { CliError, normalizeRepoPath, openContext, openEditor, type Context } from '../context.js';
+import { cliAdapters, CliError, normalizeRepoPath, openContext, openEditor, type Context } from '../context.js';
 
 export const PROJECT_HELP = `사용법:
   hq project add [저장소 폴더] [옵션]   프로젝트 등록 (기본: 현재 폴더)
@@ -137,7 +136,7 @@ type PartialConfig = Pick<ProjectConfig, 'setupCommand' | 'checks' | 'devServer'
 async function suggestAndConfirm(ctx: Context, repo: string, id: string, accept: boolean): Promise<PartialConfig | 'quit'> {
   const empty: PartialConfig = { setupCommand: null, checks: [], devServer: null, desktopApp: null };
   console.log('Claude가 저장소를 읽고 설정을 제안합니다 (읽기 전용, 보통 1~3분)…');
-  const adapters = createAdapters({ agy: { appHome: ctx.paths.agentHome('agy') } });
+  const adapters = cliAdapters(ctx);
   const logDir = path.join(ctx.paths.root, 'project-suggest', `${id}-${Date.now()}`);
   const controller = new AbortController();
   const onSigint = () => controller.abort();

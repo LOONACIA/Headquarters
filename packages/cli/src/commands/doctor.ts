@@ -1,8 +1,18 @@
 // hq doctor: 실행 환경 점검 (②계획 M1).
 import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { createAdapters, defaultCodexHome, runCommand, VERIFIED_VERSIONS } from '@hq/adapters';
-import { AGENT_IDS, appDataRoot } from '@hq/core';
+import {
+  CODEX_SANDBOX_SETTING_KEY,
+  defaultCodexHome,
+  describeSandbox,
+  isWindowsSandboxSetting,
+  runCommand,
+  VERIFIED_VERSIONS,
+  WINDOWS_SANDBOX_SETTINGS,
+  type WindowsSandboxSelector,
+} from '@hq/adapters';
+import { AGENT_IDS, appDataRoot, appPaths, Store } from '@hq/core';
+import { cliAdapters, cliSandboxSelector, CliError } from '../context.js';
 
 type Level = 'ok' | 'warn' | 'fail';
 interface Check {
@@ -43,8 +53,8 @@ async function longPathsCheck(): Promise<Check> {
     : { name, level: 'warn', summary: 'LongPathsEnabled가 켜져 있지 않음', detail: 'worktree 안의 깊은 경로에서 일부 도구가 실패할 수 있습니다. git은 앱이 core.longpaths=true로 실행합니다.' };
 }
 
-async function agentChecks(): Promise<Check[]> {
-  const adapters = createAdapters();
+async function agentChecks(sandbox: WindowsSandboxSelector): Promise<Check[]> {
+  const adapters = cliAdapters(undefined, sandbox);
   return Promise.all(
     AGENT_IDS.map(async (id): Promise<Check> => {
       const a = adapters[id];
@@ -57,6 +67,32 @@ async function agentChecks(): Promise<Check[]> {
       return { name: a.displayName, level: 'ok', summary: r.version ?? '?', ...(r.path && r.path !== 'claude' ? { detail: r.path } : {}) };
     }),
   );
+}
+
+/** Codex 길드원 점검(checkReady)에서 정해 둔 샌드박스를 보여 준다 */
+async function codexSandboxCheck(sandbox: WindowsSandboxSelector): Promise<Check> {
+  const name = 'Codex 샌드박스';
+  const s = await sandbox.status();
+  const tried = s.checks.map((c) => `${c.mode} ${c.ok ? '됨' : `안 됨 (${c.detail ?? '?'})`}`).join(', ');
+  if (s.windows && !s.mode) return { name, level: 'fail', summary: describeSandbox(s), detail: `${s.advice ?? ''}${tried ? ` 점검: ${tried}` : ''}` };
+  if (s.mode === 'unelevated') return { name, level: 'warn', summary: describeSandbox(s), detail: '같은 사용자 권한으로 돌아 격리가 약합니다. 길드 설정에서 자동으로 바꾸면 MXC나 elevated를 찾습니다.' };
+  return { name, level: 'ok', summary: describeSandbox(s), ...(tried ? { detail: tried } : {}) };
+}
+
+/** `--codex-sandbox auto|mxc|elevated|unelevated`: 길드 설정의 Codex 샌드박스를 바꾼다 */
+function setCodexSandbox(args: string[]): void {
+  const i = args.findIndex((a) => a === '--codex-sandbox' || a.startsWith('--codex-sandbox='));
+  if (i < 0) return;
+  const arg = args[i] as string;
+  const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1];
+  if (!isWindowsSandboxSetting(value)) throw new CliError(`--codex-sandbox는 ${WINDOWS_SANDBOX_SETTINGS.join(', ')} 가운데 하나: ${String(value)}`);
+  const store = Store.open(appPaths().db);
+  try {
+    store.setSetting(CODEX_SANDBOX_SETTING_KEY, value);
+  } finally {
+    store.close();
+  }
+  console.log(`Codex 샌드박스 설정: ${value}\n`);
 }
 
 function codexSessionsCheck(): Check {
@@ -100,11 +136,14 @@ function appDataCheck(): Check {
 
 export async function doctor(args: string[]): Promise<number> {
   const json = args.includes('--json');
+  setCodexSandbox(args);
+  const sandbox = cliSandboxSelector();
   const checks: Check[] = [
     nodeCheck(),
     await gitCheck(),
     await longPathsCheck(),
-    ...(await agentChecks()),
+    ...(await agentChecks(sandbox)),
+    await codexSandboxCheck(sandbox),
     codexSessionsCheck(),
     chromeCheck(),
     await ghCheck(),

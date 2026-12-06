@@ -3,7 +3,7 @@
 // 표준 출력은 프로토콜 전용이다. 다른 출력(console.log 등)은 표준 오류로 보낸다.
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { createAdapters } from '@hq/adapters';
+import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters } from '@hq/adapters';
 import { appPaths, Store } from '@hq/core';
 import type { MethodName, WireIn, WireOut } from '../shared/rpc.js';
 import { createFakeAgents } from './fake-agents.js';
@@ -20,10 +20,13 @@ const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.ur
 const paths = appPaths();
 const store = Store.open(paths.db);
 const fake = process.env.HQ_FAKE_AGENTS === '1';
+// Codex 샌드박스는 길드 설정을 따른다. 점검에 몇 초 걸려서 시작할 때 미리 해 둔다 (실행이 기다리지 않게)
+const codexSandbox = fake ? undefined : codexSandboxSelector({ setting: () => store.getSetting(CODEX_SANDBOX_SETTING_KEY) });
 const service = new HqService({
   store,
   paths,
-  adapters: fake ? createFakeAgents() : createAdapters({ agy: { appHome: paths.agentHome('agy') } }),
+  adapters: codexSandbox ? createAdapters({ codex: { sandbox: codexSandbox }, agy: { appHome: paths.agentHome('agy') } }) : createFakeAgents(),
+  ...(codexSandbox ? { codexSandbox } : {}),
   version: pkg.version,
   fakeAgents: fake,
   push: (push) => send({ push }),
@@ -66,6 +69,12 @@ rl.on('close', () => void shutdown(0));
 process.on('SIGTERM', () => void shutdown(0));
 process.on('SIGINT', () => void shutdown(0));
 
-const resumed = service.resumeUnfinished();
-if (resumed.length) send({ push: { type: 'log', level: 'info', message: `끝나지 않은 의뢰 ${resumed.length}건을 이어 갑니다: ${resumed.join(', ')}` } });
 send({ ready: true });
+// 끝나지 않은 의뢰는 Codex 샌드박스를 정한 뒤에 이어 간다 (실행이 그 자리에서 점검하느라 백엔드를 붙잡지 않게)
+void (codexSandbox?.status() ?? Promise.resolve())
+  .catch((e: unknown) => toErr(`Codex 샌드박스 점검 실패: ${e instanceof Error ? e.message : String(e)}`))
+  .then(() => {
+    if (closing) return;
+    const resumed = service.resumeUnfinished();
+    if (resumed.length) send({ push: { type: 'log', level: 'info', message: `끝나지 않은 의뢰 ${resumed.length}건을 이어 갑니다: ${resumed.join(', ')}` } });
+  });
