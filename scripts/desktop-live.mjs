@@ -2,8 +2,9 @@
 // 화면 샘플 저장소(한글 경로, 개발 서버 있음)를 만들고, 앱 화면에서
 // 거래처 등록(엘린의 제안) → 새 의뢰 → 설계 결재(제안안 채택 승인) → 구현·검사·E2E 감정 → 최종 결재(머지)까지 진행한다.
 // 장면이 바뀔 때마다 스크린샷을 남긴다. 실제 에이전트를 부르므로 10~30분 걸리고 사용 한도를 쓴다.
-// usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake]
-//   --fake  가짜 길드원으로 이 스크립트의 흐름만 빠르게 확인
+// usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake] [--roles design=codex,implement=claude-code]
+//   --fake   가짜 길드원으로 이 스크립트의 흐름만 빠르게 확인
+//   --roles  등록한 뒤 거래처 설정의 고급 칸에서 역할을 바꾸고, 그 길드원이 그 단계를 했는지 본다
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -17,8 +18,12 @@ import { gitRaw, portInUse } from '@hq/core';
 const GOAL =
   "장바구니 화면에 '쿠폰 제거' 버튼을 추가해 줘. 누르면 적용한 쿠폰이 빠지고, 화면의 할인은 0원, 총액은 할인 전 금액으로 바로 보여야 한다. 쿠폰이 없을 때 눌러도 아무 일도 일어나지 않는다.";
 const { values } = parseArgs({
-  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false } },
+  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false }, roles: { type: 'string' } },
 });
+/** --roles design=codex,implement=claude-code */
+const ROLES = values.roles ? Object.fromEntries(values.roles.split(',').map((kv) => kv.split('=').map((x) => x.trim()))) : null;
+for (const [role, agent] of Object.entries(ROLES ?? {}))
+  if (!['design', 'implement', 'verify'].includes(role) || !['claude-code', 'codex', 'antigravity'].includes(agent)) throw new Error(`--roles 형식: design=codex,implement=claude-code (${role}=${agent})`);
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const desktop = path.join(ROOT, 'packages', 'desktop');
 const work = mkdtempSync(path.join(os.tmpdir(), 'hq-live-'));
@@ -121,6 +126,18 @@ try {
   check('엘린이 개발 서버를 제안', /serve\.mjs/.test(fields[3] ?? ''), `${fields[3]} ${fields[4]}`);
   await page.click('dialog >> button:has-text("등록")');
   await page.waitForSelector('dialog', { state: 'detached' });
+  // 역할 바꾸기: 거래처 설정의 접힌 고급 칸에서
+  if (ROLES) {
+    await page.click('#edit-project');
+    await page.waitForSelector('dialog >> text=거래처 설정');
+    await page.click('dialog details[data-advanced] > summary');
+    for (const [role, agent] of Object.entries(ROLES)) await page.selectOption(`dialog select[data-role="${role}"]`, agent);
+    await page.locator('dialog details[data-advanced]').scrollIntoViewIfNeeded();
+    await shot(page, 'roles');
+    await page.click('dialog >> button:has-text("저장")');
+    await page.waitForSelector('dialog', { state: 'detached' });
+    log(`역할 배정: ${values.roles}`);
+  }
 
   // 새 의뢰
   await page.click('#new-run');
@@ -171,6 +188,12 @@ try {
     return { id, status: d.run.status, attempts: d.attempts?.map((a) => `${a.role}/${a.agent}:${a.outcome}`) };
   }).catch((e) => ({ error: String(e) }));
   log(`실행: ${JSON.stringify(stages)}`);
+  if (ROLES)
+    check(
+      '고급 칸에서 맡긴 길드원이 그 단계를 함',
+      Object.entries(ROLES).every(([role, agent]) => (stages.attempts ?? []).some((a) => a.startsWith(`${role}/${agent}:`))),
+      (stages.attempts ?? []).join(', '),
+    );
   check('화면 오류 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
 } catch (e) {
   log(`오류: ${e instanceof Error ? e.stack : String(e)}`);

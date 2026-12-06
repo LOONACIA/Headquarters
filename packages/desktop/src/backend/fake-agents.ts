@@ -10,8 +10,8 @@
 // 구독 사용량은 정해 둔 값을 돌려준다.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { gitRaw, type AgentAdapter, type DesignOutput, type ImplementOutput, type VerifyOutput } from '@hq/core';
-import { FakeAdapter } from '@hq/core/testing';
+import { gitRaw, type AgentAdapter, type AgentRunRequest, type DesignOutput, type ImplementOutput, type VerifyOutput } from '@hq/core';
+import { FakeAdapter, type FakeResponse } from '@hq/core/testing';
 
 const delayMs = () => Number(process.env.HQ_FAKE_DELAY_MS ?? 1500);
 
@@ -109,22 +109,51 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     return { out: { results, notes: '' }, message };
   };
 
+  // 거래처 설정 고급 칸에서 역할을 바꿔도 돌도록, 길드원마다 맡은 역할대로 답한다
+  const designReply = (req: AgentRunRequest): FakeResponse => ({
+    delayMs: delayMs() * 2,
+    events: [
+      { type: 'activity', activity: 'reading', detail: 'Read README.md' },
+      { type: 'message', text: '저장소를 읽고 의뢰서를 씁니다.' },
+      { type: 'activity', activity: 'thinking' },
+    ],
+    structured: design(req.prompt),
+  });
+  const verifyReply = (req: AgentRunRequest): FakeResponse => {
+    const v = verify(req.cwd, req.prompt);
+    return {
+      delayMs: delayMs(),
+      events: [
+        { type: 'activity', activity: 'reading', detail: 'hq-fake.md' },
+        { type: 'message', text: v.message },
+      ],
+      structured: v.out,
+    };
+  };
+
   const agents = {
     'claude-code': new FakeAdapter('claude-code', (req) =>
       req.logName === 'project-suggest'
         ? { delayMs: delayMs(), structured: { setupCommand: null, checks: [], devServer: null, desktopApp: null, notes: '가짜 에이전트의 제안입니다. 검사를 직접 넣으세요.' } }
-        : {
-            delayMs: delayMs() * 2,
-            events: [
-              { type: 'activity', activity: 'reading', detail: 'Read README.md' },
-              { type: 'message', text: req.role === 'implement' ? '의뢰서대로 만듭니다.' : '저장소를 읽고 의뢰서를 씁니다.' },
-              { type: 'activity', activity: 'thinking' },
-            ],
-            // 구현을 Claude에 맡긴 설정이면 Codex처럼 파일을 만든다
-            ...(req.role === 'implement' ? { structured: implemented, act: (r) => write(r.cwd, goalOf(r.prompt)) } : { structured: design(req.prompt) }),
-          },
+        : req.role === 'verify'
+          ? verifyReply(req)
+          : req.role === 'implement'
+            ? {
+                // 구현을 Claude에 맡긴 설정이면 Codex처럼 파일을 만든다
+                delayMs: delayMs() * 2,
+                events: [
+                  { type: 'activity', activity: 'reading', detail: 'Read README.md' },
+                  { type: 'message', text: '의뢰서대로 만듭니다.' },
+                  { type: 'activity', activity: 'editing', detail: 'hq-fake.md' },
+                ],
+                structured: implemented,
+                act: (r) => write(r.cwd, goalOf(r.prompt)),
+              }
+            : designReply(req),
     ),
     codex: new FakeAdapter('codex', (req) => {
+      if (req.role === 'design') return designReply(req);
+      if (req.role === 'verify') return verifyReply(req);
       const sc = req.role === 'implement' ? implScenario(req) : { kind: null, calls: 0 };
       if (sc.kind === 'limit' && sc.calls === 1) {
         return { delayMs: delayMs(), events: [{ type: 'message', text: '힘이 다 빠졌어요… 잠깐 쉬고 올게요.' }], outcome: 'limit', error: '사용 한도 (가짜)', limit: { resetAt: Date.now() + 4_000, detail: '가짜 사용 한도: 4초 뒤 재개' } };
@@ -156,17 +185,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
         act: (r) => write(r.cwd, r.prompt.includes('[불합격]') && !r.resumeSessionId ? 'implemented' : goalOf(r.prompt)),
       };
     }),
-    antigravity: new FakeAdapter('antigravity', (req) => {
-      const v = verify(req.cwd, req.prompt);
-      return {
-        delayMs: delayMs(),
-        events: [
-          { type: 'activity', activity: 'reading', detail: 'hq-fake.md' },
-          { type: 'message', text: v.message },
-        ],
-        structured: v.out,
-      };
-    }),
+    antigravity: new FakeAdapter('antigravity', (req) => (req.role === 'design' ? designReply(req) : verifyReply(req))),
   };
   // 구독 사용량: 화면 점검이 보도록 정해 둔 값 (도른의 주간은 경고 색이 나오게 높게)
   const usage: Record<string, [number, number]> = { 'claude-code': [35, 62], codex: [12, 86], antigravity: [0, 8] };
