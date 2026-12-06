@@ -2,6 +2,7 @@
 // zod로 검증하고, 같은 정의를 JSON Schema로 바꿔 각 CLI에 넘긴다.
 import { z } from 'zod';
 import { AGENT_IDS } from './agent.js';
+import { BRANCH_PREFIX_MAX, BRANCH_PREFIX_RE, namingProblem, type BranchNaming } from './branch-name.js';
 
 // ---------- 설계 (Claude) ----------
 export const CriterionSchema = z.object({
@@ -20,6 +21,8 @@ export type OpenQuestion = z.infer<typeof OpenQuestionSchema>;
 
 export const DesignOutputSchema = z.object({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'ASCII kebab-case').max(48),
+  /** 브랜치 접두사로 쓸 작업 종류 (AI 추천일 때만 씀). 규칙에 맞지 않으면 null로 보고 기본값을 쓴다 */
+  branchPrefix: z.string().regex(BRANCH_PREFIX_RE).max(BRANCH_PREFIX_MAX).nullable().catch(null),
   specMarkdown: z.string().min(1),
   criteria: z.array(CriterionSchema).min(1),
   openQuestions: z.array(OpenQuestionSchema),
@@ -105,6 +108,21 @@ export const DesktopAppSchema = z.object({
 });
 export type DesktopAppConfig = z.infer<typeof DesktopAppSchema>;
 
+/** 브랜치 이름 규칙 (branch-name.ts) */
+export const BranchNamingSchema = z
+  .object({
+    prefix: z.enum(['ai', 'user', 'custom', 'none']).default('ai'),
+    value: z.string().default(''),
+    date: z.boolean().default(false),
+  })
+  .superRefine((n, ctx) => {
+    const p = namingProblem(n);
+    if (p) ctx.addIssue({ code: 'custom', message: p, path: ['value'] });
+  });
+// 화면 번들용 타입(branch-name.ts)과 같은 모양인지
+const _sameNaming: BranchNaming = {} as z.infer<typeof BranchNamingSchema>;
+void _sameNaming;
+
 export const ProjectConfigSchema = z.object({
   /** worktree를 만든 뒤 먼저 실행하는 설치 명령 (예: npm ci) */
   setupCommand: z.string().nullable().default(null),
@@ -137,6 +155,8 @@ export const ProjectConfigSchema = z.object({
     })
     .prefault({}),
   isolation: z.partialRecord(AgentIdSchema, IsolationSchema).default({}),
+  /** 브랜치 이름 규칙. 거래처에서는 null이면 길드 설정을 따른다. 의뢰에는 만들 때의 규칙을 저장한다 (null이면 이 기능 전에 만든 의뢰) */
+  branch: BranchNamingSchema.nullable().default(null),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
 
@@ -149,8 +169,18 @@ export function parseProjectConfig(v: unknown): ProjectConfig {
  */
 export function agentJsonSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _ignored, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
+  dropDefaults(json);
   assertStrict(json, '$');
   return json;
+}
+
+/** default는 앱이 읽을 때 채우는 값이다. 에이전트에는 보내지 않는다 (Codex strict가 받지 않는 키워드) */
+function dropDefaults(node: unknown): void {
+  if (Array.isArray(node)) return node.forEach(dropDefaults);
+  if (typeof node !== 'object' || node === null) return;
+  const n = node as Record<string, unknown>;
+  delete n.default;
+  for (const v of Object.values(n)) dropDefaults(v);
 }
 
 function assertStrict(node: unknown, at: string): void {

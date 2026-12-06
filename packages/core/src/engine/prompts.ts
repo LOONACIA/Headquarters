@@ -49,6 +49,8 @@ export interface BaselineFailure {
 // ---------- 설계 ----------
 export interface DesignPromptInput {
   goal: string;
+  /** 브랜치 접두사를 AI가 고를 때: 저장소의 브랜치가 쓰는 접두사와 개수 (빈 배열이면 관례 없음) */
+  branchPrefixes?: readonly { prefix: string; count: number }[];
   guidelines: readonly Guideline[];
   checks: readonly CheckConfig[];
   /** 개발 서버가 설정된 프로젝트만 e2e 기준을 쓸 수 있다 */
@@ -67,6 +69,15 @@ export interface DesignPromptInput {
   specDefects?: readonly VerifyResult[];
   /** 작업 사본에 이전 명세로 만든 구현이 있음 */
   implemented?: boolean;
+}
+
+/** 브랜치 접두사 고르기: 저장소 관례가 있으면 따르고, 없으면 정해진 종류 가운데서 */
+function branchPrefixRule(prefixes: DesignPromptInput['branchPrefixes']): string {
+  const kinds = 'feat(새 기능), fix(버그 수정), docs(문서), refactor(동작을 바꾸지 않는 구조 개선), test(테스트만), chore(설정·빌드·도구)';
+  if (!prefixes) return `브랜치 이름 앞에 붙일 작업 종류. ${kinds} 가운데 하나.`;
+  if (!prefixes.length) return `브랜치 이름 앞에 붙일 작업 종류. 이 저장소에는 정해진 관례가 없습니다. ${kinds} 가운데 하나.`;
+  const used = prefixes.map((p) => `${p.prefix}(${p.count}개)`).join(', ');
+  return `브랜치 이름 앞에 붙일 작업 종류. 이 저장소의 브랜치는 이런 접두사를 씁니다: ${used}. 이 관례에 맞는 것이 있으면 그것을 쓰고, 없으면 ${kinds} 가운데 하나. 영어 소문자, 사람 이름은 쓰지 마세요.`;
 }
 
 export function designPrompt(i: DesignPromptInput): string {
@@ -117,6 +128,7 @@ ${i.specDefects.map((d) => `- ${d.id}: ${d.reason}`).join('\n')}
   p += `## 출력 규칙
 
 - slug: 이 작업을 나타내는 영어 소문자 kebab-case 이름 (3~40자, 예: login-lockout). 브랜치 이름에 씁니다.
+- branchPrefix: ${branchPrefixRule(i.branchPrefixes)}
 - specMarkdown: 한국어 마크다운. 섹션은 목표, 배경, 설계, 변경 범위, 완료 기준 요약(AC ID로 참조), 범위 밖, 열린 질문.
   구현 담당이 이 문서만 보고 작업할 수 있을 만큼 구체적으로 쓰되, 코드 전체를 쓰지는 마세요.
 - criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나.

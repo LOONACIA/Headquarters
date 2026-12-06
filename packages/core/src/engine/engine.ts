@@ -34,6 +34,8 @@ import {
   unmergedPaths,
 } from '../git.js';
 import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
+import { branchProblem, repoBranchPrefixes, uniqueBranch } from '../branch-git.js';
+import { BRANCH_NAMING_SETTING_KEY, composeBranch, DEFAULT_BRANCH_NAMING, LEGACY_BRANCH_NAMING, slugFromBranch, type BranchNaming } from '../branch-name.js';
 import { acquireDevServerPort, startDevServer, type DevServerHandle } from '../e2e/devserver.js';
 import { ChromeE2e, type E2eDriver, type RunnerTestResult } from '../e2e/driver.js';
 import { windowsAppCapture, type AppWindowDriver } from '../e2e/window.js';
@@ -41,6 +43,7 @@ import { cleanEnv } from '../proc.js';
 import type { AppPaths } from '../paths.js';
 import {
   agentJsonSchema,
+  BranchNamingSchema,
   DesignOutputSchema,
   formatZodError,
   ImplementOutputSchema,
@@ -76,9 +79,19 @@ import { GhCli, githubRepoOf, prBody, prTitle, type PrDriver } from './pr.js';
 
 // ---------- 게이트 결정 ----------
 export type DesignDecision =
-  | { action: 'approve'; slug?: string }
+  /** branch: 길드장이 고친 브랜치 전체 이름, slug: 이름 부분만 (터미널 결재) */
+  | { action: 'approve'; slug?: string; branch?: string }
   | { action: 'revise'; answers: Record<string, string>; feedback: string }
   | { action: 'cancel' };
+/** 설계 결재에 보여 줄 브랜치 이름 */
+export interface DesignGateBranch {
+  /** 승인하면 만들 이름 (규칙대로, 겹치지 않게) */
+  name: string;
+  /** 이미 만든 브랜치 (설계 복귀): 바꿀 수 없음 */
+  fixed: boolean;
+  /** 이 의뢰의 브랜치 이름 규칙 */
+  naming: BranchNaming;
+}
 /** 최종 게이트 정보 */
 export interface FinalGateInfo {
   branch: string;
@@ -404,9 +417,24 @@ export class Engine {
     if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
     if (!goal.trim()) throw new Error('목표가 비어 있습니다');
     const id = this.#newRunId();
-    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config: project.config });
+    // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
+    const config = { ...project.config, branch: project.config.branch ?? this.guildBranchNaming() };
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config });
     this.emit(id, { type: 'run.status', status: 'queued' });
     return run;
+  }
+
+  /** 길드 기본 브랜치 이름 규칙 (길드 설정, 고르지 않았으면 AI 추천·날짜 없음) */
+  guildBranchNaming(): BranchNaming {
+    const r = BranchNamingSchema.safeParse(this.store.getSetting(BRANCH_NAMING_SETTING_KEY));
+    return r.success ? r.data : { ...DEFAULT_BRANCH_NAMING };
+  }
+
+  setGuildBranchNaming(n: BranchNaming): BranchNaming {
+    const r = BranchNamingSchema.safeParse(n);
+    if (!r.success) throw new Error(formatZodError(r.error));
+    this.store.setSetting(BRANCH_NAMING_SETTING_KEY, r.data);
+    return r.data;
   }
 
   #newRunId(): string {
@@ -453,6 +481,10 @@ export class Engine {
       if (!allowed.includes(decision.action as EscalationAction)) throw new Error(`지금 고를 수 없는 행동입니다: ${decision.action} (가능: ${allowed.join(', ')})`);
     }
     if (gate === 'final' && decision.action === 'rework' && !('feedback' in decision && decision.feedback.trim())) throw new Error('고칠 점을 적어 주세요');
+    if (gate === 'design' && decision.action === 'approve' && 'branch' in decision && decision.branch !== undefined) {
+      const problem = this.checkBranch(runId, decision.branch);
+      if (problem) throw new Error(`브랜치 이름: ${problem}`);
+    }
     // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
     if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 의뢰의 차례가 오면 그 결재대로 이어 갑니다');
     this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
@@ -726,7 +758,7 @@ export class Engine {
     this.#move(run, 'designing', { worktreePath: worktree, baseCommit: base, lastAppCommit: base, designRound: Math.max(run.designRound, 1) });
   }
 
-  /** 단독 실행 준비: 파이프라인과 같은 base에서 worktree와 브랜치(hq/<날짜>-<slug>-solo)를 만든다 */
+  /** 단독 실행 준비: 파이프라인과 같은 base에서 worktree와 브랜치(파이프라인 브랜치 이름 + -solo)를 만든다 */
   #prepareSolo(run: Run): void {
     const project = this.#mustProject(run.projectId);
     const base = run.baseCommit as string;
@@ -742,11 +774,13 @@ export class Engine {
     let { branch, runDir } = run;
     if (!branch || !runDir) {
       const date = localDate(this.#now());
-      const stem = `${date}-${run.slug ?? 'goal'}-solo`;
-      let name = stem;
-      for (let n = 2; branchExists(project.repoPath, `hq/${name}`) || existsSync(path.join(project.repoPath, '.headquarters', 'runs', name)); n++) name = `${stem}-${n}`;
-      branch = `hq/${name}`;
-      runDir = `.headquarters/runs/${name}`;
+      const slug = run.slug ?? 'goal';
+      // 비교할 파이프라인 브랜치 이름에 -solo를 붙인다 (없으면 의뢰의 규칙대로)
+      const from = run.specFrom ? this.store.getRun(run.specFrom) : undefined;
+      const naming = run.config.branch ?? LEGACY_BRANCH_NAMING;
+      const base = from?.branch ? `${from.branch}-solo` : composeBranch(naming, { date, slug: `${slug}-solo` });
+      branch = uniqueBranch(project.repoPath, base, { defaultBranch: project.defaultBranch }) ?? uniqueBranch(project.repoPath, `${slug}-solo-${run.id}`) ?? `hq/${run.id}-solo`;
+      runDir = this.#newRunDir(project.id, project.repoPath, `${date}-${slug}-solo`);
     }
     if (currentBranch(worktree) !== branch) {
       if (branchExists(project.repoPath, branch)) git(worktree, 'switch', '-q', branch);
@@ -779,6 +813,7 @@ export class Engine {
       ...(feedback ? { feedback } : {}),
       ...(input?.specDefects.length ? { specDefects: input.specDefects } : {}),
       implemented: run.implAttempt > 0,
+      ...this.#branchPromptInput(run),
     });
     const r = await this.#runAgent(run, stage, 'design', prompt, DesignOutputSchema, 'read-only', signal);
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
@@ -829,23 +864,71 @@ export class Engine {
       this.#move(run, 'designing', { designRound: run.designRound + 1 });
       return undefined;
     }
-    return this.#approveDesign(run, d.slug);
+    return this.#approveDesign(run, d.slug, d.branch);
   }
 
-  #approveDesign(run: Run, slugOverride: string | undefined): AdvanceResult | undefined {
+  /** AI 추천이면 설계 담당에게 저장소가 쓰는 접두사를 알려 준다 (앱이 만든 브랜치는 빼고) */
+  #branchPromptInput(run: Run): { branchPrefixes?: { prefix: string; count: number }[] } {
+    if ((run.config.branch ?? LEGACY_BRANCH_NAMING).prefix !== 'ai' || run.branch) return {};
+    const project = this.#mustProject(run.projectId);
+    return { branchPrefixes: repoBranchPrefixes(project.repoPath, { exclude: this.#appBranches(project.id) }) };
+  }
+
+  #appBranches(projectId: string): string[] {
+    return this.store.listRuns({ projectId, limit: 10_000 }).flatMap((r) => (r.branch ? [r.branch] : []));
+  }
+
+  /** 의뢰의 규칙대로 만든 브랜치 이름. 겹치면 -2, -3 … 붙이고, 접두사 때문에 만들 수 없으면(같은 이름의 브랜치가 있음) 접두사를 이름에 넣는다 */
+  #suggestBranch(run: Run, design: DesignOutput, slug: string): string {
+    const project = this.#mustProject(run.projectId);
+    const naming = run.config.branch ?? LEGACY_BRANCH_NAMING;
+    const date = localDate(this.#now());
+    const first = composeBranch(naming, { aiPrefix: design.branchPrefix, date, slug });
+    const rest = naming.date ? `${date}-${slug}` : slug;
+    const candidates = [first, first.replace(/\//g, '-'), rest, `${rest}-${run.id}`];
+    for (const c of candidates) {
+      const u = uniqueBranch(project.repoPath, c, { defaultBranch: project.defaultBranch });
+      if (u) return u;
+    }
+    return `hq/${run.id}`;
+  }
+
+  /** 기록 폴더(.headquarters/runs/<이름>): 브랜치와 따로, 이 거래처의 다른 의뢰나 기본 브랜치의 기록과 겹치지 않게 */
+  #newRunDir(projectId: string, repoPath: string, stem: string): string {
+    const used = new Set(this.store.listRuns({ projectId, limit: 10_000 }).flatMap((r) => (r.runDir ? [r.runDir] : [])));
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? stem : `${stem}-${n}`;
+      const dir = `.headquarters/runs/${name}`;
+      if (!used.has(dir) && !existsSync(path.join(repoPath, '.headquarters', 'runs', name))) return dir;
+    }
+  }
+
+  /** 설계 결재에서 고친 브랜치 이름을 쓸 수 있는지. 쓸 수 있으면 null */
+  checkBranch(runId: string, name: string): string | null {
+    const run = this.#mustRun(runId);
+    if (run.branch) return run.branch === name ? null : '이미 만든 브랜치는 바꿀 수 없습니다';
+    const project = this.#mustProject(run.projectId);
+    return branchProblem(project.repoPath, name, { defaultBranch: project.defaultBranch })?.message ?? null;
+  }
+
+  #approveDesign(run: Run, slugOverride: string | undefined, branchOverride: string | undefined): AdvanceResult | undefined {
     const design = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
     if (!design) return this.#escalate(run, '승인할 설계 출력이 없습니다', 'stage_error');
     const wt = this.#worktree(run);
     let { branch, runDir, slug } = run;
     if (!branch || !runDir) {
-      slug = slugOverride ?? design.slug;
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error(`slug는 영어 소문자 kebab-case여야 합니다: ${slug}`);
       const project = this.#mustProject(run.projectId);
       const date = localDate(this.#now());
-      let name = `${date}-${slug}`;
-      for (let n = 2; branchExists(project.repoPath, `hq/${name}`) || existsSync(path.join(project.repoPath, '.headquarters', 'runs', name)); n++) name = `${date}-${slug}-${n}`;
-      branch = `hq/${name}`;
-      runDir = `.headquarters/runs/${name}`;
+      if (branchOverride) {
+        // 결재 때 확인했지만 그사이 같은 이름이 생겼으면 -2 …, 그래도 안 되면 규칙대로
+        slug = slugFromBranch(branchOverride) ?? design.slug;
+        branch = uniqueBranch(project.repoPath, branchOverride, { defaultBranch: project.defaultBranch }) ?? this.#suggestBranch(run, design, slug);
+      } else {
+        slug = slugOverride ?? design.slug;
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error(`slug는 영어 소문자 kebab-case여야 합니다: ${slug}`);
+        branch = this.#suggestBranch(run, design, slug);
+      }
+      runDir = this.#newRunDir(project.id, project.repoPath, `${date}-${slug}`);
       git(wt, 'switch', '-q', '-c', branch);
     }
     const dir = path.join(wt, runDir);
@@ -2031,12 +2114,14 @@ export class Engine {
   // ---------- 조회 (CLI·화면용) ----------
   /** 설계 게이트에 보여 줄 설계 출력 */
   /** 설계 결재에 보여 줄 설계. 2회차부터는 직전 회차 설계도 준다 (무엇이 바뀌었는지 보여 주려고) */
-  designForGate(runId: string): { round: number; design: DesignOutput; previous?: DesignOutput } | undefined {
+  designForGate(runId: string): { round: number; design: DesignOutput; previous?: DesignOutput; branch: DesignGateBranch } | undefined {
     const run = this.#mustRun(runId);
     const design = this.store.lastSucceededStage(runId, 'design', run.designRound)?.output as DesignOutput | undefined;
     if (!design) return undefined;
     const previous = run.designRound > 1 ? (this.store.lastSucceededStage(runId, 'design', run.designRound - 1)?.output as DesignOutput | undefined) : undefined;
-    return { round: run.designRound, design, ...(previous ? { previous } : {}) };
+    // 브랜치를 이미 만들었으면(구현 뒤 설계 복귀) 그 이름 그대로
+    const branch = run.branch ? { name: run.branch, fixed: true } : { name: this.#suggestBranch(run, design, design.slug), fixed: false };
+    return { round: run.designRound, design, ...(previous ? { previous } : {}), branch: { ...branch, naming: run.config.branch ?? LEGACY_BRANCH_NAMING } };
   }
 
   /** 최종 게이트에 보여 줄 정보 */

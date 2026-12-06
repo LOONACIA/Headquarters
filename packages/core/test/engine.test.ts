@@ -132,7 +132,9 @@ describe('엔진 정상 경로', () => {
     // 저장소: --no-ff 머지, 앱 커밋, run 폴더
     const repo = h.t.repo;
     const done = h.store.getRun(run.id);
-    expect(done?.branch).toMatch(/^hq\/\d{8}-item-count$/);
+    // 기본 브랜치 이름 규칙: AI 추천(설계 출력에 접두사가 없으면 feat), 날짜 없음
+    expect(done?.branch).toBe('feat/item-count');
+    expect(done?.runDir).toMatch(/^\.headquarters\/runs\/\d{8}-item-count$/);
     const log = git(repo, 'log', '--topo-order', '--format=%s', 'main');
     expect(log.split('\n')).toEqual([
       `hq: merge item-count (run ${run.id})`,
@@ -150,7 +152,7 @@ describe('엔진 정상 경로', () => {
     expect(readFileSync(path.join(repo, 'src', 'cart.js'), 'utf8')).toContain('itemCount');
     // 정리: worktree 삭제, 머지한 브랜치 삭제
     expect(existsSync(done?.worktreePath as string)).toBe(false);
-    expect(git(repo, 'branch', '--list', 'hq/*')).toBe('');
+    expect(git(repo, 'branch', '--list', done?.branch as string)).toBe('');
 
     // 에이전트 요청: 역할별 권한과 출력 스키마, 프롬프트에 지침 포함
     const [design] = h.claude.requests;
@@ -200,7 +202,7 @@ describe('엔진 정상 경로', () => {
     h.engine.submitDecision(run.id, 'design', { action: 'approve', slug: 'count-items' });
     await h.engine.advance(run.id);
     const done = h.store.getRun(run.id);
-    expect(done?.branch).toMatch(/-count-items$/);
+    expect(done?.branch).toBe('feat/count-items');
     const acceptance = JSON.parse(git(done?.worktreePath as string, 'show', `HEAD:${done?.runDir}/acceptance.json`));
     expect(acceptance.openQuestions).toEqual([{ id: 'Q2', question: '빈 배열은?', proposal: '0', decision: '0' }]);
     expect(acceptance.designRound).toBe(2);
@@ -347,7 +349,7 @@ describe('무결성과 실패 처리', () => {
     h.engine.submitDecision(run.id, 'escalation', { action: 'cancel' });
     expect((await h.engine.advance(run.id)).status).toBe('cancelled');
     // 실패·취소한 실행은 브랜치를 남긴다
-    expect(git(h.t.repo, 'branch', '--list', 'hq/*')).not.toBe('');
+    expect(git(h.t.repo, 'branch', '--list', h.store.getRun(run.id)?.branch as string)).not.toBe('');
   }, 60_000);
 
   it('에이전트 오류는 1회 자동 재시도하고, 다시 실패하면 사람에게 넘긴다', async () => {

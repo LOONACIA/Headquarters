@@ -1,5 +1,6 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
+import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
@@ -25,7 +26,6 @@ export interface PanelCtx {
 }
 
 const TERMINAL = new Set(['done', 'cancelled', 'failed']);
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function isTerminalStatus(status: string): boolean {
   return TERMINAL.has(status);
@@ -155,7 +155,12 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
   const { round, design, previousCriteria: previous } = g;
   const runId = d.run.id;
   const answers = new Map<string, HTMLTextAreaElement>();
-  const slug = h('input', { class: 'input mono', value: design.slug, spellcheck: false }) as HTMLInputElement;
+  // 브랜치 전체 이름: 의뢰의 규칙대로 만든 이름을 채워 두고, 고치면 저장소에 비춰 본다 (이미 만들었으면 고칠 수 없음)
+  const suggested = g.branch.name;
+  const branch = h('input', { class: 'input mono', id: 'gate-branch', value: suggested, spellcheck: false, readonly: g.branch.fixed || undefined }) as HTMLInputElement;
+  const branchNote = h('div', { class: 'hint branch-note' });
+  let branchProblem: string | null = null;
+  let checking = 0;
   const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '고칠 점이 있으면 적으세요. 적으면 다시 설계합니다.' }) as HTMLTextAreaElement;
   const approve = h('button', { class: 'btn primary' }, icon('stamp'), '승인 도장') as HTMLButtonElement;
   const revise = h('button', { class: 'btn' }, icon('quill'), '수정 요청') as HTMLButtonElement;
@@ -163,17 +168,54 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
   const hint = h('p', { class: 'hint' });
   const sync = () => {
     const wantsRevise = feedback.value.trim() !== '' || [...answers.values()].some((t) => t.value.trim() !== '');
-    approve.disabled = wantsRevise || !SLUG.test(slug.value.trim());
+    const name = branch.value.trim();
+    approve.disabled = wantsRevise || branchProblem !== null || checking > 0;
     revise.disabled = !wantsRevise;
-    hint.textContent = wantsRevise
-      ? '답변이나 메모가 있어 다시 설계합니다 (수정 요청).'
-      : SLUG.test(slug.value.trim())
-        ? '질문은 제안안대로 진행합니다. 승인하면 공방에 의뢰서를 넘깁니다.'
-        : '브랜치 이름은 영어 소문자, 숫자, -만 쓸 수 있습니다.';
+    hint.textContent = wantsRevise ? '답변이나 메모가 있어 다시 설계합니다 (수정 요청).' : '질문은 제안안대로 진행합니다. 승인하면 공방에 의뢰서를 넘깁니다.';
+    branch.classList.toggle('bad', branchProblem !== null);
+    replace(
+      branchNote,
+      g.branch.fixed
+        ? '이미 만든 브랜치입니다 (설계로 돌아온 의뢰).'
+        : branchProblem
+          ? h('span', { class: 'bad' }, branchProblem)
+          : name === suggested
+            ? `규칙: ${describeNaming(g.branch.naming)}`
+            : checking
+              ? '저장소에서 확인하는 중…'
+              : '고친 이름으로 만듭니다.',
+    );
+  };
+  let timer: number | undefined;
+  branch.oninput = () => {
+    const name = branch.value.trim();
+    window.clearTimeout(timer);
+    branchProblem = branchSyntaxProblem(name);
+    if (!branchProblem && name !== suggested) {
+      // 저장소의 브랜치(로컬·원격)와 겹치는지는 백엔드에서
+      const n = ++checking;
+      timer = window.setTimeout(() => {
+        void api.call('runs.checkBranch', { runId, branch: name }).then(
+          (r) => {
+            if (n !== checking || branch.value.trim() !== name) return;
+            branchProblem = r.problem;
+            checking = 0;
+            sync();
+          },
+          (e: unknown) => {
+            if (n !== checking) return;
+            branchProblem = errorText(e);
+            checking = 0;
+            sync();
+          },
+        );
+      }, 250);
+    } else checking = 0;
+    sync();
   };
   approve.onclick = () => {
-    const s = slug.value.trim();
-    void act(approve, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'approve', ...(s !== design.slug ? { slug: s } : {}) } }), '승인했습니다. 공방에 의뢰서를 넘깁니다');
+    const b = branch.value.trim();
+    void act(approve, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'approve', ...(b !== suggested && !g.branch.fixed ? { branch: b } : {}) } }), '승인했습니다. 공방에 의뢰서를 넘깁니다');
   };
   revise.onclick = () => {
     const a: Record<string, string> = {};
@@ -183,7 +225,6 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
   cancel.onclick = async () => {
     if (await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
   };
-  slug.oninput = sync;
   feedback.oninput = sync;
   const questions = design.openQuestions.map((q) => {
     const t = h('textarea', { class: 'input', rows: 2, placeholder: '비워 두면 제안안대로 합니다' }) as HTMLTextAreaElement;
@@ -204,7 +245,7 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
     previous ? criteriaChangeNote(design.criteria, previous, round) : null,
     criteriaList(design.criteria, previous && criteriaChanges(design.criteria, previous)),
-    h('label', { class: 'field' }, h('span', null, '브랜치 이름 (hq/<날짜>-이름)'), slug),
+    h('label', { class: 'field' }, h('span', null, '브랜치 이름'), branch, branchNote),
     h('label', { class: 'field' }, h('span', null, '수정 요청 메모'), feedback),
     hint,
     h('div', { class: 'buttons gate-actions' }, approve, revise, cancel),

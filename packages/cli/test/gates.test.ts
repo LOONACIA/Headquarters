@@ -58,14 +58,18 @@ function scripted(lines: string[]): { io: GateIO; text: () => string } {
 }
 
 describe('터미널 설계 결재', () => {
-  it('spec을 보고 slug를 고친 뒤 승인한다', async () => {
+  it('spec을 보고 브랜치 이름을 고친 뒤 승인한다', async () => {
     const { engine, store, run } = await atDesignGate();
-    const s = scripted(['v', 's', 'Bad Slug', 's', 'count-items', 'a']);
+    const s = scripted(['v', 'b', 'Bad Name', 'b', 'main', 'b', 'fix/count-items', 'a']);
     expect(await handleGate(engine, run, 'design', {}, s.io)).toBe('submitted');
     expect(s.text()).toContain('Q1  음수 qty는?');
     expect(s.text()).toContain('본문입니다.');
-    expect(s.text()).toContain('형식이 맞지 않습니다');
-    expect(store.pendingDecision(run.id, 'design', 1)?.decision).toEqual({ action: 'approve', slug: 'count-items' });
+    // 기본 규칙(AI 추천, 날짜 없음)으로 만든 이름을 보여 준다
+    expect(s.text()).toContain('브랜치: feat/item-count  · 규칙: AI 추천 (예: fix/cart-total)');
+    expect(s.text()).toContain('쓸 수 없는 이름입니다: 브랜치 이름에 빈칸을 쓸 수 없습니다');
+    expect(s.text()).toContain('쓸 수 없는 이름입니다: 기본 브랜치와 같은 이름은 쓸 수 없습니다');
+    expect(s.text()).toContain('브랜치: fix/count-items (고침)');
+    expect(store.pendingDecision(run.id, 'design', 1)?.decision).toEqual({ action: 'approve', branch: 'fix/count-items' });
   });
 
   it('열린 질문에 답하면 수정 요청으로 저장한다', async () => {

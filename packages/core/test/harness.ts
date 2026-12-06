@@ -29,6 +29,7 @@ export const SAMPLE: Record<string, string> = {
 
 export const DESIGN: DesignOutput = {
   slug: 'item-count',
+  branchPrefix: null,
   specMarkdown: '# 상품 개수\n\n## 목표\n\n장바구니의 전체 수량을 돌려주는 `itemCount`를 추가한다.\n',
   criteria: [
     { id: 'AC-1', desc: 'itemCount(items)는 qty 합계를 돌려준다', verify: 'test' },

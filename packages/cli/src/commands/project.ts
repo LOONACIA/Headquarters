@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import {
   defaultBranch,
+  describeNaming,
   formatZodError,
   isGitRepo,
   portInUse,
@@ -27,6 +28,11 @@ export const PROJECT_HELP = `사용법:
   hq project list [--json]              등록된 프로젝트 (--json: JSON 배열)
   hq project show [ID]                  설정 보기 (기본: 현재 폴더의 프로젝트)
   hq project edit [ID]                  설정을 편집기로 고치기 (저장할 때 검사)
+
+edit: branch 칸은 브랜치 이름 규칙입니다. null이면 길드 설정(데스크톱 앱의 길드 설정, 기본: AI 추천·날짜 없음)을 따릅니다.
+  {"prefix": "ai" | "user" | "custom" | "none", "value": "<접두사, user·custom일 때>", "date": false}
+  예: {"prefix": "user", "value": "gildong", "date": false} → gildong/cart-total
+      {"prefix": "ai", "value": "", "date": true}             → fix/20261206-cart-total
 
 add: 설정 옵션(--setup, --check, --dev-server, --desktop-app)을 주지 않으면 Claude가 저장소를 읽고(읽기 전용)
 설치 명령, 검사, 개발 서버, 데스크톱 앱 실행 명령을 제안합니다. 확인하고 고친 뒤 등록합니다.
@@ -286,7 +292,8 @@ function pick(store: Store, id: string | undefined): Project {
 }
 
 function printProject(p: Project): void {
-  console.log(`ID: ${p.id}\n저장소: ${p.repoPath}\n기본 브랜치: ${p.defaultBranch}\n설정:\n${JSON.stringify(p.config, null, 2)}`);
+  const naming = p.config.branch ? describeNaming(p.config.branch) : '길드 설정 따르기';
+  console.log(`ID: ${p.id}\n저장소: ${p.repoPath}\n기본 브랜치: ${p.defaultBranch}\n브랜치 이름: ${naming}\n설정:\n${JSON.stringify(p.config, null, 2)}`);
 }
 
 function show(store: Store, id: string | undefined): number {

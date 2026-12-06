@@ -1,6 +1,9 @@
 // 화면 ↔ 주 프로세스 ↔ 백엔드가 주고받는 형식 (JSON으로 직렬화할 수 있는 값만).
 import type {
   Attempt,
+  BranchNaming,
+  DesignGateBranch,
+  DetectedUserName,
   CancelResult,
   Criterion,
   DesignDecision,
@@ -42,6 +45,8 @@ export type GateView =
       design: DesignOutput;
       /** 2회차부터: 직전 회차의 완료 기준 */
       previousCriteria?: Criterion[];
+      /** 승인하면 만들 브랜치 이름 (이미 만들었으면 그 이름) */
+      branch: DesignGateBranch;
       /** 구현 뒤에 설계로 돌아온 회차: 감정의 명세 결함과 길드장 호출의 메모 */
       returned?: { specDefects: { id: string; reason: string }[]; feedback: string };
     }
@@ -96,6 +101,13 @@ export interface Methods {
   /** concurrency: 동시에 진행하는 의뢰 수 제한 (null이면 제한 없음) */
   'app.info': { params: Record<string, never>; result: { version: string; home: string; fakeAgents: boolean; concurrency: number | null } };
   'app.setConcurrency': { params: { concurrency: number | null }; result: { concurrency: number | null } };
+  /** 길드 기본 브랜치 이름 규칙 (거래처에서 따로 정하지 않으면 이것) */
+  'app.branchNaming': { params: Record<string, never>; result: BranchNaming };
+  'app.setBranchNaming': { params: { naming: BranchNaming }; result: BranchNaming };
+  /** 접두사로 쓸 사용자 이름 찾기 (gh 로그인, 없으면 영어로 된 git user.name). repoPath가 있으면 그 저장소의 git 설정 */
+  'app.detectUserName': { params: { repoPath?: string }; result: DetectedUserName | null };
+  /** 설계 결재에서 고친 브랜치 이름을 쓸 수 있는지 (problem이 null이면 쓸 수 있음) */
+  'runs.checkBranch': { params: { runId: string; branch: string }; result: { problem: string | null } };
   'agents.check': { params: Record<string, never>; result: AgentStatus[] };
   /** 길드원 구독 사용량. refresh면 지금 다시 읽는다 (아니면 오래된 값만) */
   'agents.usage': { params: { refresh?: boolean }; result: SubscriptionUsage[] };

@@ -15,6 +15,8 @@ export * from './agent.js';
 export * from './events.js';
 export * from './schemas.js';
 export * from './git.js';
+export * from './branch-name.js';
+export { branchProblem, detectUserName, repoBranchPrefixes, uniqueBranch, type BranchProblem, type BranchProblemKind, type DetectedUserName } from './branch-git.js';
 export { runShellCommand, shellEnv, type ShellResult } from './shell.js';
 export { decodeOutput, legacyDecoder, LineDecoder } from './text.js';
 export { riskyFiles } from './risky.js';
@@ -50,6 +52,7 @@ export {
   type EscalationDecision,
   type EscalationGateInfo,
   type FinalDecision,
+  type DesignGateBranch,
   type FinalGateInfo,
   type GateDecision,
 } from './engine/engine.js';

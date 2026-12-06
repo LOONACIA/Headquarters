@@ -1,7 +1,9 @@
 // 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
 import type { Project, ProjectConfig, Run } from '@hq/core';
+import { describeNaming } from '@hq/core/branch';
 import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft } from '../shared/rpc.js';
 import { api } from './api.js';
+import { branchNamingForm } from './branch-form.js';
 import { errorText, h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
@@ -108,8 +110,11 @@ function parseChecks(text: string): { name: string; command: string }[] {
     });
 }
 
-/** 거래처 설정 칸 (등록과 설정 고치기가 함께 쓴다) */
-function projectForm() {
+/** 거래처 설정 칸 (등록과 설정 고치기가 함께 쓴다). 브랜치 이름은 길드 설정을 따르거나 따로 정한다 */
+function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } = {}) {
+  const guild = api.call('app.branchNaming', {});
+  guild.catch(() => {});
+  const branch = branchNamingForm({ initial: o.branch ?? null, guild, ...(o.repoPath ? { repoPath: o.repoPath } : {}) });
   const setup = h('input', { class: 'input mono', placeholder: '예: npm ci (없으면 비움)' }) as HTMLInputElement;
   const checks = h('textarea', { class: 'input mono', rows: 3, placeholder: 'test=npm test\nbuild=npm run build' }) as HTMLTextAreaElement;
   const devCmd = h('input', { class: 'input mono', placeholder: '예: npm run dev -- --port 5199 --strictPort (없으면 비움)' }) as HTMLInputElement;
@@ -130,6 +135,7 @@ function projectForm() {
       h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 주소'), devUrl),
       h('label', { class: 'field', title: '감정할 때마다 작업 사본에서 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 감정사와 최종 결재에서 그 화면을 봅니다 (Windows). APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄우지만, .NET·Electron처럼 Windows 폴더 API로 위치를 찾는 앱은 실제 데이터 폴더를 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요 (찍은 화면은 감정사에게도 보입니다)' }, h('span', null, '데스크톱 앱 실행 명령 (감정 때 첫 창을 찍음)'), appCmd),
       h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
+      branch.el,
     ],
     retriesField: h('label', { class: 'field inline' }, h('span', null, '구현 재시도 (0~10번)'), retries),
     fill(c: ProjectConfig): void {
@@ -145,7 +151,9 @@ function projectForm() {
     read(withRetries: boolean): Record<string, unknown> {
       const devServer = devCmd.value.trim() ? { command: devCmd.value.trim(), url: devUrl.value.trim() } : null;
       const desktopApp = appCmd.value.trim() ? { command: appCmd.value.trim() } : null;
-      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, desktopApp, completion: completion.value };
+      const bad = branch.problem();
+      if (bad) throw new Error(`브랜치 이름: ${bad}`);
+      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, desktopApp, completion: completion.value, branch: branch.read() };
       if (withRetries) out.maxImplRetries = Number(retries.value);
       return out;
     },
@@ -231,7 +239,7 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
 
 /** 등록한 거래처의 설정 고치기. 역할 배정·모델·시간 제한은 CLI(hq project edit)에서 */
 export function openEditProject(project: Project, onSaved: (p: Project) => void, toast: Toast): void {
-  const form = projectForm();
+  const form = projectForm({ branch: project.config.branch, repoPath: project.repoPath });
   form.fill(project.config);
   const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
@@ -295,6 +303,14 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     ...Array.from({ length: 10 }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}건까지`)),
   ) as HTMLSelectElement;
   limit.value = info.concurrency === null ? '' : String(info.concurrency);
+  let naming;
+  try {
+    naming = await api.call('app.branchNaming', {});
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
+  const branch = branchNamingForm({ initial: naming });
   const sandbox = h('select', { class: 'input', id: 'codex-sandbox', disabled: true }, ...SANDBOX_OPTIONS.map(([v, label]) => h('option', { value: v }, label))) as HTMLSelectElement;
   const sandboxState = h('p', { class: 'hint', id: 'codex-sandbox-state' }, 'Codex 샌드박스를 확인하는 중…');
   const recheck = h('button', { class: 'btn', type: 'button', disabled: true }, '다시 점검') as HTMLButtonElement;
@@ -337,6 +353,8 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
       ),
       h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
+      h('div', { class: 'fields', id: 'guild-branch' }, branch.el),
+      h('p', { class: 'hint' }, '거래처 설정에서 따로 정하지 않은 거래처는 이 규칙을 씁니다. 새로 붙이는 의뢰부터 적용되고, 설계 결재에서 이름을 고칠 수 있습니다.'),
       h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, 'Codex 샌드박스'), sandbox, recheck)),
       sandboxState,
       h(
@@ -349,9 +367,15 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
   );
   close.onclick = () => dlg.close();
   save.onclick = async () => {
+    const bad = branch.problem();
+    if (bad) {
+      toast('error', `브랜치 이름: ${bad}`);
+      return;
+    }
     save.disabled = true;
     try {
       const r = await api.call('app.setConcurrency', { concurrency: limit.value ? Number(limit.value) : null });
+      const naming = branch.changed() ? await api.call('app.setBranchNaming', { naming: branch.read() ?? { prefix: 'ai', value: '', date: false } }) : null;
       let sandboxText = '';
       if (sandboxView && sandbox.value !== sandboxView.setting) {
         replace(save, '샌드박스 점검 중…');
@@ -362,7 +386,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         }
       }
       dlg.close();
-      toast('info', `동시 진행: ${concurrencyText(r.concurrency)}${sandboxText}`);
+      toast('info', `동시 진행: ${concurrencyText(r.concurrency)}${naming ? ` · 브랜치 이름: ${describeNaming(naming)}` : ''}${sandboxText}`);
     } catch (e) {
       toast('error', errorText(e));
       replace(save, '저장');

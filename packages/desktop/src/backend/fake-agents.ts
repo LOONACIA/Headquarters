@@ -45,6 +45,8 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     const respec = prompt.includes('### 검증에서 나온 스펙 결함');
     return {
       slug: 'fake-request',
+      // 진짜 설계 담당처럼 작업 종류를 고른다: 안내 파일을 만드는 의뢰는 문서
+      branchPrefix: /안내 파일/.test(goal) ? 'docs' : 'feat',
       specMarkdown: `# 가짜 의뢰서\n\n## 목표\n\n${goal}\n\n## 할 일\n\n- \`hq-fake.md\`에 의뢰 내용을 적는다.\n`,
       criteria: [
         { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review' },

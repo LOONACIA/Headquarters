@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface, type Interface } from 'node:readline/promises';
-import type { DesignDecision, Engine, EscalationAction, EscalationGateInfo, GateKind, Run, VerifyResult } from '@hq/core';
+import { branchSyntaxProblem, describeNaming, type DesignDecision, type Engine, type EscalationAction, type EscalationGateInfo, type GateKind, type Run, type VerifyResult } from '@hq/core';
 import { openEditor } from './context.js';
 import { displayWidth, padDisplay } from './commands/doctor.js';
 
@@ -30,7 +30,6 @@ export interface GateOptions {
   autoFinal?: 'merge' | 'pr' | 'cancel';
 }
 
-const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const rule = (title: string) => `\n━━ ${title} ${'━'.repeat(Math.max(4, 60 - displayWidth(title)))}`;
 
 /**
@@ -103,12 +102,12 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
   if (!gate) throw new Error('설계 출력이 없습니다');
   const { design, round } = gate;
   const specFile = path.join(engine.paths.run(run.id).gate, `spec-r${round}.md`);
-  let slug = design.slug;
+  let branch = gate.branch.name;
 
   const show = () => {
     say(rule(`설계 결재 (${round}회차) · run ${run.id}`));
     say(`의뢰: ${run.goal}`);
-    say(`slug: ${slug}  → 브랜치 hq/<날짜>-${slug}`);
+    say(`브랜치: ${branch}${gate.branch.fixed ? ' (이미 만든 브랜치)' : branch === gate.branch.name ? `  · 규칙: ${describeNaming(gate.branch.naming)}` : ' (고침)'}`);
     say(`spec: ${specFile}`);
     say(`\n완료 기준 (${design.criteria.length})`);
     for (const c of design.criteria) say(`  ${c.id.padEnd(5)} ${padDisplay(`[${c.verify}]`, 8)} ${c.desc}`);
@@ -116,13 +115,13 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
       say(`\n열린 질문 (${design.openQuestions.length}) — 승인하면 제안안대로 진행합니다`);
       for (const q of design.openQuestions) say(`  ${q.id}  ${q.question}\n      제안: ${q.proposal}`);
     }
-    say('\n[a] 승인  [r] 답변·수정 요청  [v] spec 보기  [s] slug 바꾸기  [c] 취소  [q] 나중에');
+    say(`\n[a] 승인  [r] 답변·수정 요청  [v] spec 보기${gate.branch.fixed ? '' : '  [b] 브랜치 이름 바꾸기'}  [c] 취소  [q] 나중에`);
   };
   show();
   for (;;) {
     const c = (await ask(rl, '> ')).toLowerCase();
     if (c === 'a') {
-      const d: DesignDecision = slug === design.slug ? { action: 'approve' } : { action: 'approve', slug };
+      const d: DesignDecision = branch === gate.branch.name ? { action: 'approve' } : { action: 'approve', branch };
       engine.submitDecision(run.id, 'design', d);
       return 'submitted';
     }
@@ -131,10 +130,13 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
       show();
       continue;
     }
-    if (c === 's') {
-      const s = await ask(rl, `새 slug (영어 소문자 kebab-case, 지금: ${slug}): `);
-      if (s && SLUG_RE.test(s) && s.length <= 48) slug = s;
-      else if (s) say('형식이 맞지 않습니다 (예: login-lockout)');
+    if (c === 'b' && !gate.branch.fixed) {
+      const b = await ask(rl, `새 브랜치 이름 (전체, 지금: ${branch}): `);
+      if (!b) continue;
+      const problem = branchSyntaxProblem(b) ?? engine.checkBranch(run.id, b);
+      if (problem) say(`쓸 수 없는 이름입니다: ${problem}`);
+      else branch = b;
+      show();
       continue;
     }
     if (c === 'c') {
@@ -162,7 +164,7 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
       say('다시 설계합니다.');
       return 'submitted';
     }
-    say('a, r, v, s, c, q 중에서 고르세요');
+    say('a, r, v, b, c, q 중에서 고르세요');
   }
 }
 

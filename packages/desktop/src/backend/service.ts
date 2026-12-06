@@ -4,6 +4,7 @@ import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, isWindowsSandboxSetting, secretPaths, type WindowsSandboxSelector, type WindowsSandboxStatus } from '@hq/adapters';
 import {
   defaultBranch,
+  detectUserName,
   Engine,
   formatZodError,
   gateOf,
@@ -101,6 +102,10 @@ export class HqService {
     });
     this.#handlers = {
       'app.info': () => ({ version: o.version, home: o.paths.root, fakeAgents: o.fakeAgents === true, concurrency: this.#concurrency() }),
+      'app.branchNaming': () => this.engine.guildBranchNaming(),
+      'app.setBranchNaming': ({ naming }) => this.engine.setGuildBranchNaming(naming),
+      'app.detectUserName': ({ repoPath }) => detectUserName(repoPath),
+      'runs.checkBranch': ({ runId, branch }) => ({ problem: this.engine.checkBranch(this.#run(runId).id, branch) }),
       'app.setConcurrency': ({ concurrency }) => {
         if (concurrency !== null && !(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= MAX_CONCURRENCY)) {
           throw new Error(`동시 진행 제한은 1~${MAX_CONCURRENCY}건이거나 제한 없음이어야 합니다`);
@@ -331,7 +336,7 @@ export class HqService {
       const d = this.engine.designForGate(run.id);
       const back = run.stageInput.design;
       const returned = back ? { specDefects: back.specDefects.map((x) => ({ id: x.id, reason: x.reason })), feedback: back.feedback } : undefined;
-      return d ? { gate, round: d.round, design: d.design, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}), ...(returned ? { returned } : {}) } : null;
+      return d ? { gate, round: d.round, design: d.design, branch: d.branch, ...(d.previous ? { previousCriteria: d.previous.criteria } : {}), ...(returned ? { returned } : {}) } : null;
     }
     if (gate === 'final') {
       try {

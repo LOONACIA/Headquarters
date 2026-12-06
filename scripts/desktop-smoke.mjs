@@ -19,7 +19,12 @@ const desktop = fileURLToPath(new URL('../packages/desktop', import.meta.url));
 const t = makeTempRepo({ 'README.md': '# 샘플 앱\n\n데스크톱 점검용 저장소입니다.\n' }, { prefix: 'hq-desktop-' });
 const out = values.out ? path.resolve(values.out) : path.join(t.root, 'shots');
 mkdirSync(out, { recursive: true });
-const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1' };
+// 사용자 이름 찾기가 이 컴퓨터의 gh 로그인·git 이름을 읽지 않게: 빈 gh 설정 폴더와 가짜 git 사용자 이름
+const ghDir = path.join(t.root, 'gh-config');
+mkdirSync(ghDir, { recursive: true });
+const gitGlobal = path.join(t.root, 'gitconfig');
+writeFileSync(gitGlobal, '[user]\n\tname = Hong Gildong\n\temail = gildong@example.invalid\n');
+const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const t0 = Date.now();
@@ -88,6 +93,7 @@ try {
   check('전략가가 집무실 앞에서 기다림', /pose-waiting/.test(gm ?? ''), gm ?? '');
   check('결재 종이 울림', (await page.locator('.bell.ringing').count()) === 1);
   await page.waitForSelector('.tab.active[data-tab="spec"]', { timeout: 5_000 }).catch(() => {});
+  await page.waitForSelector('.tab-body .criteria li', { timeout: 5_000 }).catch(() => {});
   await page.waitForFunction(() => document.querySelector('#inbox')?.textContent?.includes('결재 대기 1'), null, { timeout: 5_000 }).catch(() => {});
   check('설계 결재를 열면 가운데에 의뢰서 탭', (await page.locator('.tab.active[data-tab="spec"]').count()) === 1 && (await page.locator('.tab-body .criteria li').count()) >= 1);
   check('게시판에 결재 대기 1, 창 제목에 (1)', (await page.locator('#inbox').innerText()).includes('결재 대기 1') && (await page.title()).startsWith('(1) '), await page.title());
@@ -103,6 +109,19 @@ try {
     (await page.locator('.gate-design .crit-diff').innerText()).includes('새 기준 1개') &&
       (await page.locator('.gate-design li.crit-new').count()) === 1 &&
       (await page.locator('.gate-design .question').count()) === 0,
+  );
+  // 브랜치 이름: 기본 규칙(AI 추천, 날짜 없음)으로 만든 이름. 고치면 저장소에 비춰 보고, 쓸 수 없으면 승인을 막는다
+  const gateBranch = await page.inputValue('#gate-branch');
+  const gateNote = await page.locator('.gate-design .branch-note').innerText();
+  await page.fill('#gate-branch', 'main');
+  await page.waitForFunction(() => /기본 브랜치/.test(document.querySelector('.gate-design .branch-note')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
+  const blocked = [await page.locator('.gate-design .branch-note').innerText(), await page.locator('.gate-design button:has-text("승인 도장")').isDisabled()];
+  await page.fill('#gate-branch', 'docs/hq-fake-guide');
+  await page.waitForFunction(() => /고친 이름으로/.test(document.querySelector('.gate-design .branch-note')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
+  check(
+    '설계 결재: 브랜치 전체 이름 (AI 추천 docs/…), 기본 브랜치 이름은 막고 고친 이름은 받음',
+    gateBranch === 'docs/fake-request' && /규칙: AI 추천/.test(gateNote) && /기본 브랜치/.test(String(blocked[0])) && blocked[1] === true && !(await page.locator('.gate-design button:has-text("승인 도장")').isDisabled()),
+    `${gateBranch} · ${gateNote} · ${blocked.join(' / ')}`,
   );
   await shot(page, 'design-gate-r2');
   await page.click('.gate-design button:has-text("승인 도장")');
@@ -197,6 +216,8 @@ try {
 
   const merged = existsSync(path.join(t.repo, 'hq-fake.md')) && gitRaw(t.repo, ['log', '--merges', '--oneline']).stdout.trim() !== '';
   check('대상 저장소에 머지됨', merged);
+  const mergeMsg = gitRaw(t.repo, ['log', '--merges', '-1', '--format=%s']).stdout.trim();
+  check('결재에서 고친 브랜치 이름으로 일하고 머지함', /hq-fake-guide/.test(mergeMsg) && gitRaw(t.repo, ['ls-tree', '-d', '--name-only', 'HEAD', '.headquarters/runs/']).stdout.includes('-hq-fake-guide'), mergeMsg);
   check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
 
   // 거래처 설정 고치기: 검사를 하나 더 넣으면 다음 의뢰부터 시험장 깃발이 둘
@@ -205,6 +226,9 @@ try {
   const checksBox = page.locator('dialog textarea.mono');
   const before = await checksBox.inputValue();
   check('설정 창에 지금 설정이 채워져 있음', before.includes('check='), before);
+  await page.waitForFunction(() => /AI 추천/.test(document.querySelector('dialog label[data-branch-follow="guild"]')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
+  const follow = await page.locator('dialog label[data-branch-follow="guild"]').innerText();
+  check('거래처 설정: 브랜치 이름은 길드 설정 따르기 (AI 추천)', (await page.locator('dialog label[data-branch-follow="guild"] input').isChecked()) && /AI 추천 \(예: fix\/cart-total\)/.test(follow), follow);
   await checksBox.fill(`${before}
 lint=node -e "process.exit(0)"`);
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)
@@ -221,11 +245,24 @@ lint=node -e "process.exit(0)"`);
     return page.locator('#concurrency').inputValue();
   };
   const limitDefault = await openGuild();
+  // 브랜치 이름: 기본은 AI 추천. 사용자 이름을 고르면 찾아서 채운다 (점검에서는 가짜 git 사용자 이름)
+  const branchDefault = [await page.locator('#guild-branch label[data-branch-mode="ai"] input[type=radio]').isChecked(), await page.locator('#guild-branch [data-branch-preview]').innerText()];
+  await page.click('#guild-branch label[data-branch-mode="user"] input[type=radio]');
+  await page.waitForFunction(() => document.querySelector('#guild-branch input[data-branch-value="user"]')?.value === 'hong-gildong', null, { timeout: 10_000 }).catch(() => {});
+  const userPreview = await page.locator('#guild-branch [data-branch-preview]').innerText();
+  check(
+    '길드 설정: 브랜치 이름 기본은 AI 추천, 사용자 이름을 고르면 찾아서 채움',
+    branchDefault[0] === true && /fix\/cart-total/.test(String(branchDefault[1])) && userPreview.includes('hong-gildong/cart-total') && /git 사용자 이름에서 찾음/.test(await page.locator('#guild-branch .branch-found').innerText()),
+    `${branchDefault[1]} → ${userPreview}`,
+  );
+  await page.locator('#guild-branch').scrollIntoViewIfNeeded();
+  await shot(page, 'guild-branch');
   await page.selectOption('#concurrency', '2');
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
   const limitSaved = await openGuild();
   check('길드 설정: 동시 진행은 기본 제한 없음, 고치면 저장됨', limitDefault === '' && limitSaved === '2', `${limitDefault || '제한 없음'} → ${limitSaved}`);
+  check('길드 설정: 브랜치 이름 규칙이 저장됨', (await page.locator('#guild-branch label[data-branch-mode="user"] input[type=radio]').isChecked()) && (await page.inputValue('#guild-branch input[data-branch-value="user"]')) === 'hong-gildong');
   // Codex 샌드박스 칸: 가짜 길드원 모드에서는 쓰지 않는다고 알린다 (실제 점검은 단위 테스트와 hq doctor로 확인)
   const sandboxState = await page.locator('#codex-sandbox-state').filter({ hasText: '가짜 길드원' }).textContent({ timeout: 10_000 }).catch(() => '');
   check('길드 설정: Codex 샌드박스 칸 (가짜 길드원 모드 안내)', !!sandboxState && (await page.locator('#codex-sandbox').isDisabled()), sandboxState ?? '');
@@ -241,7 +278,9 @@ lint=node -e "process.exit(0)"`);
     await page.click('dialog >> text=게시판에 붙이기');
     await page.waitForSelector('dialog', { state: 'detached' });
     await page.waitForSelector('.gate-design', { timeout: 60_000 });
+    const branch = await page.inputValue('#gate-branch');
     await page.click('.gate-design button:has-text("승인 도장")');
+    return branch;
   };
   const withdraw = async () => {
     const id = await page.locator('.run-card.selected').getAttribute('data-run');
@@ -249,7 +288,8 @@ lint=node -e "process.exit(0)"`);
     await page.click('dialog.ask [data-role=ok]');
     await page.waitForFunction((id) => document.querySelector(`.run-card[data-run="${id}"]`)?.textContent?.includes('철회'), id, { timeout: 30_000 });
   };
-  await newRun('[휴식] 여관에서 쉬었다가 해 줘');
+  const innBranch = await newRun('[휴식] 여관에서 쉬었다가 해 줘');
+  check('길드 설정을 바꾼 뒤 새 의뢰는 사용자 이름 접두사', innBranch === 'hong-gildong/fake-request', innBranch);
   await page.waitForSelector('.agent[data-agent="codex"][data-room="inn"].pose-resting', { timeout: 60_000 });
   await page.waitForTimeout(400);
   const innSign = await page.locator('.inn-sign').innerText();

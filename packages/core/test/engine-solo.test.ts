@@ -91,7 +91,9 @@ describe('단독 실행', { timeout: 30_000 }, () => {
 
     // 저장소: 단독 실행 브랜치는 base에서 갈라지고 남는다. main은 그대로, worktree는 정리
     const done = h.store.getRun(solo.id)!;
-    expect(done.branch).toMatch(/^hq\/\d{8}-item-count-solo$/);
+    // 비교할 파이프라인 브랜치 이름에 -solo
+    expect(done.branch).toBe(`${p.branch}-solo`);
+    expect(done.branch).toBe('feat/item-count-solo');
     expect(done.statusReason).toBe('채점 끝: 기준 2/2 통과 (fail 0, blocked 0)');
     expect(git(h.t.repo, 'log', '--format=%s', `${p.baseCommit}..${done.branch}`).split('\n')).toEqual([`hq: verify round 1 (run ${solo.id})`, `hq: solo attempt 1 (run ${solo.id})`]);
     const files = git(h.t.repo, 'ls-tree', '-r', '--name-only', done.branch!).split('\n');
