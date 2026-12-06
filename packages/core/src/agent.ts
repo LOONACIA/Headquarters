@@ -7,6 +7,14 @@ export type AgentId = (typeof AGENT_IDS)[number];
 /** CLI 기본 모델을 쓰지 않는 에이전트의 기본 모델. agy는 모델 다양성 때문에 Gemini를 항상 지정한다 (설계 4.2절). */
 export const DEFAULT_AGENT_MODELS: Readonly<Partial<Record<AgentId, string>>> = Object.freeze({ antigravity: 'gemini-4-neon-medium' });
 
+/** 작업 사본에 쓸 수 있는 에이전트. agy 어댑터는 읽기 전용만 지원해서 구현을 맡지 못한다 */
+export const WRITE_AGENTS: readonly AgentId[] = Object.freeze(['claude-code', 'codex'] as const);
+
+/** 저장할 수 없는 역할 배정이면 그 까닭 (CLI·데스크톱이 설정을 저장할 때 본다) */
+export function rolesProblem(roles: { implement: string }): string | null {
+  return (WRITE_AGENTS as readonly string[]).includes(roles.implement) ? null : `${roles.implement}는 읽기 전용으로만 일해서 구현을 맡지 못합니다`;
+}
+
 export type AgentRole = 'design' | 'implement' | 'verify' | 'suggest';
 export type AgentAccess = 'read-only' | 'workspace-write';
 

@@ -16,6 +16,7 @@ import {
   projectRemovalBlockers,
   removeProject,
   repoRoot,
+  rolesProblem,
   suggestProjectConfig,
   type AgentEvent,
   type Project,
@@ -244,6 +245,8 @@ function editConfig(appRoot: string, id: string, config: PartialConfig): Partial
 function parseConfig(v: unknown): ProjectConfig {
   const r = ProjectConfigSchema.safeParse(v);
   if (!r.success) throw new CliError(`설정이 올바르지 않습니다: ${formatZodError(r.error)}`);
+  const roles = rolesProblem(r.data.roles);
+  if (roles) throw new CliError(`역할 배정: ${roles}`);
   return r.data;
 }
 
