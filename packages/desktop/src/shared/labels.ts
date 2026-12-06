@@ -89,6 +89,50 @@ export const ESCALATION_KIND_TEXT: Record<string, string> = {
   merge: '완료 처리(머지·PR)를 하지 못함',
 };
 
+/** 길드장 호출을 쉬운 말로: 무슨 일인지, 무엇을 권하는지, 길드원 상태를 볼 만한지 */
+export interface EscalationAdvice {
+  explain: string;
+  /** 권하는 행동 (고를 수 있는 것 가운데). 없으면 null */
+  recommend: EscalationAction | null;
+  /** 길드원 프로그램(설치·로그인) 문제일 수 있음 */
+  checkAgents: boolean;
+}
+
+/** 단계 오류의 원인 (어댑터의 결과 코드) */
+const OUTCOME_ADVICE: Record<string, { explain: string; checkAgents?: boolean }> = {
+  agent_error: { explain: '길드원 프로그램이 오류로 끝났습니다. 로그인이 풀렸거나 네트워크·사용 한도 문제일 수 있습니다. 길드원 상태를 확인한 뒤 같은 단계를 다시 해 보세요.', checkAgents: true },
+  spawn_error: { explain: '길드원 프로그램을 실행하지 못했습니다. 설치가 지워졌거나 경로가 바뀌었을 수 있습니다. 길드원 상태를 확인하세요.', checkAgents: true },
+  no_output: { explain: '길드원이 정해진 형식의 결과를 내지 않았습니다. 같은 단계를 다시 하면 대개 풀립니다.' },
+  timeout: { explain: '정해진 시간 안에 끝내지 못했습니다. 다시 해도 같으면 의뢰를 더 작게 나눠 붙이세요.' },
+  sandbox_mismatch: { explain: 'Codex 샌드박스가 정한 대로 적용되지 않아 결과를 쓰지 않았습니다. 길드 설정의 Codex 샌드박스를 확인한 뒤 다시 해 보세요.' },
+};
+
+export function escalationAdvice(kind: string, reason: string | null, options: readonly EscalationAction[]): EscalationAdvice {
+  const pick = (...want: EscalationAction[]) => want.find((a) => options.includes(a)) ?? null;
+  const r = reason ?? '';
+  if (kind === 'stage_error') {
+    const code = /\b(agent_error|spawn_error|no_output|timeout|sandbox_mismatch)\b/.exec(r)?.[1];
+    const o = code ? OUTCOME_ADVICE[code] : undefined;
+    return {
+      explain: o?.explain ?? '같은 단계에서 오류가 되풀이됐습니다. 같은 단계를 처음부터 다시 하면 풀리는 경우가 많습니다. 되풀이되면 기록 탭에서 원인을 확인하세요.',
+      recommend: pick('retry_stage'),
+      checkAgents: o?.checkAgents === true,
+    };
+  }
+  if (kind === 'checks') {
+    return { explain: '구현 재시도를 다 썼는데도 정해진 검사가 실패합니다. 아래 실패를 보고, 고칠 수 있는 문제면 다시 구현을, 의뢰가 무리하거나 모호하면 다시 설계를 고르세요.', recommend: pick('retry_implement', 'redesign'), checkAgents: false };
+  }
+  if (kind === 'verify') {
+    if (/스펙 결함|명세 결함/.test(r)) return { explain: '감정사가 의뢰서 자체가 모호하거나 틀렸다고 봤고, 설계 복귀를 이미 썼습니다. 무엇을 바라는지 메모로 적어 다시 설계하세요.', recommend: pick('redesign'), checkAgents: false };
+    if (/판단할 수 없는/.test(r)) return { explain: '감정사가 판단하지 못한 기준이 남았습니다. 감정 불가 이유를 보고 다시 감정하거나, 직접 확인한 뒤 최종 결재로 보내세요.', recommend: pick('reverify', 'final'), checkAgents: false };
+    return { explain: '구현 재시도를 다 썼는데 불합격 기준이 남았습니다. 아래 감정서를 보고, 고칠 수 있으면 다시 구현을, 기준이 무리하면 다시 설계를 고르세요.', recommend: pick('retry_implement', 'redesign'), checkAgents: false };
+  }
+  if (kind === 'merge') {
+    return { explain: '머지나 PR을 하지 못했습니다. 이유를 보고 저장소를 정리한 뒤(기본 브랜치로 돌아가기, 남은 변경 커밋하기 등) 같은 단계를 다시 하세요.', recommend: pick('retry_stage'), checkAgents: false };
+  }
+  return { explain: '길드원이 스스로 풀지 못했습니다. 아래 내용을 보고 다음에 할 일을 골라 주세요.', recommend: null, checkAgents: false };
+}
+
 /** 결재에서 고른 것 (호출 응답은 ESCALATION_ACTION_TEXT) */
 export const DECISION_TEXT: Record<string, string> = { approve: '승인', revise: '수정 요청', cancel: '철회', merge: '보상 수령(머지)', pr: '납품(PR)', rework: '고쳐 오게 함' };
 export function decisionText(action: string): string {

@@ -2,6 +2,7 @@
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone } from '../shared/labels.js';
+import { nextWaiting, windowTitle, type WaitingGate } from '../shared/attention.js';
 import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
@@ -25,6 +26,10 @@ const state = {
   scene: initialScene() as SceneState,
   tab: 'log' as TabId,
   gateKey: '',
+  /** 결재를 기다리는 의뢰 (모든 거래처) */
+  waiting: [] as WaitingGate[],
+  /** 이 결재에서 가운데 탭을 이미 바꿨는지 (같은 결재에서 길드장이 고른 탭은 그대로 둔다) */
+  autoTabKey: '',
   backendDown: false,
 };
 
@@ -51,6 +56,10 @@ const els = {
   toasts: h('div', { class: 'toasts' }),
   down: h('div', { class: 'down-banner' }),
   footer: h('div', { class: 'side-foot' }),
+  /** 게시판 머리의 "결재 대기 N" */
+  inbox: h('div', { class: 'inbox' }),
+  /** 결재가 없는 의뢰를 볼 때 다른 결재로 가는 줄 */
+  next: h('div', { class: 'next-gate-slot' }),
 };
 
 function layout(): void {
@@ -74,7 +83,7 @@ function layout(): void {
         h('button', { class: 'btn small', id: 'edit-project', title: '고른 거래처의 설치 명령·검사·완료 방식 고치기', onclick: () => editProject() }, icon('gear'), '거래처 설정'),
         h('button', { class: 'btn small', id: 'ledger', title: '장부: 의뢰마다 결과·결재 수·시간·비용', onclick: () => void openLedger(state.projects.find((p) => p.id === state.filter) ?? null, (runId) => void select(runId), toast) }, icon('coin'), '장부'),
       ),
-      h('div', { class: 'side-title' }, '의뢰 게시판'),
+      h('div', { class: 'side-head' }, h('div', { class: 'side-title' }, '의뢰 게시판'), els.inbox),
       els.list,
       els.footer,
     ),
@@ -88,7 +97,7 @@ function layout(): void {
     renderFilter();
     void loadRuns();
   };
-  replace(els.detail, els.head, els.gate, els.crew);
+  replace(els.detail, els.head, els.next, els.gate, els.crew);
 }
 
 /** 고른 거래처(목록에서 하나를 골랐거나, 거래처가 하나뿐일 때)의 설정 고치기 */
@@ -122,6 +131,17 @@ const ctx: PanelCtx = {
   refresh: () => scheduleDetail(0),
   select: (runId) => void select(runId),
   repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r.id), toast, { goal: run.goal }),
+  openAgents: () => void openAgentsCheck(toast),
+  decided: (runId) => {
+    // 받은 편지함처럼: 결재를 하나 끝내면 오래 기다린 다음 결재를 연다 (토스트를 읽을 틈을 두고)
+    window.setTimeout(() => {
+      const next = nextWaiting(state.waiting, runId);
+      if (!next || state.selected !== runId) return;
+      const rest = state.waiting.filter((w) => w.runId !== runId).length;
+      toast('info', `다음 결재로 넘어왔습니다 (남은 결재 ${rest}건). 방금 의뢰는 게시판에서 다시 열 수 있습니다`);
+      void goNext();
+    }, 700);
+  },
 };
 
 // ---------------------------------------------------------------- 게시판
@@ -242,11 +262,13 @@ function renderHead(): void {
     );
     replace(els.gate);
     replace(els.crew);
+    replace(els.next);
     replace(els.tabs);
     replace(els.tabBody, h('p', { class: 'empty' }, '의뢰를 고르면 기록과 의뢰서, 감정서, 변경을 여기서 볼 수 있습니다.'));
     return;
   }
   replace(els.head, detailHead(d, state.projects.find((p) => p.id === d.run.projectId), ctx));
+  renderNext();
   renderCrew();
   const key = gateKey(d);
   if (key !== state.gateKey) {
@@ -364,7 +386,7 @@ async function select(runId: string | null): Promise<void> {
     const r = d.run;
     state.scene = buildScene(initialScene({ runId, roles: r.config.roles, solo: r.kind === 'solo' ? r.soloAgent : null }), events);
     view.reset(state.scene, r.goal);
-    if (d.gate && state.tab !== 'log') state.tab = 'log';
+    applyGateTab(d);
     renderBanner();
     renderHead();
     renderTabs();
@@ -372,6 +394,75 @@ async function select(runId: string | null): Promise<void> {
   } catch (e) {
     toast('error', errorText(e));
   }
+}
+
+/** 결재를 기다리는 의뢰를 열면 가운데에 그 결재에 필요한 문서를 펼친다 (결재마다 한 번만) */
+const GATE_TAB: Record<string, TabId> = { design: 'spec', final: 'report', escalation: 'log' };
+function applyGateTab(d: RunDetail): boolean {
+  if (!d.gate) return false;
+  const key = gateKey(d);
+  if (key === state.autoTabKey) return false;
+  state.autoTabKey = key;
+  const tab = GATE_TAB[d.gate];
+  if (!tab || tab === state.tab) return false;
+  state.tab = tab;
+  return true;
+}
+
+// ---------------------------------------------------------------- 결재 대기
+
+function setWaiting(list: WaitingGate[]): void {
+  state.waiting = list;
+  document.title = windowTitle(list.length);
+  renderInbox();
+  renderNext();
+}
+
+function renderInbox(): void {
+  const n = state.waiting.length;
+  els.inbox.classList.toggle('show', n > 0);
+  replace(
+    els.inbox,
+    n
+      ? h(
+          'button',
+          { class: 'btn small inbox-btn', id: 'inbox', title: ['결재를 기다리는 의뢰 (오래 기다린 것부터)', ...state.waiting.map((w) => `· ${w.title}`)].join('\n'), onclick: () => void goNext() },
+          icon('bell'),
+          `결재 대기 ${n}`,
+        )
+      : null,
+  );
+}
+
+/** 결재가 없는 의뢰를 보고 있을 때: 다른 결재가 기다리면 그쪽으로 가는 줄 */
+function renderNext(): void {
+  const d = state.detail;
+  const next = d && !d.gate ? nextWaiting(state.waiting, d.run.id) : null;
+  const rest = state.waiting.filter((w) => w.runId !== d?.run.id).length;
+  replace(
+    els.next,
+    next
+      ? h(
+          'div',
+          { class: 'next-gate' },
+          h('span', null, icon('bell'), ` 결재를 기다리는 의뢰 ${rest}건`),
+          h('button', { class: 'btn small primary', id: 'next-gate', title: next.title, onclick: () => void goNext() }, `다음 결재: ${next.title} →`),
+        )
+      : null,
+  );
+}
+
+/** 오래 기다린 결재부터 연다. 다른 거래처의 의뢰면 게시판을 모든 거래처로 */
+async function goNext(): Promise<void> {
+  const w = nextWaiting(state.waiting, state.selected);
+  if (!w) return;
+  if (state.filter && state.filter !== w.projectId) {
+    state.filter = '';
+    localStorage.setItem('hq.filter', '');
+    renderFilter();
+    await loadRuns();
+  }
+  await select(w.runId);
 }
 
 let detailTimer: number | undefined;
@@ -387,12 +478,16 @@ async function refreshDetail(): Promise<void> {
     const d = await api.call('runs.get', { runId });
     if (state.selected !== runId) return;
     state.detail = d;
+    const switched = applyGateTab(d);
     const i = state.runs.findIndex((x) => x.run.id === runId);
     if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving };
     renderList();
     renderBanner();
     renderHead();
-    if (state.tab === 'stages' || state.tab === 'report' || state.tab === 'spec') void renderTabBody();
+    if (switched) {
+      renderTabs();
+      void renderTabBody();
+    } else if (state.tab === 'stages' || state.tab === 'report' || state.tab === 'spec') void renderTabBody();
   } catch (e) {
     toast('error', errorText(e));
   }
@@ -456,6 +551,10 @@ function onPush(p: Push): void {
     }
   } else if (p.type === 'usage') {
     setUsage(p.usage);
+  } else if (p.type === 'attention') {
+    setWaiting(p.waiting);
+  } else if (p.type === 'notice') {
+    // Windows 알림은 주 프로세스가 띄운다
   } else if (p.message === 'backend:ready') {
     state.backendDown = false;
     els.down.classList.remove('show');
@@ -481,6 +580,7 @@ async function boot(): Promise<void> {
     renderFooter(info);
     // 구독 사용량은 길드원마다 몇 초 걸려 기다리지 않는다 (오면 카드에 채움)
     void api.call('agents.usage', {}).then(setUsage, () => setUsage([]));
+    void api.call('runs.attention', {}).then(setWaiting, () => {});
     await loadProjects();
     await loadRuns();
     if (!booted) {

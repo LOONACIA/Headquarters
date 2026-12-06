@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
+import { trayTooltip, type WaitingGate } from '../shared/attention.js';
 import type { MethodName, Push } from '../shared/rpc.js';
 import { Backend } from './backend.js';
 
@@ -9,7 +10,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.resolve(here, '../renderer');
 const PRELOAD = path.resolve(here, '../preload/preload.cjs');
 const ICON = path.resolve(here, '../../assets/icon.png');
-const GATE_TEXT: Record<string, string> = { design: '설계 결재', final: '최종 결재', escalation: '길드장 호출' };
 /** 자동 점검용: 트레이와 Windows 알림을 쓰지 않는다 */
 const QUIET = process.env.HQ_QUIET === '1';
 
@@ -27,24 +27,58 @@ function send(p: Push): void {
   win?.webContents.send('hq:push', p);
 }
 
-function notifyGate(p: Push): void {
-  if (p.type !== 'event' || p.event.event.type !== 'gate.waiting') return;
-  if (QUIET || win?.isFocused() || !Notification.isSupported()) return;
-  const e = p.event.event;
-  const n = new Notification({ title: `Headquarters — ${GATE_TEXT[e.gate] ?? '결재'}`, body: `의뢰 ${p.event.runId}${e.reason ? `: ${e.reason}` : '가 길드장을 기다립니다'}`, silent: false });
+/** 결재 시작, 의뢰 완료·실패: 창을 보고 있지 않을 때만 Windows 알림. 누르면 그 의뢰를 연다 */
+function notify(p: Push): void {
+  if (p.type !== 'notice') return;
+  if (QUIET || win?.isFocused()) return;
+  const { notice } = p;
+  // 결재가 생기면 작업 표시줄 단추도 깜빡인다 (창을 열면 멈춤)
+  if (notice.kind === 'gate') win?.flashFrame(true);
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: notice.title, body: notice.body, silent: notice.kind !== 'gate' });
   n.on('click', () => {
     win?.show();
     win?.focus();
-    send({ type: 'log', level: 'info', message: `focus:${p.event.runId}` });
+    send({ type: 'log', level: 'info', message: `focus:${notice.runId}` });
   });
   n.show();
+}
+
+/** 작업 표시줄 단추에 얹는 작은 표시 (결재 대기가 있을 때): 16×16 붉은 원 */
+let badge: Electron.NativeImage | null = null;
+function badgeImage(): Electron.NativeImage {
+  if (badge) return badge;
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - 7.5, y - 7.5);
+      if (d > 7.5) continue;
+      const i = (y * size + x) * 4;
+      const edge = d > 6;
+      // BGRA
+      buf[i] = edge ? 0x36 : 0x5b;
+      buf[i + 1] = edge ? 0x2a : 0x45;
+      buf[i + 2] = edge ? 0x8a : 0xd6;
+      buf[i + 3] = 0xff;
+    }
+  }
+  badge = nativeImage.createFromBitmap(buf, { width: size, height: size });
+  return badge;
+}
+
+/** 결재 대기 수를 트레이 글과 작업 표시줄 표시로 */
+function showAttention(waiting: readonly WaitingGate[]): void {
+  tray?.setToolTip(trayTooltip(waiting));
+  if (process.platform === 'win32' && win && !QUIET) win.setOverlayIcon(waiting.length ? badgeImage() : null, waiting.length ? `결재 대기 ${waiting.length}건` : '');
 }
 
 function startBackend(): Backend {
   const b = new Backend({
     onPush: (p) => {
       send(p);
-      notifyGate(p);
+      notify(p);
+      if (p.type === 'attention') showAttention(p.waiting);
     },
     onExit: (code) => {
       if (quitting) return;
@@ -72,6 +106,7 @@ function createWindow(): void {
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.removeMenu();
+  win.on('focus', () => win?.flashFrame(false));
   win.once('ready-to-show', () => {
     if (process.env.HQ_HIDDEN !== '1') win?.show();
   });
@@ -147,6 +182,7 @@ app.whenReady().then(async () => {
     if (backend && !backend.exited) return;
     backend = startBackend();
     await backend.ready;
+    showAttention(await backend.call('runs.attention', {}));
   });
   backend = startBackend();
   createWindow();
@@ -154,6 +190,7 @@ app.whenReady().then(async () => {
   try {
     await backend.ready;
     send({ type: 'log', level: 'info', message: 'backend:ready' });
+    showAttention(await backend.call('runs.attention', {}));
   } catch (e) {
     send({ type: 'log', level: 'error', message: `백엔드를 시작하지 못했습니다: ${e instanceof Error ? e.message : String(e)}` });
   }

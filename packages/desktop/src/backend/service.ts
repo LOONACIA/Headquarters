@@ -22,9 +22,11 @@ import {
   type ImportedSpec,
   type Run,
   type Store,
+  type StoredEvent,
 } from '@hq/core';
 import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
-import { MAX_GOALS } from '../shared/goals.js';
+import { finishNotice, gateNotice, sameWaiting, type WaitingGate } from '../shared/attention.js';
+import { goalHeadline, MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { Driver } from './driver.js';
 import { UsageTracker } from './usage.js';
@@ -79,6 +81,7 @@ export class HqService {
     this.engine.onEvent((event) => {
       o.push({ type: 'event', event });
       const e = event.event;
+      this.#onAttentionEvent(event.runId, e);
       if (e.type !== 'stage.started' && e.type !== 'stage.ended') return;
       const key = `${event.runId}|${e.stage}|${e.round}`;
       if (e.type === 'stage.started') {
@@ -182,8 +185,10 @@ export class HqService {
         const d = p as Params<'runs.decide'> & Decision;
         this.engine.submitDecision(run.id, d.gate, d.decision);
         this.driver.ensure(run.id);
+        this.#publishAttention();
         return { ok: true };
       },
+      'runs.attention': () => (this.#waiting = this.#attention()),
       'runs.cancel': ({ runId }) => this.engine.requestCancel(this.#run(runId).id),
       'runs.resume': ({ runId }) => {
         const run = this.#run(runId);
@@ -265,6 +270,39 @@ export class HqService {
     const run = id ? this.#o.store.getRun(id) : undefined;
     if (!run) throw new Error(`실행을 찾을 수 없습니다: ${runId}`);
     return run;
+  }
+
+  /** 결재를 기다리는 의뢰: 모든 거래처, 오래 기다린 것부터. 결재했지만 아직 반영 전인 것은 뺀다 */
+  #attention(): WaitingGate[] {
+    return this.#o.store
+      .listRuns({ statuses: ['awaiting_design_approval', 'awaiting_final_approval', 'escalated'], limit: 500 })
+      .flatMap((run): WaitingGate[] => {
+        const gate = gateOf(run.status);
+        if (!gate || this.engine.decidedGate(run.id)) return [];
+        return [{ runId: run.id, projectId: run.projectId, gate, title: goalHeadline(run.goal), since: Date.parse(run.updatedAt) || 0 }];
+      })
+      .sort((a, b) => a.since - b.since || a.runId.localeCompare(b.runId));
+  }
+
+  #waiting: WaitingGate[] = [];
+
+  #publishAttention(): void {
+    const next = this.#attention();
+    if (sameWaiting(next, this.#waiting)) return;
+    this.#waiting = next;
+    this.#o.push({ type: 'attention', waiting: next });
+  }
+
+  /** 결재·상태가 바뀌면 결재 대기 목록을 다시 알리고, 결재 시작과 완료·실패는 Windows 알림 글을 보낸다 */
+  #onAttentionEvent(runId: string, e: StoredEvent['event']): void {
+    if (e.type !== 'gate.waiting' && e.type !== 'gate.decided' && e.type !== 'run.status') return;
+    this.#publishAttention();
+    const title = () => goalHeadline(this.#o.store.getRun(runId)?.goal ?? runId);
+    if (e.type === 'gate.waiting') this.#o.push({ type: 'notice', notice: gateNotice(runId, e.gate, title(), e.reason) });
+    else if (e.type === 'run.status') {
+      const n = finishNotice(runId, e.status, title(), e.reason);
+      if (n) this.#o.push({ type: 'notice', notice: n });
+    }
   }
 
   #summary(run: Run): RunSummary {

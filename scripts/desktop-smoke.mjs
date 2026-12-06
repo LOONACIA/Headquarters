@@ -87,6 +87,11 @@ try {
   const gm = await page.locator('.agent[data-agent="claude-code"]').getAttribute('class');
   check('전략가가 집무실 앞에서 기다림', /pose-waiting/.test(gm ?? ''), gm ?? '');
   check('결재 종이 울림', (await page.locator('.bell.ringing').count()) === 1);
+  await page.waitForSelector('.tab.active[data-tab="spec"]', { timeout: 5_000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelector('#inbox')?.textContent?.includes('결재 대기 1'), null, { timeout: 5_000 }).catch(() => {});
+  check('설계 결재를 열면 가운데에 의뢰서 탭', (await page.locator('.tab.active[data-tab="spec"]').count()) === 1 && (await page.locator('.tab-body .criteria li').count()) >= 1);
+  check('게시판에 결재 대기 1, 창 제목에 (1)', (await page.locator('#inbox').innerText()).includes('결재 대기 1') && (await page.title()).startsWith('(1) '), await page.title());
+  check('결재 중에는 머리에 철회 버튼이 없음 (결재 패널에만)', (await page.locator('.detail-actions button:has-text("의뢰 철회")').count()) === 0 && (await page.locator('.gate-design button:has-text("철회")').count()) === 1);
   await shot(page, 'design-gate');
   await page.fill('.gate-design .question textarea', '파일 이름은 hq-fake.md 그대로 좋아요. 내용에 날짜도 넣어 주세요');
   check('답변하면 승인 비활성', await page.locator('.gate-design button:has-text("승인 도장")').isDisabled());
@@ -110,6 +115,8 @@ try {
   await page.waitForSelector('.flag.pass', { timeout: 60_000 });
   await page.waitForSelector('.gate-final', { timeout: 90_000 });
   check('감정소 도장 합격', (await page.locator('.stamp.show.pass').count()) === 1);
+  await page.waitForSelector('.tab.active[data-tab="report"]', { timeout: 5_000 }).catch(() => {});
+  check('최종 결재가 되면 가운데에 감정서 탭', (await page.locator('.tab.active[data-tab="report"]').count()) === 1);
   await shot(page, 'final-gate');
   // 없어야 할 것: 집무실에서 결재를 기다리는 길드원의 말풍선이 방 명패·간판에 가리는 것 (진짜 길드원 시험에서 봄).
   // 가짜 길드원은 이때 말풍선이 떠 있지 않을 때가 많아, 진짜 감정사가 남긴 길이의 말을 잠깐 띄워 잰다
@@ -148,6 +155,9 @@ try {
   await page.waitForSelector('.gate-final', { state: 'detached', timeout: 30_000 });
   await page.waitForSelector('.gate-final', { timeout: 90_000 });
   const reworked = await page.locator('.detail .run-meta, .detail dl').first().innerText().catch(() => page.locator('.detail').innerText());
+  // 최종 결재로 돌아오면 가운데는 감정서 탭이 된다. 기록은 기록 탭에서 읽는다
+  check('고쳐 오게 한 뒤 최종 결재로 돌아오면 다시 감정서 탭', (await page.locator('.tab.active[data-tab="report"]').count()) === 1);
+  await page.click('.tab[data-tab="log"]');
   const reworkLog = await page.locator('.tab-body').innerText().catch(() => '');
   check('고쳐 오게 한 의뢰가 시험·감정을 다시 거쳐 최종 결재로 돌아옴', /구현\s*2회차/.test(reworked) && /감정\s*2회차/.test(reworked) && /최종 결재: 고쳐 오게 함/.test(reworkLog), reworked.replace(/\s+/g, ' '));
 
@@ -234,9 +244,10 @@ lint=node -e "process.exit(0)"`);
     await page.click('.gate-design button:has-text("승인 도장")');
   };
   const withdraw = async () => {
+    const id = await page.locator('.run-card.selected').getAttribute('data-run');
     await page.click('.gate-final button:has-text("의뢰 철회")');
     await page.click('dialog.ask [data-role=ok]');
-    await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('철회'), null, { timeout: 30_000 });
+    await page.waitForFunction((id) => document.querySelector(`.run-card[data-run="${id}"]`)?.textContent?.includes('철회'), id, { timeout: 30_000 });
   };
   await newRun('[휴식] 여관에서 쉬었다가 해 줘');
   await page.waitForSelector('.agent[data-agent="codex"][data-room="inn"].pose-resting', { timeout: 60_000 });
@@ -290,6 +301,18 @@ lint=node -e "process.exit(0)"`);
   check('최종 결재: 충돌할 파일과 "도른이 해결" 안내', /커밋 2개/.test(conflictText) && /도른이 해결/.test(conflictText), conflictText.replace(/\n/g, ' / '));
   await page.click('.gate-final button:has-text("보상 수령")');
   await page.click('dialog.ask [data-role=ok]');
+  // 결재를 하나 끝내면 기다리던 다음 결재(망치 의뢰의 설계 결재)로 넘어간다
+  await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('망치가 부러지는'), null, { timeout: 10_000 }).catch(() => {});
+  await page.waitForSelector('.gate-design', { timeout: 10_000 }).catch(() => {});
+  check(
+    '결재를 끝내면 기다리던 다음 결재로 넘어감 (의뢰서 탭)',
+    /망치가 부러지는/.test(await page.locator('.run-card.selected').innerText()) && (await page.locator('.gate-design').count()) === 1 && (await page.locator('.tab.active[data-tab="spec"]').count()) === 1,
+  );
+  await shot(page, 'next-gate');
+  await page.click('.run-card:has-text("여관에서 쉬었다가")');
+  // 결재가 없는 의뢰를 보는 동안 다른 결재가 기다리면 "다음 결재" 줄
+  await page.waitForSelector('#next-gate', { timeout: 10_000 }).catch(() => {});
+  check('결재가 없는 의뢰에서 다음 결재 줄', /망치가 부러지는/.test(await page.locator('#next-gate').innerText().catch(() => '')));
   await page.waitForSelector('.gate-final .info-box.synced', { timeout: 90_000 });
   const syncedText = await page.locator('.gate-final .info-box.synced').innerText();
   check('충돌을 도른이 해결하고 시험·감정을 다시 거쳐 최종 결재로', /충돌 파일 1개를 도른이 해결/.test(syncedText) && (await page.locator('.gate-final .warn-box.drift').count()) === 0, syncedText.replace(/\n/g, ' / '));
@@ -304,6 +327,14 @@ lint=node -e "process.exit(0)"`);
   const escText = await page.locator('.gate-escalation').innerText();
   await shot(page, 'escalation');
   check('길드장 호출 패널', /단계 오류/.test(escText) && (await page.locator('.gate-escalation button:has-text("같은 단계 다시")').count()) === 1, escText.split(/\n/)[1] ?? '');
+  const advice = await page.locator('.gate-escalation .advice').innerText();
+  check(
+    '길드장 호출: 쉬운 말 풀이와 권하는 행동, 길드원 상태 보기',
+    /로그인/.test(advice) &&
+      /같은 단계 다시/.test(await page.locator('.gate-escalation .option.recommended').innerText()) &&
+      (await page.locator('.gate-escalation .advice button:has-text("길드원 상태 보기")').count()) === 1,
+    advice.replace(/\s+/g, ' '),
+  );
   await page.click('.gate-escalation button:has-text("같은 단계 다시")');
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   check('같은 단계 다시 → 최종 결재까지', true);

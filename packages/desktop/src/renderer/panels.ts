@@ -1,6 +1,6 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
@@ -18,6 +18,10 @@ export interface PanelCtx {
   select?(runId: string): void;
   /** 끝난 의뢰의 내용으로 새 의뢰 창을 연다 */
   repost?(run: RunDetail['run']): void;
+  /** 길드원 상태 창을 연다 */
+  openAgents?(): void;
+  /** 결재를 전달함 (다른 결재가 기다리면 그쪽으로 넘어간다) */
+  decided?(runId: string): void;
 }
 
 const TERMINAL = new Set(['done', 'cancelled', 'failed']);
@@ -48,8 +52,10 @@ async function act(btn: HTMLButtonElement | null, ctx: PanelCtx, fn: () => Promi
   }
 }
 
-function decide(runId: string, d: Decision) {
-  return api.call('runs.decide', { runId, ...d });
+async function decide(ctx: PanelCtx, runId: string, d: Decision) {
+  const r = await api.call('runs.decide', { runId, ...d });
+  ctx.decided?.(runId);
+  return r;
 }
 
 export function statusBadge(status: RunDetail['run']['status']): HTMLElement {
@@ -107,7 +113,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h('div', { class: 'chips' }, chips),
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
-    r.statusReason && !d.decided ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    // 길드장 호출의 사유는 결재 패널이 쉬운 말로 풀고 원문은 접어 둔다
+    r.statusReason && !d.decided && d.gate !== 'escalation' ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
     d.decided ? h('p', { class: 'reason tone-decided' }, decidedText(d.decided)) : null,
     r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
     h(
@@ -119,7 +126,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
       ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost
         ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
         : null
-      : h('div', { class: 'detail-actions' }, canResume ? resume : null, cancel),
+      : h('div', { class: 'detail-actions' }, canResume ? resume : null, d.gate ? null : cancel),
   );
 }
 
@@ -166,15 +173,15 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
   };
   approve.onclick = () => {
     const s = slug.value.trim();
-    void act(approve, ctx, () => decide(runId, { gate: 'design', decision: { action: 'approve', ...(s !== design.slug ? { slug: s } : {}) } }), '승인했습니다. 공방에 의뢰서를 넘깁니다');
+    void act(approve, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'approve', ...(s !== design.slug ? { slug: s } : {}) } }), '승인했습니다. 공방에 의뢰서를 넘깁니다');
   };
   revise.onclick = () => {
     const a: Record<string, string> = {};
     for (const [id, t] of answers) if (t.value.trim()) a[id] = t.value.trim();
-    void act(revise, ctx, () => decide(runId, { gate: 'design', decision: { action: 'revise', answers: a, feedback: feedback.value.trim() } }), '수정을 요청했습니다');
+    void act(revise, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'revise', answers: a, feedback: feedback.value.trim() } }), '수정을 요청했습니다');
   };
   cancel.onclick = async () => {
-    if (await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(runId, { gate: 'design', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
+    if (await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
   };
   slug.oninput = sync;
   feedback.oninput = sync;
@@ -193,7 +200,7 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
     g.returned ? returnedBox(g.returned, agentName(d.run.config.roles.implement)) : null,
     // 사람이 정할 것(확인 요청)을 먼저: 완료 기준이 십수 개면 맨 아래 질문까지 한참 내려가야 했다
     questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
-    h('details', { class: 'spec', open: true }, h('summary', null, '의뢰서'), markdown(design.specMarkdown)),
+    h('details', { class: 'spec' }, h('summary', null, '의뢰서', h('span', { class: 'hint' }, ' (가운데 의뢰서 탭에 펼쳐 두었습니다)')), markdown(design.specMarkdown)),
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
     previous ? criteriaChangeNote(design.criteria, previous, round) : null,
     criteriaList(design.criteria, previous && criteriaChanges(design.criteria, previous)),
@@ -247,16 +254,16 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
   feedback.oninput = syncButtons;
   syncButtons();
   rework.onclick = () => {
-    void act(rework, ctx, () => decide(runId, { gate: 'final', decision: { action: 'rework', feedback: feedback.value.trim() } }), `${implementer}에게 고칠 점을 넘겼습니다`);
+    void act(rework, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'rework', feedback: feedback.value.trim() } }), `${implementer}에게 고칠 점을 넘겼습니다`);
   };
   merge.onclick = async () => {
-    if (await ask(`${josa(info.branch, '을', '를')} 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
+    if (await ask(`${josa(info.branch, '을', '를')} 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
   };
   pr.onclick = async () => {
-    if (await ask(`${josa(info.branch, '을', '를')} ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기' })) void act(pr, ctx, () => decide(runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
+    if (await ask(`${josa(info.branch, '을', '를')} ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기' })) void act(pr, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
   };
   cancel.onclick = async () => {
-    if (await ask('이 의뢰를 철회할까요? 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(runId, { gate: 'final', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
+    if (await ask('이 의뢰를 철회할까요? 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
   };
   return h(
     'section',
@@ -354,21 +361,30 @@ function syncedBox(info: FinalInfo, implementer: string): HTMLElement | null {
 function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'escalation' }>['info'], reason: string | null, ctx: PanelCtx): HTMLElement {
   const runId = d.run.id;
   const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '다시 설계할 때 전략가에게 줄 메모 (선택)' }) as HTMLTextAreaElement;
+  const advice = escalationAdvice(info.kind, reason, info.options);
   const buttons = info.options.map((action: EscalationAction) => {
     const t = ESCALATION_ACTION_TEXT[action];
-    const b = h('button', { class: `btn ${action === 'cancel' ? 'danger' : ''}`, title: t.hint }, t.label) as HTMLButtonElement;
+    const recommended = action === advice.recommend;
+    const b = h('button', { class: `btn ${action === 'cancel' ? 'danger' : recommended ? 'primary' : ''}`, title: t.hint }, t.label) as HTMLButtonElement;
     b.onclick = async () => {
       if (action === 'cancel' && !(await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true }))) return;
       const decision = action === 'redesign' ? { action, ...(feedback.value.trim() ? { feedback: feedback.value.trim() } : {}) } : { action };
-      void act(b, ctx, () => decide(runId, { gate: 'escalation', decision: decision as never }), `${t.label}: 전달했습니다`);
+      void act(b, ctx, () => decide(ctx, runId, { gate: 'escalation', decision: decision as never }), `${t.label}: 전달했습니다`);
     };
-    return h('div', { class: 'option' }, b, h('span', { class: 'hint' }, t.hint));
+    return h('div', { class: `option${recommended ? ' recommended' : ''}` }, b, h('span', { class: 'hint' }, recommended ? h('b', { class: 'rec' }, '권함 ') : null, t.hint));
   });
   return h(
     'section',
     { class: 'gate gate-escalation' },
     h('h3', null, icon('bell'), '길드장 호출'),
-    h('p', null, h('b', null, ESCALATION_KIND_TEXT[info.kind] ?? info.kind), reason ? ` — ${reason}` : ''),
+    h('p', null, h('b', null, ESCALATION_KIND_TEXT[info.kind] ?? info.kind)),
+    h(
+      'div',
+      { class: 'advice' },
+      h('p', null, advice.explain),
+      advice.checkAgents && ctx.openAgents ? h('button', { class: 'btn small', type: 'button', onclick: () => ctx.openAgents?.() }, icon('crew'), '길드원 상태 보기') : null,
+    ),
+    reason ? h('details', { class: 'reason-raw' }, h('summary', null, '자세한 사유'), h('p', { class: 'mono' }, reason)) : null,
     h('p', { class: 'hint' }, `구현 재시도 ${info.implRetries}/${info.maxImplRetries} · 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`),
     info.checks.length
       ? h(

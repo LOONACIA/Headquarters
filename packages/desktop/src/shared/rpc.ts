@@ -17,6 +17,7 @@ import type {
   StoredEvent,
   SubscriptionUsage,
 } from '@hq/core';
+import type { Notice, WaitingGate } from './attention.js';
 import type { LedgerRow } from './ledger.js';
 
 export interface RunSummary {
@@ -115,6 +116,8 @@ export interface Methods {
   /** 의뢰 여러 건을 순서대로 붙인다. 같은 거래처라서 앞 의뢰가 끝난 뒤에 차례로 시작한다 */
   'runs.createMany': { params: { projectId: string; goals: string[] }; result: Run[] };
   'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
+  /** 결재를 기다리는 의뢰 (모든 거래처, 오래 기다린 것부터) */
+  'runs.attention': { params: Record<string, never>; result: WaitingGate[] };
   'runs.cancel': { params: { runId: string }; result: CancelResult };
   'runs.resume': { params: { runId: string }; result: { ok: true } };
   'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string } | null };
@@ -132,7 +135,11 @@ export type Push =
   | { type: 'event'; event: StoredEvent }
   | { type: 'driver'; runId: string; driving: Driving }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string }
-  | { type: 'usage'; usage: SubscriptionUsage[] };
+  | { type: 'usage'; usage: SubscriptionUsage[] }
+  /** 결재를 기다리는 의뢰 목록이 바뀜 (게시판의 결재 대기, 창 제목, 트레이) */
+  | { type: 'attention'; waiting: WaitingGate[] }
+  /** Windows 알림으로 띄울 것 (주 프로세스가 창을 보고 있지 않을 때만 띄움) */
+  | { type: 'notice'; notice: Notice };
 
 /** stdio 한 줄 */
 export type WireIn = { id: number; method: MethodName; params: unknown };
