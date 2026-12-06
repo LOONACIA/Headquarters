@@ -1,7 +1,8 @@
 // 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone, waitedText } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, clock, describeStored, statusTone, waitedText } from '../shared/labels.js';
+import { runMatches, searchWords } from '../shared/run-search.js';
 import { nextWaiting, windowTitle, type WaitingGate } from '../shared/attention.js';
 import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
@@ -35,6 +36,8 @@ const state = {
   loaded: false,
   /** 거래처 필터와 상관없이 의뢰가 하나라도 있는지 (처음 쓰는 순서를 보일지) */
   anyRun: false,
+  /** 게시판 찾기 (저장하지 않음) */
+  query: '',
 };
 
 /** 오른쪽 패널의 한 칸으로 스크롤하고 깜빡인다 */
@@ -101,6 +104,7 @@ function hqSplitter(target: HTMLElement): HTMLElement {
 
 const els = {
   list: h('div', { class: 'run-list' }),
+  search: h('input', { class: 'input small run-search', type: 'search', placeholder: '의뢰 찾기 (Ctrl+F)', 'aria-label': '의뢰 찾기', spellcheck: 'false' }) as HTMLInputElement,
   filter: h('select', { class: 'input small', title: '거래처' }) as HTMLSelectElement,
   banner: h('div', { class: 'banner' }),
   detail: h('div', { class: 'detail' }),
@@ -147,6 +151,7 @@ function layout(): void {
         h('button', { class: 'btn small', id: 'edit-project', title: '고른 거래처의 설치 명령·검사·완료 방식 고치기', onclick: () => void editProject() }, icon('gear'), '거래처 설정'),
         h('button', { class: 'btn small', id: 'ledger', title: '장부: 의뢰마다 결과·결재 수·시간·비용', onclick: () => void openLedger(state.projects.find((p) => p.id === state.filter) ?? null, (runId) => void select(runId), toast) }, icon('coin'), '장부'),
       ),
+      h('div', { class: 'side-search' }, els.search),
       h('div', { class: 'side-head' }, h('div', { class: 'side-title' }, '의뢰 게시판'), els.inbox),
       els.list,
       els.footer,
@@ -162,6 +167,35 @@ function layout(): void {
       document.getElementById('new-run')?.click();
     }
   });
+  // Ctrl+F: 게시판 찾기. 찾는 칸에서 Esc는 지우기, 한 번 더 누르면 게시판으로
+  addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'f' || e.key === 'F') && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      els.search.focus();
+      els.search.select();
+    }
+  });
+  els.search.oninput = () => {
+    state.query = els.search.value;
+    renderList();
+  };
+  els.search.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (els.search.value) {
+        els.search.value = '';
+        state.query = '';
+        renderList();
+      } else els.search.blur();
+    } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
+      // 찾은 첫 카드로 (Enter는 그 카드를 고름)
+      const first = els.list.querySelector<HTMLElement>('.run-card');
+      if (!first) return;
+      e.preventDefault();
+      first.focus();
+      if (e.key === 'Enter') first.click();
+    }
+  };
   els.filter.onchange = () => {
     state.filter = els.filter.value;
     localStorage.setItem('hq.filter', state.filter);
@@ -302,14 +336,20 @@ function renderList(): void {
   };
   // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다
   // 진행 중인 의뢰는 붙인 순서(처리하는 순서)로, 끝난 의뢰는 최근 것부터
-  const open = state.runs.filter((s) => !FINISHED.has(s.run.status)).reverse();
-  const finished = state.runs.filter((s) => FINISHED.has(s.run.status));
+  const words = searchWords(state.query);
+  const hit = (s: RunSummary) => runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, STATUS_TEXT[s.run.status]]);
+  const open = state.runs.filter((s) => !FINISHED.has(s.run.status) && hit(s)).reverse();
+  const finished = state.runs.filter((s) => FINISHED.has(s.run.status) && hit(s));
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
   fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
   // 목록을 다시 그려도 머물던 카드(또는 "끝난 의뢰" 제목)에 그대로 머문다
   const act = document.activeElement as HTMLElement | null;
   const focused = act?.closest<HTMLElement>('.run-card')?.dataset.run ?? (act?.matches('.run-finished > summary') ? FOLD_FOCUS : undefined);
-  replace(els.list, open.map(card), finished.length ? fold : null);
+  if (words.length) {
+    // 찾는 중에는 접지 않고 맞는 카드를 모두 (진행 중 먼저)
+    const n = open.length + finished.length;
+    replace(els.list, h('p', { class: 'search-note' }, n ? `찾은 의뢰 ${n}건` : `"${state.query.trim()}"에 맞는 의뢰가 없습니다`), open.map(card), finished.map(card));
+  } else replace(els.list, open.map(card), finished.length ? fold : null);
   if (focused) {
     // 스크롤은 그대로 (마우스로 누른 카드도 포커스를 가져서, 굴려 둔 게시판이 튀어 오르면 안 됨).
     // 그 카드가 접힌 "끝난 의뢰"로 들어갔으면 접힌 칸 제목으로

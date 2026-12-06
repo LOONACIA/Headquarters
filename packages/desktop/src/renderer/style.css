@@ -538,6 +538,25 @@ dialog {
 .run-finished[open] > summary {
   margin-bottom: 8px;
 }
+/* 게시판 찾기 */
+.side-search {
+  padding: 2px 10px 0;
+}
+.side-search .run-search {
+  width: 100%;
+}
+.search-note {
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 8px;
+  padding: 2px 8px 3px;
+  font-family: var(--px);
+  font-size: 12px;
+  color: #fbeccb;
+  background: var(--wood-d);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+}
 .run-finished .run-card + .run-card {
   margin-top: 8px;
 }

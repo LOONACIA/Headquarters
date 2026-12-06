@@ -581,6 +581,22 @@ lint=node -e "process.exit(0)"`);
   await page.waitForFunction(() => document.querySelectorAll('.run-list > .run-card .gate-dot').length === 3, null, { timeout: 60_000 });
   check('여러 건: 셋 다 서로 기다리지 않고 설계 결재까지', true);
   await shot(page, 'many-board');
+  // 게시판 찾기: Ctrl+F, 낱말로 거르기(끝난 의뢰도 접지 않고), 상태 글씨로도, Esc로 지우면 원래대로
+  await page.keyboard.press('Control+f');
+  const searchFocused = await page.evaluate(() => document.activeElement?.classList.contains('run-search'));
+  await page.keyboard.type('둘째');
+  const found1 = await page.locator('.run-list .run-card').allInnerTexts();
+  await page.fill('.run-search', '철회 단계');
+  const found2 = await page.locator('.run-list .run-card').allInnerTexts();
+  await page.fill('.run-search', '없는낱말');
+  const none = await page.locator('.run-list .search-note').innerText();
+  await page.keyboard.press('Escape');
+  const restored = [await page.inputValue('.run-search'), await page.locator('.run-list > .run-finished').count()];
+  check(
+    '게시판 찾기 (Ctrl+F, 끝난 의뢰도, 상태 글씨로, Esc로 지움)',
+    searchFocused && found1.length === 1 && /안내 파일 둘째/.test(found1[0]) && found2.length === 1 && /둘로 나눌 의뢰/.test(found2[0]) && /맞는 의뢰가 없습니다/.test(none) && restored.join() === ',1',
+    `${found1.length}건, ${found2.length}건, ${none}, ${restored}`,
+  );
   // 접수하자마자 연 의뢰의 기록: 불러오는 동안 온 이벤트도 빠지지 않는다 (다른 의뢰를 열었다 돌아와도 줄 수가 같다)
   const logOf = async (goal) => {
     await page.locator('.run-list > .run-card', { hasText: goal }).click();
