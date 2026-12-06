@@ -170,6 +170,23 @@ lint=node -e "process.exit(0)"`);
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
 
+  // 길드 설정: 동시 진행은 기본 제한 없음, 고치면 저장된다 (점검의 나머지는 제한 없이 진행)
+  const openGuild = async () => {
+    await page.click('#guild-settings');
+    await page.waitForSelector('dialog >> text=길드 설정');
+    return page.locator('#concurrency').inputValue();
+  };
+  const limitDefault = await openGuild();
+  await page.selectOption('#concurrency', '2');
+  await page.click('dialog >> button:has-text("저장")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+  const limitSaved = await openGuild();
+  check('길드 설정: 동시 진행은 기본 제한 없음, 고치면 저장됨', limitDefault === '' && limitSaved === '2', `${limitDefault || '제한 없음'} → ${limitSaved}`);
+  await shot(page, 'guild-settings');
+  await page.selectOption('#concurrency', '');
+  await page.click('dialog >> button:has-text("저장")');
+  await page.waitForSelector('dialog', { state: 'detached' });
+
   // 가짜 상황 1: 사용 한도 → 여관에서 휴식 → 스스로 재개 → 최종 결재에서 철회
   const newRun = async (goal) => {
     await page.click('#new-run');

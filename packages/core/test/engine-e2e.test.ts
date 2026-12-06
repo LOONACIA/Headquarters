@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { git, portInUse, type DesignOutput, type VerifyOutput, type VerifyResult } from '@hq/core';
+import { acquireDevServerPort, git, portInUse, type DesignOutput, type VerifyOutput, type VerifyResult } from '@hq/core';
 import { FakeE2e, type FakeHandler } from '@hq/core/testing';
 import { DESIGN, harness, SAMPLE, summarize, type Harness } from './harness.js';
 
@@ -177,6 +177,46 @@ describe('E2E 검증', () => {
     h.engine.submitDecision(id, 'escalation', { action: 'retry_stage' });
     expect((await h.engine.advance(id)).status).toBe('awaiting_final_approval');
   }, 60_000);
+
+  it('같은 주소의 개발 서버를 다른 의뢰가 쓰는 중이면 차례를 기다렸다가 감정하고, 기다리다 중단하면 그 단계를 이어 간다', async () => {
+    const port = await freePort();
+    const url = `http://localhost:${port}/`;
+    const h = await e2eHarness(new FakeE2e(), port);
+    const id = await approve(h);
+    const states = () => h.events.flatMap((e) => (e.type === 'devserver' ? [e.state] : []));
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+      expect(ok()).toBe(true);
+    };
+
+    // 다른 의뢰가 쓰는 중: 기다림 → 앱을 닫음(중단)
+    let hold = await acquireDevServerPort(url);
+    const ac = new AbortController();
+    const first = h.engine.advance(id, { signal: ac.signal });
+    await until(() => states().includes('waiting'));
+    expect(h.store.getRun(id)?.status).toBe('verifying');
+    expect(h.agy.requests).toHaveLength(0);
+    ac.abort();
+    expect(await first).toMatchObject({ interrupted: true });
+    hold();
+
+    // 다시 열었을 때도 쓰는 중이면 기다렸다가, 끝나면 이어서 감정
+    hold = await acquireDevServerPort(url);
+    const second = h.engine.advance(id);
+    await until(() => states().filter((s) => s === 'waiting').length === 2);
+    hold();
+    expect((await second).status).toBe('awaiting_final_approval');
+    expect(states()).toEqual(['waiting', 'waiting', 'starting', 'ready', 'stopped']);
+  }, 60_000);
+
+  it('같은 거래처의 의뢰 둘이 함께 감정해도 개발 서버가 부딪히지 않는다', async () => {
+    const port = await freePort();
+    const h = await e2eHarness(new FakeE2e(), port);
+    const a = await approve(h);
+    const b = await approve(h);
+    const [ra, rb] = await Promise.all([h.engine.advance(a), h.engine.advance(b)]);
+    expect([ra.status, rb.status]).toEqual(['awaiting_final_approval', 'awaiting_final_approval']);
+  }, 90_000);
 
   it('작성 단계에서 세션 ID를 못 받으면 판정은 맥락을 다시 넣어 새로 묻는다', async () => {
     const port = await freePort();

@@ -18,7 +18,8 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-function setup(o: { concurrency?: number; adapters?: ReturnType<typeof createFakeAgents> } = {}) {
+/** concurrency: 'setting'이면 앱 설정을 따른다(앱과 같음). 없으면 1 (순서가 정해져야 하는 테스트) */
+function setup(o: { concurrency?: number | 'setting'; adapters?: ReturnType<typeof createFakeAgents> } = {}) {
   const t = makeTempRepo({ 'README.md': '# 샘플\n' });
   const paths = appPaths(t.hqHome);
   const store = Store.open(paths.db);
@@ -29,7 +30,7 @@ function setup(o: { concurrency?: number; adapters?: ReturnType<typeof createFak
     adapters: o.adapters ?? createFakeAgents(),
     version: '0.0.0-test',
     fakeAgents: true,
-    concurrency: o.concurrency ?? 1,
+    ...(o.concurrency === 'setting' ? {} : { concurrency: o.concurrency ?? 1 }),
     push: (p) => pushes.push(p),
     engine: { isAlive: (pid: number) => pid === process.pid },
   });
@@ -39,7 +40,7 @@ function setup(o: { concurrency?: number; adapters?: ReturnType<typeof createFak
     t.cleanup();
   });
   const events = (runId: string) => pushes.flatMap((p) => (p.type === 'event' && p.event.runId === runId ? [p.event.event] : []));
-  return { t, store, service, pushes, events };
+  return { t, store, paths, service, pushes, events };
 }
 
 async function addProject(service: HqService, repo: string) {
@@ -157,6 +158,29 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     // 둘째 의뢰는 첫 의뢰가 게이트에 닿은 뒤에 시작했다 (게이트에서 기다리는 동안에는 자리를 비켜 준다)
     const order = pushes.flatMap((p) => (p.type === 'driver' && p.driving !== 'queued' ? [`${p.runId === a.id ? 'a' : 'b'}:${p.driving ?? 'idle'}`] : []));
     expect(order).toEqual(['a:running', 'a:idle', 'b:running', 'b:idle']);
+  });
+
+  it('동시 진행: 기본은 제한 없음, 길드 설정에서 제한하면 저장되고 바로 적용된다', async () => {
+    const { t, store, paths, service } = setup({ concurrency: 'setting' });
+    expect((await service.call('app.info', {})).concurrency).toBeNull();
+    for (const bad of [0, 11, 1.5]) await expect(service.call('app.setConcurrency', { concurrency: bad })).rejects.toThrow(/1~10건/);
+
+    // 1건으로 제한: 둘째 의뢰는 순서를 기다림 → 제한을 풀면 바로 시작
+    expect(await service.call('app.setConcurrency', { concurrency: 1 })).toEqual({ concurrency: 1 });
+    const project = await addProject(service, t.repo);
+    const a = await service.call('runs.create', { projectId: project.id, goal: '첫 의뢰' });
+    const b = await service.call('runs.create', { projectId: project.id, goal: '둘째 의뢰' });
+    expect([service.driver.state(a.id), service.driver.state(b.id)]).toEqual(['running', 'queued']);
+    await service.call('app.setConcurrency', { concurrency: null });
+    expect(service.driver.state(b.id)).toBe('running');
+    await service.driver.whenIdle();
+    expect([store.getRun(a.id)?.status, store.getRun(b.id)?.status]).toEqual(['awaiting_design_approval', 'awaiting_design_approval']);
+
+    // 저장된 설정은 앱을 다시 열어도 그대로
+    await service.call('app.setConcurrency', { concurrency: 3 });
+    const again = new HqService({ store, paths, adapters: createFakeAgents(), version: '0.0.0-test', push: () => {}, engine: { isAlive: (pid: number) => pid === process.pid } });
+    cleanups.push(() => again.close());
+    expect((await again.call('app.info', {})).concurrency).toBe(3);
   });
 
   it('같은 거래처의 의뢰도 서로 기다리지 않고, 각자 시작할 때의 최신 기본 브랜치에서 갈라진다', async () => {

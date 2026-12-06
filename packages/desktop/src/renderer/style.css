@@ -521,6 +521,7 @@ textarea.input {
 .side-foot {
   padding: 8px 10px;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   background: var(--wood-d);
@@ -1840,5 +1841,9 @@ tr.st-running td {
   max-width: 300px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 길드원 상태·길드 설정 버튼은 한 줄로, 자리가 모자라면 표시(가짜 길드원 모드)가 다음 줄로 */
+.side-foot > * {
   white-space: nowrap;
 }

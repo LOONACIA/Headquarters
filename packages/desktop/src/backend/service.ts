@@ -33,13 +33,17 @@ export interface ServiceOptions {
   adapters: Readonly<Record<string, AgentAdapter>>;
   version: string;
   fakeAgents?: boolean;
-  /** 동시에 진행하는 실행 수 (기본 1) */
-  concurrency?: number;
+  /** 동시에 진행하는 실행 수를 이 값으로 정한다 (테스트용). 없으면 앱 설정(기본: 제한 없음) */
+  concurrency?: number | null;
   push: (p: Push) => void;
   /** 엔진 옵션 (테스트용) */
   engine?: Partial<ConstructorParameters<typeof Engine>[0]>;
   resumeMarginMs?: number;
 }
+
+/** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
+const CONCURRENCY_KEY = 'concurrency';
+export const MAX_CONCURRENCY = 10;
 
 /** diff 미리보기 최대 크기 */
 const DIFF_MAX_BYTES = 400_000;
@@ -50,20 +54,32 @@ export class HqService {
   readonly engine: Engine;
   readonly driver: Driver;
   readonly #o: ServiceOptions;
+  /** 시작할 때 정해 준 동시 진행 제한 (테스트용). 설정에서 바꾸면 그때부터는 설정을 따른다 */
+  #concurrencyOverride: number | null | undefined;
   readonly #handlers: { [M in MethodName]: Handler<M> };
 
   constructor(o: ServiceOptions) {
     this.#o = o;
+    this.#concurrencyOverride = o.concurrency;
     this.engine = new Engine({ store: o.store, paths: o.paths, adapters: o.adapters, ...o.engine });
     this.engine.onEvent((event) => o.push({ type: 'event', event }));
     this.driver = new Driver(this.engine, o.store, {
-      concurrency: o.concurrency ?? 1,
+      concurrency: this.#concurrency(),
       onChange: (runId, driving) => o.push({ type: 'driver', runId, driving }),
       log: (level, message) => o.push({ type: 'log', level, message }),
       ...(o.resumeMarginMs !== undefined ? { resumeMarginMs: o.resumeMarginMs } : {}),
     });
     this.#handlers = {
-      'app.info': () => ({ version: o.version, home: o.paths.root, fakeAgents: o.fakeAgents === true, concurrency: o.concurrency ?? 1 }),
+      'app.info': () => ({ version: o.version, home: o.paths.root, fakeAgents: o.fakeAgents === true, concurrency: this.#concurrency() }),
+      'app.setConcurrency': ({ concurrency }) => {
+        if (concurrency !== null && !(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= MAX_CONCURRENCY)) {
+          throw new Error(`동시 진행 제한은 1~${MAX_CONCURRENCY}건이거나 제한 없음이어야 합니다`);
+        }
+        o.store.setSetting(CONCURRENCY_KEY, concurrency);
+        this.#concurrencyOverride = undefined;
+        this.driver.setConcurrency(this.#concurrency());
+        return { concurrency: this.#concurrency() };
+      },
       'agents.check': async () =>
         Promise.all(
           Object.entries(o.adapters).map(async ([agent, a]) => {
@@ -193,6 +209,12 @@ export class HqService {
 
   async close(): Promise<void> {
     await this.driver.stopAll();
+  }
+
+  /** 동시 진행 제한 (null이면 제한 없음): 앱 설정, 없으면 제한 없음 */
+  #concurrency(): number | null {
+    if (this.#concurrencyOverride !== undefined) return this.#concurrencyOverride;
+    return this.#o.store.getSetting<number | null>(CONCURRENCY_KEY) ?? null;
   }
 
   #run(runId: string): Run {

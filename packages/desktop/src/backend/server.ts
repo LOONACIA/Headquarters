@@ -26,7 +26,6 @@ const service = new HqService({
   adapters: fake ? createFakeAgents() : createAdapters({ agy: { appHome: paths.agentHome('agy') } }),
   version: pkg.version,
   fakeAgents: fake,
-  concurrency: Math.max(1, Number(process.env.HQ_CONCURRENCY ?? 1)),
   push: (push) => send({ push }),
 });
 

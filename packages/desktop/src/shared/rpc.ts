@@ -74,7 +74,9 @@ export interface AgentStatus {
 export type ArtifactKind = 'spec' | 'acceptance' | 'report' | 'diff';
 
 export interface Methods {
-  'app.info': { params: Record<string, never>; result: { version: string; home: string; fakeAgents: boolean; concurrency: number } };
+  /** concurrency: 동시에 진행하는 의뢰 수 제한 (null이면 제한 없음) */
+  'app.info': { params: Record<string, never>; result: { version: string; home: string; fakeAgents: boolean; concurrency: number | null } };
+  'app.setConcurrency': { params: { concurrency: number | null }; result: { concurrency: number | null } };
   'agents.check': { params: Record<string, never>; result: AgentStatus[] };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.inspect': { params: { path: string }; result: ProjectDraft };

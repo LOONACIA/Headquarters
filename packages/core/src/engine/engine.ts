@@ -34,7 +34,7 @@ import {
   unmergedPaths,
 } from '../git.js';
 import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
-import { startDevServer, type DevServerHandle } from '../e2e/devserver.js';
+import { acquireDevServerPort, startDevServer, type DevServerHandle } from '../e2e/devserver.js';
 import { ChromeE2e, type E2eDriver, type RunnerTestResult } from '../e2e/driver.js';
 import type { AppPaths } from '../paths.js';
 import {
@@ -1320,6 +1320,17 @@ export class Engine {
     let tests: { id: string; code: string }[] = [];
     let ignored: string[] = [];
     let results: RunnerTestResult[] = [];
+    // 같은 주소의 개발 서버를 다른 의뢰(같은 거래처를 함께 진행)가 쓰는 중이면 끝날 때까지 기다린다
+    let releasePort: () => void;
+    try {
+      releasePort = await acquireDevServerPort(dev.url, {
+        ...(signal ? { signal } : {}),
+        onWait: () => this.emit(run.id, { type: 'devserver', state: 'waiting', url: dev.url, detail: '같은 주소를 쓰는 다른 의뢰의 감정이 끝나기를 기다림' }),
+      });
+    } catch (e) {
+      if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
+      throw e;
+    }
     try {
       this.emit(run.id, { type: 'devserver', state: 'starting', url: dev.url });
       try {
@@ -1395,9 +1406,13 @@ export class Engine {
       writeFileSync(path.join(e2eDir, 'results.json'), `${JSON.stringify(results, null, 2)}
 `);
     } finally {
-      if (server) {
-        await server.stop();
-        this.emit(run.id, { type: 'devserver', state: 'stopped', url: dev.url });
+      try {
+        if (server) {
+          await server.stop();
+          this.emit(run.id, { type: 'devserver', state: 'stopped', url: dev.url });
+        }
+      } finally {
+        releasePort();
       }
     }
 

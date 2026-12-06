@@ -133,6 +133,14 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN spec_from TEXT;
   ALTER TABLE runs ADD COLUMN solo_agent TEXT;
   `,
+  // ③: 앱 설정 (예: 동시 진행 제한)
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export interface Project {
@@ -582,6 +590,16 @@ export class Store {
         : this.db.prepare('SELECT * FROM stages WHERE run_id = ? ORDER BY id DESC LIMIT 1').get(runId)
     ) as Row | undefined;
     return r && toStage(r);
+  }
+
+  // ---------- 앱 설정 ----------
+  getSetting<T>(key: string): T | undefined {
+    const r = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').get(key) as Row | undefined;
+    return r ? (JSON.parse(r.value_json as string) as T) : undefined;
+  }
+
+  setSetting(key: string, value: unknown): void {
+    this.db.prepare('INSERT OR REPLACE INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)').run(key, JSON.stringify(value), nowIso());
   }
 
   // ---------- 기준선 캐시 (project + base_commit + config_hash) ----------

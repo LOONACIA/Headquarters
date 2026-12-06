@@ -68,6 +68,49 @@ export async function portInUse(url: string): Promise<boolean> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** 포트마다 차례: 꼬리(마지막으로 줄 선 사용이 끝나면 풀리는 약속)와 줄 선 수 */
+const portTurns = new Map<number, { tail: Promise<void>; holders: number }>();
+
+/**
+ * 같은 포트의 개발 서버는 한 번에 하나 (같은 프로세스 안에서).
+ * 같은 거래처의 의뢰 여럿이 함께 감정하면 개발 서버 주소가 같아서, 늦게 띄운 쪽이 "이미 쓰는 중"으로 실패한다.
+ * 앞 사용이 끝날 때까지 기다리고(기다려야 하면 onWait), 다 쓰면 돌려받은 함수를 부른다.
+ */
+export async function acquireDevServerPort(url: string, o: { signal?: AbortSignal; onWait?: () => void } = {}): Promise<() => void> {
+  const { port } = hostPort(url);
+  const cur = portTurns.get(port);
+  const before = cur?.tail ?? Promise.resolve();
+  let open!: () => void;
+  const mine = new Promise<void>((r) => {
+    open = r;
+  });
+  portTurns.set(port, { tail: before.then(() => mine), holders: (cur?.holders ?? 0) + 1 });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    open();
+    const e = portTurns.get(port);
+    if (e && --e.holders === 0) portTurns.delete(port);
+  };
+  if (!cur) return release;
+  o.onWait?.();
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      // 기다리다 그만둬도 뒤에 줄 선 쪽은 앞 사용이 끝나면 지나가게 내 차례를 바로 연다
+      release();
+      reject(Object.assign(new Error('개발 서버 차례를 기다리다 중단함'), { name: 'AbortError' }));
+    };
+    if (o.signal?.aborted) return onAbort();
+    o.signal?.addEventListener('abort', onAbort, { once: true });
+    void before.then(() => {
+      o.signal?.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
+  return release;
+}
+
 export async function startDevServer(o: StartDevServerOptions): Promise<DevServerHandle> {
   if (await portInUse(o.url)) {
     throw new DevServerError(`다른 프로그램이 이미 ${new URL(o.url).host}를 쓰고 있어 개발 서버를 띄우지 않았습니다. 그 프로그램을 끄거나 프로젝트 설정의 개발 서버 주소(포트)를 바꾸세요.`);

@@ -254,6 +254,55 @@ export function openEditProject(project: Project, onSaved: (p: Project) => void,
   };
 }
 
+const concurrencyText = (n: number | null): string => (n === null ? '제한 없음' : `${n}건까지`);
+
+/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수 */
+export async function openGuildSettings(toast: Toast): Promise<void> {
+  let info;
+  try {
+    info = await api.call('app.info', {});
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
+  const limit = h(
+    'select',
+    { class: 'input', id: 'concurrency' },
+    h('option', { value: '' }, '제한 없음'),
+    ...Array.from({ length: 10 }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}건까지`)),
+  ) as HTMLSelectElement;
+  limit.value = info.concurrency === null ? '' : String(info.concurrency);
+  const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
+  const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
+  const dlg = modal(
+    '길드 설정',
+    h(
+      'div',
+      { class: 'dialog-body' },
+      h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, '동시에 진행할 의뢰'), limit)),
+      h(
+        'p',
+        { class: 'hint' },
+        '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
+      ),
+      h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
+    ),
+    h('div', { class: 'buttons' }, save, close),
+  );
+  close.onclick = () => dlg.close();
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      const r = await api.call('app.setConcurrency', { concurrency: limit.value ? Number(limit.value) : null });
+      dlg.close();
+      toast('info', `동시 진행: ${concurrencyText(r.concurrency)}`);
+    } catch (e) {
+      toast('error', errorText(e));
+      save.disabled = false;
+    }
+  };
+}
+
 export async function openAgentsCheck(toast: Toast): Promise<void> {
   const body = h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드원(에이전트 CLI) 상태를 확인하는 중…'));
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
@@ -268,7 +317,7 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
         { class: 'grid' },
         h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentName(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, icon(a.ok ? 'ok' : 'fail')), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
       ),
-      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${info.concurrency}건${info.fakeAgents ? ' · 가짜 길드원 모드' : ''}`),
+      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 길드원 모드' : ''}`),
     );
   } catch (e) {
     toast('error', errorText(e));

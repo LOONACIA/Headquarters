@@ -61,7 +61,7 @@ export function describeEvent(e: HqEvent): string | undefined {
     case 'verify.result':
       return `⚖ 검증 ${e.round}회차: pass ${e.pass}, fail ${e.fail}, blocked ${e.blocked}`;
     case 'devserver': {
-      const label = { starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '끔' }[e.state];
+      const label = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '끔' }[e.state];
       return `${e.state === 'failed' ? '✗' : '◌'} 개발 서버 ${label}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
     }
     case 'e2e.result':

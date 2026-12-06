@@ -95,7 +95,7 @@ export function decisionText(action: string): string {
   return (ESCALATION_ACTION_TEXT as Record<string, { label: string } | undefined>)[action]?.label ?? DECISION_TEXT[action] ?? action;
 }
 
-export const DEVSERVER_TEXT: Record<string, string> = { starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '내림' };
+export const DEVSERVER_TEXT: Record<string, string> = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '내림' };
 
 export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사', solo: '단독 수행' };
 

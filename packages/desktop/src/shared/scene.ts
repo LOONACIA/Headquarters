@@ -60,7 +60,7 @@ export interface SceneState {
   /** 감정소 도장: 마지막 검증 */
   verdict: { round: number; pass: number; fail: number; blocked: number } | null;
   e2e: { id: string; pass: boolean }[];
-  devServer: 'starting' | 'ready' | 'failed' | 'stopped' | null;
+  devServer: 'waiting' | 'starting' | 'ready' | 'failed' | 'stopped' | null;
   gate: GateKind | null;
   limit: { agent: string; resetAt: number | null } | null;
   handoffs: Handoff[];

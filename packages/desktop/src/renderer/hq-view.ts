@@ -308,7 +308,8 @@ export class HqView {
       );
     }
     if (d.lamp && this.#lamp) {
-      const st = sc.devServer ?? 'off';
+      // 차례를 기다리는 동안은 아직 띄우지 않았으니 꺼진 등
+      const st = sc.devServer === null || sc.devServer === 'waiting' ? 'off' : sc.devServer;
       d.lamp.className = `lamp ${st}`;
       const key = `lamp-${st}`;
       this.#lamp.play(key, () => clip(key, () => (st === 'starting' ? { frames: [lampPix(st, true), lampPix(st, false)], ms: [300, 300] } : { frames: [lampPix(st)], ms: [1000] })));

@@ -5,7 +5,7 @@ import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, describeStored, statusTone } from '
 import type { Push, RunDetail, RunSummary } from '../shared/rpc.js';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
-import { openAddProject, openAgentsCheck, openEditProject, openLedger, openNewRun } from './dialogs.js';
+import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, type PanelCtx, type TabId } from './panels.js';
@@ -174,6 +174,7 @@ function renderFooter(info: { fakeAgents: boolean; version: string } | null): vo
   replace(
     els.footer,
     h('button', { class: 'btn small ghost', onclick: () => void openAgentsCheck(toast) }, icon('crew'), '길드원 상태'),
+    h('button', { class: 'btn small ghost', id: 'guild-settings', title: '길드 설정: 동시에 진행할 의뢰 수', onclick: () => void openGuildSettings(toast) }, icon('gear'), '길드 설정'),
     info?.fakeAgents ? h('span', { class: 'chip warn', title: 'HQ_FAKE_AGENTS=1: 진짜 에이전트 대신 가짜 길드원이 일합니다' }, '가짜 길드원 모드') : null,
   );
 }
