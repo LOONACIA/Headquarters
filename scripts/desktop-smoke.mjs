@@ -200,7 +200,7 @@ try {
   await page.waitForSelector('.room-vault.celebrate', { timeout: 60_000 });
   await page.waitForTimeout(1600);
   await shot(page, 'done');
-  check('보물고에서 축하', (await page.locator('.agent.pose-celebrating').count()) === 3);
+  check('주점에서 축하', (await page.locator('.agent.pose-celebrating').count()) === 3);
 
   const tabChecks = {
     spec: ['의뢰서 탭에 완료 기준', '.tab-body .criteria li', 2],

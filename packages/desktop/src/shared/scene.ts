@@ -11,7 +11,7 @@ export const ROOM_LABEL: Record<RoomId, string> = {
   testing: '시험장',
   appraisal: '감정소',
   office: '길드장 집무실',
-  vault: '보물고',
+  vault: '주점',
   inn: '여관',
 };
 

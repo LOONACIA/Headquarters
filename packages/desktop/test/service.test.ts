@@ -105,7 +105,7 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     // 머지 커밋 제목은 설계 담당(가짜)이 정한 것
     expect(gitRaw(t.repo, ['log', '--merges', '--format=%s']).stdout.trim()).toBe('feat: 가짜 의뢰 처리');
 
-    // 저장된 이벤트로 장면을 복원하면 모두 보물고에서 축하한다
+    // 저장된 이벤트로 장면을 복원하면 모두 주점에서 축하한다
     const stored = await service.call('runs.events', { runId: run.id });
     expect(stored.length).toBe(events(run.id).length);
     const scene = buildScene(initialScene({ runId: run.id }), stored);
