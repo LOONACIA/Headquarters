@@ -50,7 +50,8 @@ body {
 #app {
   display: grid;
   /* 기본 창(1480px)에서는 290px · 440px. 좁은 창(최소 1100px)에서는 양옆이 줄어 가운데 본부 화면이 너무 작아지지 않게 */
-  grid-template-columns: clamp(264px, 19.6vw, 290px) minmax(0, 1fr) clamp(372px, 29.8vw, 440px);
+  --right-w: clamp(372px, 29.8vw, 440px);
+  grid-template-columns: clamp(264px, 19.6vw, 290px) minmax(0, 1fr) var(--right-w);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
 }
@@ -1761,6 +1762,17 @@ tr.st-running td {
     inset 0 0 0 2px var(--wood-l),
     inset 0 0 0 4px var(--wood-d);
 }
+/* 긴 대화창(거래처 설정 등)을 내리는 동안에도 저장·닫기가 보이게 단추 줄을 아래에 붙인다 */
+.dialog-inner > .buttons {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  /* 대화창 아래 여백(16px)까지 단추 줄이 차지해야 내리는 중에도 아래 끝에 붙는다 */
+  margin: 12px -14px -16px;
+  padding: 10px 14px 14px;
+  background: var(--panel);
+  border-top: 2px solid var(--edge);
+}
 .dialog::backdrop {
   background: rgba(10, 8, 14, 0.65);
 }
@@ -1791,8 +1803,8 @@ tr.st-running td {
 }
 .toasts {
   position: fixed;
-  /* 오른쪽 의뢰 상세(440px) 바깥, 가운데 기록 위에: 아래에 붙은 결재 버튼을 가리지 않게 */
-  right: calc(440px + 16px);
+  /* 오른쪽 의뢰 상세 바깥, 가운데 기록 위에: 아래에 붙은 결재 버튼을 가리지 않게 */
+  right: calc(var(--right-w) + 16px);
   bottom: 16px;
   display: flex;
   flex-direction: column;
