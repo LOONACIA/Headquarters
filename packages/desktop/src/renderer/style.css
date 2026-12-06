@@ -1743,6 +1743,129 @@ pre.diff .file {
   color: var(--gold);
   font-weight: 700;
 }
+/* 변경 탭: 파일 목록과 파일마다 접는 칸 */
+.diff-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+}
+.diff-summary .spacer {
+  flex: 1;
+}
+.diff-counts {
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: none;
+}
+.diff-counts .n-add {
+  color: #8fe28f;
+}
+.diff-counts .n-del {
+  color: #ff9a9a;
+}
+ol.diff-files {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 6px 8px;
+  background: #15111a;
+  border: 2px solid var(--edge);
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+ol.diff-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
+}
+ol.diff-files .linkish {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+}
+ol.diff-files .linkish:hover .diff-path {
+  color: var(--gold);
+  text-decoration: underline;
+}
+.diff-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-kind {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 1.5;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  color: var(--gold);
+}
+.diff-kind.added {
+  color: #8fe28f;
+}
+.diff-kind.deleted {
+  color: #ff9a9a;
+}
+.diff-kind.renamed {
+  color: #8fc7ff;
+}
+details.diff-file {
+  margin: 0 0 8px;
+  border: 2px solid var(--edge);
+  background: #15111a;
+}
+details.diff-file > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  background: var(--panel-2);
+  position: sticky;
+  top: -10px;
+  z-index: 1;
+}
+details.diff-file > summary .diff-path {
+  flex: 1;
+}
+details.diff-file > summary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+details.diff-file > .hint {
+  margin: 6px 10px;
+}
+details.diff-file > pre.diff {
+  margin: 0;
+  border: none;
+  border-top: 2px solid var(--edge);
+}
+pre.diff .diff-lines {
+  display: inline-block;
+  min-width: 100%;
+}
+pre.diff .diff-lines > span {
+  display: block;
+}
+pre.diff .diff-lines i {
+  display: inline-block;
+  width: 5ch;
+  padding-right: 1ch;
+  text-align: right;
+  font-style: normal;
+  color: #6f6580;
+  user-select: none;
+}
 table.grid {
   width: 100%;
   border-collapse: collapse;

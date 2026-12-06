@@ -3,6 +3,7 @@ import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/cor
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
+import { parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
 import { ask } from './dialogs.js';
@@ -359,7 +360,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
         )
       : h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
     implNotesBox(info, agentName(d.run.config.roles.implement)),
-    h('details', null, h('summary', null, '변경 요약 (diff --stat)'), h('pre', { class: 'stat' }, info.stat)),
+    h('details', null, h('summary', null, '변경 요약 (diff --stat)', h('span', { class: 'hint' }, ' · 파일별로는 가운데 변경 탭')), h('pre', { class: 'stat' }, info.stat)),
     h('label', { class: 'field' }, h('span', null, '고칠 점 (선택)'), feedback),
     h('div', { class: 'buttons gate-actions' }, merge, pr, rework, cancel),
   );
@@ -701,17 +702,96 @@ export async function reportTab(d: RunDetail): Promise<HTMLElement> {
   return h('div', null, rounds.length > 1 ? h('label', { class: 'field inline' }, h('span', null, '회차'), select) : null, body);
 }
 
+const DIFF_STATUS: Record<DiffFile['status'], string> = { added: '새 파일', deleted: '지움', modified: '바뀜', renamed: '이름 바꿈' };
+
+function diffCounts(add: number, del: number): HTMLElement {
+  return h('span', { class: 'diff-counts mono' }, h('span', { class: 'n-add' }, `+${add}`), ' ', h('span', { class: 'n-del' }, `−${del}`));
+}
+
+function diffBody(f: DiffFile): HTMLElement {
+  if (f.binary) return h('p', { class: 'hint' }, '바이너리 파일이라 내용은 보여 주지 않습니다.');
+  if (!f.lines.length) return h('p', { class: 'hint' }, f.status === 'renamed' ? '내용은 그대로이고 이름만 바뀌었습니다.' : '내용 변경 없음 (파일 권한 등)');
+  const lines = h('div', { class: 'diff-lines' });
+  const frag = document.createDocumentFragment();
+  for (const l of f.lines) {
+    frag.appendChild(
+      l.kind === 'hunk' || l.kind === 'note'
+        ? h('span', { class: l.kind }, l.text)
+        : h('span', { class: l.kind }, h('i', null, l.old === undefined ? '' : String(l.old)), h('i', null, l.new === undefined ? '' : String(l.new)), l.text),
+    );
+  }
+  lines.appendChild(frag);
+  return h('pre', { class: 'diff' }, lines);
+}
+
+/** 파일 하나: 접는 칸. 접힌 채로 시작하면 처음 펼칠 때 내용을 그린다 (잠금 파일 같은 큰 변경) */
+function diffFileBox(f: DiffFile): HTMLDetailsElement {
+  const folded = startsFolded(f);
+  const box = h(
+    'details',
+    { class: 'diff-file', open: !folded, dataset: { path: f.path } },
+    h(
+      'summary',
+      null,
+      h('span', { class: `diff-kind ${f.status}` }, DIFF_STATUS[f.status]),
+      h('span', { class: 'diff-path mono', title: f.from ? `${f.from} → ${f.path}` : f.path }, f.from ? `${f.from} → ${f.path}` : f.path),
+      diffCounts(f.add, f.del),
+    ),
+  ) as HTMLDetailsElement;
+  if (!folded) box.append(diffBody(f));
+  else box.addEventListener('toggle', () => box.open && box.childElementCount === 1 && box.append(diffBody(f)));
+  return box;
+}
+
 export async function diffTab(runId: string): Promise<HTMLElement> {
   const a = await api.call('runs.artifact', { runId, kind: 'diff' });
   if (!a || !a.text.trim()) return h('p', { class: 'empty' }, '아직 변경이 없습니다.');
-  const pre = h('pre', { class: 'diff' });
-  const frag = document.createDocumentFragment();
-  for (const line of a.text.split('\n')) {
-    const cls = line.startsWith('+++') || line.startsWith('---') ? 'file' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : line.startsWith('diff ') ? 'file' : '';
-    frag.appendChild(h('span', cls ? { class: cls } : null, `${line}\n`));
-  }
-  pre.appendChild(frag);
-  return h('div', null, h('p', { class: 'hint mono' }, a.name), pre);
+  const d = parseDiff(a.text);
+  // git 오류 글처럼 diff가 아니면 그대로 보여 준다
+  if (!d.files.length) return h('div', null, h('p', { class: 'hint mono' }, a.name), h('pre', { class: 'diff' }, a.text));
+  const boxes = d.files.map(diffFileBox);
+  const openAll = (open: boolean) => {
+    for (const b of boxes) b.open = open;
+  };
+  const jump = (i: number) => {
+    const b = boxes[i]!;
+    b.open = true;
+    b.scrollIntoView({ block: 'start' });
+    b.querySelector('summary')?.focus({ preventScroll: true });
+  };
+  return h(
+    'div',
+    { class: 'diff-view' },
+    h('p', { class: 'hint mono' }, a.name),
+    h(
+      'div',
+      { class: 'diff-summary' },
+      h('b', null, `파일 ${d.files.length}개`),
+      diffCounts(d.add, d.del),
+      h('span', { class: 'spacer' }),
+      d.files.length > 1 ? [h('button', { type: 'button', class: 'btn small', onclick: () => openAll(true) }, '모두 펼치기'), h('button', { type: 'button', class: 'btn small', onclick: () => openAll(false) }, '모두 접기')] : null,
+    ),
+    d.files.length > 1
+      ? h(
+          'ol',
+          { class: 'diff-files' },
+          d.files.map((f, i) =>
+            h(
+              'li',
+              null,
+              h(
+                'button',
+                { type: 'button', class: 'linkish', title: f.from ? `${f.from} → ${f.path}` : f.path, onclick: () => jump(i) },
+                h('span', { class: `diff-kind ${f.status}` }, DIFF_STATUS[f.status]),
+                h('span', { class: 'diff-path mono' }, f.path),
+              ),
+              diffCounts(f.add, f.del),
+            ),
+          ),
+        )
+      : null,
+    boxes,
+  );
 }
 
 function span(start: string, end: string | null): string {

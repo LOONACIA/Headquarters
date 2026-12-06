@@ -76,6 +76,12 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
   const write = (cwd: string, text: string) => {
     mkdirSync(cwd, { recursive: true });
     writeFileSync(path.join(cwd, 'hq-fake.md'), `# 가짜 구현\n\n${text}\n`);
+    // [여러 파일]: 변경 탭의 파일 목록을 점검하려고 한글·공백 경로와 잠금 파일도 쓴다
+    if (text.includes('[여러 파일]')) {
+      mkdirSync(path.join(cwd, 'notes'), { recursive: true });
+      writeFileSync(path.join(cwd, 'notes', '길드 목록.md'), '# 길드 목록\n\n- 엘린\n- 도른\n- 미라\n');
+      writeFileSync(path.join(cwd, 'package-lock.json'), `${JSON.stringify({ name: 'fake', lockfileVersion: 3, packages: {} }, null, 2)}\n`);
+    }
   };
   const commitText = { commitTitle: 'feat: hq-fake.md 추가', commitBody: '의뢰 내용을 hq-fake.md에 적었습니다.' };
   const implemented: ImplementOutput = {

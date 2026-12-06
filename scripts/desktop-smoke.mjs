@@ -374,7 +374,7 @@ lint=node -e "process.exit(0)"`);
     await page.click('dialog.ask [data-role=ok]');
     await page.waitForFunction((id) => document.querySelector(`.run-card[data-run="${id}"]`)?.textContent?.includes('철회'), id, { timeout: 30_000 });
   };
-  const innBranch = await newRun('[휴식] 여관에서 쉬었다가 해 줘');
+  const innBranch = await newRun('[휴식] [여러 파일] 여관에서 쉬었다가 해 줘');
   check('길드 설정을 바꾼 뒤 새 의뢰는 사용자 이름 접두사', innBranch === 'hong-gildong/fake-request', innBranch);
   await page.waitForSelector('.agent[data-agent="codex"][data-room="inn"].pose-resting', { timeout: 60_000 });
   await page.waitForTimeout(400);
@@ -384,6 +384,26 @@ lint=node -e "process.exit(0)"`);
   check('사용 한도: 도른이 여관에서 휴식, 일어날 시각 표시', /일어남/.test(innSign), innSign);
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   check('사용 한도: 스스로 재개해 최종 결재까지', true);
+  // 변경 탭: 파일 목록, 잠금 파일은 접어 두고 펼칠 때 그림, 한글·공백 경로, 줄 번호
+  await page.click('.tab[data-tab="diff"]');
+  await page.waitForSelector('.tab-body .diff-view', { timeout: 10_000 });
+  const diffView = await page.evaluate(() => ({
+    list: [...document.querySelectorAll('.diff-files li .diff-path')].map((x) => x.textContent),
+    open: [...document.querySelectorAll('details.diff-file')].map((d) => `${d.dataset.path}:${d.open ? 'open' : 'fold'}`),
+    lockLines: document.querySelectorAll('details.diff-file[data-path="package-lock.json"] .diff-lines > span').length,
+    gutter: [...document.querySelectorAll('details.diff-file[data-path="notes/길드 목록.md"] .diff-lines > span.add i')].map((i) => i.textContent).join(','),
+  }));
+  await page.click('details.diff-file[data-path="package-lock.json"] > summary');
+  // toggle 이벤트는 누른 뒤 따로 온다
+  await page.waitForSelector('details.diff-file[data-path="package-lock.json"] .diff-lines > span', { timeout: 3_000 }).catch(() => {});
+  const lockOpened = await page.locator('details.diff-file[data-path="package-lock.json"] .diff-lines > span').count();
+  check(
+    '변경 탭: 파일 목록과 파일별 칸 (잠금 파일은 접어 둠)',
+    diffView.list.join('|') === 'hq-fake.md|notes/길드 목록.md|package-lock.json' && diffView.open.join('|') === 'hq-fake.md:open|notes/길드 목록.md:open|package-lock.json:fold' && diffView.lockLines === 0 && lockOpened > 0 && diffView.gutter === ',1,,2,,3,,4,,5',
+    JSON.stringify({ ...diffView, lockOpened }),
+  );
+  await shot(page, 'tab-diff-files');
+  await page.click('.tab[data-tab="report"]');
   if (windowsApp) {
     await page.waitForSelector('.gate-final .app-window img', { timeout: 15_000 }).catch(() => {});
     const appWindow = await page.locator('.gate-final .app-window').innerText().catch(() => '');

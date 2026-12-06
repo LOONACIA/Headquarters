@@ -20,6 +20,8 @@ export { STAGE_H, STAGE_W };
 const BUBBLE_MS = 25_000;
 /** 누가 걷거나 돌면 30fps 정도로, 가만히 있으면 12fps 정도로 그린다 (가장 빠른 몸짓 프레임이 150ms) */
 const FRAME_MS = 32;
+/** 한꺼번에 날아오는 아이템 사이의 간격 (ms) */
+const FLY_GAP = 900;
 const IDLE_FRAME_MS = 80;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TURN_KEY = 'hq.turn';
@@ -214,6 +216,7 @@ export class HqView {
     this.#agents.clear();
     for (const id of this.#stage.ids()) this.#stage.remove(id);
     for (const el of this.#overlay.querySelectorAll('.item')) el.remove();
+    this.#flyAt = 0;
     this.#scene = scene;
     this.#render(scene, false);
   }
@@ -405,7 +408,13 @@ export class HqView {
     }
   }
 
+  /** 마지막으로 날린 아이템이 출발하는 시각. 감정서와 시험 결과표처럼 한꺼번에 오는 아이템은 조금씩 늦춰 이름표가 겹치지 않게 한다 */
+  #flyAt = 0;
+
   #fly(hf: Handoff): void {
+    const now = performance.now();
+    const delay = Math.max(0, this.#flyAt + FLY_GAP - now);
+    this.#flyAt = now + delay;
     const [fx, fy] = this.#stage.toStage(...ZONES[hf.fromRoom].at);
     const [tx, ty] = this.#stage.toStage(...ZONES[hf.toRoom].at);
     const item = h('div', { class: 'item' }, icon(ITEM_ICON[hf.artifact], 3, 'item-icon'), h('span', { class: 'item-label' }, ARTIFACT_TEXT[hf.artifact]));
@@ -419,7 +428,7 @@ export class HqView {
         { left: `${tx}px`, top: `${ty}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.9 },
         { left: `${tx}px`, top: `${ty}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.8)' },
       ],
-      { duration: 2400, easing: 'ease-in-out', fill: 'forwards' },
+      { duration: 2400, delay, easing: 'ease-in-out', fill: 'both' },
     );
     anim.onfinish = () => item.remove();
   }
