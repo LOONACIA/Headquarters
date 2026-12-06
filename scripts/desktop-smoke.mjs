@@ -107,6 +107,30 @@ try {
   await page.waitForSelector('.gate-final', { timeout: 90_000 });
   check('감정소 도장 합격', (await page.locator('.stamp.show.pass').count()) === 1);
   await shot(page, 'final-gate');
+  // 없어야 할 것: 집무실에서 결재를 기다리는 길드원의 말풍선이 방 명패·간판에 가리는 것 (진짜 길드원 시험에서 봄).
+  // 가짜 길드원은 이때 말풍선이 떠 있지 않을 때가 많아, 진짜 감정사가 남긴 길이의 말을 잠깐 띄워 잰다
+  await page.waitForSelector('.agent.pose-waiting:not(.walking)', { timeout: 10_000 });
+  const bubbleCover = await page.evaluate(async () => {
+    const b = document.querySelector('.agent.pose-waiting .agent-bubble');
+    const [text, shown] = [b.textContent, b.classList.contains('show')];
+    b.textContent = '두 E2E 테스트가 모두 통과했고 스크린샷에서도 화면 표시와 배지 미표시·오류 숨김 상태를 확인했습니다. AC-1부터 AC-11까지 모든 완료 기준에 대해…';
+    b.classList.add('show');
+    Object.assign(b.style, { transition: 'none', pointerEvents: 'auto' });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const r = b.getBoundingClientRect();
+    const covered = new Set();
+    for (let fx = 0.05; fx < 1; fx += 0.1) {
+      for (let fy = 0.15; fy < 1; fy += 0.35) {
+        const e = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
+        if (e && !b.contains(e)) covered.add(e.getAttribute('class') || e.tagName);
+      }
+    }
+    Object.assign(b.style, { transition: '', pointerEvents: '' });
+    b.textContent = text;
+    if (!shown) b.classList.remove('show');
+    return [...covered];
+  });
+  check('결재를 기다리는 길드원의 말풍선이 방 명패·간판에 가리지 않음', bubbleCover.length === 0, bubbleCover.join(', '));
 
   // 최종 결재: 머지 (확인 상자)
   await page.click('.gate-final button:has-text("보상 수령")');

@@ -1075,6 +1075,10 @@ textarea.input {
   opacity: 1;
   transform: translateX(-50%) scale(1);
 }
+/* 말하는 동안은 길드원을 방 명패·간판(z 6~7) 위로. .agent가 쌓임 맥락이라 말풍선만 올릴 수는 없다 */
+.agent:has(.agent-bubble.show) {
+  z-index: 8;
+}
 .pose-resting .agent-icon {
   animation: zz 2s steps(4) infinite;
 }
