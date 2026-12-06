@@ -1,7 +1,7 @@
 // git 호출 (설계 9절). 모든 호출에 긴 경로와 한글 경로 설정을 넣는다.
 // 커밋 작성자는 사용자의 git 설정을 그대로 쓴다 (결정 35).
 import { spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { cleanEnv, spawnLines } from './proc.js';
 
@@ -134,6 +134,49 @@ export function commitAll(cwd: string, message: string, options: { exclude?: rea
   if (gitRaw(cwd, ['diff', '--cached', '--quiet']).code === 0) return null;
   git(cwd, 'commit', '-q', '--no-verify', '-m', message);
   return headCommit(cwd);
+}
+
+export function isAncestor(cwd: string, ancestor: string, of: string): boolean {
+  return gitRaw(cwd, ['merge-base', '--is-ancestor', ancestor, of]).code === 0;
+}
+
+/** git merge가 충돌로 멈춰 있는지 */
+export function mergeInProgress(cwd: string): boolean {
+  return gitRaw(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).code === 0;
+}
+
+/** 충돌로 합쳐지지 않은 파일 */
+export function unmergedPaths(cwd: string): string[] {
+  return [...new Set(git(cwd, 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean))];
+}
+
+/** 충돌 표시(<<<<<<< 또는 >>>>>>> 로 시작하는 줄)가 남은 파일 */
+export function filesWithConflictMarkers(cwd: string, files: readonly string[]): string[] {
+  return files.filter((f) => {
+    const file = path.join(cwd, f);
+    return existsSync(file) && /^(<{7}|>{7})( |\r?$)/m.test(readFileSync(file, 'utf8'));
+  });
+}
+
+/** 두 커밋을 합친 트리 (충돌 파일은 충돌 표시가 든 채로). 작업 트리와 인덱스는 건드리지 않는다 */
+export function mergeTree(cwd: string, a: string, b: string): string | null {
+  const r = gitRaw(cwd, ['merge-tree', '--write-tree', '--no-messages', a, b]);
+  if (r.code !== 0 && r.code !== 1) return null;
+  return r.stdout.split('\n')[0]?.trim() || null;
+}
+
+/**
+ * 합치기를 두 부모(HEAD와 other)를 둔 커밋으로 마무리한다.
+ * 에이전트가 커밋해 버렸거나 MERGE_HEAD가 사라져도 같은 결과가 되도록 트리에서 직접 만든다.
+ */
+export function commitMerge(cwd: string, message: string, other: string, options: { exclude?: readonly string[] } = {}): string {
+  const pathspec = ['.', ...(options.exclude ?? []).map((p) => `:(exclude)${p}`)];
+  git(cwd, 'add', '-A', '--', ...pathspec);
+  const tree = git(cwd, 'write-tree');
+  const commit = git(cwd, 'commit-tree', tree, '-p', 'HEAD', '-p', other, '-m', message);
+  gitRaw(cwd, ['merge', '--quit']);
+  git(cwd, 'reset', '-q', '--soft', commit);
+  return commit;
 }
 
 /** 지정한 경로만 커밋 */

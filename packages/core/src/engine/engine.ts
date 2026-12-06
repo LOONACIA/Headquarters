@@ -14,17 +14,24 @@ import {
   addWorktreeDetached,
   branchExists,
   commitAll,
+  commitCount,
+  commitMerge,
   commitPaths,
   currentBranch,
   diffForReview,
+  filesWithConflictMarkers,
   git,
   gitAsync,
   gitRaw,
   headCommit,
+  isAncestor,
+  mergeInProgress,
+  mergeTree,
   removeUntracked,
   removeWorktree,
   showFileAt,
   statusLines,
+  unmergedPaths,
 } from '../git.js';
 import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
 import { startDevServer, type DevServerHandle } from '../e2e/devserver.js';
@@ -85,11 +92,14 @@ export interface FinalGateInfo {
   risky: string[];
   completion: 'merge' | 'pr';
   remote: string | null;
+  /** 머지하려고 기본 브랜치를 합쳤고, 충돌이나 검사 실패를 구현 담당이 고친 뒤 감정까지 다시 거침 */
+  synced: { behind: number; commits: string[]; conflicts: string[] } | null;
 }
 
 /** 기본 브랜치가 base에서 얼마나 앞서 갔는지, 지금 머지하면 충돌하는지 (작업 트리를 건드리지 않는 merge-tree로 확인) */
-export function baseDrift(repo: string, defaultBranch: string, base: string, head: string): { behind: number; conflicts: string[] | null } {
-  const count = gitRaw(repo, ['rev-list', '--count', `${base}..refs/heads/${defaultBranch}`]);
+export function baseDrift(repo: string, defaultBranch: string, head: string): { behind: number; conflicts: string[] | null } {
+  // head에 없는 기본 브랜치 커밋 (기본 브랜치를 합친 뒤에는 그 뒤로 들어온 것만)
+  const count = gitRaw(repo, ['rev-list', '--count', `${head}..refs/heads/${defaultBranch}`]);
   const behind = count.code === 0 ? Number(count.stdout.trim()) || 0 : 0;
   if (behind === 0) return { behind, conflicts: [] };
   const mt = gitRaw(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', `refs/heads/${defaultBranch}`, head]);
@@ -187,6 +197,8 @@ const GH_TIMEOUT_MS = 120_000;
 export const PR_REMOTE = 'origin';
 /** 같은 단계의 인프라·에이전트 오류는 1회 자동 재시도 (설계 3.1절) */
 const MAX_STAGE_FAILURES = 2;
+/** 머지하려고 기본 브랜치를 합치는 횟수 한도 (기본 브랜치가 계속 앞으로 가면 사람에게) */
+const MAX_SYNCS = 3;
 /** 설계 복귀 최대 횟수 (설계 3.1절) */
 export const MAX_DESIGN_RETURNS = 1;
 /** 검사 로그에서 실패 항목을 찾을 때 읽는 끝부분 */
@@ -867,10 +879,16 @@ export class Engine {
     const attempt = run.implAttempt;
     if (run.kind === 'solo') return this.#solo(run, newAttempt, signal);
     const input = run.stageInput.implement;
-    const retry = input && input.kind !== 'respec' ? this.#retryInput(input) : undefined;
-    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도: Codex 자기 스레드(설계 6절). 설계 복귀 뒤: 새 스레드
-    const mode = !newAttempt && run.implSessionId ? 'continue' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
-    const resumeSessionId = (mode === 'continue' || mode === 'retry') && run.implSessionId ? run.implSessionId : undefined;
+    const retry = input && input.kind !== 'respec' ? this.#retryInput(input, run) : undefined;
+    const sync = input?.kind === 'sync' ? input : undefined;
+    // 합치다 충돌한 경우: 중단 뒤나 에이전트가 합치기를 취소한 뒤라면 다시 합쳐 충돌 상태로 맡긴다
+    if (sync?.conflicts.length) {
+      const wt = this.#worktree(run);
+      if (!mergeInProgress(wt) && !isAncestor(wt, sync.target, 'HEAD')) gitRaw(wt, ['merge', '--no-ff', '--no-edit', sync.target]);
+    }
+    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: Codex 자기 스레드(설계 6절). 설계 복귀 뒤: 새 스레드
+    const mode = !newAttempt && run.implSessionId ? 'continue' : sync ? 'sync' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
+    const resumeSessionId = (mode === 'continue' || mode === 'retry' || mode === 'sync') && run.implSessionId ? run.implSessionId : undefined;
     const stage = this.#startStage(run, 'implement', attempt, 'implement');
     const spec = this.#approvedSpec(run);
     const prompt = implementPrompt({
@@ -889,15 +907,32 @@ export class Engine {
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
 
-    this.#afterImplement(run.id, stage, r.data, r.result.sessionId, `hq: implement attempt ${attempt} (run ${run.id})`);
+    const err = this.#afterImplement(run.id, stage, r.data, r.result.sessionId, `hq: implement attempt ${attempt} (run ${run.id})`, sync?.conflicts.length ? sync : undefined);
+    if (err) return this.#stageFailed(run, stage, err, 'merge');
     return undefined;
   }
 
-  /** 구현이 끝난 뒤: 보호 파일 복구, 앱 커밋, 검사로 */
-  #afterImplement(runId: string, stage: Stage, data: Record<string, unknown>, sessionId: string | undefined, message: string): void {
+  /**
+   * 구현이 끝난 뒤: 보호 파일 복구, 앱 커밋, 검사로.
+   * sync: 기본 브랜치를 합치다 충돌한 것을 구현 담당이 해결함. 두 부모를 둔 커밋으로 합치기를 마무리한다. 마무리할 수 없으면 오류 문구
+   */
+  #afterImplement(runId: string, stage: Stage, data: Record<string, unknown>, sessionId: string | undefined, message: string, sync?: { target: string; conflicts: string[] }): string | undefined {
     const run = this.#mustRun(runId);
-    const integrity = this.#protectAfterImplement(run);
-    const commit = commitAll(this.#worktree(run), message, { exclude: run.setupExcludes });
+    const wt = this.#worktree(run);
+    let integrity: { protectedFilesModified: boolean; agentCommitted: boolean };
+    let commit: string | null;
+    if (sync) {
+      const agentMerged = headCommit(wt) !== run.lastAppCommit && isAncestor(wt, sync.target, 'HEAD');
+      if (!mergeInProgress(wt) && !agentMerged) return '합치기가 취소되어 기본 브랜치의 변경이 빠졌습니다 (git merge --abort 등). 다시 합쳐서 맡깁니다';
+      // 보호 파일은 "두 쪽을 합친 상태"와 비교한다 (기본 브랜치에서 온 다른 의뢰의 기록은 그대로 둔다)
+      integrity = this.#protectAfterImplement(run, mergeTree(wt, run.lastAppCommit as string, sync.target) ?? undefined);
+      const left = filesWithConflictMarkers(wt, sync.conflicts);
+      if (left.length) return `충돌 표시가 남아 있습니다: ${left.join(', ')}`;
+      commit = commitMerge(wt, message.replace('implement attempt', `sync ${this.#mustProject(run.projectId).defaultBranch}, implement attempt`), sync.target, { exclude: run.setupExcludes });
+    } else {
+      integrity = this.#protectAfterImplement(run);
+      commit = commitAll(wt, message, { exclude: run.setupExcludes });
+    }
     if (!commit) this.#log(run.id, 'warn', `구현 ${stage.round}회차에서 바뀐 파일이 없습니다`);
     this.store.tx(() => {
       const { implement: _done, ...rest } = run.stageInput;
@@ -906,6 +941,7 @@ export class Engine {
       this.emit(run.id, { type: 'artifact.handoff', from: this.#agentFor(run, run.kind === 'solo' ? 'solo' : 'implement'), to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
       this.#move(next, 'checking');
     });
+    return undefined;
   }
 
   /** 단독 실행: 원래 목표만 주고 한 번에 끝까지 (재시도 없음). 중단·오류 뒤에는 같은 세션으로 이어 간다 */
@@ -926,7 +962,8 @@ export class Engine {
     return undefined;
   }
 
-  #retryInput(input: Exclude<ImplementInput, { kind: 'respec' }>): RetryInput {
+  #retryInput(input: Exclude<ImplementInput, { kind: 'respec' }>, run: Run): RetryInput {
+    if (input.kind === 'sync') return { kind: 'sync', defaultBranch: this.#mustProject(run.projectId).defaultBranch, commits: input.commits, conflicts: input.conflicts, checks: input.checks };
     return input.kind === 'checks' ? { kind: 'checks', checks: input.checks } : { kind: 'verify', failures: input.failures };
   }
 
@@ -1012,7 +1049,8 @@ export class Engine {
   }
 
   /** 보호 파일 복구와 에이전트 커밋 되돌리기 (설계 8절) */
-  #protectAfterImplement(run: Run): { protectedFilesModified: boolean; agentCommitted: boolean } {
+  /** reference: 보호 파일을 비교할 트리 (기본 브랜치를 합치는 중이면 두 쪽을 합친 트리). 없으면 마지막 앱 커밋 */
+  #protectAfterImplement(run: Run, reference?: string): { protectedFilesModified: boolean; agentCommitted: boolean } {
     const wt = this.#worktree(run);
     const appCommit = run.lastAppCommit as string;
     let agentCommitted = false;
@@ -1024,12 +1062,17 @@ export class Engine {
     if (currentBranch(wt) !== run.branch && run.branch) {
       git(wt, 'switch', '-q', run.branch);
     }
-    const changed = statusLines(wt, { paths: ['.headquarters'] });
+    const changed = reference
+      ? [
+          ...git(wt, 'diff', '--name-only', reference, '--', '.headquarters').split('\n'),
+          ...git(wt, 'ls-files', '--others', '--exclude-standard', '--', '.headquarters').split('\n'),
+        ].filter(Boolean)
+      : statusLines(wt, { paths: ['.headquarters'] }).map((l) => l.slice(3));
     if (changed.length > 0) {
       gitRaw(wt, ['reset', '-q', '--', '.headquarters']);
-      git(wt, 'checkout', appCommit, '--', '.headquarters');
+      git(wt, 'checkout', reference ?? appCommit, '--', '.headquarters');
       removeUntracked(wt, ['.headquarters']);
-      this.emit(run.id, { type: 'integrity.violation', kind: 'protected_files', detail: `보호 파일을 되돌렸습니다: ${changed.map((l) => l.slice(3)).join(', ')}` });
+      this.emit(run.id, { type: 'integrity.violation', kind: 'protected_files', detail: `보호 파일을 되돌렸습니다: ${changed.join(', ')}` });
     }
     return { protectedFilesModified: changed.length > 0, agentCommitted };
   }
@@ -1060,6 +1103,24 @@ export class Engine {
     const failed = results.filter((r) => !r.passed);
     this.store.endStage(stage.id, failed.length ? 'failed' : 'succeeded', failed.length ? 'fail' : 'pass', { output: results });
     this.emit(run.id, { type: 'stage.ended', stage: 'checks', round, outcome: failed.length ? 'fail' : 'pass' });
+    const sync = run.stageInput.sync;
+    if (sync?.direct) {
+      // 머지하려고 기본 브랜치를 충돌 없이 합친 코드: 통과하면 그대로 머지, 실패하면 구현 담당이 고친 뒤 감정까지 다시 (재시도 수에 넣지 않음)
+      this.store.tx(() => {
+        if (failed.length) {
+          this.#move(
+            run,
+            'implementing',
+            { stageInput: { ...run.stageInput, sync: { ...sync, direct: false }, implement: { kind: 'sync', target: sync.target, commits: sync.commits, conflicts: [], checks: failed } } },
+            `기본 브랜치를 합친 코드가 검사에 실패했습니다 (${failed.map((f) => f.name).join(', ')})`,
+          );
+        } else {
+          this.#log(run.id, 'info', '기본 브랜치를 합친 코드가 검사를 통과했습니다. 머지합니다');
+          this.#move(run, 'completing');
+        }
+      });
+      return undefined;
+    }
     if (failed.length && run.kind === 'solo') {
       // 단독 실행은 재시도하지 않는다. 검사 결과를 그대로 두고 채점(검증)한다
       this.#log(run.id, 'info', `검사 실패(${failed.map((f) => f.name).join(', ')}). 단독 실행은 재시도 없이 채점합니다`);
@@ -1083,7 +1144,7 @@ export class Engine {
     const spec = this.#approvedSpec(run);
     const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckVerdict[] | undefined) ?? [];
     const previouslyBlocked = run.stageInput.verify?.blocked ?? [];
-    const diff = diffForReview(wt, run.baseCommit as string);
+    const diff = diffForReview(wt, this.#diffBase(run));
     const context: VerifyPromptInput = {
       specMarkdown: spec.specMarkdown,
       criteria: spec.criteria,
@@ -1512,6 +1573,9 @@ export class Engine {
       const next = this.#move(run, 'awaiting_final_approval', {}, reason);
       return { runId: run.id, status: next.status, gate: 'final', reason };
     }
+    // 의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면 먼저 작업 사본에 합친다 (합친 코드를 검사한 뒤에 머지)
+    const synced = this.#syncDefault(run, stage, project.defaultBranch);
+    if (synced !== 'current') return synced;
     const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', `hq: merge ${run.slug ?? branch} (run ${run.id})`, branch]);
     if (merge.code !== 0) {
       gitRaw(repo, ['merge', '--abort']);
@@ -1526,6 +1590,62 @@ export class Engine {
     this.#endStage(run, stage, 'merged', { mergeCommit, branch });
     this.#move(run, 'done', {}, `${project.defaultBranch}에 머지함 (${mergeCommit.slice(0, 7)})`);
     return { runId: run.id, status: 'done' };
+  }
+
+  /**
+   * 기본 브랜치를 작업 사본에 합친다.
+   * - 이미 들어 있으면 'current'
+   * - 충돌 없이 합쳐지면 검사만 다시 (통과하면 머지로 돌아옴)
+   * - 충돌하면 구현 담당에게 맡기고, 검사와 감정을 다시 거쳐 최종 결재로
+   */
+  #syncDefault(run: Run, stage: Stage, defaultBranch: string): AdvanceResult | undefined | 'current' {
+    const wt = this.#worktree(run);
+    const target = gitRaw(wt, ['rev-parse', '--verify', '-q', `refs/heads/${defaultBranch}^{commit}`]).stdout.trim();
+    if (!target || isAncestor(wt, target, 'HEAD')) return 'current';
+    const fail = (reason: string): AdvanceResult => {
+      this.store.endStage(stage.id, 'failed', 'conflict', { detail: reason });
+      this.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'conflict', detail: reason });
+      return this.#escalate(run, reason, 'merge');
+    };
+    const syncs = this.store.listStages(run.id).filter((s) => s.kind === 'complete' && (s.outcome === 'synced' || s.outcome === 'sync-conflict')).length;
+    if (syncs >= MAX_SYNCS) return fail(`기본 브랜치(${defaultBranch})가 계속 앞으로 가서 ${syncs}번 합쳤지만 아직 머지하지 못했습니다`);
+    const behind = commitCount(wt, 'HEAD', target);
+    const commits = git(wt, 'log', '--no-merges', '--format=%h %s', '-n', '20', `HEAD..${target}`).split('\n').filter(Boolean);
+    const m = gitRaw(wt, ['merge', '--no-ff', '--no-edit', '-m', `hq: sync ${defaultBranch} (run ${run.id})`, target]);
+    if (m.code === 0) {
+      const head = headCommit(wt);
+      this.store.tx(() => {
+        this.#endStage(run, stage, 'synced', { target, behind, commits });
+        this.#log(run.id, 'info', `기본 브랜치(${defaultBranch})의 새 커밋 ${behind}개를 충돌 없이 합쳤습니다. 합친 코드로 검사를 다시 돌리고, 통과하면 머지합니다`);
+        this.#move(run, 'checking', { lastAppCommit: head, stageInput: { ...run.stageInput, sync: { target, behind, commits, conflicts: [], direct: true } } });
+      });
+      return undefined;
+    }
+    const conflicts = unmergedPaths(wt);
+    if (!conflicts.length) {
+      gitRaw(wt, ['merge', '--abort']);
+      return fail(`기본 브랜치(${defaultBranch})를 합치지 못했습니다: ${oneLine(m.stdout + m.stderr, 300)}`);
+    }
+    this.store.tx(() => {
+      this.store.endStage(stage.id, 'succeeded', 'sync-conflict', { output: { target, behind, commits, conflicts } });
+      this.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'sync-conflict', detail: conflicts.join(', ') });
+      this.#move(
+        run,
+        'implementing',
+        { stageInput: { ...run.stageInput, sync: { target, behind, commits, conflicts, direct: false }, implement: { kind: 'sync', target, commits, conflicts, checks: [] } } },
+        `기본 브랜치(${defaultBranch})를 합치다 충돌했습니다 (${conflicts.join(', ')}). ${this.#agentFor(run, 'implement')}에게 맡깁니다`,
+      );
+    });
+    return undefined;
+  }
+
+  /** 기본 브랜치를 합치다 멈춘 상태를 되돌린다 (사람이 최종 결재로 보내거나 다른 길을 고를 때) */
+  #abortSync(run: Run): void {
+    const wt = run.worktreePath;
+    if (wt && existsSync(wt) && mergeInProgress(wt)) {
+      gitRaw(wt, ['merge', '--abort']);
+      this.#log(run.id, 'info', '기본 브랜치를 합치던 것을 되돌렸습니다 (충돌 해결 전)');
+    }
   }
 
   #applyEscalationDecision(run: Run): AdvanceResult | undefined {
@@ -1572,9 +1692,12 @@ export class Engine {
         );
         return undefined;
       }
-      case 'final':
-        this.#move(run, 'awaiting_final_approval', { stageInput: rest }, '사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태)');
+      case 'final': {
+        this.#abortSync(run);
+        const { sync: _s, ...kept } = rest;
+        this.#move(run, 'awaiting_final_approval', { stageInput: kept }, '사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태)');
         return undefined;
+      }
     }
   }
 
@@ -1819,14 +1942,16 @@ export class Engine {
   finalGateInfo(runId: string): FinalGateInfo {
     const run = this.#mustRun(runId);
     const wt = this.#worktree(run);
-    const base = run.baseCommit as string;
+    // 기본 브랜치를 합쳤으면 그 지점부터: 기본 브랜치에 더해지는 변경만 보여 준다
+    const base = this.#diffBase(run);
     const head = headCommit(wt);
     const files = git(wt, 'diff', '--name-only', `${base}..HEAD`).split('\n').filter(Boolean);
     const risky = files.filter((f) => /(^|\/)\.env($|\.)|(^|\/)(dist|build|out|node_modules|\.next|coverage)\/|\.(pem|key|pfx|p12)$/i.test(f));
     const report = this.store.lastSucceededStage(runId, 'verify')?.output;
     const project = this.#mustProject(run.projectId);
     const remote = gitRaw(project.repoPath, ['remote', 'get-url', PR_REMOTE]);
-    const drift = baseDrift(project.repoPath, project.defaultBranch, base, head);
+    const drift = baseDrift(project.repoPath, project.defaultBranch, head);
+    const sync = run.stageInput.sync;
     return {
       branch: run.branch ?? '',
       base,
@@ -1839,7 +1964,18 @@ export class Engine {
       risky,
       completion: run.config.completion,
       remote: remote.code === 0 ? remote.stdout.trim() : null,
+      synced: sync && !sync.direct ? { behind: sync.behind, commits: sync.commits, conflicts: sync.conflicts } : null,
     };
+  }
+
+  /** 변경을 보여 줄 기준: 기본 브랜치와 만나는 지점 (기본 브랜치를 합쳤으면 합친 커밋). 그보다 앞이면 처음 base */
+  #diffBase(run: Run): string {
+    const base = run.baseCommit as string;
+    const wt = this.#worktree(run);
+    const project = this.#mustProject(run.projectId);
+    const mb = gitRaw(wt, ['merge-base', 'HEAD', `refs/heads/${project.defaultBranch}`]);
+    const point = mb.code === 0 ? mb.stdout.trim() : '';
+    return point && point !== base && isAncestor(wt, base, point) ? point : base;
   }
 
 }

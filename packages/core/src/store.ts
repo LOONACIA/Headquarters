@@ -158,7 +158,9 @@ export type ImplementInput =
   | { kind: 'checks'; checks: CheckVerdict[] }
   | { kind: 'verify'; failures: VerifyResult[] }
   /** 설계 복귀 뒤 새 스레드로, 남아 있는 코드를 새 명세에 맞춤 */
-  | { kind: 'respec' };
+  | { kind: 'respec' }
+  /** 머지하려고 기본 브랜치를 합치다 충돌했거나, 합친 코드가 검사에 실패함. 구현 재시도 수에는 넣지 않는다 */
+  | { kind: 'sync'; target: string; commits: string[]; conflicts: string[]; checks: CheckVerdict[] };
 
 /** 다음 단계에 넘길 입력. 단계가 성공하면 지운다 */
 export interface StageInput {
@@ -167,6 +169,11 @@ export interface StageInput {
   verify?: { blocked: { id: string; reason: string }[] };
   /** 최종 결재에서 고른 완료 방식 (없으면 프로젝트 설정) */
   complete?: { via: 'merge' | 'pr' };
+  /**
+   * 머지하려고 기본 브랜치를 작업 사본에 합친 것 (최종 결재에 보여 줌).
+   * direct: 충돌 없이 합쳐 검사만 다시 하고 통과하면 바로 머지한다. false면 구현 담당이 손댔으므로 감정을 거쳐 최종 결재로
+   */
+  sync?: { target: string; behind: number; commits: string[]; conflicts: string[]; direct: boolean };
 }
 
 export interface Run {

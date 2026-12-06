@@ -134,7 +134,11 @@ export interface RetryCheck {
 }
 
 /** 구현 재시도 때 넘기는 것: 실패한 검사 출력 또는 fail/implementation 항목 (blocked와 report 전체는 넘기지 않음) */
-export type RetryInput = { kind: 'checks'; checks: readonly RetryCheck[] } | { kind: 'verify'; failures: readonly VerifyResult[] };
+export type RetryInput =
+  | { kind: 'checks'; checks: readonly RetryCheck[] }
+  | { kind: 'verify'; failures: readonly VerifyResult[] }
+  /** 머지하려고 기본 브랜치를 합침: 충돌 파일이나, 합친 코드에서 실패한 검사 */
+  | { kind: 'sync'; defaultBranch: string; commits: readonly string[]; conflicts: readonly string[]; checks: readonly RetryCheck[] };
 
 export interface ImplementPromptInput {
   specMarkdown: string;
@@ -148,8 +152,9 @@ export interface ImplementPromptInput {
    * - continue: 중단된 구현을 같은 세션에서 이어 감
    * - retry: 검사나 검증을 통과하지 못해 같은 세션에서 고침
    * - respec: 설계 복귀로 명세가 바뀜. 새 세션, 이전 구현은 작업 폴더에 있음
+   * - sync: 머지하려고 기본 브랜치를 합쳤더니 충돌했거나 검사가 실패함
    */
-  mode: 'new' | 'continue' | 'retry' | 'respec';
+  mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync';
   retry?: RetryInput;
   baselineFailures?: readonly BaselineFailure[];
   /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
@@ -176,7 +181,47 @@ export const IMPLEMENT_RULES = `- \`.headquarters/\` 폴더는 읽기만 하고 
 - git이 "dubious ownership" 오류를 내면 \`git -c safe.directory=* <명령>\`으로 실행하세요.
 - 명세에 없는 기능을 더하지 마세요. 명세가 모호하면 가장 단순한 해석을 따르고 concerns에 적으세요.`;
 
+function checkFailures(checks: readonly RetryCheck[]): string {
+  return checks
+    .map((c) => {
+      const tail = c.tail.length > RETRY_OUTPUT_CHARS ? `…${c.tail.slice(-RETRY_OUTPUT_CHARS)}` : c.tail;
+      return `### ${c.name} (\`${c.command}\`, 종료 코드 ${c.exitCode})
+
+새로 생긴 실패:
+${c.newFailures.map((f) => `- ${f}`).join('\n')}
+
+출력 끝부분:
+
+\`\`\`
+${tail.trim()}
+\`\`\``;
+    })
+    .join('\n\n');
+}
+
+function syncSection(s: Extract<RetryInput, { kind: 'sync' }>): string {
+  const commits = s.commits.length ? `기본 브랜치에 새로 들어온 커밋:\n${s.commits.map((c) => `- ${c}`).join('\n')}\n\n` : '';
+  const conflicts = s.conflicts.length
+    ? `아래 파일에서 충돌이 났습니다. 파일 안의 충돌 표시(\`<<<<<<<\`, \`=======\`, \`>>>>>>>\`)를 모두 없애고 **두 쪽의 변경을 모두 살려** 합치세요.
+${s.conflicts.map((f) => `- ${f}`).join('\n')}
+
+- 기본 브랜치 쪽 변경은 다른 작업이 이미 검사를 거쳐 들어온 것입니다. 지우거나 되돌리지 마세요.
+- 이 의뢰의 명세와 완료 기준도 그대로 만족해야 합니다.
+- 충돌 파일 밖이라도 두 변경이 맞물리지 않는 곳(바뀐 함수 이름, 겹치는 경로나 화면 요소, 테스트)이 있으면 고치세요.
+- \`git merge --abort\`, \`git reset\`, \`git checkout -- <파일>\`, \`git commit\`으로 합치기를 되돌리거나 끝내지 마세요. 합치기는 앱이 마무리합니다.
+
+`
+    : '';
+  const checks = s.checks.length ? `합친 코드에서 정해진 검사가 실패했습니다. 두 변경이 함께 동작하도록 고치세요.\n\n${checkFailures(s.checks)}\n\n` : '';
+  return `## 고쳐야 할 문제: 기본 브랜치(${s.defaultBranch})와 합치기
+
+${commits}${conflicts}${checks}끝내기 전에 정해진 검사를 실행해 통과하는지 확인하세요.
+
+`;
+}
+
 function retrySection(retry: RetryInput): string {
+  if (retry.kind === 'sync') return syncSection(retry);
   if (retry.kind === 'checks') {
     const parts = retry.checks.map((c) => {
       const tail = c.tail.length > RETRY_OUTPUT_CHARS ? `…${c.tail.slice(-RETRY_OUTPUT_CHARS)}` : c.tail;
@@ -222,6 +267,7 @@ export function implementPrompt(i: ImplementPromptInput): string {
     retry: '이전 구현이 아직 통과하지 못했습니다. 아래 "고쳐야 할 문제"를 해결하세요. 지금까지 한 변경은 작업 폴더에 그대로 있습니다.',
     respec:
       '당신은 구현 담당입니다. 명세가 바뀌었습니다. 작업 폴더에는 이전 명세로 만든 구현이 이미 들어 있습니다. 아래의 새 명세에 맞게 코드와 테스트를 고치세요. 새 명세에 없는 이전 동작은 정리하세요.',
+    sync: '이 구현을 기본 브랜치에 머지하려고, 그사이 기본 브랜치에 들어온 변경을 작업 폴더에 합쳤습니다. 아래 "고쳐야 할 문제"를 해결하세요. 이 의뢰의 구현은 작업 폴더에 그대로 있습니다.',
   };
   return `${head[i.mode]}
 ${PROGRESS_LANGUAGE}
