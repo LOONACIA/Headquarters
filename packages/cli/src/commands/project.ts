@@ -36,6 +36,9 @@ edit: branch 칸은 브랜치 이름 규칙입니다. null이면 길드 설정(�
   {"prefix": "ai" | "user" | "custom" | "none", "value": "<접두사, user·custom일 때>", "date": false}
   예: {"prefix": "user", "value": "gildong", "date": false} → gildong/cart-total
       {"prefix": "ai", "value": "", "date": true}             → fix/20261206-cart-total
+edit: commitCoAuthors가 true(기본)이면 앱 커밋에 그 일을 한 에이전트를 공동 작성자로 붙입니다
+  (Claude: Co-Authored-By: Claude <noreply@anthropic.com>, Codex: Co-authored-by: Codex <noreply@openai.com>).
+  커밋 형식은 의뢰마다 설계 담당이 저장소의 최근 커밋을 보고 정합니다.
 
 add: 설정 옵션(--setup, --check, --dev-server, --desktop-app)을 주지 않으면 Claude가 저장소를 읽고(읽기 전용)
 설치 명령, 검사, 개발 서버, 데스크톱 앱 실행 명령을 제안합니다. 확인하고 고친 뒤 등록합니다.
