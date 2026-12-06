@@ -169,7 +169,8 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
 
 export function describeStored(s: StoredEvent, name?: (agent: string) => string): { ts: number; text: string; level: 'info' | 'warn' | 'error' | 'good' } | null {
   const text = describe(s.event, name);
-  if (text === null) return null;
+  // 다른 버전이 남긴 모르는 이벤트도 건너뛴다 (describe가 undefined를 돌려줌)
+  if (text == null) return null;
   const e = s.event;
   const level =
     e.type === 'log'

@@ -1,11 +1,17 @@
 // 기록 한 줄: 엔진의 영어 값(결과, 결재, 개발 서버 상태)을 한국어로 보여 준다
 import { describe as group, expect, it } from 'vitest';
-import { describe, josa, particle } from '../src/shared/labels.js';
+import { describe, describeStored, josa, particle } from '../src/shared/labels.js';
+import type { HqEvent } from '@hq/core';
 
 group('기록 문구', () => {
   it('단계 결과를 한국어로', () => {
     expect(describe({ type: 'stage.ended', stage: 'implement', role: 'implement', agent: 'codex', round: 1, outcome: 'interrupted' })).toBe('구현 끝: 중단');
     expect(describe({ type: 'stage.ended', stage: 'verify', role: 'verify', agent: 'antigravity', round: 1, outcome: 'pass' })).toBe('감정 끝: 합격');
+  });
+
+  it('다른 버전이 남긴 모르는 이벤트는 기록에 빈 줄로 남기지 않는다', () => {
+    const unknown = { type: 'future.thing', detail: 'x' } as unknown as HqEvent;
+    expect(describeStored({ id: 1, runId: 'r', ts: 1, event: unknown })).toBeNull();
   });
 
   it('결재에서 고른 것을 한국어로 (호출 응답 포함)', () => {
