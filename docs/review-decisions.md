@@ -12,7 +12,7 @@
 ## Codex 샌드박스: 다른 사용자에게 배포할 때 (2026-12-06 오후)
 
 **요청**: "만약 다른 유저들에게 배포한다면, 코덱스 권한 시나리오가 어떻게 동작할까?"
-**정해 주신 것**: 샌드박스는 "점검해서 고르기", 비밀 파일은 "막기". 브랜치 `feat/codex-sandbox` (67e215c, main에 머지하지 않음).
+**정해 주신 것**: 샌드박스는 "점검해서 고르기", 비밀 파일은 "막기". 끝난 뒤 브랜치 `feat/codex-sandbox`를 main에 fast-forward로 올림(67e215c, 3ce3b35). P50의 남은 권한은 그대로 두기로 함.
 
 **바뀐 동작**
 - 예전에는 Codex를 늘 `windows.sandbox="elevated"`로 돌렸다. elevated는 관리자 승인을 받아 한 번 설치해야 하는데, 설치하지 않은 컴퓨터에서 무슨 일이 생기는지 확인한 적이 없었다.
@@ -38,7 +38,7 @@
 | P47 | Codex는 어느 Windows 샌드박스로 돌았는지 기록하지 않는다 | 실행 뒤 rollout에서 프로필 이름(`active_permission_profile`)과 막힌 경로를 확인한다. 다르면 `sandbox_mismatch`로 멈춘다. 사용자 설정의 `sandbox_mode` 때문에 프로필이 무시된 경우도 막기가 빠진 것으로 잡힌다. 실행 기록에는 점검으로 고른 모드를 함께 적는다(예: `workspace-write · mxc`) |
 | P48 | **이 컴퓨터도 이제 MXC로 돈다.** MXC에서는 MSBuild 작업 프로세스끼리 파이프로 연결하지 못해("Access to the path is denied") `dotnet build`가 오류 0개로 실패했다. `-m:1`이면 된다. 환경 변수로 바꿀 방법은 없고, 상위 폴더의 `Directory.Build.rsp`는 dotnet이 명령줄에 넣는 `-maxcpucount`에 밀려 듣지 않았다 | MXC일 때만 Codex에게 `developer_instructions`로 알린다(dotnet에는 `-m:1`). 실제 Codex가 알려 주지 않은 의뢰에서도 `dotnet build -m:1`, `dotnet test -m:1 --no-build`로 빌드에 성공했다. 앱의 정해진 검사는 샌드박스 밖에서 돌아 영향이 없다 |
 | P49 | MXC에서도 스토어판 Python은 실행되지 않는다("시스템이 지정된 프로그램을 실행할 수 없습니다"). elevated에서는 명령을 찾지 못했다 | 같은 안내에 적었다. 실행할 수 없는 검사는 우회하지 말고 보고에 적으라고 한다. Codex가 Python 테스트를 직접 돌리려면 python.org판 Python이 필요하다 |
-| P50 | elevated에서 막은 경로의 권한(CodexSandboxUsers 읽기 거부)은 프로필에서 빼도 남는다. Codex의 상태 파일은 비워지는데 권한은 그대로였다 | 이 컴퓨터의 `~/.codex/auth.json`과 `~/.ssh`에 시험 중에 생겼다. 막으려던 것과 같은 방향이라 두었다. 되돌리기는 아래에 적었다 |
+| P50 | elevated에서 막은 경로의 권한(CodexSandboxUsers 읽기 거부)은 프로필에서 빼도 남는다. Codex의 상태 파일은 비워지는데 권한은 그대로였다 | 이 컴퓨터의 `~/.codex/auth.json`과 `~/.ssh`에 시험 중에 생겼다. 막으려던 것과 같은 방향이라 그대로 두기로 정하셨다. 되돌리기는 아래에 적었다 |
 | P51 | 막을 경로를 정해야 했다 | 있는 것만 막는다: `~/.codex/auth.json`, `~/.claude.json`, `~/.claude/.credentials.json`, `~/.gemini/oauth_creds.json`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials(.toml)`, `%APPDATA%\GitHub CLI`, `%APPDATA%\gcloud`. 말씀하신 목록과 다른 점: `~/.codex`는 elevated가 쓰는 도우미 파일이 있어 `auth.json`만 막았다. `~/.gitconfig`는 막으면 git 동작(줄바꿈 설정 등)이 달라져 막지 않았다. git 인증은 `~/.git-credentials`나 Windows 자격 증명 관리자에 있다. `~/.npmrc`는 가짜 파일로 막아 봤고 npm이 그대로 돌았다. 이 컴퓨터에서는 7곳이 막힌다 |
 
 **실제 Codex로 확인한 것** (`hq agent-run`)
@@ -58,7 +58,7 @@
 - 사설 npm 레지스트리 인증. `~/.npmrc`를 막아서 샌드박스 안의 사설 패키지 설치는 안 된다. 앱의 설치 명령(setupCommand)은 샌드박스 밖에서 돈다.
 
 **되돌리기**
-- 브랜치를 머지하지 않으면 그대로다.
+- 코드: main의 67e215c를 되돌리면 예전처럼 elevated 고정으로 돈다.
 - P50의 권한: `icacls "%USERPROFILE%\.codex\auth.json" /remove:d CodexSandboxUsers`, `icacls "%USERPROFILE%\.ssh" /remove:d CodexSandboxUsers`
 
 **확인**: 테스트 312개 통과(2개 건너뜀), 화면 자동 점검 54개 통과. 진짜 길드원 모드로 앱을 띄워 길드 설정에 "지금 쓰는 샌드박스: mxc. 비밀 경로 7곳을 막습니다"가 나오는 것을 봤다.
