@@ -1,10 +1,9 @@
 // 도트 그림 엔진: 모든 길드원·몸짓·소품·아이콘이 그려지고, 발 위치가 고른지 (화면 없이 화소판만 검사)
 import { describe, expect, it } from 'vitest';
 import type { Pose } from '../src/shared/scene.js';
-import { ART_H, ART_W, drawBuilding, ROOM_ART } from '../src/renderer/pixel/building.js';
 import { fromGrid, type Pix } from '../src/renderer/pixel/engine.js';
 import { ICON_NAMES, iconPix } from '../src/renderer/pixel/icons.js';
-import { bellFrames, chestPix, flagFrames, flameFrames, forgeFrames, lampPix } from '../src/renderer/pixel/props.js';
+import { bellFrames, flagFrames, lampPix } from '../src/renderer/pixel/props.js';
 import { FOOT_Y, FRAME, KNOWN_CHARACTERS, poseFrames, propOf, type PropKind } from '../src/renderer/pixel/sprites.js';
 
 // Record로 적어 두면 몸짓이 새로 생겼을 때 여기서 컴파일 오류가 난다
@@ -74,27 +73,14 @@ describe('길드원 그림', () => {
   });
 });
 
-describe('건물과 소품', () => {
-  it('건물 뒤·앞 판이 무대 크기이고 방이 그 안에 있다', () => {
-    const { back, front } = drawBuilding();
-    expect([back.w, back.h, front.w, front.h]).toEqual([ART_W, ART_H, ART_W, ART_H]);
-    expect(painted(back)).toBeGreaterThan(ART_W * ART_H * 0.9);
-    for (const [id, r] of Object.entries(ROOM_ART)) {
-      expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= ART_W && r.y + r.h <= ART_H, id).toBe(true);
-    }
-  });
-
+describe('소품', () => {
   it('움직이는 소품이 모두 그려진다', () => {
     const all: Pix[] = [
-      ...flameFrames(),
-      ...forgeFrames(),
       bellFrames().still,
       ...bellFrames().ring,
       ...flagFrames('pass'),
       ...flagFrames('fail'),
       ...flagFrames('baseline'),
-      chestPix(true),
-      chestPix(false),
       ...(['off', 'starting', 'ready', 'failed', 'stopped'] as const).map((s) => lampPix(s)),
       lampPix('starting', false),
     ];

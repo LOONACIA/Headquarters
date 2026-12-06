@@ -1,177 +1,179 @@
-// 길드 본부 단면도: 장면 모델(SceneState)을 3층 건물 도트 그림으로 그린다 (ui-concept 4~6절).
-// 배경은 한 장의 도트 그림(pixel/building)이고, 길드원·소품은 그 위에 얹는 도트 캔버스다.
-// 길드원 위치가 바뀌면 걸어서 옮기고(CSS 전환 + 걷기 프레임), 산출물 전달은 아이템이 방 사이를 날아간다.
+// 길드 본부 화면: 장면 모델(SceneState)을 3D 도트 한 맵(voxel/)으로 그린다 (ui-concept 9절, 설계 결정 46).
+// 맵·길드장·길드원은 캔버스 하나(VoxelStage)에 그리고, 이름표·말풍선·하는 일·결재 종·도장·깃발 같은 표시는
+// 그 위에 얹는 DOM 겹층이다. 겹층은 세계 좌표에 붙어 있어서 카메라를 돌리면 함께 옮겨 간다.
+// 자동 점검이 보는 표식(.agent[data-agent][data-room].pose-*, .room-<방>.active/.celebrate/.running,
+// .bell.ringing, .stamp, .flags .flag, .inn-sign 등)은 그대로 둔다.
 import type { StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, clock, josa } from '../shared/labels.js';
 import { ROOM_LABEL, type AgentScene, type Handoff, type RoomId, type SceneState } from '../shared/scene.js';
 import { h, replace } from './dom.js';
-import { ANCHORS, drawBuilding, FLOOR_H, ROOM_ART } from './pixel/building.js';
-import type { Pix } from './pixel/engine.js';
-import { bellFrames, chestPix, flagFrames, flameFrames, forgeFrames, lampPix } from './pixel/props.js';
-import { FOOT_Y, FRAME } from './pixel/sprites.js';
-import { ART, CharacterSprite, clip, icon, pixCanvas, Sprite } from './pixel/view.js';
+import { bellFrames, flagFrames, lampPix } from './pixel/props.js';
+import { clip, icon, Sprite } from './pixel/view.js';
 import { agentName, ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
+import type { Duty } from './voxel/chars.js';
+import { STAGE_H, STAGE_W, VoxelStage } from './voxel/stage.js';
+import { MARKS, ZONES, zoneAt } from './voxel/world.js';
 
-export const STAGE_W = 1000;
-export const STAGE_H = 640;
+export { STAGE_H, STAGE_W };
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** 방 위치 (무대 px) = 도트 위치 × 2 */
-const ROOMS = Object.fromEntries(Object.entries(ROOM_ART).map(([id, r]) => [id, { x: r.x * ART, y: r.y * ART, w: r.w * ART, h: r.h * ART }])) as Record<RoomId, Rect>;
-
-/** 방 안에서 길드원이 서는 자리 (방 너비 비율). 여관은 침대 자리 */
-const SLOTS: Record<RoomId, number[]> = {
-  office: [0.5, 0.64, 0.78, 0.92],
-  inn: [...ANCHORS.beds.map((x) => x / ROOM_ART.inn.w), 0.88],
-  strategy: [0.62, 0.84, 0.4],
-  workshop: [0.64, 0.86, 0.42],
-  appraisal: [0.6, 0.84, 0.38],
-  reception: [0.66, 0.86, 0.46],
-  testing: [0.68, 0.88, 0.48],
-  vault: [0.36, 0.6, 0.84],
-};
-
-const AGENT_W = FRAME * ART;
 const BUBBLE_MS = 25_000;
-const WALK_MS = 1400;
+/** 30fps 정도로 그린다 */
+const FRAME_MS = 32;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+type Anchor = readonly [number, number, number];
 
 interface AgentEl {
   root: HTMLElement;
-  char: CharacterSprite;
   icon: HTMLElement;
   bubble: HTMLElement;
   name: HTMLElement;
   detail: HTMLElement;
-  room: RoomId | null;
   pose: AgentScene['pose'];
-  walking: boolean;
-  walkTimer: number | undefined;
+  cls: string;
   bubbleTs: number;
   bubbleTimer: number | undefined;
 }
 
-/** 방 안 도트 좌표에 놓는 절대 위치 스타일 */
-function at(x: number, y: number): string {
-  return `left:${x * ART}px;top:${y * ART}px`;
+/** 첫 직무가 캐릭터의 손에 드는 도구를 정한다 */
+function dutyOf(a: AgentScene): Duty {
+  const d = a.duties[0];
+  return d === 'design' || d === 'implement' || d === 'verify' ? d : null;
 }
 
-/** 프레임을 도는 작은 그림 */
-function anim(key: string, cls: string, w: number, h: number, make: () => { frames: Pix[]; ms: number[] }): Sprite {
-  const sp = new Sprite(w, h, cls);
-  sp.play(key, () => clip(key, make));
-  return sp;
-}
-
-function chest(i: number, open: boolean): HTMLElement {
-  const el = pixCanvas(chestPix(open), 'chest');
-  el.style.left = `${16 + (i % 3) * 44}px`;
-  el.style.bottom = `${16 + Math.floor(i / 3) * 26}px`;
-  return el;
+/** 입력 중일 때는 회전 단축키를 받지 않는다 */
+function typing(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null;
+  return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest('dialog'));
 }
 
 export class HqView {
   readonly el: HTMLElement;
-  readonly #stage: HTMLElement;
+  readonly #stageEl: HTMLElement;
+  readonly #overlay: HTMLElement;
+  readonly #stage = new VoxelStage({ reduced });
   readonly #rooms = new Map<RoomId, HTMLElement>();
   readonly #agents = new Map<string, AgentEl>();
+  /** 세계 좌표에 붙인 겹층 (카메라를 돌리면 다시 놓는다) */
+  readonly #marks: [HTMLElement, Anchor][] = [];
   readonly #dyn: Record<string, HTMLElement> = {};
-  #gm: CharacterSprite | null = null;
   #bell: Sprite | null = null;
   #lamp: Sprite | null = null;
   #scene: SceneState | null = null;
   #onAgentClick: (agent: string) => void;
+  #last = 0;
+  #lastDraw = 0;
 
   constructor(onAgentClick: (agent: string) => void = () => {}) {
     this.#onAgentClick = onAgentClick;
-    this.#stage = h('div', { class: 'hq-stage', style: `width:${STAGE_W}px;height:${STAGE_H}px` });
-    this.el = h('div', { class: 'hq-view' }, this.#stage);
+    this.#overlay = h('div', { class: 'hq-overlay' });
+    this.#stage.canvas.classList.add('hq-canvas');
+    this.#stageEl = h('div', { class: 'hq-stage', style: `width:${STAGE_W}px;height:${STAGE_H}px` }, this.#stage.canvas, this.#overlay);
+    this.el = h('div', { class: 'hq-view' }, this.#stageEl);
     this.#build();
     new ResizeObserver(() => this.#fit()).observe(this.el);
+    addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || typing(e) || !this.el.isConnected) return;
+      if (e.key === 'q' || e.key === 'Q') this.rotate(-1);
+      if (e.key === 'e' || e.key === 'E') this.rotate(1);
+    });
+    requestAnimationFrame((t) => this.#loop(t));
   }
 
   #fit(): void {
     const { clientWidth: w, clientHeight: hh } = this.el;
     if (!w || !hh) return;
     const k = Math.min(w / STAGE_W, hh / STAGE_H);
-    this.#stage.style.transform = `translate(${Math.round((w - STAGE_W * k) / 2)}px, ${Math.round((hh - STAGE_H * k) / 2)}px) scale(${k})`;
+    this.#stageEl.style.transform = `translate(${Math.round((w - STAGE_W * k) / 2)}px, ${Math.round((hh - STAGE_H * k) / 2)}px) scale(${k})`;
+  }
+
+  /** 세계 좌표에 겹층 하나를 붙인다 (아래 가운데가 그 점) */
+  #mark(el: HTMLElement, at: Anchor): HTMLElement {
+    this.#marks.push([el, at]);
+    this.#overlay.append(el);
+    return el;
+  }
+
+  #placeMarks(): void {
+    for (const [el, [x, y, z]] of this.#marks) {
+      const [sx, sy] = this.#stage.toStage(x, y, z);
+      el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -100%)`;
+    }
   }
 
   #build(): void {
-    const art = drawBuilding();
-    // 배경 한 장, 그리고 사람 앞에 오는 가구(길드장 책상)
-    this.#stage.append(pixCanvas(art.back, 'hq-back'), pixCanvas(art.front, 'hq-front'), h('div', { class: 'roof' }, h('span', null, 'Headquarters 길드 본부')));
-    for (const [id, r] of Object.entries(ROOMS) as [RoomId, Rect][]) {
-      const room = h('div', { class: `room room-${id}`, style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`, dataset: { room: id } }, h('div', { class: 'room-label' }, ROOM_LABEL[id]));
+    // 방(일터) 표식: 보이지 않는 점. 자동 점검과 상태 클래스(active, celebrate, running)를 단다
+    for (const id of Object.keys(ZONES) as RoomId[]) {
+      const room = h('div', { class: `room room-${id}`, dataset: { room: id } });
       this.#rooms.set(id, room);
-      this.#stage.append(room);
+      this.#mark(room, ZONES[id].at);
     }
-    const room = (id: RoomId) => this.#rooms.get(id) as HTMLElement;
 
-    // 집무실: 길드장, 결재 종, 촛불
-    this.#gm = new CharacterSprite('guild-master', [], 'gm-body');
-    this.#dyn.gm = h('div', { class: 'gm', title: '길드장 (당신)', style: at(ANCHORS.gm.x - FRAME / 2, ANCHORS.gm.feet - FOOT_Y) }, this.#gm.el);
-    this.#dyn.gmName = h('div', { class: 'gm-name', style: at(ANCHORS.desk.x + ANCHORS.desk.w / 2 - 14, ANCHORS.desk.y + 14) }, '길드장');
+    // 길드장: 단상 위 이름표, 결재 표지, 책상의 결재 종
+    this.#dyn.gmName = this.#mark(h('div', { class: 'gm-name' }, '길드장'), MARKS.gmTag);
+    this.#dyn.officeSign = this.#mark(h('div', { class: 'office-sign' }), MARKS.officeSign);
     const still = bellFrames().still;
     this.#bell = new Sprite(still.w, still.h, 'bell-art');
-    this.#dyn.bell = h('div', { class: 'bell', title: '결재 종', style: at(ANCHORS.bell.x - 8, ANCHORS.desk.y - still.h) }, this.#bell.el);
-    this.#dyn.officeSign = h('div', { class: 'office-sign' });
-    room('office').append(this.#dyn.gm, this.#dyn.gmName, this.#dyn.bell, this.#dyn.officeSign, this.#flame(ANCHORS.officeCandle));
+    this.#dyn.bell = this.#mark(h('div', { class: 'bell', title: '결재 종' }, this.#bell.el), MARKS.bell);
 
-    this.#dyn.innSign = h('div', { class: 'inn-sign' });
-    room('inn').append(this.#dyn.innSign);
+    this.#dyn.innSign = this.#mark(h('div', { class: 'inn-sign' }), MARKS.innSign);
+    this.#dyn.stamp = this.#mark(h('div', { class: 'stamp' }), MARKS.stamp);
 
-    room('strategy').append(this.#flame(ANCHORS.strategyCandle));
-
-    const fire = anim('forge', 'forge-fire', 22, 14, () => ({ frames: forgeFrames(), ms: [140, 140, 140] }));
-    fire.el.setAttribute('style', at(ANCHORS.forge.x, ANCHORS.forge.y + 7));
-    this.#dyn.warn = h('div', { class: 'warn-sign' });
-    room('workshop').append(fire.el, this.#dyn.warn);
-
-    this.#dyn.stamp = h('div', { class: 'stamp' });
-    room('appraisal').append(this.#dyn.stamp);
-
-    this.#dyn.flags = h('div', { class: 'flags' });
+    // 시험장: 검사 깃발, E2E 핀, 개발 서버 등, 검사 중 표지
+    this.#dyn.flags = this.#mark(h('div', { class: 'flags' }), MARKS.flags);
+    this.#dyn.e2e = this.#mark(h('div', { class: 'e2e-pins' }), MARKS.e2e);
     this.#lamp = new Sprite(12, 16, 'lamp-art');
-    this.#dyn.lamp = h('div', { class: 'lamp', title: '개발 서버' }, this.#lamp.el);
-    this.#dyn.e2e = h('div', { class: 'e2e-pins' });
-    const bubbles = (
-      [
-        [18, 44],
-        [32, 48],
-        [47, 44],
-      ] as const
-    ).map(([x, y], i) => h('div', { class: `bubble b${i}`, style: at(x - 1, y - 3) }));
-    room('testing').append(this.#dyn.flags, this.#dyn.lamp, this.#dyn.e2e, ...bubbles);
+    this.#dyn.lamp = this.#mark(h('div', { class: 'lamp', title: '개발 서버' }, this.#lamp.el), MARKS.lamp);
 
-    this.#dyn.chests = h('div', { class: 'chests' });
-    this.#dyn.pr = h('div', { class: 'pr-badge' }, icon('report'), h('span', null, '납품 요청서(PR)'));
-    this.#dyn.done = h('div', { class: 'done-banner' }, icon('celebrating'), h('span', null, '의뢰 완료'), icon('celebrating'));
-    room('vault').append(this.#dyn.chests, this.#dyn.pr, this.#dyn.done);
+    // 주점: 의뢰 완료 축하, 납품 요청서
+    this.#dyn.done = this.#mark(
+      h('div', { class: 'done-banner' }, h('div', { class: 'done-title' }, icon('celebrating'), h('span', null, '의뢰 완료'), icon('celebrating')), (this.#dyn.pr = h('div', { class: 'pr-badge' }, icon('report'), h('span', null, '납품 요청서(PR)')))),
+      MARKS.celebrate,
+    );
 
-    this.#dyn.note = h('div', { class: 'quest-note' });
-    room('reception').append(this.#dyn.note);
+    // 카메라 돌리기, 마우스를 올린 일터 이름
+    const turn = (by: 1 | -1, label: string, text: string) =>
+      h('button', { type: 'button', class: 'hq-turn-btn', title: `${label} (${by < 0 ? 'Q' : 'E'})`, 'aria-label': label, onclick: () => this.rotate(by) }, text);
+    this.#stageEl.append(h('div', { class: 'hq-turn' }, turn(-1, '왼쪽으로 돌리기', '◀'), turn(1, '오른쪽으로 돌리기', '▶')));
+    // 경고와 검사 중 표지는 의뢰 전체의 일이라 무대 왼쪽 위에 둔다 (시험장은 바닥이 밝아진다)
+    this.#dyn.warn = h('div', { class: 'warn-sign' });
+    this.#dyn.checking = h('div', { class: 'checking-sign' }, icon('testing'), h('span', null, '시험장에서 검사 돌리는 중'));
+    this.#stageEl.append(h('div', { class: 'hq-hud' }, this.#dyn.checking, this.#dyn.warn));
+    this.#dyn.tip = h('div', { class: 'zone-tip' });
+    this.#overlay.append(this.#dyn.tip);
+    this.#stage.canvas.addEventListener('mousemove', (e) => this.#hover(e));
+    this.#stage.canvas.addEventListener('mouseleave', () => this.#dyn.tip?.classList.remove('show'));
+    this.#placeMarks();
     this.#fit();
   }
 
-  #flame(a: { x: number; y: number }): HTMLElement {
-    const sp = anim('flame', 'flame', 5, 7, () => ({ frames: flameFrames(), ms: [180, 160, 200] }));
-    sp.el.setAttribute('style', at(a.x - 2, a.y - 6));
-    return sp.el;
+  /** 카메라를 90도 돌린다 */
+  rotate(by: 1 | -1): void {
+    this.#stage.rotate(by);
+    this.#placeMarks();
+    this.#draw(performance.now(), 0);
+  }
+
+  #hover(e: MouseEvent): void {
+    const tip = this.#dyn.tip!;
+    const r = this.#stage.canvas.getBoundingClientRect();
+    const px = ((e.clientX - r.left) * STAGE_W) / r.width;
+    const py = ((e.clientY - r.top) * STAGE_H) / r.height;
+    const at = this.#stage.floorAt(px, py);
+    const zone = at && zoneAt(at[0], at[1]);
+    tip.classList.toggle('show', !!zone);
+    if (!zone) return;
+    tip.textContent = ROOM_LABEL[zone];
+    tip.style.transform = `translate(${Math.round(px + 14)}px, ${Math.round(py + 10)}px)`;
   }
 
   /** 다른 실행을 고르거나 처음 열 때: 움직임 없이 그대로 놓는다 */
-  reset(scene: SceneState, goal: string | null): void {
+  reset(scene: SceneState): void {
     for (const a of this.#agents.values()) a.root.remove();
     this.#agents.clear();
-    for (const el of this.#stage.querySelectorAll('.item')) el.remove();
+    for (const id of this.#stage.ids()) this.#stage.remove(id);
+    for (const el of this.#overlay.querySelectorAll('.item')) el.remove();
     this.#scene = scene;
-    this.#dyn.note && replace(this.#dyn.note, goal ? [h('b', null, '의뢰'), h('span', null, goal)] : [h('b', null, '의뢰 게시판'), h('span', null, '왼쪽에서 의뢰를 고르거나 새 의뢰를 붙이세요')]);
     this.#render(scene, false);
   }
 
@@ -184,79 +186,63 @@ export class HqView {
     }
   }
 
-  #slotPos(room: RoomId, index: number): { x: number; y: number } {
-    const r = ROOMS[room];
-    const slots = SLOTS[room];
-    const frac = slots[index % slots.length] ?? 0.5;
-    const extra = Math.floor(index / slots.length) * 18;
-    const floorTop = r.y + r.h - FLOOR_H * ART;
-    // 도트 격자에 맞춘다 (화소 하나 = 2px)
-    const snap = (v: number) => Math.round(v / ART) * ART;
-    return { x: snap(r.x + r.w * frac - AGENT_W / 2 + extra), y: snap(floorTop + 4 * ART - FOOT_Y * ART) };
-  }
-
   #render(scene: SceneState, animate: boolean): void {
+    const now = performance.now();
     const byRoom = new Map<RoomId, AgentScene[]>();
     for (const a of Object.values(scene.agents)) {
-      // 직무가 없는 길드원(한 에이전트가 두 직무를 맡아 남는 쪽)은 접수대에서 쉰다
       const list = byRoom.get(a.room) ?? [];
       list.push(a);
       byRoom.set(a.room, list);
     }
     for (const [room, list] of byRoom) {
       list.sort((x, y) => x.id.localeCompare(y.id));
-      list.forEach((a, i) => this.#placeAgent(a, this.#slotPos(room, i), animate));
+      list.forEach((a, i) => {
+        this.#stage.place(a.id, dutyOf(a), room, i, a.pose, animate, now);
+        this.#agentEl(a);
+      });
     }
-    for (const [id, el] of this.#agents) if (!scene.agents[id]) (el.root.remove(), this.#agents.delete(id));
-    // 길드원이 일하는 방, 그리고 길드원 없이 앱이 검사를 돌리는 동안의 시험장
-    this.#rooms.forEach((el, id) => el.classList.toggle('active', Object.values(scene.agents).some((a) => a.room === id && a.pose !== 'idle') || (id === 'testing' && scene.status === 'checking')));
+    for (const [id, el] of this.#agents)
+      if (!scene.agents[id]) {
+        el.root.remove();
+        this.#agents.delete(id);
+        this.#stage.remove(id);
+      }
+    // 길드원이 일하는 일터, 그리고 길드원 없이 앱이 검사를 돌리는 동안의 시험장
+    const active = (Object.keys(ZONES) as RoomId[]).filter(
+      (id) => Object.values(scene.agents).some((a) => a.room === id && a.pose !== 'idle' && a.pose !== 'resting' && a.pose !== 'celebrating') || (id === 'testing' && scene.status === 'checking'),
+    );
+    this.#rooms.forEach((el, id) => el.classList.toggle('active', active.includes(id)));
+    this.#stage.setLit(active);
     this.#rooms.get('testing')?.classList.toggle('running', scene.status === 'checking');
-    this.#renderProps(scene);
+    this.#renderProps(scene, now);
+    this.#draw(now, 0);
   }
 
-  #placeAgent(a: AgentScene, pos: { x: number; y: number }, animate: boolean): void {
+  #agentEl(a: AgentScene): void {
     let el = this.#agents.get(a.id);
     if (!el) {
       const iconBox = h('div', { class: 'agent-icon' });
       const bubble = h('div', { class: 'agent-bubble' });
       const name = h('div', { class: 'agent-name' });
       const detail = h('div', { class: 'agent-detail' });
-      const char = new CharacterSprite(a.id, a.duties, 'agent-body');
-      const root = h('div', { class: 'agent', dataset: { agent: a.id }, style: `left:${pos.x}px;top:${pos.y}px`, onclick: () => this.#onAgentClick(a.id) }, bubble, iconBox, char.el, name, detail);
+      const root = h('div', { class: 'agent', dataset: { agent: a.id }, onclick: () => this.#onAgentClick(a.id) }, bubble, detail, name, iconBox);
       root.style.setProperty('--agent-color', skinOf(a.id).color);
-      el = { root, char, icon: iconBox, bubble, name, detail, room: a.room, pose: a.pose, walking: false, walkTimer: undefined, bubbleTs: 0, bubbleTimer: undefined };
+      el = { root, icon: iconBox, bubble, name, detail, pose: a.pose, cls: '', bubbleTs: 0, bubbleTimer: undefined };
       replace(iconBox, icon(POSE_ICON[a.pose]));
       this.#agents.set(a.id, el);
-      this.#stage.append(root);
-      animate = false;
+      this.#overlay.append(root);
     }
     const cur = el;
-    const moved = cur.room !== a.room;
-    cur.room = a.room;
     cur.root.dataset.room = a.room;
-    if (moved && animate) {
-      cur.walking = true;
-      window.clearTimeout(cur.walkTimer);
-      cur.walkTimer = window.setTimeout(() => {
-        cur.walking = false;
-        cur.root.classList.remove('walking');
-        cur.char.set(cur.pose);
-      }, WALK_MS);
-    }
-    cur.root.style.transition = animate ? '' : 'none';
-    cur.root.style.left = `${pos.x}px`;
-    cur.root.style.top = `${pos.y}px`;
-    if (!animate) requestAnimationFrame(() => (cur.root.style.transition = ''));
-    cur.root.className = `agent pose-${a.pose}${cur.walking ? ' walking' : ''}`;
     if (cur.pose !== a.pose) replace(cur.icon, icon(POSE_ICON[a.pose]));
     cur.pose = a.pose;
-    cur.char.set(cur.walking ? 'walk' : a.pose);
+    this.#agentClass(a.id, cur);
     const duty = a.duties.map((d) => AGENT_DUTY_TEXT[d] ?? d).join('·');
-    // 직무는 따로 감싼다: 여관·보물고처럼 모여 있을 때는 이름만 보여 겹치지 않게 한다
+    // 직무는 따로 감싼다: 여관·주점처럼 모여 있을 때는 이름만 보여 겹치지 않게 한다
     cur.name.replaceChildren(agentName(a.id), ...(duty ? [h('span', { class: 'duty' }, ` · ${duty}`)] : []));
     cur.detail.textContent = a.detail ?? '';
     cur.root.title = `${agentName(a.id)} (${a.id})\n${skinOf(a.id).bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
-    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 보물고에서 겹치지 않게)
+    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 주점에서 겹치지 않게)
     const quiet = a.pose === 'idle' || a.pose === 'resting' || a.pose === 'celebrating';
     if (a.message && a.message.ts !== cur.bubbleTs && !quiet) {
       cur.bubbleTs = a.message.ts;
@@ -272,8 +258,16 @@ export class HqView {
     if (!a.message || quiet) cur.bubble.classList.remove('show');
   }
 
-  #renderProps(sc: SceneState): void {
-    const d = this.#dyn as Record<string, HTMLElement>;
+  /** 자세와 걷는 중 클래스 (바뀔 때만 다시 쓴다) */
+  #agentClass(id: string, el: AgentEl): void {
+    const cls = `agent pose-${el.pose}${this.#stage.walking(id) ? ' walking' : ''}`;
+    if (cls === el.cls) return;
+    el.cls = cls;
+    el.root.className = cls;
+  }
+
+  #renderProps(sc: SceneState, now: number): void {
+    const d = this.#dyn;
     const ringing = sc.gate !== null;
     d.bell?.classList.toggle('ringing', ringing);
     this.#bell?.play(ringing ? 'bell-ring' : 'bell-still', () =>
@@ -282,8 +276,8 @@ export class HqView {
         return ringing ? { frames: f.ring, ms: [130, 90, 130, 90] } : { frames: [f.still], ms: [1000] };
       }),
     );
-    d.gm?.classList.toggle('alert', ringing);
-    this.#gm?.set(ringing ? 'waiting' : 'idle');
+    d.gmName?.classList.toggle('alert', ringing);
+    this.#stage.setGm(ringing ? 'waiting' : 'idle', now);
     if (d.officeSign) {
       d.officeSign.textContent = sc.gate ? `${josa(GATE_TEXT[sc.gate], '을', '를')} 기다립니다` : '';
       d.officeSign.classList.toggle('show', ringing);
@@ -295,14 +289,16 @@ export class HqView {
     if (d.stamp) {
       const v = sc.verdict;
       d.stamp.className = `stamp${v ? ` show ${v.fail ? 'fail' : v.blocked ? 'blocked' : 'pass'}` : ''}`;
-      replace(d.stamp, v ? [h('b', null, v.fail ? '불합격' : v.blocked ? '감정 불가' : '합격'), h('small', null, `${v.round}회차 · 합격 ${v.pass} · 불합격 ${v.fail} · 불가 ${v.blocked}`)] : []);
+      replace(d.stamp, v ? [h('b', null, v.fail ? '불합격' : v.blocked ? '감정 불가' : '합격'), h('small', null, `${v.round}회차`)] : []);
+      d.stamp.title = v ? `감정 ${v.round}회차: 합격 ${v.pass} · 불합격 ${v.fail} · 감정 불가 ${v.blocked}` : '';
     }
     if (d.flags) {
       replace(
         d.flags,
         sc.checks.map((c) => {
           const kind = c.baseline ? 'baseline' : c.passed ? 'pass' : 'fail';
-          const flag = anim(`flag-${kind}`, 'flag-art', 16, 26, () => ({ frames: flagFrames(kind), ms: [420, 420] }));
+          const flag = new Sprite(16, 26, 'flag-art');
+          flag.play(`flag-${kind}`, () => clip(`flag-${kind}`, () => ({ frames: flagFrames(kind), ms: [420, 420] })));
           return h('div', { class: `flag ${c.passed ? 'pass' : 'fail'}${c.baseline ? ' baseline' : ''}`, title: `${c.baseline ? '사전 점검' : '검사'} ${c.name}: ${c.passed ? '통과' : '실패'}` }, flag.el, h('span', { class: 'flag-name' }, c.name));
         }),
       );
@@ -315,9 +311,11 @@ export class HqView {
       this.#lamp.play(key, () => clip(key, () => (st === 'starting' ? { frames: [lampPix(st, true), lampPix(st, false)], ms: [300, 300] } : { frames: [lampPix(st)], ms: [1000] })));
     }
     if (d.e2e) replace(d.e2e, sc.e2e.map((t) => h('span', { class: `pin ${t.pass ? 'pass' : 'fail'}`, title: `E2E ${t.id}: ${t.pass ? '통과' : '실패'}` }, t.id)));
+    d.checking?.classList.toggle('show', sc.status === 'checking');
     const done = sc.status === 'done';
-    if (d.chests) replace(d.chests, Array.from({ length: done ? 5 : 1 }, (_, i) => chest(i, done)));
     this.#rooms.get('vault')?.classList.toggle('celebrate', done);
+    d.done?.classList.toggle('show', done || sc.prUrl !== null);
+    d.done?.classList.toggle('finished', done);
     d.pr?.classList.toggle('show', sc.prUrl !== null);
     if (d.warn) {
       replace(d.warn, sc.warnings.length ? [icon('warn'), h('span', null, sc.warnings.at(-1) ?? '')] : []);
@@ -325,24 +323,42 @@ export class HqView {
     }
   }
 
-  #center(room: RoomId): { x: number; y: number } {
-    const r = ROOMS[room];
-    return { x: r.x + r.w / 2, y: r.y + r.h * 0.42 };
+  #loop(now: number): void {
+    requestAnimationFrame((t) => this.#loop(t));
+    if (now - this.#lastDraw < FRAME_MS || !this.el.isConnected || document.hidden) return;
+    const dt = Math.min(0.1, (now - this.#last) / 1000);
+    this.#last = now;
+    this.#lastDraw = now;
+    this.#draw(now, dt);
+  }
+
+  /** 무대를 dt초 진행해 그리고, 길드원 겹층을 따라 옮긴다 */
+  #draw(now: number, dt: number): void {
+    this.#stage.frame(now, dt);
+    for (const [id, el] of this.#agents) {
+      const p = this.#stage.actorAt(id);
+      if (!p) continue;
+      const [fx, fy] = this.#stage.toStage(p.x, p.y, p.z);
+      el.root.style.transform = `translate(${Math.round(fx)}px, ${Math.round(fy)}px)`;
+      // 가까운(화면 아래) 길드원의 이름표가 위에 오게
+      el.root.style.setProperty('--z', String(20 + Math.round(fy / 8)));
+      this.#agentClass(id, el);
+    }
   }
 
   #fly(hf: Handoff): void {
-    const from = this.#center(hf.fromRoom);
-    const to = this.#center(hf.toRoom);
+    const [fx, fy] = this.#stage.toStage(...ZONES[hf.fromRoom].at);
+    const [tx, ty] = this.#stage.toStage(...ZONES[hf.toRoom].at);
     const item = h('div', { class: 'item' }, icon(ITEM_ICON[hf.artifact], 3, 'item-icon'), h('span', { class: 'item-label' }, ARTIFACT_TEXT[hf.artifact]));
-    this.#stage.append(item);
-    const lift = Math.min(from.y, to.y) - 70;
+    this.#overlay.append(item);
+    const lift = Math.min(fy, ty) - 70;
     const anim = item.animate(
       [
-        { left: `${from.x}px`, top: `${from.y}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.6)' },
-        { left: `${from.x}px`, top: `${from.y - 20}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1.1)', offset: 0.15 },
-        { left: `${(from.x + to.x) / 2}px`, top: `${lift}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1.15)', offset: 0.55 },
-        { left: `${to.x}px`, top: `${to.y}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.9 },
-        { left: `${to.x}px`, top: `${to.y}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.8)' },
+        { left: `${fx}px`, top: `${fy}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.6)' },
+        { left: `${fx}px`, top: `${fy - 20}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1.1)', offset: 0.15 },
+        { left: `${(fx + tx) / 2}px`, top: `${lift}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1.15)', offset: 0.55 },
+        { left: `${tx}px`, top: `${ty}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.9 },
+        { left: `${tx}px`, top: `${ty}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.8)' },
       ],
       { duration: 2400, easing: 'ease-in-out', fill: 'forwards' },
     );
@@ -354,3 +370,4 @@ export class HqView {
     return this.#scene;
   }
 }
+

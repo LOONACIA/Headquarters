@@ -622,6 +622,8 @@ dialog {
   aspect-ratio: 1000 / 650;
   max-height: 62vh;
   overflow: hidden;
+  /* 3D 맵 둘레의 밤하늘 (시제품 페이지와 같은 색) */
+  background: radial-gradient(ellipse at 50% 45%, #3a2f45 0%, #1c1724 70%);
 }
 .center-bottom {
   flex: 1;
@@ -652,133 +654,76 @@ dialog {
 }
 
 /* ---------- 장면 무대 (1000×640, 도트 화소 하나 = 2px) ---------- */
+/* 3D 도트 캔버스 위에 DOM 겹층을 얹는다. 겹층 요소는 hq-view.ts가 세계 좌표를 화면에 옮겨 transform으로 놓으므로,
+   요소 자체에 transform을 쓰지 않는다 (움직임은 scale·translate 속성으로) */
 .hq-stage {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
 }
-.hq-back,
-.hq-front {
+.hq-canvas {
   position: absolute;
   left: 0;
   top: 0;
-  pointer-events: none;
   display: block;
 }
-.hq-front {
-  z-index: 3;
-}
-.roof {
-  position: absolute;
-  left: 372px;
-  top: 4px;
-  width: 256px;
-  height: 26px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  color: var(--gold);
-  font-family: var(--px);
-  font-size: 16px;
-  text-shadow: 2px 2px 0 #2b1a16;
-  pointer-events: none;
-}
-.room {
-  position: absolute;
-}
-.room::before {
-  content: '';
+.hq-overlay {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  transition: box-shadow 0.3s steps(3);
 }
-.room.active::before {
-  box-shadow:
-    inset 0 0 0 2px #ffd166,
-    inset 0 0 0 4px rgba(255, 209, 102, 0.35);
-  background: rgba(255, 214, 140, 0.06);
-}
-.room-label {
+.hq-overlay > * {
   position: absolute;
-  left: 50%;
-  top: -12px;
-  transform: translateX(-50%);
-  background: var(--wood);
-  color: #fbeccb;
-  border: 2px solid #2b1a16;
-  clip-path: var(--notch);
-  box-shadow:
-    inset 0 2px 0 var(--wood-l),
-    inset 0 -2px 0 var(--wood-d);
-  padding: 3px 12px 4px;
+  left: 0;
+  top: 0;
+}
+/* 방(일터) 표식: 보이지 않는 작은 점 (자동 점검과 상태 클래스용. 크기가 0이면 '보이지 않음'으로 친다) */
+.room {
+  width: 2px;
+  height: 2px;
+}
+.hq-turn {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  display: flex;
+  gap: 6px;
+  z-index: 1300;
+}
+.hq-turn-btn {
   font-family: var(--px);
   font-size: 14px;
-  line-height: 16px;
+  line-height: 14px;
+  padding: 6px 10px 7px;
+  color: #2a1d14;
+  background: #e8c98e;
+  border: 2px solid #6e4a2c;
+  box-shadow: inset 0 -3px 0 #c9a46a;
+  cursor: pointer;
+}
+.hq-turn-btn:hover {
+  background: #f3d9a6;
+}
+.zone-tip {
+  display: none;
+  z-index: 1200;
+  font-family: var(--px);
+  font-size: 13px;
+  line-height: 14px;
+  color: #fff3d6;
+  background: rgba(42, 29, 20, 0.88);
+  border: 2px solid #6e4a2c;
+  padding: 3px 8px 4px;
   white-space: nowrap;
-  z-index: 7;
 }
-.room.active .room-label {
-  color: var(--gold);
-}
-.flame,
-.forge-fire {
-  position: absolute;
-  pointer-events: none;
-}
-.flame {
-  z-index: 4;
-}
-.forge-fire {
-  z-index: 1;
-}
-/* 시험장: 앱이 정해진 검사를 돌리는 동안 플라스크에서 거품이 오른다 */
-.bubble {
-  position: absolute;
-  width: 4px;
-  height: 4px;
-  background: #e8f6f7;
-  box-shadow: 0 0 0 2px #2f3b48;
-  opacity: 0;
-  pointer-events: none;
-}
-.room-testing.running .bubble {
-  animation: bubble-up 1.6s steps(8) infinite;
-}
-.room-testing.running .bubble.b1 {
-  animation-delay: 0.5s;
-}
-.room-testing.running .bubble.b2 {
-  animation-delay: 1s;
-}
-@keyframes bubble-up {
-  0% {
-    opacity: 0;
-    transform: translateY(0);
-  }
-  20% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-28px);
-  }
-}
-
-/* 집무실 */
-.gm {
-  position: absolute;
-  z-index: 2;
-}
-.gm canvas,
-.bell canvas,
-.lamp canvas {
+.zone-tip.show {
   display: block;
 }
+
+/* 길드장 */
 .gm-name {
-  position: absolute;
-  z-index: 4;
+  z-index: 15;
   font-family: var(--px);
   font-size: 12px;
   line-height: 14px;
@@ -786,20 +731,32 @@ dialog {
   background: var(--wood-d);
   border: 2px solid #2b1a16;
   padding: 1px 6px 2px;
+  white-space: nowrap;
+}
+.gm-name.alert {
+  animation: nudge-step 0.6s steps(2, jump-none) infinite;
+}
+/* 겹층 요소용 흔들림 (요소의 transform은 위치라서 translate 속성으로) */
+@keyframes nudge-step {
+  50% {
+    translate: 0 -2px;
+  }
 }
 .bell {
-  position: absolute;
-  z-index: 4;
+  z-index: 10;
   filter: saturate(0.4) brightness(0.85);
+  pointer-events: auto;
+}
+.bell canvas,
+.lamp canvas {
+  display: block;
 }
 .bell.ringing {
   filter: none;
 }
 .office-sign,
-.inn-sign {
-  position: absolute;
-  left: 300px;
-  top: 24px;
+.inn-sign,
+.checking-sign {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -811,45 +768,44 @@ dialog {
   padding: 4px 10px 6px;
   font-family: var(--px);
   font-size: 14px;
+  white-space: nowrap;
   opacity: 0;
   transition: opacity 0.3s steps(3);
-  z-index: 6;
-}
-.inn-sign {
-  left: 20px;
-  top: 20px;
+  z-index: 15;
 }
 .office-sign.show,
-.inn-sign.show {
+.inn-sign.show,
+.checking-sign.show {
   opacity: 1;
 }
 
-/* 감정소 도장 */
+/* 감정대 도장 */
 .stamp {
-  position: absolute;
-  left: 14px;
-  top: 16px;
-  transform: scale(0.6);
+  pointer-events: auto;
+  scale: 0.6;
   opacity: 0;
-  transition: all 0.3s steps(4);
+  transition:
+    opacity 0.3s steps(4),
+    scale 0.3s steps(4);
   border: 4px double currentColor;
-  padding: 4px 10px;
+  padding: 2px 8px 3px;
   text-align: center;
-  background: rgba(255, 250, 235, 0.85);
+  white-space: nowrap;
+  background: rgba(255, 250, 235, 0.9);
   font-family: var(--px);
-  z-index: 6;
+  z-index: 15;
 }
 .stamp.show {
   opacity: 1;
-  transform: scale(1);
+  scale: 1;
 }
 .stamp b {
   display: block;
-  font-size: 24px;
-  line-height: 26px;
+  font-size: 18px;
+  line-height: 20px;
 }
 .stamp small {
-  font-size: 12px;
+  font-size: 10px;
 }
 .stamp.pass {
   color: #2e7d32;
@@ -863,11 +819,10 @@ dialog {
 
 /* 시험장 */
 .flags {
-  position: absolute;
-  left: 140px;
-  top: 18px;
   display: flex;
   gap: 8px;
+  z-index: 13;
+  pointer-events: auto;
 }
 .flag {
   position: relative;
@@ -891,18 +846,16 @@ dialog {
   color: #c8d2da;
 }
 .lamp {
-  position: absolute;
-  right: 14px;
-  top: 14px;
+  z-index: 11;
+  pointer-events: auto;
 }
 .e2e-pins {
-  position: absolute;
-  left: 140px;
-  top: 100px;
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
-  max-width: 150px;
+  max-width: 180px;
+  z-index: 13;
+  pointer-events: auto;
 }
 .pin {
   font-family: var(--px);
@@ -918,54 +871,48 @@ dialog {
 .pin.fail {
   background: #c43a36;
 }
+.checking-sign {
+  font-size: 13px;
+  padding: 3px 8px 5px;
+}
+.checking-sign:not(.show) {
+  display: none;
+}
 
-/* 보물고 */
-.chests {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 180px;
-  height: 120px;
-}
-.chest {
-  position: absolute;
-  display: block;
-}
-.room-vault.celebrate .chest {
-  animation: hop-step 0.9s steps(2, jump-none) infinite;
-}
-.room-vault.celebrate .chest:nth-child(2n) {
-  animation-delay: 0.45s;
-}
+/* 주점: 의뢰 완료 축하 */
 @keyframes hop-step {
   50% {
-    transform: translateY(-6px);
+    translate: 0 -6px;
   }
 }
 .done-banner {
-  position: absolute;
-  top: 26px;
-  left: 30px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  z-index: 20;
+}
+.done-banner.show {
+  display: flex;
+}
+.done-title {
   display: none;
   gap: 8px;
   align-items: center;
   font-family: var(--px);
   font-size: 24px;
   color: var(--gold);
+  white-space: nowrap;
   text-shadow:
     2px 2px 0 #4a2e10,
     -2px 0 0 #4a2e10,
     0 -2px 0 #4a2e10;
-  z-index: 6;
 }
-.room-vault.celebrate .done-banner {
+.done-banner.finished .done-title {
   display: flex;
   animation: hop-step 1.2s steps(2, jump-none) infinite;
 }
 .pr-badge {
-  position: absolute;
-  left: 30px;
-  top: 74px;
   gap: 6px;
   align-items: center;
   background: var(--parch);
@@ -975,82 +922,54 @@ dialog {
   padding: 3px 8px 4px;
   font-family: var(--px);
   font-size: 12px;
+  white-space: nowrap;
   display: none;
-  z-index: 6;
 }
 .pr-badge.show {
   display: flex;
 }
 
-/* 접수대 */
-.quest-note {
+/* 무대 왼쪽 위: 의뢰 전체에 걸린 경고 */
+.hq-hud {
   position: absolute;
-  left: 22px;
-  top: 26px;
-  width: 104px;
-  max-height: 76px;
-  overflow: hidden;
-  background: #fbf3dc;
-  color: var(--ink);
-  font-size: 12px;
-  line-height: 1.3;
-  padding: 6px 6px 4px;
-  border: 2px solid #8a6a40;
-  box-shadow: inset 0 -3px 0 #e6d6ae;
-}
-.quest-note::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 0;
-  width: 4px;
-  height: 4px;
-  background: #d6455b;
-}
-.quest-note b {
-  display: block;
-  font-family: var(--px);
-  color: #8a3a12;
+  left: 12px;
+  top: 10px;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
 }
 .warn-sign {
-  position: absolute;
-  left: 10px;
-  top: 14px;
-  max-width: 290px;
+  max-width: 420px;
   gap: 6px;
   align-items: center;
   background: #fff1c1;
   color: #7a3b00;
   border: 2px solid #c77d00;
   clip-path: var(--notch);
-  font-size: 11px;
-  padding: 3px 6px;
+  font-size: 13px;
+  padding: 4px 8px;
   display: none;
-  z-index: 6;
 }
 .warn-sign.show {
   display: flex;
 }
 
-/* ---------- 길드원 ---------- */
+/* ---------- 길드원 겹층: 몸을 덮는 투명한 상자 (누르면 기록). 몸은 캔버스에 그린다 ----------
+   transform은 발 위치, 상자는 발에서 위로 76px, 아래로 2px */
 .agent {
-  position: absolute;
-  width: 84px;
-  height: 84px;
-  display: flex;
-  justify-content: center;
-  transition:
-    left 1.4s ease-in-out,
-    top 1.4s ease-in-out;
-  z-index: 5;
+  width: 40px;
+  height: 78px;
+  margin: -76px 0 0 -20px;
+  z-index: var(--z, 20);
+  pointer-events: auto;
   cursor: pointer;
-}
-.agent-body {
-  display: block;
 }
 .agent-name {
   position: absolute;
-  top: 80px;
+  bottom: 78px;
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
@@ -1064,10 +983,10 @@ dialog {
   padding: 1px 6px 2px;
   text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45);
 }
-/* 하는 일(파일, 명령): 머리 위에. 발밑에 두면 아래층 방의 명패에 가려졌다 */
+/* 하는 일(파일, 명령): 이름표 위에 */
 .agent-detail {
   position: absolute;
-  bottom: 90px;
+  bottom: 100px;
   left: 50%;
   transform: translateX(-50%);
   max-width: 170px;
@@ -1077,7 +996,7 @@ dialog {
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: 10px;
   color: #3b2a33;
-  background: rgba(251, 246, 234, 0.85);
+  background: rgba(251, 246, 234, 0.88);
   border: 2px solid var(--edge);
   padding: 0 4px;
 }
@@ -1086,13 +1005,13 @@ dialog {
 }
 .agent-icon {
   position: absolute;
-  top: -4px;
-  right: 2px;
+  left: 34px;
+  top: -10px;
   display: flex;
 }
 .agent-bubble {
   position: absolute;
-  bottom: 86px;
+  bottom: 102px;
   left: 50%;
   transform: translateX(-50%) scale(0.7);
   width: max-content;
@@ -1108,7 +1027,6 @@ dialog {
   transition:
     opacity 0.2s steps(2),
     transform 0.2s steps(2);
-  z-index: 10;
 }
 .agent-bubble::after {
   /* 계단 모양 꼬리 */
@@ -1124,15 +1042,15 @@ dialog {
 }
 /* 하는 일이 머리 위에 있으면 말풍선은 그 위로 */
 .agent:has(.agent-detail:not(:empty)) .agent-bubble {
-  bottom: 110px;
+  bottom: 124px;
 }
 .agent-bubble.show {
   opacity: 1;
   transform: translateX(-50%) scale(1);
 }
-/* 말하는 동안은 길드원을 방 명패·간판(z 6~7) 위로. .agent가 쌓임 맥락이라 말풍선만 올릴 수는 없다 */
+/* 말하는 동안은 길드원을 모든 표지 위로 */
 .agent:has(.agent-bubble.show) {
-  z-index: 8;
+  z-index: 1000;
 }
 .pose-resting .agent-icon {
   animation: zz 2s steps(4) infinite;
@@ -1140,10 +1058,6 @@ dialog {
 .pose-waiting .agent-icon,
 .pose-celebrating .agent-icon {
   animation: ring-step 0.6s steps(2, jump-none) infinite;
-}
-.pose-resting .agent-name,
-.pose-resting .agent-detail {
-  top: 84px;
 }
 .pose-resting .agent-name .duty,
 .pose-celebrating .agent-name .duty {
@@ -1165,14 +1079,12 @@ dialog {
 }
 
 /* 산출물 아이템 */
-.item {
-  position: absolute;
-  z-index: 20;
+.hq-overlay > .item {
+  z-index: 1100;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  pointer-events: none;
 }
 .item-label {
   font-family: var(--px);
@@ -2108,4 +2020,26 @@ tr.st-running td {
 /* 지우기처럼 되돌릴 수 없는 버튼은 저장·닫기에서 떨어뜨려 오른쪽 끝에 */
 .buttons .push-left {
   margin-left: auto;
+}
+
+/* ---------- 본부 화면 미리보기 (hq-preview.html, 개발용) ---------- */
+body.hq-preview {
+  margin: 0;
+  padding: 10px;
+  background: var(--bg, #2a2036);
+}
+.hq-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.hq-preview-bar .on {
+  outline: 2px solid var(--gold);
+}
+.hq-preview-box {
+  width: min(100%, 1000px);
+}
+.hq-preview-box .hq-view {
+  max-height: none;
 }

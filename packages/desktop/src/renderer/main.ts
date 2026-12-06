@@ -394,7 +394,7 @@ async function select(runId: string | null): Promise<void> {
     state.detail = null;
     state.scene = initialScene();
     logEvents = [];
-    view.reset(state.scene, null);
+    view.reset(state.scene);
     renderBanner();
     renderHead();
     return;
@@ -406,7 +406,7 @@ async function select(runId: string | null): Promise<void> {
     logEvents = events;
     const r = d.run;
     state.scene = buildScene(initialScene({ runId, roles: r.config.roles }), events);
-    view.reset(state.scene, r.goal);
+    view.reset(state.scene);
     applyGateTab(d);
     renderBanner();
     renderHead();
@@ -618,7 +618,7 @@ async function boot(): Promise<void> {
 
 layout();
 api.onPush(onPush);
-view.reset(state.scene, null);
+view.reset(state.scene);
 renderBanner();
 renderHead();
 void boot();
