@@ -1849,6 +1849,13 @@ tr.st-running td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ledger-project {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
 /* 길드원 상태·길드 설정 버튼은 한 줄로, 자리가 모자라면 표시(가짜 길드원 모드)가 다음 줄로 */
 .side-foot > * {
   white-space: nowrap;

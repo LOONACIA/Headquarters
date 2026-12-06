@@ -95,6 +95,11 @@ describe('실패 항목 뽑기', () => {
     ]);
     // 테스트 실패가 아닌 "Failed ..." 줄은 시간 표시가 없으면 잡지 않는다
     expect(extractFailures('  Failed to connect to the test host').parsed).toBe(false);
+    // Microsoft.Testing.Platform 실행기: 요약 줄("  failed: 1", "실패: 1")은 잡지 않는다
+    const mtpEn = 'failed Fails_on_purpose (13ms)\n  Assert.AreEqual failed.\nTest run summary: Failed!\n  failed: 1\n  succeeded: 1';
+    expect(extractFailures(mtpEn).failures).toEqual(['test: Fails_on_purpose']);
+    const mtpKo = '실패 Fails_on_purpose (16ms)\n실패 Slow_one (1s 015ms)\n테스트 실행 요약: 실패!\n  실패: 2\n  성공: 1';
+    expect(extractFailures(mtpKo).failures).toEqual(['test: Fails_on_purpose', 'test: Slow_one']);
   });
 
   it('알아볼 수 없는 출력', () => {

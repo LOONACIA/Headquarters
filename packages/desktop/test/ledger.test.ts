@@ -7,6 +7,7 @@ const ev = (ts: number, event: HqEvent): StoredEvent => ({ id: ts, runId: 'r', t
 
 const row = (o: Partial<LedgerRow>): LedgerRow => ({
   runId: 'r1',
+  project: '샘플',
   goal: '의뢰',
   status: 'done',
   createdAt: '2026-12-06T00:00:00.000Z',
@@ -70,7 +71,7 @@ describe('장부', () => {
 
   it('CSV: BOM, 쉼표와 따옴표가 든 목표는 따옴표로 감싼다', () => {
     const csv = ledgerCsv([row({ goal: '목록, "인기" 배지\n둘째 줄' })]);
-    expect(csv.startsWith('﻿runId,goal,status')).toBe(true);
+    expect(csv.startsWith('﻿runId,project,goal,status')).toBe(true);
     expect(csv).toContain('"목록, ""인기"" 배지\n둘째 줄"');
     expect(csv.trim().split('\r\n')[1]?.endsWith(',60,1,0,0.5000')).toBe(true);
     expect(csv).toContain(',implAttempts,mainMerges,verifyRounds,');

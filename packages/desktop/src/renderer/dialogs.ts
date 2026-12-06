@@ -354,7 +354,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
         h(
           'table',
           { class: 'grid' },
-          h('thead', null, h('tr', null, ['접수', '의뢰', '결과', '기준', '설계·구현·감정', '결재', '일한 시간', '기다림', '비용'].map((x) => h('th', null, x)))),
+          h('thead', null, h('tr', null, ['접수', '의뢰', ...(project ? [] : ['거래처']), '결과', '기준', '설계·구현·감정', '결재', '일한 시간', '기다림', '비용'].map((x) => h('th', null, x)))),
           h(
             'tbody',
             null,
@@ -365,6 +365,8 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
                 // 같은 날 붙인 의뢰가 많아 시각까지 (예: 12. 6. 10:06)
                 h('td', { class: 'mono' }, new Date(r.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })),
                 h('td', { class: 'ledger-goal' }, goalHeadline(r.goal, 40)),
+                // 모든 거래처를 볼 때만: 어느 거래처의 의뢰인지
+                project ? null : h('td', { class: 'ledger-project', title: r.project }, r.project),
                 h('td', null, STATUS_TEXT[r.status] ?? r.status),
                 h('td', null, r.criteria ? `${r.criteria.pass}/${r.criteria.total}` : '-'),
                 h('td', { title: `설계 ${r.designRounds}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''} · 구현 ${r.implAttempts}회 · 감정 ${r.verifyRounds}회차${r.mainMerges ? ` · 기본 브랜치 합침 ${r.mainMerges}번` : ''}` }, `${r.designRounds}·${r.implAttempts}·${r.verifyRounds}${r.designReturns ? ' ↩' : ''}${r.mainMerges ? ' ⇄' : ''}`),

@@ -4,6 +4,8 @@ import type { RunStatus, Stage, StoredEvent } from '@hq/core';
 
 export interface LedgerRow {
   runId: string;
+  /** 거래처 이름 */
+  project: string;
   goal: string;
   status: RunStatus;
   createdAt: string;
@@ -132,7 +134,7 @@ export function ledgerTotals(rows: readonly LedgerRow[]): LedgerTotals {
 
 /** 장부를 CSV로 (엑셀에서 한글이 깨지지 않게 BOM을 붙인다) */
 export function ledgerCsv(rows: readonly LedgerRow[]): string {
-  const head = ['runId', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
+  const head = ['runId', 'project', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
   const cell = (v: unknown) => {
     const s = v === null || v === undefined ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -140,6 +142,7 @@ export function ledgerCsv(rows: readonly LedgerRow[]): string {
   const lines = rows.map((r) =>
     [
       r.runId,
+      r.project,
       r.goal,
       r.status,
       r.createdAt,

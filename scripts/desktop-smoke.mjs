@@ -329,11 +329,20 @@ lint=node -e "process.exit(0)"`);
   );
   const syncedRow = await page.locator('dialog .ledger-row:has-text("여관에서 쉬었다가")').innerText();
   check('장부: 기본 브랜치와 합치다 푼 충돌은 구현 횟수에 넣지 않고 ⇄로 표시', /1·1·2 ⇄/.test(syncedRow), syncedRow.replace(/\s+/g, ' '));
+  // 모든 거래처를 볼 때만 거래처 칸 (한 거래처만 볼 때는 제목에 있으니 뺀다)
+  const oneProject = (await page.locator('dialog .ledger-project').count()) === 0;
   await shot(page, 'ledger');
   await page.click('dialog .ledger-row:has-text("내용을 빠뜨리는")');
   await page.waitForSelector('dialog', { state: 'detached' });
   await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('내용을 빠뜨리는'));
   check('장부: 줄을 누르면 그 의뢰로 감', true);
+  // 모든 거래처로 바꿔 열면 줄마다 거래처 이름 (한 거래처만 볼 때는 제목에 있으니 칸을 빼 둠)
+  await page.selectOption('.side-filter select', '');
+  await page.click('#ledger');
+  await page.waitForSelector('dialog.wide .ledger-project');
+  const projectCells = await page.locator('dialog .ledger-project').allInnerTexts();
+  check('장부: 모든 거래처를 볼 때만 줄마다 거래처 이름', oneProject && projectCells.length === 8 && projectCells.every((t) => t === '샘플 저장소') && /장부 · 모든 거래처/.test(await page.locator('dialog.wide').innerText()), `한 거래처일 때 칸 없음=${oneProject} · ${projectCells.length}칸`);
+  await page.click('dialog.wide button:has-text("닫기")');
 
   log('앱을 닫습니다');
   const closing = Date.now();

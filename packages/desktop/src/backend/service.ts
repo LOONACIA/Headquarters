@@ -155,12 +155,14 @@ export class HqService {
       'projects.ledger': ({ projectId }) => {
         const runs = o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: 1000 }).filter((r) => r.kind === 'pipeline').reverse();
         const now = Date.now();
+        const names = new Map(o.store.listProjects().map((p) => [p.id, p.name]));
         return runs.map((run): LedgerRow => {
           const m = runMetrics(o.store, run);
           const known = m.agents.filter((a) => a.costUsd !== null);
           const merges = mainMergeCounts(o.store.listStages(run.id));
           return {
             runId: run.id,
+            project: names.get(run.projectId) ?? run.projectId,
             goal: run.goal,
             status: run.status,
             createdAt: run.createdAt,

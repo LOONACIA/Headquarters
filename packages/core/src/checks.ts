@@ -61,6 +61,8 @@ const RULES: Rule[] = [
   { re: /^(.+?)(?:\(\d+,\d+\)|:\d+:\d+)\s*[:-]\s*error (TS\d+): (.*)$/, sig: (m) => `tsc: ${m[1]} ${m[2]} ${m[3]}` },
   // dotnet test (VSTest: xUnit, NUnit, MSTest): "  Failed 이름 [12 ms]", 한국어 SDK는 "  실패 이름 [12 ms]"
   { re: /^\s+(?:Failed|실패) (\S.*?) \[[^\]]*\]\s*$/, sig: (m) => `test: ${m[1]}` },
+  // dotnet test (Microsoft.Testing.Platform: MSTest·xUnit v3 등의 새 실행기): "failed 이름 (13ms)", 한국어 SDK는 "실패 이름 (16ms)"
+  { re: /^\s*(?:failed|실패) (\S.*?) \((?:\d+(?:\.\d+)?\s*(?:h|m|s|ms)\s*)+\)\s*$/, sig: (m) => `test: ${m[1]}` },
   // MSBuild (C# 컴파일러, NuGet 등): "src/A.cs(25,20): error CS0103: 메시지 [C:\...\A.csproj]", "A.csproj : error NU1101: 메시지"
   // 메시지는 SDK 언어로 나온다. 끝의 [프로젝트 경로]는 같은 오류를 프로젝트마다 다시 적는 표시라 뺀다
   { re: /^(.+?)(?:\(\d+,\d+(?:,\d+,\d+)?\))?\s*:\s*(?:fatal )?error ([A-Z]{2,}\d{3,})\s*:\s*(.*?)(?:\s+\[[^\]]+\])?\s*$/, sig: (m) => `build: ${(m[1] ?? '').trim()} ${m[2]} ${m[3]}` },
