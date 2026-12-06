@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanEnv, killTree } from '../proc.js';
+import { decodeOutput, LineDecoder } from '../text.js';
 
 export class AppWindowError extends Error {
   override name = 'AppWindowError';
@@ -190,16 +191,20 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   writeFileSync(script, `﻿${SCRIPT}`, 'utf8');
   const log = createWriteStream(o.logFile);
   log.write(`$ ${o.command}\n`);
+  // 앱 출력은 시스템 코드 페이지일 수 있다 (cmd의 echo 등). 로그는 UTF-8로 남긴다
   let tail = '';
-  const onData = (d: Buffer) => {
-    log.write(d);
-    tail = (tail + d.toString('utf8')).slice(-TAIL);
+  const write = (text: string) => {
+    if (!text) return;
+    log.write(text);
+    tail = (tail + text).slice(-TAIL);
   };
+  const appOut = new LineDecoder();
+  const appErr = new LineDecoder();
   const env = o.env ?? cleanEnv(process.env);
   // 콘솔 창은 숨긴다. GUI 앱의 창은 숨김이 넘어가지 않는다 (cmd가 자식에게 STARTUPINFO를 물려주지 않음)
   const app = spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${o.command}"`], { cwd: o.cwd, env, windowsHide: true, windowsVerbatimArguments: true });
-  app.stdout?.on('data', onData);
-  app.stderr?.on('data', onData);
+  app.stdout?.on('data', (d: Buffer) => write(appOut.push(d)));
+  app.stderr?.on('data', (d: Buffer) => write(appErr.push(d)));
   app.stdin?.end();
   let exited: { code: number | null; error?: string } | undefined;
   app.on('error', (e) => (exited = { code: null, error: e.message }));
@@ -210,10 +215,11 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-RootPid', String(app.pid ?? 0), '-TimeoutMs', String(o.timeoutMs), '-SettleMs', String(o.settleMs ?? 2_000), '-Out', o.outFile],
     { windowsHide: true },
   );
-  let out = '';
-  let err = '';
-  ps.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
-  ps.stderr.on('data', (d: Buffer) => (err += d.toString('utf8')));
+  const outBufs: Buffer[] = [];
+  const errBufs: Buffer[] = [];
+  let spawnError = '';
+  ps.stdout.on('data', (d: Buffer) => outBufs.push(d));
+  ps.stderr.on('data', (d: Buffer) => errBufs.push(d));
   const onAbort = () => {
     if (ps.pid !== undefined) void killTree(ps.pid);
   };
@@ -224,7 +230,7 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   try {
     await new Promise<void>((resolve) => {
       ps.on('error', (e) => {
-        err += e.message;
+        spawnError = e.message;
         resolve();
       });
       ps.on('close', () => resolve());
@@ -233,6 +239,8 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
     clearTimeout(hard);
     o.signal?.removeEventListener('abort', onAbort);
     if (!exited && app.pid !== undefined) await killTree(app.pid);
+    write(appOut.end());
+    write(appErr.end());
     await new Promise<void>((r) => log.end(`\n[앱 종료]\n`, () => r()));
   }
   if (o.signal?.aborted) {
@@ -240,6 +248,8 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
     e.name = 'AbortError';
     throw e;
   }
+  const out = decodeOutput(Buffer.concat(outBufs));
+  const err = decodeOutput(Buffer.concat(errBufs)) + spawnError;
   const line = out.trim().split(/\r?\n/).filter((l) => l.startsWith('{')).pop();
   let r: ScriptResult | undefined;
   try {

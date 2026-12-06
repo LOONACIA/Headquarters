@@ -102,6 +102,85 @@ describe('실패 항목 뽑기', () => {
     expect(extractFailures(mtpKo).failures).toEqual(['test: Fails_on_purpose', 'test: Slow_one']);
   });
 
+  it('Python unittest: 실패 줄의 테스트 이름으로 비교하고 요약 줄 "FAILED (failures=N)"은 잡지 않는다', () => {
+    // Python 3.12에서 받은 출력 (한글 이름)
+    const out = [
+      'F.',
+      '======================================================================',
+      'FAIL: test_합계 (tests.test_cart.장바구니Test.test_합계)',
+      '----------------------------------------------------------------------',
+      'AssertionError: 2 != 3 : 합계가 틀림',
+      '======================================================================',
+      'ERROR: tests.test_missing (unittest.loader._FailedTest.tests.test_missing)',
+      'ERROR: test_old (tests.test_cart.OldStyle)',
+      'FAILED (failures=1, errors=2)',
+    ].join('\r\n');
+    expect(extractFailures(out).failures).toEqual([
+      'test: tests.test_cart.OldStyle.test_old',
+      'test: tests.test_cart.장바구니Test.test_합계',
+      'test: unittest.loader._FailedTest.tests.test_missing',
+    ]);
+  });
+
+  it('Gradle, Maven Surefire, CTest, Pester', () => {
+    const out = [
+      'CartTest > adds() FAILED',
+      '    org.opentest4j.AssertionFailedError at CartTest.java:12',
+      '> Task :test FAILED',
+      '[ERROR] com.example.CartTest.total -- Time elapsed: 0.012 s <<< FAILURE!',
+      '[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.05 s <<< FAILURE! -- in com.example.CartTest',
+      'rounds(com.example.CartTest)  Time elapsed: 0.01 sec  <<< ERROR!',
+      'The following tests FAILED:',
+      '\t  2 - cart_tests (Failed)',
+      '\t  3 - slow_tests (Timeout)',
+      '[-] Cart.합계를 계산한다 12ms (10ms|2ms)',
+      '[+] Cart.비었을 때 3ms (2ms|1ms)',
+    ].join('\n');
+    expect(extractFailures(out).failures).toEqual([
+      'test: Cart.합계를 계산한다',
+      'test: CartTest > adds()',
+      'test: cart_tests',
+      'test: com.example.CartTest.total',
+      'test: rounds(com.example.CartTest)',
+      'test: slow_tests',
+    ]);
+  });
+
+  it('컴파일·정적 검사 오류: gcc, javac, mypy, Maven, go, rustc, MSVC, ruff (위치는 뺀다)', () => {
+    const wt = 'C:/hq/wt';
+    const out = [
+      'src/cart.c:12:5: error: use of undeclared identifier \'x\'',
+      'src/Cart.java:12: error: cannot find symbol',
+      'app/cart.py:3: error: Incompatible return value type (got "str", expected "int")  [return-value]',
+      `[ERROR] /${wt}/src/main/java/App.java:[12,5] cannot find symbol`,
+      './cart.go:12:5: undefined: total',
+      '    cart_test.go:20: got 2, want 3',
+      'error[E0425]: cannot find value `x` in this scope',
+      ' --> src/main.rs:2:5',
+      'error: could not compile `cart` (bin "cart") due to 1 previous error',
+      'src\\cart.cpp(12): error C2065: \'x\': undeclared identifier',
+      'app/cart.py:1:8: F401 [*] `os` imported but unused',
+      'src/cart.c:3:1: warning: unused variable',
+    ].join('\n');
+    expect(extractFailures(out, wt).failures).toEqual([
+      'build: ./cart.go undefined: total',
+      'build: app/cart.py Incompatible return value type (got "str", expected "int") [return-value]',
+      'build: rust[E0425] cannot find value `x` in this scope',
+      'build: src/Cart.java cannot find symbol',
+      "build: src/cart.c use of undeclared identifier 'x'",
+      "build: src/cart.cpp C2065 'x': undeclared identifier",
+      'build: src/main/java/App.java cannot find symbol',
+      'lint: app/cart.py F401 `os` imported but unused',
+    ]);
+  });
+
+  it('기준선 비교: unittest에서 원래 실패하던 테스트가 고쳐지고 다른 테스트가 실패하면 새 실패로 본다 (개수가 같아도)', () => {
+    const before = 'FAIL: test_a (t.T.test_a)\nFAILED (failures=1)';
+    const after = 'FAIL: test_b (t.T.test_b)\nFAILED (failures=1)';
+    const mk = (out: string): CheckOutcome => ({ name: 'test', command: 'python -m unittest', exitCode: 1, timedOut: false, ...extractFailures(out), tail: '', durationMs: 1, logFile: '' });
+    expect(judgeCheck(mk(after), mk(before))).toMatchObject({ passed: false, newFailures: ['test: t.T.test_b'] });
+  });
+
   it('알아볼 수 없는 출력', () => {
     expect(extractFailures('Error: something broke\n    at foo (a.js:1:1)')).toEqual({ failures: [], parsed: false });
   });

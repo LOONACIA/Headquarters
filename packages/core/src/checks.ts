@@ -51,8 +51,18 @@ const RULES: Rule[] = [
   { re: /^\s*[✖✕×✗] (?!.*:\s*$)(.+)$/, sig: (m) => `test: ${m[1]}` },
   // jest, vitest 파일 단위
   { re: /^\s*FAIL\s+(\S.*)$/, sig: (m) => `file: ${m[1]}` },
-  // pytest
-  { re: /^(?:FAILED|ERROR) (\S+)/, sig: (m) => `test: ${m[1]}` },
+  // pytest: "FAILED tests/test_a.py::test_x - AssertionError" (unittest의 요약 줄 "FAILED (failures=1)"은 뺀다)
+  { re: /^(?:FAILED|ERROR) (?!\()(\S+)/, sig: (m) => `test: ${m[1]}` },
+  // Python unittest: "FAIL: test_합계 (tests.test_cart.CartTest.test_합계)", 3.10 이하는 "(tests.test_cart.CartTest)"
+  { re: /^(?:FAIL|ERROR): (\S+) \(([^)]+)\)/, sig: (m) => `test: ${(m[2] ?? '').endsWith(`.${m[1]}`) ? m[2] : `${m[2]}.${m[1]}`}` },
+  // Gradle: "CartTest > adds() FAILED"
+  { re: /^(\S.*?) > (.+?) FAILED\s*$/, sig: (m) => `test: ${m[1]} > ${m[2]}` },
+  // Maven Surefire 3.x "[ERROR] com.example.CartTest.adds -- Time elapsed: 0.01 s <<< FAILURE!", 2.x "adds(com.example.CartTest)  Time elapsed: 0.01 sec  <<< FAILURE!"
+  { re: /^(?:\[ERROR\]\s+)?(\S+?)\s+(?:--\s+)?Time elapsed:.*<<<\s*(?:FAILURE|ERROR)!/, sig: (m) => `test: ${m[1]}` },
+  // CTest: "The following tests FAILED:" 아래 "  1 - cart_tests (Failed)"
+  { re: /^\s*\d+ - (\S.*?) \((?:Failed|Not Run|Timeout|SEGFAULT|Exception|Subprocess aborted|Child aborted)\)\s*$/, sig: (m) => `test: ${m[1]}` },
+  // Pester 5: "[-] Cart.합계를 계산한다 12ms (10ms|2ms)"
+  { re: /^\s*\[-\] (.+?)(?:\s+\d+(?:\.\d+)?m?s(?:\s+\([^)]*\))?)?\s*$/, sig: (m) => `test: ${m[1]}` },
   // go test
   { re: /^\s*--- FAIL: (\S+)/, sig: (m) => `test: ${m[1]}` },
   // cargo test
@@ -65,7 +75,18 @@ const RULES: Rule[] = [
   { re: /^\s*(?:failed|실패) (\S.*?) \((?:\d+(?:\.\d+)?\s*(?:h|m|s|ms)\s*)+\)\s*$/, sig: (m) => `test: ${m[1]}` },
   // MSBuild (C# 컴파일러, NuGet 등): "src/A.cs(25,20): error CS0103: 메시지 [C:\...\A.csproj]", "A.csproj : error NU1101: 메시지"
   // 메시지는 SDK 언어로 나온다. 끝의 [프로젝트 경로]는 같은 오류를 프로젝트마다 다시 적는 표시라 뺀다
-  { re: /^(.+?)(?:\(\d+,\d+(?:,\d+,\d+)?\))?\s*:\s*(?:fatal )?error ([A-Z]{2,}\d{3,})\s*:\s*(.*?)(?:\s+\[[^\]]+\])?\s*$/, sig: (m) => `build: ${(m[1] ?? '').trim()} ${m[2]} ${m[3]}` },
+  // MSVC(C++)는 위치가 "(12)"처럼 줄만 있을 수 있고 코드가 "C2065"처럼 한 글자로 시작한다
+  { re: /^(.+?)(?:\(\d+(?:,\d+){0,3}\))?\s*:\s*(?:fatal )?error ([A-Z]+\d{3,})\s*:\s*(.*?)(?:\s+\[[^\]]+\])?\s*$/, sig: (m) => `build: ${(m[1] ?? '').trim()} ${m[2]} ${m[3]}` },
+  // Maven 컴파일 오류: "[ERROR] /C:/w/src/main/java/App.java:[12,5] cannot find symbol"
+  { re: /^\[ERROR\] \/?(.+?\.(?:java|kt|scala|groovy)):\[\d+(?:,\d+)?\] (.*)$/, sig: (m) => `build: ${m[1]} ${m[2]}` },
+  // ruff·flake8: "src/a.py:1:8: F401 [*] `os` imported but unused"
+  { re: /^(.+?\.pyi?):\d+:\d+: ([A-Z]{1,3}\d{1,4})(?: \[\*\])? (.*)$/, sig: (m) => `lint: ${m[1]} ${m[2]} ${m[3]}` },
+  // go build·vet: "./cart.go:12:5: undefined: x" (go test의 실패 메시지는 들여쓰기돼 있어 잡지 않는다)
+  { re: /^(\.{0,2}\/?[\w./-]+\.go):\d+(?::\d+)?: (.*)$/, sig: (m) => `build: ${m[1]} ${m[2]}` },
+  // gcc·clang·javac·mypy: "src/a.c:3:5: error: 메시지", "App.java:12: error: 메시지", "a.py:3: error: 메시지  [code]"
+  { re: /^(.+?):\d+(?::\d+)?:\s*(?:fatal )?error:\s*(.*)$/, sig: (m) => `build: ${m[1]} ${m[2]}` },
+  // rustc·cargo: "error[E0425]: cannot find value `x` in this scope" (위치는 다음 줄에 온다). 개수가 든 요약 줄은 뺀다
+  { re: /^error(\[E\d+\])?: (?!could not compile|aborting due to|test failed|failed to run|Recipe )(.+)$/, sig: (m) => `build: rust${m[1] ?? ''} ${m[2]}` },
 ];
 
 /** eslint stylish 형식: 파일 줄 다음에 "  12:5  error  메시지  규칙" */

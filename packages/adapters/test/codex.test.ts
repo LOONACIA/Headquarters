@@ -2,12 +2,33 @@ import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { codexArgs, codexState, decideCodex, findRollout, findUserSkillFiles, parseCodex, readRollout } from '@hq/adapters';
+import { codexArgs, codexEnv, codexState, decideCodex, findRollout, findUserSkillFiles, parseCodex, readRollout } from '@hq/adapters';
 import type { ProcExit } from '@hq/core';
 import { fixture, fixtureLines, replay, request } from './helpers.js';
 
 const cleanExit: ProcExit = { code: 0, signal: null, durationMs: 1, timedOut: false, cancelled: false, stderrTail: '', warnings: [] };
 const implement = (o = {}) => request({ role: 'implement', access: 'workspace-write', ...o });
+
+describe('codexEnv (Windows 샌드박스 안의 git과 PowerShell)', () => {
+  it('작업 사본만 git safe.directory로 알리고, 사용자의 실행 정책을 넘긴다', () => {
+    expect(codexEnv('C:\\hq\\worktrees\\p\\run1', {}, 'RemoteSigned', 'win32')).toEqual({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'safe.directory',
+      GIT_CONFIG_VALUE_0: 'C:/hq/worktrees/p/run1',
+      PSExecutionPolicyPreference: 'RemoteSigned',
+    });
+  });
+
+  it('이미 있는 GIT_CONFIG 설정 뒤에 붙이고, 사용자가 정한 프로세스 정책이나 설정이 없으면 건드리지 않는다', () => {
+    const base = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: '1', GIT_CONFIG_KEY_1: 'c.d', GIT_CONFIG_VALUE_1: '2', PSExecutionPolicyPreference: 'AllSigned' };
+    expect(codexEnv('D:\\wt', base, 'RemoteSigned', 'win32')).toEqual({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_2: 'safe.directory', GIT_CONFIG_VALUE_2: 'D:/wt' });
+    expect(codexEnv('D:\\wt', {}, null, 'win32')).not.toHaveProperty('PSExecutionPolicyPreference');
+  });
+
+  it('Windows가 아니면 아무것도 넣지 않는다 (샌드박스가 같은 사용자로 돈다)', () => {
+    expect(codexEnv('/w', {}, 'RemoteSigned', 'linux')).toEqual({});
+  });
+});
 
 describe('codexArgs', () => {
   const ctx = { userSkillFiles: ['C:\\Users\\u\\.agents\\skills\\orca-cli\\SKILL.md'], schemaFile: 'C:\\logs\\codex.schema.json', lastFile: 'C:\\logs\\codex.last.json' };

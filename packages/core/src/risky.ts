@@ -8,6 +8,17 @@ const RISKY = [
   /(^|\/)obj\/project\.assets\.json$/i, // .NET 복원 결과
   /(^|\/)(\.vs|TestResults)\//i, // Visual Studio 작업 파일, 테스트 결과
   /\.(csproj|vbproj|fsproj|sln)\.user$/i, // Visual Studio 사용자별 설정
+  /(^|\/)(__pycache__|\.venv|venv|\.tox|[^/]+\.egg-info)\//i, // Python 실행·설치 결과물
+  /\.py[cod]$/i, // Python 바이트코드
+  /(^|\/)\.[\w-]*cache\//i, // 도구 캐시: .pytest_cache, .mypy_cache, .ruff_cache, .gradle 밖의 .cache, 샌드박스에서 우회로 만든 .uv-cache 등
+  /(^|\/)\.gradle\//i, // Gradle 작업 폴더
+  /(^|\/)target\/(debug|release|classes|test-classes|surefire-reports|maven-status|[^/]+\.(jar|war))(\/|$)/i, // Rust·Maven 빌드 결과물
+  /\.class$/i, // Java 바이트코드
+  /(^|\/)(CMakeFiles|cmake-build-[^/]+)\/|(^|\/)CMakeCache\.txt$/i, // CMake 생성물
+  /\.(obj|pdb|ilk|idb|ipch|tlog)$/i, // MSVC 중간 파일
+  /(^|\/)(x64|x86|ARM64|Win32)\/(debug|release)\//i, // Visual Studio C++ 빌드 결과물 (솔루션 바로 아래)
+  /(^|\/)Library\/(ScriptAssemblies|PackageCache|Artifacts|Bee)\//, // Unity 생성물
+  /(^|\/)\.idea\/(workspace\.xml|tasks\.xml|shelf\/)/i, // JetBrains 사용자별 설정
 ];
 
 export function riskyFiles(files: readonly string[]): string[] {

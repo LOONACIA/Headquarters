@@ -1,4 +1,5 @@
 // Codex 어댑터 (설계 4.2절 구현 단계, spikes S3·S9·S9-B).
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -294,6 +295,40 @@ export async function decideCodex(
   return { outcome: 'ok', ...meta };
 }
 
+const POLICIES = new Set(['restricted', 'allsigned', 'remotesigned', 'unrestricted', 'bypass']);
+
+/**
+ * 사용자에게 설정된 PowerShell 실행 정책 (CurrentUser, 없으면 LocalMachine). Windows가 아니거나 설정이 없으면 null.
+ * 그룹 정책은 프로세스 범위보다 앞서므로 따로 볼 필요가 없다.
+ */
+export function userExecutionPolicy(): string | null {
+  if (process.platform !== 'win32') return null;
+  for (const hive of ['HKCU', 'HKLM']) {
+    const r = spawnSync('reg', ['query', `${hive}\\SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell`, '/v', 'ExecutionPolicy'], { encoding: 'utf8', windowsHide: true });
+    const value = /ExecutionPolicy\s+REG_SZ\s+(\w+)/i.exec(r.stdout ?? '')?.[1];
+    if (value && POLICIES.has(value.toLowerCase())) return value;
+  }
+  return null;
+}
+
+/**
+ * Codex Windows 샌드박스 안의 명령이 사용자 터미널처럼 돌게 하는 환경 변수 (.NET 시험 뒤 확인).
+ * - git: 샌드박스 계정은 작업 사본의 소유자가 아니라서 "dubious ownership"으로 멈춘다. 이 작업 사본만 safe.directory로 알린다.
+ *   환경 변수 설정(GIT_CONFIG_*)은 명령줄 `-c`와 같은 범위라 safe.directory가 먹는다.
+ * - PowerShell: 샌드박스 안에서는 실행 정책을 읽지 못해 Restricted가 되어 npm.ps1과 프로젝트의 .ps1 스크립트가 막힌다.
+ *   사용자에게 설정된 정책을 그대로 넘긴다. 사용자가 이미 프로세스 정책을 정했으면 그것을 따른다.
+ */
+export function codexEnv(cwd: string, base: NodeJS.ProcessEnv, executionPolicy: string | null, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (platform !== 'win32') return {};
+  const n = Number.parseInt(base.GIT_CONFIG_COUNT ?? '0', 10) || 0;
+  return {
+    GIT_CONFIG_COUNT: String(n + 1),
+    [`GIT_CONFIG_KEY_${n}`]: 'safe.directory',
+    [`GIT_CONFIG_VALUE_${n}`]: cwd.replaceAll('\\', '/'),
+    ...(executionPolicy && !base.PSExecutionPolicyPreference ? { PSExecutionPolicyPreference: executionPolicy } : {}),
+  };
+}
+
 export interface CodexAdapterOptions {
   /** 기본: node + `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js` */
   launch?: Launch;
@@ -301,10 +336,13 @@ export interface CodexAdapterOptions {
   /** 사용자 스킬 폴더. 기본: `~/.agents/skills`, `$CODEX_HOME/skills` */
   userSkillRoots?: readonly string[];
   baseEnv?: NodeJS.ProcessEnv;
+  /** 테스트용. 기본은 레지스트리에서 읽은 사용자 정책 */
+  executionPolicy?: string | null;
 }
 
 export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdapter {
   const launch = options.launch ?? { command: process.execPath, args: [defaultCodexJs()] };
+  let policy = options.executionPolicy;
   const codexHome = options.codexHome ?? defaultCodexHome();
   const skillRoots = options.userSkillRoots ?? [path.join(os.homedir(), '.agents', 'skills'), path.join(codexHome, 'skills')];
   return {
@@ -333,6 +371,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
         launch,
         args,
         ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}),
+        envOverrides: codexEnv(req.cwd, options.baseEnv ?? process.env, policy === undefined ? (policy = userExecutionPolicy()) : policy),
         stdin: req.prompt,
         files,
         state: codexState(),

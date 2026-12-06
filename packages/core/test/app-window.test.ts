@@ -38,7 +38,7 @@ describe('데스크톱 앱 첫 화면 (엔진)', () => {
     expect(win.calls[0]).toMatchObject({ command: 'dotnet run --project src/App --no-build', cwd: r.worktreePath, timeoutMs: 60_000 });
     const shot = win.calls[0]!.outFile;
     expect(shot.startsWith(h.engine.paths.run(run.id).root)).toBe(true);
-    // 앱 데이터 폴더는 run 폴더 안의 빈 폴더 (사용자의 실제 데이터를 건드리지 않게)
+    // 앱 데이터 폴더 환경 변수는 run 폴더 안의 빈 폴더 (환경 변수를 직접 읽는 앱만 따른다)
     const env = win.calls[0]!.env ?? {};
     for (const key of ['APPDATA', 'LOCALAPPDATA']) {
       expect(env[key]?.startsWith(h.engine.paths.run(run.id).root)).toBe(true);

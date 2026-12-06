@@ -1333,7 +1333,8 @@ export class Engine {
     const rel = (f: string) => path.relative(runRoot, f).replaceAll('\\', '/');
     const outFile = path.join(dir, `window-s${stage.id}.png`);
     const logFile = path.join(dir, `app-s${stage.id}.log`);
-    // 앱 데이터 폴더는 회차마다 빈 폴더로: 감정 전의 코드가 사용자의 실제 데이터를 읽거나 고치지 않게 (처음 실행한 화면)
+    // 앱 데이터 폴더 환경 변수는 회차마다 빈 폴더로. 이 환경 변수를 직접 읽는 앱(Node·Python 스크립트 등)만 따른다.
+    // .NET(GetFolderPath)·Electron(app.getPath)·Win32(SHGetKnownFolderPath)는 실제 폴더를 쓴다 (2026-12-06 확인, 프롬프트와 설정 안내에 적음)
     const appData = path.join(dir, `appdata-s${stage.id}`);
     mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
     mkdirSync(path.join(appData, 'Local'), { recursive: true });

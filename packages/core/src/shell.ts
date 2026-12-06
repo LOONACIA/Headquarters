@@ -5,6 +5,7 @@ import { createWriteStream, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DescendantWatch } from './orphans.js';
 import { cleanEnv, killTree } from './proc.js';
+import { LineDecoder } from './text.js';
 
 export interface ShellResult {
   exitCode: number | null;
@@ -21,6 +22,14 @@ export interface ShellResult {
 
 const TAIL = 8_192;
 
+/**
+ * 검사·설치 명령의 기본 환경. Python은 파이프로 내보낼 때 시스템 코드 페이지를 써서
+ * 터미널에서는 되는 글자(이모지 등)를 출력하다 UnicodeEncodeError로 멈출 수 있어 UTF-8로 맞춘다.
+ */
+export function shellEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return cleanEnv(base, { CI: '1', ...(base.PYTHONIOENCODING ? {} : { PYTHONIOENCODING: 'utf-8' }) });
+}
+
 export function runShellCommand(o: { command: string; cwd: string; logFile: string; timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> }): Promise<ShellResult> {
   mkdirSync(path.dirname(o.logFile), { recursive: true });
   const t0 = Date.now();
@@ -29,19 +38,23 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
   const isWin = process.platform === 'win32';
   // shell:true와 같은 방식: cmd.exe /d /s /c "<명령>"
   const child = isWin
-    ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${o.command}"`], { cwd: o.cwd, env: o.env ?? cleanEnv(process.env, { CI: '1' }), windowsHide: true, windowsVerbatimArguments: true })
-    : spawn('/bin/sh', ['-c', o.command], { cwd: o.cwd, env: o.env ?? cleanEnv(process.env, { CI: '1' }) });
+    ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${o.command}"`], { cwd: o.cwd, env: o.env ?? shellEnv(), windowsHide: true, windowsVerbatimArguments: true })
+    : spawn('/bin/sh', ['-c', o.command], { cwd: o.cwd, env: o.env ?? shellEnv() });
   // 검사·설치 명령이 남긴 프로세스(테스트 서버 등)가 worktree를 붙잡지 않게 끝난 뒤 정리한다
   const watch = child.pid !== undefined ? new DescendantWatch(child.pid, t0) : undefined;
   let tail = '';
   let timedOut = false;
   let cancelled = false;
-  const onData = (d: Buffer) => {
-    log.write(d);
-    tail = (tail + d.toString('utf8')).slice(-TAIL);
+  // 로그는 UTF-8로 남긴다. 시스템 코드 페이지로 나온 줄(Python, Java, MSVC 등)은 바꿔서 적는다
+  const write = (text: string) => {
+    if (!text) return;
+    log.write(text);
+    tail = (tail + text).slice(-TAIL);
   };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
+  const out = new LineDecoder();
+  const err = new LineDecoder();
+  child.stdout.on('data', (d: Buffer) => write(out.push(d)));
+  child.stderr.on('data', (d: Buffer) => write(err.push(d)));
   child.stdin.end();
   const kill = () => (child.pid !== undefined ? killTree(child.pid) : Promise.resolve());
   const timer = setTimeout(() => {
@@ -62,6 +75,8 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
       done = true;
       clearTimeout(timer);
       o.signal?.removeEventListener('abort', onAbort);
+      write(out.end());
+      write(err.end());
       void (watch ? watch.reap() : Promise.resolve([])).then((list) => {
         const reaped = list.map((p) => `${p.name} ${p.pid}`);
         const note = reaped.length ? `\n[끝난 뒤 남은 하위 프로세스 ${reaped.length}개를 종료함: ${reaped.join(', ')}]` : '';
