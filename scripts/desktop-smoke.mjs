@@ -404,6 +404,13 @@ lint=node -e "process.exit(0)"`);
   // 키보드로: Ctrl+N으로 새 의뢰 창, Ctrl+Enter로 붙이기
   await page.keyboard.press('Control+n');
   await page.waitForSelector('dialog textarea');
+  // 쓰다가 Esc로 닫아도 다시 열면 되살아난다
+  await page.fill('dialog textarea', '쓰다 만 의뢰');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('dialog', { state: 'detached' });
+  await page.keyboard.press('Control+n');
+  await page.waitForSelector('dialog textarea');
+  check('새 의뢰: Esc로 닫았다 다시 열면 쓰던 내용이 되살아남', (await page.locator('dialog textarea').inputValue()) === '쓰다 만 의뢰' && (await page.locator('dialog .draft-note').count()) === 1);
   await page.fill('dialog textarea', '[호출] 망치가 부러지는 의뢰');
   await page.keyboard.press('Control+Enter');
   await page.waitForSelector('dialog', { state: 'detached' });
