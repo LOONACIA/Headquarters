@@ -181,7 +181,7 @@ queued → designing → awaiting_design_approval → implementing → checking
 2. **비교 실험(13절) 걷어내기** (결정 49)
     - **끝남**: 단독 실행, `hq experiment`, 견본 스크립트를 지웠다. 의뢰 한 건의 지표(`runMetrics`)는 장부가 쓰므로 `core/src/metrics.ts`로 옮겨 남겼다.
 3. **단계 구현**: 시험 결과와 상관없이 만든다. 그 뒤 같은 main에 같은 목표를 다시 맡겨 전후를 비교한다.
-   - **구현 끝남** (브랜치 `feat/run-steps`, [review-decisions.md](review-decisions.md) S3). 전후 비교는 아직이다. 같은 목표를 다시 맡겨 설계 담당이 스스로 나누는지 먼저 보고, 나누지 않으면 설계 결재의 수정 요청으로 나누게 한다(길드장 결정).
+   - **끝남** (브랜치 `feat/run-steps`, [review-decisions.md](review-decisions.md) S3). 전후 비교([trial-large.md](trial-large.md) 끝): 설계 담당이 스스로 3단계로 나눴다. 단계마다 감정 diff는 한도의 36~49%였고, 전체 diff(132KB)는 나누지 않았으면 한도를 넘었다. 모든 단계가 첫 감정에서 합격했다. 대신 설계 승인부터 최종 결재까지 1.75배 걸렸다.
 
 ## 4. 역할과 어댑터
 
