@@ -210,6 +210,18 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect(after.decided).toBeUndefined();
   });
 
+  it('결재했지만 반영되기 전에 앱을 닫았으면, 다시 열 때 그 결재대로 이어 간다', async () => {
+    const { t, store, service } = setup();
+    const project = await addProject(service, t.repo);
+    const a = await service.call('runs.create', { projectId: project.id, goal: '첫 의뢰' });
+    await service.driver.whenIdle();
+    service.engine.submitDecision(a.id, 'design', { action: 'approve' });
+    // 진행기가 이 결재를 모른다 = 결재한 뒤 반영되기 전에 앱을 닫았다가 다시 엶
+    expect(service.resumeUnfinished()).toEqual([a.id]);
+    await service.driver.whenIdle();
+    expect(store.getRun(a.id)?.status).toBe('awaiting_final_approval');
+  });
+
   it('앱을 다시 열면 결재를 기다리지 않는 끝나지 않은 실행을 이어 간다', async () => {
     const { t, store, service } = setup();
     const project = await addProject(service, t.repo);

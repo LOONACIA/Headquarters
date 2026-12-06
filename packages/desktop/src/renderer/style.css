@@ -461,6 +461,7 @@ textarea.input {
 }
 .run-top {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }

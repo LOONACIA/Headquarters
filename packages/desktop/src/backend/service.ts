@@ -140,11 +140,11 @@ export class HqService {
     return h(params ?? ({} as Params<M>));
   }
 
-  /** 앱을 열 때: 끝나지 않았고 결재를 기다리지 않는 실행을 이어 간다 */
+  /** 앱을 열 때: 끝나지 않았고 결재를 기다리지 않는 실행을 이어 간다 (결재했지만 반영되기 전에 앱을 닫은 실행 포함) */
   resumeUnfinished(): string[] {
     const out: string[] = [];
     for (const run of this.#o.store.listRuns({ limit: 500 })) {
-      if (isTerminal(run.status) || gateOf(run.status)) continue;
+      if (isTerminal(run.status) || (gateOf(run.status) && !this.engine.decidedGate(run.id))) continue;
       if (run.status === 'paused_usage_limit' && !run.pausedUntil) continue;
       this.driver.ensure(run.id);
       out.push(run.id);
