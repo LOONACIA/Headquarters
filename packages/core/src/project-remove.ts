@@ -8,7 +8,7 @@ import type { Project, Run, Store } from './store.js';
 
 export interface ProjectRemoval {
   project: Project;
-  /** 지운 의뢰 수 (단독 실행 포함) */
+  /** 지운 의뢰 수 (예전 비교 실험의 단독 실행 기록 포함) */
   runs: number;
   /** 지운 작업 사본 수 */
   worktrees: number;

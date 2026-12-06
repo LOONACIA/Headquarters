@@ -35,7 +35,6 @@ describe('길드원 그림', () => {
   it('직무에 맞는 소품을 든다', () => {
     expect(propOf(['design'])).toBe('scroll');
     expect(propOf(['implement'])).toBe('hammer');
-    expect(propOf(['solo'])).toBe('hammer');
     expect(propOf(['verify'])).toBe('lens');
     expect(propOf([])).toBe('none');
   });

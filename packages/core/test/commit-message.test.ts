@@ -11,7 +11,6 @@ import {
   defaultCommitStyle,
   formatCommitMessage,
   git,
-  guideFromHistory,
   mergeBody,
   recentHumanSubjects,
   recordTitle,
@@ -76,11 +75,6 @@ describe('커밋 메시지 조립', () => {
     expect(formatCommitMessage({ title: 't', body: ' b \n', trailers: ['A: 1', 'B: 2'] })).toBe('t\n\nb\n\nA: 1\nB: 2\n');
     expect(formatCommitMessage({ title: 't', trailers: ['A: 1'] })).toBe('t\n\nA: 1\n');
     expect(defaultCommitStyle('')).toMatchObject({ title: '의뢰 결과', recordPrefix: 'chore(hq): ', language: 'ko', guide: DEFAULT_COMMIT_GUIDE });
-  });
-
-  it('저장소 기록만으로 만든 안내 (단독 실행용)', () => {
-    expect(guideFromHistory([])).toBe(DEFAULT_COMMIT_GUIDE);
-    expect(guideFromHistory(['docs: 로드맵', 'feat(x): 기능'])).toMatch(/최근 커밋 제목입니다[\s\S]*- docs: 로드맵\n- feat\(x\): 기능$/);
   });
 });
 

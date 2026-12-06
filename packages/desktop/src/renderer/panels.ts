@@ -85,7 +85,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const r = d.run;
   const terminal = isTerminalStatus(r.status);
   const chips: Child[] = [statusBadge(r.status)];
-  if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, `단독 · ${agentName(r.soloAgent ?? '')}`));
+  if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
   if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
   const dchip = drivingChip(d);
   if (dchip) chips.push(dchip);

@@ -15,7 +15,7 @@ export const AGENT_RUN_HELP = `사용법: hq agent-run <claude|codex|agy> [옵�
   --prompt-file <파일>  프롬프트 파일
   --schema <파일>       구조화 출력 JSON Schema
   --access <값>         read-only | workspace-write (기본: codex는 workspace-write, 나머지는 read-only)
-  --role <값>           design | implement | verify | solo | suggest (기본: claude=design, codex=implement, agy=verify)
+  --role <값>           design | implement | verify | suggest (기본: claude=design, codex=implement, agy=verify)
   --resume <ID>         세션 이어 가기 (Codex 스레드, agy 대화, Claude 세션)
   --model <이름>        모델 (agy 기본: ${DEFAULT_AGY_MODEL})
   --timeout <초>        시간 제한 (기본: 900)

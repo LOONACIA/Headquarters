@@ -34,7 +34,6 @@ npm run hq -- --help   # 개발용 CLI
 | `npm run check:desktop` | 화면 자동 점검: 가짜 길드원으로 등록부터 머지, 사용 한도(여관), 길드장 호출, 앱 재시작까지 (약 45초) |
 | `npm run check:desktop-live` | 진짜 길드원으로 웹 샘플 의뢰 하나를 화면에서 끝까지 진행 (10~30분, 사용 한도를 씀) |
 | `npm run smoke -- --web` | CLI로 웹 샘플 의뢰 하나를 끝까지 진행 (진짜 에이전트) |
-| `npm run experiment:sample -- --web` | 파이프라인과 단독 실행 비교 실험 |
 
 ## 문서
 

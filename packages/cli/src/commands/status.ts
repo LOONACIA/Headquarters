@@ -51,7 +51,7 @@ const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], stri
 
 function printStatus(store: Store, run: Run): void {
   const lines: string[] = [
-    `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ` · 단독 실행 (${run.soloAgent}, 채점 기준: ${run.specFrom})` : ''}`,
+    `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ' · 단독 실행 (걷어낸 비교 실험의 기록)' : ''}`,
     `의뢰: ${run.goal}`,
     `상태: ${STATUS_LABEL[run.status]}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
   ];

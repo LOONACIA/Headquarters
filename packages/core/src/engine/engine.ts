@@ -12,7 +12,6 @@ import { DEFAULT_AGENT_MODELS, FULL_ISOLATION, type AgentAccess, type AgentActiv
 import { STAGE_LABEL, type GateKind, type HqEvent, type RunStatus, type StageKind, type StoredEvent } from '../events.js';
 import {
   addWorktreeDetached,
-  branchExists,
   commitAll,
   commitCount,
   commitMerge,
@@ -48,8 +47,6 @@ import {
   DesignOutputSchema,
   formatZodError,
   ImplementOutputSchema,
-  SOLO_AGENTS,
-  SoloOutputSchema,
   VerifyOutputSchema,
   type Criterion,
   type DesignOutput,
@@ -65,7 +62,6 @@ import { assertTransition, gateOf, isTerminal } from './machine.js';
 import {
   designPrompt,
   implementPrompt,
-  soloPrompt,
   verifyE2eJudgePrompt,
   verifyE2eWritePrompt,
   verifyPrompt,
@@ -84,7 +80,6 @@ import {
   commitTitle,
   defaultCommitStyle,
   formatCommitMessage,
-  guideFromHistory,
   mergeBody,
   recordTitle,
   RUN_TRAILER,
@@ -283,25 +278,12 @@ type AgentOutcome<T> =
   | { kind: 'failed'; message: string };
 
 /** 엔진이 에이전트를 부르는 역할 */
-type EngineRole = 'design' | 'implement' | 'verify' | 'solo';
+type EngineRole = 'design' | 'implement' | 'verify';
 
-export type SoloAgent = (typeof SOLO_AGENTS)[number];
-export const DEFAULT_SOLO_AGENT: SoloAgent = 'claude-code';
-
-/** 단독 실행이 채점 기준으로 가져온 승인된 spec (설계 13절) */
-export interface ImportedSpec {
-  from: string;
-  designRound: number;
-  specMarkdown: string;
-  criteria: Criterion[];
-  /** 짝 의뢰의 커밋 형식 (단독 실행 에이전트에게는 형식 안내만 준다) */
-  commit?: CommitStyle | null;
-}
-
-/** 역할별 시간 제한(초). 단독 실행은 설계와 구현을 혼자 하므로 둘을 더한다 */
+/** 역할별 시간 제한(초) */
 function roleTimeoutSec(run: Run, role: EngineRole): number {
   const t = run.config.timeouts;
-  return role === 'design' ? t.designSec : role === 'implement' ? t.implementSec : role === 'verify' ? t.verifySec : t.designSec + t.implementSec;
+  return role === 'design' ? t.designSec : role === 'implement' ? t.implementSec : t.verifySec;
 }
 
 function defaultIsAlive(pid: number): boolean {
@@ -462,33 +444,6 @@ export class Engine {
     return id;
   }
 
-  /**
-   * 비교 실험의 단독 실행을 만든다 (설계 13절).
-   * 설계가 승인된 파이프라인 실행에서 같은 목표, 같은 base 커밋, 같은 설정(검사, 검증 에이전트, 격리)을 쓰고,
-   * 승인된 spec과 완료 기준은 채점용으로만 가져온다 (단독 실행 에이전트에게는 주지 않음).
-   */
-  createSoloRun(fromRunId: string, options: { agent?: string } = {}): Run {
-    const from = this.#mustRun(fromRunId);
-    if (from.kind !== 'pipeline') throw new Error(`파이프라인 실행이 아닙니다: ${from.id}`);
-    if (!from.runDir || !from.baseCommit || !from.lastAppCommit) throw new Error(`설계가 승인되지 않은 실행입니다: ${from.id} (채점할 완료 기준이 없음)`);
-    const agent = options.agent ?? DEFAULT_SOLO_AGENT;
-    if (!(SOLO_AGENTS as readonly string[]).includes(agent)) throw new Error(`단독 실행 에이전트는 ${SOLO_AGENTS.join(', ')} 중 하나입니다: ${agent}`);
-    if (!this.#adapters[agent]) throw new Error(`어댑터가 없습니다: ${agent}`);
-    const project = this.#mustProject(from.projectId);
-    const spec = readSpec(project.repoPath, from.lastAppCommit, from.runDir);
-    const fromDesign = this.store.lastSucceededStage(from.id, 'design', from.designRound)?.output as DesignOutput | undefined;
-    const imported: ImportedSpec = { from: from.id, designRound: spec.designRound, specMarkdown: spec.specMarkdown, criteria: spec.criteria, commit: fromDesign?.commit ?? null };
-    const run = this.store.tx(() => {
-      const id = this.#newRunId();
-      this.store.insertRun({ id, projectId: from.projectId, goal: from.goal, kind: 'solo', config: from.config });
-      const stage = this.store.startStage(id, 'design', 0);
-      this.store.endStage(stage.id, 'succeeded', 'imported', { output: imported, detail: `${from.id}에서 승인된 기준을 가져옴 (채점용)` });
-      return this.store.updateRun(id, { specFrom: from.id, soloAgent: agent, baseCommit: from.baseCommit, slug: from.slug });
-    });
-    this.emit(run.id, { type: 'run.status', status: 'queued' });
-    return run;
-  }
-
   /** 게이트 결정을 저장한다. 실제 반영은 다음 advance()에서 한다 */
   submitDecision(runId: string, gate: GateKind, decision: GateDecision): void {
     const run = this.#mustRun(runId);
@@ -641,10 +596,11 @@ export class Engine {
   }
 
   async #step(run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
+    // 비교 실험의 단독 실행은 걷어냈다(설계 결정 49). 예전 앱 데이터에 끝나지 않은 단독 실행이 남아 있으면 취소한다
+    if (run.kind === 'solo' && !isTerminal(run.status)) return this.#cancel(run, '단독 실행(비교 실험)은 더 이상 지원하지 않습니다');
     switch (run.status) {
       case 'queued':
-        if (run.kind === 'solo') this.#prepareSolo(run);
-        else this.#prepare(run);
+        this.#prepare(run);
         return undefined;
       case 'designing':
         return this.#design(run, signal);
@@ -774,39 +730,6 @@ export class Engine {
     this.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base } });
     this.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
     this.#move(run, 'designing', { worktreePath: worktree, baseCommit: base, lastAppCommit: base, designRound: Math.max(run.designRound, 1) });
-  }
-
-  /** 단독 실행 준비: 파이프라인과 같은 base에서 worktree와 브랜치(파이프라인 브랜치 이름 + -solo)를 만든다 */
-  #prepareSolo(run: Run): void {
-    const project = this.#mustProject(run.projectId);
-    const base = run.baseCommit as string;
-    const stage = this.store.startStage(run.id, 'prepare', 0);
-    this.emit(run.id, { type: 'stage.started', stage: 'prepare', round: 0 });
-    const worktree = run.worktreePath ?? this.paths.worktree(project.id, run.id);
-    if (!(existsSync(worktree) && gitRaw(worktree, ['rev-parse', 'HEAD']).code === 0)) {
-      rmSync(worktree, { recursive: true, force: true });
-      gitRaw(project.repoPath, ['worktree', 'prune']);
-      mkdirSync(path.dirname(worktree), { recursive: true });
-      addWorktreeDetached(project.repoPath, worktree, base);
-    }
-    let { branch, runDir } = run;
-    if (!branch || !runDir) {
-      const date = localDate(this.#now());
-      const slug = run.slug ?? 'goal';
-      // 비교할 파이프라인 브랜치 이름에 -solo를 붙인다 (없으면 의뢰의 규칙대로)
-      const from = run.specFrom ? this.store.getRun(run.specFrom) : undefined;
-      const naming = run.config.branch ?? LEGACY_BRANCH_NAMING;
-      const base = from?.branch ? `${from.branch}-solo` : composeBranch(naming, { date, slug: `${slug}-solo` });
-      branch = uniqueBranch(project.repoPath, base, { defaultBranch: project.defaultBranch }) ?? uniqueBranch(project.repoPath, `${slug}-solo-${run.id}`) ?? `hq/${run.id}-solo`;
-      runDir = this.#newRunDir(project.id, project.repoPath, `${date}-${slug}-solo`);
-    }
-    if (currentBranch(worktree) !== branch) {
-      if (branchExists(project.repoPath, branch)) git(worktree, 'switch', '-q', branch);
-      else git(worktree, 'switch', '-q', '-c', branch);
-    }
-    this.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base, branch } });
-    this.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
-    this.#move(run, 'implementing', { worktreePath: worktree, lastAppCommit: base, branch, runDir });
   }
 
   // ---------- 설계 ----------
@@ -1004,7 +927,6 @@ export class Engine {
     const newAttempt = run.implAttempt === 0 || !last || last.round !== run.implAttempt || last.status === 'succeeded';
     if (newAttempt) run = this.store.updateRun(run.id, { implAttempt: run.implAttempt + 1 });
     const attempt = run.implAttempt;
-    if (run.kind === 'solo') return this.#solo(run, newAttempt, signal);
     const input = run.stageInput.implement;
     const retry = input && input.kind !== 'respec' ? this.#retryInput(input, run) : undefined;
     const sync = input?.kind === 'sync' ? input : undefined;
@@ -1057,7 +979,7 @@ export class Engine {
     const message = this.#commitMessage(run, {
       title: commitTitle(data.commitTitle) || this.#commitStyle(run).title,
       body: commitBody(data.commitBody),
-      roles: [run.kind === 'solo' ? 'solo' : 'implement'],
+      roles: ['implement'],
     });
     let integrity: { protectedFilesModified: boolean; agentCommitted: boolean };
     let commit: string | null;
@@ -1078,29 +1000,9 @@ export class Engine {
       const { implement: _done, ...rest } = run.stageInput;
       const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(sessionId ? { implSessionId: sessionId } : {}) });
       this.#endStage(run, stage, 'ok', { ...data, integrity, commit });
-      this.emit(run.id, { type: 'artifact.handoff', from: this.#agentFor(run, run.kind === 'solo' ? 'solo' : 'implement'), to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
+      this.emit(run.id, { type: 'artifact.handoff', from: this.#agentFor(run, 'implement'), to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
       this.#move(next, 'checking');
     });
-    return undefined;
-  }
-
-  /** 단독 실행: 원래 목표만 주고 한 번에 끝까지 (재시도 없음). 중단·오류 뒤에는 같은 세션으로 이어 간다 */
-  async #solo(run: Run, newAttempt: boolean, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
-    const mode = !newAttempt && run.implSessionId ? 'continue' : 'new';
-    const stage = this.#startStage(run, 'implement', run.implAttempt, 'solo');
-    const prompt = soloPrompt({
-      goal: run.goal,
-      guidelines: this.#guidelines(run),
-      checks: run.config.checks,
-      baselineFailures: this.#baselineFailures(run),
-      ...(run.config.devServer ? { devServer: run.config.devServer } : {}),
-      mode,
-      // 설계 담당의 안내에는 명세에 맞춘 예시가 들어 있다. 단독 실행에는 저장소 기록만 준다
-      commitGuide: guideFromHistory(this.#recentCommits(run).subjects),
-    });
-    const r = await this.#runAgent(run, stage, 'solo', prompt, SoloOutputSchema, 'workspace-write', signal, mode === 'continue' && run.implSessionId ? { resumeSessionId: run.implSessionId } : {});
-    if (r.kind !== 'ok') return this.#agentStop(run, stage, r);
-    this.#afterImplement(run.id, stage, r.data, r.result.sessionId);
     return undefined;
   }
 
@@ -1264,10 +1166,7 @@ export class Engine {
       });
       return undefined;
     }
-    if (failed.length && run.kind === 'solo') {
-      // 단독 실행은 재시도하지 않는다. 검사 결과를 그대로 두고 채점(검증)한다
-      this.#log(run.id, 'info', `검사 실패(${failed.map((f) => f.name).join(', ')}). 단독 실행은 재시도 없이 채점합니다`);
-    } else if (failed.length) {
+    if (failed.length) {
       // 검사가 실패하면 검증 없이 바로 구현 재시도 (설계 7.1절)
       const decision = routeChecksFailure(run.implRetries, run.config.maxImplRetries, failed.map((f) => f.name));
       return this.store.tx(() => this.#applyRoute(run, decision, { kind: 'checks', checks: failed }));
@@ -1317,24 +1216,16 @@ export class Engine {
     const counts = countVerdicts(results);
     const implStage = this.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
     const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
-    const solo = run.kind === 'solo';
-    // 단독 실행: 판단하지 못한 기준(blocked)만 한 번 다시 검증하고, 아니면 채점을 끝낸다
-    const soloNext: 'reverify' | 'done' = counts.blocked > 0 && run.reverifiedAttempt !== run.implAttempt ? 'reverify' : 'done';
-    const decision: RouteDecision = solo
-      ? soloNext === 'reverify'
-        ? { action: 'reverify', blocked: results.filter((x) => x.verdict === 'blocked').map((x) => x.id) }
-        : { action: 'final' }
-      : route({
-          checksPassed: checks.every((c) => c.passed),
-          results,
-          reverifiedThisAttempt: run.reverifiedAttempt === run.implAttempt,
-          designReturns: run.designReturns,
-          maxDesignReturns: MAX_DESIGN_RETURNS,
-          implRetries: run.implRetries,
-          maxImplRetries: run.config.maxImplRetries,
-        });
+    const decision: RouteDecision = route({
+      checksPassed: checks.every((c) => c.passed),
+      results,
+      reverifiedThisAttempt: run.reverifiedAttempt === run.implAttempt,
+      designReturns: run.designReturns,
+      maxDesignReturns: MAX_DESIGN_RETURNS,
+      implRetries: run.implRetries,
+      maxImplRetries: run.config.maxImplRetries,
+    });
     const report = {
-      ...(solo ? { kind: 'solo' as const, agent: run.soloAgent, specFrom: run.specFrom } : {}),
       runId: run.id,
       round,
       attempt: run.implAttempt,
@@ -1355,10 +1246,9 @@ export class Engine {
       notes: v.data.notes,
       integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles: v.verifierModifiedFiles },
       verifier: { agent: run.config.roles.verify, model: v.model },
-      next: solo ? soloNext : decision.action,
+      next: decision.action,
     };
     const reportPath = `${run.runDir}/report-${round}.json`;
-    // 단독 실행은 첫 기록이 report라 폴더가 아직 없다
     mkdirSync(path.join(wt, run.runDir as string), { recursive: true });
     // 저장소의 보고서는 경로를 가린 사본. 앱(DB, 감정서 화면)에는 실제 경로를 남겨 그림을 연다
     writeFileSync(path.join(wt, reportPath), `${JSON.stringify(this.#repoMask(wt).deep(report), null, 2)}\n`);
@@ -1371,17 +1261,6 @@ export class Engine {
       this.emit(run.id, { type: 'verify.result', round, ...counts });
       return next;
     };
-    if (solo && soloNext === 'done') {
-      const done = this.store.tx(() => {
-        const next = record();
-        const { verify: _v, ...rest } = next.stageInput;
-        this.emit(run.id, { type: 'artifact.handoff', from: next.config.roles.verify, to: 'guild-master', artifact: 'report', ref: reportPath });
-        return this.#move(next, 'done', { stageInput: rest }, `채점 끝: 기준 ${counts.pass}/${results.length} 통과 (fail ${counts.fail}, blocked ${counts.blocked})`);
-      });
-      // 단독 실행은 머지하지 않는다. worktree만 정리하고 브랜치는 비교용으로 남긴다
-      this.#cleanupWorktree(done);
-      return { runId: run.id, status: 'done' };
-    }
     return this.store.tx(() => this.#applyRoute(record(), decision, { kind: 'verify', results, reportPath }));
   }
 
@@ -1767,7 +1646,7 @@ export class Engine {
   // ---------- 커밋 메시지 (결정 47) ----------
   /** 이 의뢰의 커밋 형식: 설계 담당이 정한 것. 없으면(이 기능 전의 의뢰, 규칙에 맞지 않는 답) 기본 형식과 spec 첫 제목 */
   #commitStyle(run: Run): CommitStyle {
-    const out = this.store.lastSucceededStage(run.id, 'design', run.kind === 'solo' ? 0 : run.designRound)?.output as { commit?: CommitStyle | null; specMarkdown?: string } | undefined;
+    const out = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as { commit?: CommitStyle | null; specMarkdown?: string } | undefined;
     return out?.commit ?? defaultCommitStyle(prTitle(out?.specMarkdown ?? null, run.goal));
   }
 
@@ -1840,7 +1719,7 @@ export class Engine {
     const mergeMessage = this.#commitMessage(run, {
       title: style.title,
       body: mergeBody({ goal: run.goal, changes: this.#implementSubjects(run, repo), runDir: run.runDir as string, language: style.language }),
-      roles: run.kind === 'solo' ? ['solo'] : ['design', 'implement'],
+      roles: ['design', 'implement'],
     });
     const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', mergeMessage, branch]);
     if (merge.code !== 0) {
@@ -1998,8 +1877,6 @@ export class Engine {
   escalationOptions(runId: string): EscalationAction[] {
     const run = this.#mustRun(runId);
     if (run.status !== 'escalated') return [];
-    // 단독 실행은 라우팅이 없다: 같은 단계 다시, 또는 취소
-    if (run.kind === 'solo') return ['retry_stage', 'cancel'];
     const kind = run.escalation?.kind ?? 'stage_error';
     const out: EscalationAction[] = [];
     const routed = kind === 'checks' || kind === 'verify';
@@ -2014,7 +1891,7 @@ export class Engine {
 
   // ---------- 에이전트 실행 ----------
   #agentFor(run: Run, role: EngineRole): string {
-    return role === 'solo' ? (run.soloAgent ?? DEFAULT_SOLO_AGENT) : run.config.roles[role];
+    return run.config.roles[role];
   }
 
   #startStage(run: Run, kind: StageKind, round: number, role?: EngineRole): Stage {
@@ -2104,7 +1981,7 @@ export class Engine {
       case 'started':
         this.store.setAttemptProcess(attemptId, { sessionId: ev.sessionId });
         // 세션 ID는 받는 즉시 저장한다. 구현 중에 끊겨도 resume으로 이어 갈 수 있게
-        if (role === 'implement' || role === 'solo') this.store.updateRun(run.id, { implSessionId: ev.sessionId });
+        if (role === 'implement') this.store.updateRun(run.id, { implSessionId: ev.sessionId });
         this.#activity(run.id, agent, 'thinking', `세션 시작${ev.model ? ` (${ev.model})` : ''}`, true);
         return;
       case 'activity':
@@ -2188,11 +2065,6 @@ export class Engine {
 
   /** 승인되어 커밋된 spec과 기준 (마지막 앱 커밋 기준이라 에이전트가 고쳐도 영향 없음) */
   #approvedSpec(run: Run): { specMarkdown: string; criteria: Criterion[] } {
-    if (run.kind === 'solo') {
-      const imported = this.store.lastSucceededStage(run.id, 'design', 0)?.output as ImportedSpec | undefined;
-      if (!imported) throw new Error(`단독 실행 ${run.id}에 채점 기준이 없습니다`);
-      return { specMarkdown: imported.specMarkdown, criteria: imported.criteria };
-    }
     return readSpec(this.#worktree(run), run.lastAppCommit as string, run.runDir as string);
   }
 

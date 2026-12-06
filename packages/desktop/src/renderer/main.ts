@@ -198,7 +198,7 @@ function renderList(): void {
         s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null,
         s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null,
         drivingChip(s),
-        r.kind === 'solo' ? h('span', { class: 'chip solo' }, '단독') : null,
+        r.kind === 'solo' ? h('span', { class: 'chip solo', title: '걷어낸 비교 실험의 기록' }, '단독') : null,
       ),
       h('div', { class: 'run-goal' }, shortGoal(r.goal)),
       h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
@@ -404,7 +404,7 @@ async function select(runId: string | null): Promise<void> {
     state.detail = d;
     logEvents = events;
     const r = d.run;
-    state.scene = buildScene(initialScene({ runId, roles: r.config.roles, solo: r.kind === 'solo' ? r.soloAgent : null }), events);
+    state.scene = buildScene(initialScene({ runId, roles: r.config.roles }), events);
     view.reset(state.scene, r.goal);
     applyGateTab(d);
     renderBanner();

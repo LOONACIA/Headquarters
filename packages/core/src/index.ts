@@ -31,10 +31,7 @@ export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions
 export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver } from './engine/pr.js';
 export {
   Engine,
-  DEFAULT_SOLO_AGENT,
   readSpec,
-  type ImportedSpec,
-  type SoloAgent,
   CANCEL_REASON,
   PR_REMOTE,
   type CancelResult,
@@ -57,7 +54,7 @@ export {
   type GateDecision,
 } from './engine/engine.js';
 export { checksConfigHash, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
-export { experimentResult, runMetrics, type AgentUsageSummary, type CriteriaScore, type ExperimentResult, type RunMetrics } from './experiment.js';
+export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
 export { localPathMasker, repoPathMasker, type LocalPathMask, type PathMasker } from './redact.js';
 export * from './commit-message.js';

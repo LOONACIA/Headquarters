@@ -5,7 +5,6 @@ import { appDataRoot } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
 import { cancelCommand } from './commands/cancel.js';
 import { doctor } from './commands/doctor.js';
-import { experimentCommand } from './commands/experiment.js';
 import { projectCommand } from './commands/project.js';
 import { pruneCommand } from './commands/prune.js';
 import { usageCommand } from './commands/usage.js';
@@ -35,7 +34,6 @@ const COMMANDS: Command[] = [
   { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
   { name: 'usage', summary: '세 길드원의 구독 사용량(5시간·주간 비율과 리셋 시각)을 본다. 토큰을 쓰지 않음', run: usageCommand },
   { name: 'prune', summary: '끝난 실행에 남은 worktree를 정리한다 (기본은 미리 보기, --yes로 제거)', run: pruneCommand },
-  { name: 'experiment', summary: '파이프라인과 단독 실행을 비교한다 (report로 결과 표, CSV, 마크다운)', run: experimentCommand },
 ];
 
 function help(): string {

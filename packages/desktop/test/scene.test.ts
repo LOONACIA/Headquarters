@@ -141,12 +141,13 @@ describe('장면 모델', () => {
     expect(s.prUrl).toBe('https://example.invalid/pr/1');
   });
 
-  it('단독 실행: 단독 수행자는 공방, 검증자는 감정소', () => {
-    const base = initialScene({ runId: 'r1', solo: 'claude-code' });
-    expect(where(base)).toEqual({ 'claude-code': 'workshop/idle', codex: 'reception/idle', antigravity: 'appraisal/idle' });
-    expect(base.agents['claude-code']?.duties).toEqual(['solo']);
-    const s = play([{ type: 'artifact.handoff', from: 'claude-code', to: 'checks', artifact: 'build' }], base);
-    expect(s.handoffs.at(-1)).toMatchObject({ fromRoom: 'workshop', toRoom: 'testing' });
+  it('한 에이전트가 설계와 구현을 맡으면: 남는 길드원은 접수대, 구현을 넘기면 공방으로', () => {
+    const base = initialScene({ runId: 'r1', roles: { design: 'claude-code', implement: 'claude-code', verify: 'antigravity' } });
+    expect(where(base)).toEqual({ 'claude-code': 'strategy/idle', codex: 'reception/idle', antigravity: 'appraisal/idle' });
+    expect(base.agents['claude-code']?.duties).toEqual(['design', 'implement']);
+    expect(base.agents.codex?.duties).toEqual([]);
+    const s = play([{ type: 'artifact.handoff', from: 'guild-master', to: 'claude-code', artifact: 'spec' }], base);
+    expect(s.handoffs.at(-1)).toMatchObject({ toRoom: 'workshop' });
   });
 
   it('원래 상태를 바꾸지 않고, 아이템은 최근 6개만 남긴다', () => {

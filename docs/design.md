@@ -15,7 +15,7 @@ Headquarters는 AI 코딩 에이전트 여러 개에게 역할을 나눠 맡기�
 
 **가설**: 서로 다른 모델이 서로의 결과를 확인하면, 에이전트 하나가 혼자 처리할 때보다 정합성(스펙대로 동작하는 정도)이 높아진다.
 
-가설은 개발 단계 ②에서 개발용 CLI로 비교 실험을 해서 확인한다([13절](#13-가설-검증-개발-단계--한정)). 최종 데스크톱 앱에는 비교 모드를 넣지 않는다.
+가설은 개발 단계 ②에서 개발용 CLI로 비교 실험을 해서 확인했다([13절](#13-가설-검증-개발-단계--끝남)). 비교 실험 기능은 그 뒤 걷어냈고(결정 49), 데스크톱 앱에도 비교 모드는 없다.
 
 ## 2. 범위
 
@@ -176,6 +176,7 @@ queued → designing → awaiting_design_approval → implementing → checking
    - **끝남** ([trial-large.md](trial-large.md)): 기준 29개, +2,660줄짜리 의뢰가 구현 11분, 첫 감정에서 모두 합격했다. 독립 검토로도 틀린 합격은 없었다.
    - 먼저 닿는 한도는 시간이 아니라 감정 diff였다(109KB, 한도의 91%).
 2. **비교 실험(13절) 걷어내기** (결정 49)
+    - **끝남**: 단독 실행, `hq experiment`, 견본 스크립트를 지웠다. 의뢰 한 건의 지표(`runMetrics`)는 장부가 쓰므로 `core/src/metrics.ts`로 옮겨 남겼다.
 3. **단계 구현**: 시험 결과와 상관없이 만든다. 그 뒤 같은 main에 같은 목표를 다시 맡겨 전후를 비교한다.
 
 ## 4. 역할과 어댑터
@@ -202,7 +203,7 @@ interface AgentRunHandle {
 }
 
 interface AgentRunRequest {
-  role: 'design' | 'implement' | 'verify' | 'solo' | 'suggest';
+  role: 'design' | 'implement' | 'verify' | 'suggest';
   cwd: string;                                  // worktree 경로
   prompt: string;
   outputSchema?: object;                        // 구조화 출력 스키마
@@ -244,7 +245,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true -c windows.sandbox="elevated" <격리> --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
 | 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
-| 단독 실행 (②의 비교 실험, Claude) | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell`. Codex를 고르면 구현 명령과 같다. |
+| 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
@@ -271,7 +272,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 
 ### 4.4 개인 환경 격리
 
-에이전트는 사용자 개인 환경(전역 스킬, 플러그인, MCP 서버, hook, 개인 설정)을 기본으로 쓰지 않는다. 실행 결과를 재현하기 쉽고, 단독 실행과 비교할 때 조건이 같아지며, 구현 에이전트가 샌드박스 밖에서 도는 MCP나 computer-use로 worktree 밖을 건드리는 통로도 막기 때문이다. **대상 저장소에 들어 있는 프로젝트 스킬과 설정은 유지한다.**
+에이전트는 사용자 개인 환경(전역 스킬, 플러그인, MCP 서버, hook, 개인 설정)을 기본으로 쓰지 않는다. 실행 결과를 재현하기 쉽고, 의뢰끼리 비교할 때 조건이 같아지며, 구현 에이전트가 샌드박스 밖에서 도는 MCP나 computer-use로 worktree 밖을 건드리는 통로도 막기 때문이다. **대상 저장소에 들어 있는 프로젝트 스킬과 설정은 유지한다.**
 
 기술 검증(S9)에서 사용자 전역 스킬 폴더 `~/.agents/skills`(Orca가 설치한 `orca-cli`, `orchestration`)가 Codex와 agy에 그대로 들어가는 것을 확인했다.
 
@@ -297,7 +298,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 - Codex: 두 항목을 따로 적용할 수 있다. 사용자 설정을 켜도 `windows.sandbox`와 샌드박스 옵션은 앱이 계속 넘긴다.
 - agy: 둘 중 하나라도 켜면 실제 사용자 홈을 쓴다.
 
-실행 기록에는 그 실행에 적용된 격리 설정을 함께 남긴다. 비교 실험에서는 두 쪽이 같은 설정이어야 한다.
+실행 기록에는 그 실행에 적용된 격리 설정을 함께 남긴다. 의뢰끼리 비교할 때는 같은 설정이어야 한다.
 
 ## 5. 산출물
 
@@ -329,7 +330,6 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 - **회차**는 제목·본문·끝 표기 어디에도 넣지 않는다. 회차는 `report-<N>.json`과 앱 기록에 남는다.
 - **끝 표기**: 의뢰 번호 `Headquarters-Run: <run-id>`(`git log --grep`으로 한 의뢰의 커밋을 모은다)와 공동 작성자. 공동 작성자는 그 커밋의 일을 한 에이전트만 각 회사의 공식 표기로 붙인다: Claude `Co-Authored-By: Claude <noreply@anthropic.com>`, Codex `Co-authored-by: Codex <noreply@openai.com>`(Codex 실행 파일에 든 표기). Antigravity는 공식 표기가 없어 붙이지 않는다. 역할 배정을 바꾸면 따라 바뀌고, 거래처 설정 `commitCoAuthors`로 끈다(기본 켬).
 - **에이전트가 쓴 글**: 제목은 한 줄(100자)로 줄이고, 본문에 넣은 끝 표기 줄(`Co-authored-by` 등)은 지운다. 이 컴퓨터의 경로는 가린다([review-decisions.md](review-decisions.md) R2).
-- **단독 실행**(13절): 짝 의뢰의 설계에서 기록 커밋 형식과 머지 제목만 가져온다. 설계 담당의 `guide`에는 명세에 맞춘 예시가 들어 있으므로 단독 실행 에이전트에게는 저장소의 최근 커밋 제목으로 만든 안내를 준다.
 - 커밋 훅은 지금처럼 건너뛴다(`--no-verify`). commitlint 같은 형식 검사 훅이 있는 저장소에서도 앱 커밋은 훅을 거치지 않는다.
 
 run 폴더 이름은 `.headquarters/runs/<YYYYMMDD>-<slug>`이고, `<slug>`는 설계 출력의 `slug`(ASCII kebab-case)에서 온다. 설계 단계는 브랜치 없이(detached) worktree에서 돌리고, 설계 게이트에서 승인할 때 브랜치와 run 폴더를 만든다. 브랜치 이름은 규칙(아래)으로 만들고, 사람은 게이트에서 전체 이름을 고칠 수 있다(고친 이름의 마지막 부분이 slug가 된다).
@@ -529,41 +529,39 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 packages/
   core/       파이프라인 엔진: 상태 머신, 라우팅, 무결성 검사, git/worktree, 저장 (Electron에 의존하지 않음)
   adapters/   claude-code / codex / antigravity 어댑터와 이벤트 정규화
-  cli/        개발용 CLI: hq project add, hq run, hq experiment ... (단계 ②)
+  cli/        개발용 CLI: hq project add, hq run, hq status ... (단계 ②)
   desktop/    Electron 앱 (단계 ③)
 spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 ```
 
-## 13. 가설 검증 (개발 단계 ② 한정)
+## 13. 가설 검증 (개발 단계 ②, 끝남)
 
-- 개발용 CLI의 `hq experiment` 명령으로 같은 목표를 파이프라인과 단독 실행으로 각각 돌린다.
-- **단독 실행**
-  - 원래 목표만 입력받고, 별도 worktree에서 혼자 끝까지 처리한다.
-  - 에이전트는 실험할 때마다 고른다(기본 Claude Code).
-  - 설계가 승인된 뒤에 실행한다. 채점에 승인된 기준이 필요하기 때문이다.
-- **채점**: 사람이 승인한 acceptance.json을 기준으로, 파이프라인과 같은 정해진 검사와 같은 검증 에이전트를 쓴다.
-- **지표**: 기준 통과율, 재시도 횟수, 소요 시간, 비용, 사람 개입 횟수
-- 단독 실행 결과는 머지하지 않는다.
-- **진행 (②에서 구현)**
-  - `hq experiment "<목표>"`는 파이프라인을 끝까지 돌린 뒤 단독 실행을 시작한다. `hq experiment --from <실행>`은 이미 설계가 승인된 파이프라인 실행에서 단독 실행만 한다.
-  - 단독 실행은 파이프라인 실행의 base 커밋, 설정(검사, 검증 에이전트, 모델, 격리)을 그대로 쓰고, 승인된 spec과 acceptance.json은 채점용으로만 가져온다.
-  - 상태는 `queued → implementing → checking → verifying → done`이다. 설치와 기준선은 파이프라인과 같고(기준선은 캐시), 재시도는 없다. 검사가 실패해도 그대로 검증해서 채점한다. 판단하지 못한 기준(blocked)만 한 번 다시 검증한다.
-  - 중단·사용 한도·단계 오류는 파이프라인과 같이 처리한다(같은 세션으로 이어 가기, 1회 자동 재시도 뒤 사람에게). 사람에게 넘기면 "같은 단계 다시"와 "취소"만 고를 수 있다.
-  - 브랜치는 파이프라인 브랜치 이름 끝에 `-solo`(예: `feat/cart-total-solo`). 구현 커밋과 report만 들어 있고 worktree는 끝나면 정리한다.
-  - Claude로 단독 실행할 때는 명령 전체를 허용한다(결정 41, S10). Windows에는 OS 샌드박스가 없어 명령이 worktree 밖에 쓰는 것을 막지 못한다.
-- **지표 계산** (`hq experiment report`, 표와 CSV)
-  - 기준 통과율: 마지막 검증의 pass / 기준 수.
-  - 재시도: 구현 회차, 구현 재시도, 설계 복귀, 검증 회차.
-  - 시간: 단계 시간의 합. 게이트·사용 한도 대기는 단계가 아니라서 빠진다. 기준선(캐시 여부가 다름)과 완료(머지·PR은 파이프라인만)도 뺀다.
-  - 비용: 에이전트별 호출 수, 시간, 토큰(입력·캐시·출력), 비용. 비용은 Claude만 알려 준다.
-  - 사람 개입: 게이트 결정 수와 그중 길드장 호출 응답 수. 개발용 자동 결정도 센다.
-  - 같은 조건인지: 채점 기준의 설계 회차, 검증 에이전트·모델·격리 설정, 두 쪽에서 모두 쓴 에이전트의 격리 설정을 기록에서 비교해 표에 표시한다.
-- **MVP 성공 기준**: 실제 저장소의 태스크 3~5개가 사람 개입을 최소로 하고 끝까지 통과한다.
+비교 실험 기능(단독 실행, `hq experiment`)은 2026-12-06에 걷어냈다(결정 49). 여기에는 방법과 결과만 남긴다. 자세한 기록은 [phase2-plan.md](phase2-plan.md)의 M6·M7과 [review-decisions.md](review-decisions.md) D1~D9에 있다.
+
+- **방법**
+  - 같은 목표를 파이프라인과 단독 실행으로 각각 돌렸다. 단독 실행은 에이전트 하나(Claude Code)가 원래 목표만 받아 혼자 끝까지 처리했다.
+  - 단독 실행은 파이프라인 실행의 base 커밋과 설정(검사, 검증 에이전트·모델·격리)을 그대로 쓰고, 재시도 없이 한 번 했다.
+  - 채점은 길드장이 승인한 acceptance.json으로, 같은 검사와 같은 검증 에이전트가 했다.
+- **결과** (2건)
+
+  | 목표 | 파이프라인 | 단독 (Claude) |
+  |---|---|---|
+  | 웹 샘플 "쿠폰 제거 버튼" (M6) | 7/7, 2분 40초 | 5/7 (fail 1, blocked 1), 3분 54초 |
+  | `experiment report --markdown` (M7 T3) | 8/8, 5분 48초, Claude $0.36 | 6/8, 4분 31초, $0.66 |
+
+- **읽는 법**
+  - 두 번 모두 파이프라인은 기준을 전부 통과했고, 단독 실행은 두 개씩 놓쳤다.
+  - 단독 실행이 놓친 기준은 모두 목표에 없고 설계에서 정한 세부였다(반환값 규칙, 특정 테스트, 출력 형식, 도움말 줄). 승인된 기준으로 채점하면 단독 실행은 설계 세부에서 불리하다(D9).
+  - 그래서 이 결과는 "목표를 더 잘 이룬다"보다 "설계에서 정한 것을 빠짐없이 지킨다"를 보여 준다. 표본이 2건이라 가설을 확정하지는 않았다.
+- **남긴 것**
+  - 의뢰 한 건의 지표(기준 통과율, 재시도, 대기를 뺀 시간, 에이전트별 비용, 사람 개입)는 `core/src/metrics.ts`의 `runMetrics`가 계산하고 장부가 쓴다.
+  - DB의 `runs.kind`, `spec_from`, `solo_agent` 열과 예전 단독 실행 기록은 남긴다. 앱은 끝나지 않은 단독 실행을 만나면 취소하고, 끝난 기록은 목록에 "단독"으로만 표시한다.
+- **MVP 성공 기준**: 실제 저장소의 태스크 3~5개가 사람 개입을 최소로 하고 끝까지 통과한다. M7에서 5건이 사람 입력 없이 머지까지 갔다.
 
 ## 14. 개발 순서
 
 1. **기술 검증** (`spikes/`): 세 CLI의 무인 실행, 구조화 출력, 권한, agy 브라우저 검증을 확인한다. (완료)
-2. **엔진 + 개발용 CLI**: 실제 저장소로 파이프라인을 끝까지 돌리고, 비교 실험으로 가설을 검증한다. 마일스톤 M0~M7은 [phase2-plan.md](phase2-plan.md). 게이트는 터미널에서 묻는다.
+2. **엔진 + 개발용 CLI**: 실제 저장소로 파이프라인을 끝까지 돌리고, 비교 실험으로 가설을 검증한다(끝남, 비교 실험은 걷어냄). 마일스톤 M0~M7은 [phase2-plan.md](phase2-plan.md). 게이트는 터미널에서 묻는다.
 3. **Electron UI (길드 본부)**: 프로젝트 등록, 게이트(열린 질문 답변, 승인), 진행 모니터링, diff·스크린샷·리포트 보기. 콘셉트는 [ui-concept.md](ui-concept.md). 엔진은 ②에서 화면용 이벤트를 미리 발행한다.
 
 ## 15. 기술 검증 계획 (①)
@@ -609,7 +607,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 5 | 게이트 | 설계 승인 + 최종 승인 |
 | 6 | 역할 | 교체 가능한 어댑터, 기본 배치는 Claude/Codex/Antigravity |
 | 7 | 검증 | 정해진 검사는 앱이, 리뷰와 E2E는 읽기 전용 검증 에이전트가 |
-| 8 | 측정 | 실행 기록은 유지. 단독 실행 비교는 개발 단계 ②에서만. |
+| 8 | 측정 | 실행 기록은 유지. 단독 실행 비교는 개발 단계 ②에서만. **걷어냄** (결정 49) |
 | 9 | 인증 | 구독 로그인 재사용 |
 | 10 | 산출물 형식 | spec.md + acceptance.json + report.json |
 | 11 | 정보 전달 | 산출물만 전달 |
@@ -619,8 +617,8 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 15 | 작업 공간 | 실행마다 git worktree + 브랜치 |
 | 16 | 검사 명령 | 등록할 때 Claude가 제안하고 사람이 확정 |
 | 17 | 동시 실행 | MVP는 1개 → ③에서 기본 제한 없음, 설정으로 제한 (사용자 결정) |
-| 18 | 비교 방식 | 단독 실행은 원래 목표만 입력, 같은 기준으로 채점 |
-| 19 | 비교 대상 | 원할 때만, 에이전트는 매번 선택 |
+| 18 | 비교 방식 | 단독 실행은 원래 목표만 입력, 같은 기준으로 채점. **걷어냄** (결정 49) |
+| 19 | 비교 대상 | 원할 때만, 에이전트는 매번 선택. **걷어냄** (결정 49) |
 | 20 | 완료 처리 | 로컬 머지와 PR 중 선택 (프로젝트별 기본값) |
 | 21 | 구현 권한 | worktree 안에서만 쓰기 + 네트워크 허용 (기술 검증 후: `%TEMP%` 쓰기도 허용) |
 | 22 | 호출 방식 | 공식 CLI 무인 모드 |
@@ -643,15 +641,15 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 38 | UI 일정 | 화면은 ③에서. ②에서는 콘셉트 문서와 화면용 이벤트만 |
 | 39 | PR 완료 확인 범위 | ②에서는 로컬 bare 저장소(origin)와 가짜 gh로 확인. 실제 GitHub PR은 M7 실제 저장소에서 처음 만든다 |
 | 40 | 프로젝트 등록 | 설정 옵션을 주지 않으면 Claude가 저장소를 읽기만 하고 설치 명령·검사·개발 서버를 제안, 사람이 확인·편집한 뒤 등록 |
-| 41 | 단독 실행 권한 (S10) | 기본 Claude Code, 명령(Bash·PowerShell) 전체 허용. 파일 도구는 작업 폴더 안만. Windows에 OS 샌드박스가 없어 명령의 worktree 밖 쓰기는 막지 못함(위험을 알고 Codex와 능력을 맞춤) |
-| 42 | 비교 실험 진행 | 파이프라인을 끝낸 뒤 같은 base에서 단독 실행. 단독 실행은 재시도 없이 한 번, 같은 검사·검증으로 채점, blocked만 1회 재검증 (자율 결정, [review-decisions.md](review-decisions.md)) |
+| 41 | 단독 실행 권한 (S10) | 기본 Claude Code, 명령(Bash·PowerShell) 전체 허용. 파일 도구는 작업 폴더 안만. Windows에 OS 샌드박스가 없어 명령의 worktree 밖 쓰기는 막지 못함(위험을 알고 Codex와 능력을 맞춤). **단독 실행은 걷어냄** (결정 49). 같은 쓰기 모드는 구현을 Claude에게 맡길 때 쓴다 |
+| 42 | 비교 실험 진행 | 파이프라인을 끝낸 뒤 같은 base에서 단독 실행. 단독 실행은 재시도 없이 한 번, 같은 검사·검증으로 채점, blocked만 1회 재검증 (자율 결정, [review-decisions.md](review-decisions.md)). **걷어냄** (결정 49) |
 | 43 | worktree 정리 (M7) | `git worktree remove --force`와 `git clean`은 Windows에서 정션을 따라가 바깥 파일까지 지운다. worktree는 Node `rmSync`(링크만 지움) 뒤 `git worktree prune`, `.headquarters/` 정리는 `git ls-files --others`로 고른 항목만 지운다 |
 | 44 | 남은 하위 프로세스 (M7) | Codex의 명령 실행기와 그 아래 테스트 서버가 Codex가 끝난 뒤에도 남아 worktree를 붙잡는다. 에이전트·검사 명령마다 자손 프로세스를 기록해 두고 끝난 뒤 남은 것을 종료한다(Windows). worktree 정리 실패는 경고만 하고 실행을 멈추지 않는다 |
 | 45 | 데스크톱 앱 구조 (③) | 엔진은 시스템 Node 백엔드 프로세스(stdio JSON 줄), 화면은 프레임워크 없는 TypeScript + DOM, 그림은 캔버스 도트(46번). 자세한 것은 [phase3-plan.md](phase3-plan.md), 자율 결정 P1~P11은 [review-decisions.md](review-decisions.md) |
 | 46 | UI 그림 (③, 2026-12-06) | **도트(픽셀 아트)**, 캐릭터 키 약 32화소, 색 외곽선(셀아웃), 따뜻한 판타지, 건물 단면도. 장면과 화면 전체(패널·버튼·아이콘·글꼴)에 적용. 그림 파일이나 AI 생성 없이 코드로 그린다. 제목·버튼 글꼴은 갈무리11 Bold(OFL). 자세한 것은 [ui-concept.md](ui-concept.md) 9절 |
 | 47 | 앱 커밋 메시지 (2026-12-06) | 저장소 관례를 따른다: 의뢰마다 설계 담당이 최근 커밋 제목을 보고 머지 제목·기록 커밋 앞머리·언어·구현 담당용 안내를 정하고, 관례가 없으면 `type(scope): 한국어 메시지`. 구현 커밋은 구현 담당이 제목과 본문을 쓰고, 본문에는 짧은 요약. 회차는 넣지 않고 의뢰 번호는 끝 표기(`Headquarters-Run`). 공동 작성자는 그 일을 한 에이전트만 공식 표기로(Claude·Codex, Antigravity는 없음), 거래처 설정으로 끈다. PR 제목은 머지 제목과 같다. 의뢰서·감정 기록 커밋에는 담긴 것과 의뢰 이름만 적고 승인·판정은 적지 않으며, 머지 본문에는 판정 대신 구현 커밋 제목을 적는다. 자세한 것은 5.1절 |
 | 48 | 큰 작업 쪼개기 (2026-12-06, 기획, 구현 전) | 한 의뢰 안의 단계로 나눈다. 의뢰서·브랜치·머지는 1개이고, 단계마다 새 구현 세션·검사·감정을 거친다. 설계 담당이 나눌지 판단한다(기본은 나누지 않음, 한도 숫자는 알리지 않음). 결재는 설계·최종 1번씩. 감정은 이번 단계의 diff·기준에 앞 단계 E2E를 다시 실행해 더한다. 재시도는 단계마다, 설계 복귀는 의뢰에 1번, 합격한 단계는 잠그고, 일부만 납품하지 않는다. 먼저 큰 의뢰로 지금 구조를 시험한다. 자세한 것은 3.3절 |
-| 49 | 비교 실험 걷어냄 (2026-12-06, 걷어내기 전) | 단독 실행과 `hq experiment`를 앱에서 뺀다. 가설 검증 결과는 13절에 요약으로 남긴다. 쪼개기 구현 전에 한다. DB의 단독 실행 열은 남기고 쓰지 않는다 |
+| 49 | 비교 실험 걷어냄 (2026-12-06) | 단독 실행과 `hq experiment`를 앱에서 뺐다. 가설 검증 결과는 13절에 요약으로 남긴다. 쪼개기 구현 전에 했다. DB의 단독 실행 열과 기록은 남기고, 끝나지 않은 단독 실행은 앱이 취소한다. 의뢰 지표(`runMetrics`)는 장부가 쓰므로 남긴다 |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도

@@ -9,7 +9,7 @@
 // 구독 사용량은 정해 둔 값을 돌려준다.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { gitRaw, type AgentAdapter, type DesignOutput, type ImplementOutput, type SoloOutput, type VerifyOutput } from '@hq/core';
+import { gitRaw, type AgentAdapter, type DesignOutput, type ImplementOutput, type VerifyOutput } from '@hq/core';
 import { FakeAdapter } from '@hq/core/testing';
 
 const delayMs = () => Number(process.env.HQ_FAKE_DELAY_MS ?? 1500);
@@ -81,7 +81,6 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     ],
     concerns: [],
   };
-  const solo: SoloOutput = { summary: 'hq-fake.md를 만들었습니다', ...commitText, filesChanged: ['hq-fake.md'], testsAdded: [], commandsRun: [], concerns: [] };
   const verify = (cwd: string, prompt: string): { out: VerifyOutput; message: string } => {
     const n = (verifyCalls.get(cwd) ?? 0) + 1;
     verifyCalls.set(cwd, n);
@@ -109,10 +108,11 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
             delayMs: delayMs() * 2,
             events: [
               { type: 'activity', activity: 'reading', detail: 'Read README.md' },
-              { type: 'message', text: req.role === 'solo' ? '목표를 읽고 혼자 처리합니다.' : '저장소를 읽고 의뢰서를 씁니다.' },
+              { type: 'message', text: req.role === 'implement' ? '의뢰서대로 만듭니다.' : '저장소를 읽고 의뢰서를 씁니다.' },
               { type: 'activity', activity: 'thinking' },
             ],
-            ...(req.role === 'solo' ? { structured: solo, act: (r) => write(r.cwd, goalOf(r.prompt)) } : { structured: design(req.prompt) }),
+            // 구현을 Claude에 맡긴 설정이면 Codex처럼 파일을 만든다
+            ...(req.role === 'implement' ? { structured: implemented, act: (r) => write(r.cwd, goalOf(r.prompt)) } : { structured: design(req.prompt) }),
           },
     ),
     codex: new FakeAdapter('codex', (req) => {
@@ -142,7 +142,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
           { type: 'file_change', paths: ['hq-fake.md'] },
           { type: 'message', text: '망치질 끝! hq-fake.md를 만들었습니다.' },
         ],
-        structured: req.role === 'solo' ? solo : implemented,
+        structured: implemented,
         // [불합격]의 첫 구현은 내용을 빠뜨린다 (다시 구현하면 의뢰 내용을 적음)
         act: (r) => write(r.cwd, r.prompt.includes('[불합격]') && !r.resumeSessionId ? 'implemented' : goalOf(r.prompt)),
       };

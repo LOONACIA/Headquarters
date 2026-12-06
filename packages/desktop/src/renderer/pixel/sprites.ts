@@ -47,7 +47,7 @@ export type PropKind = 'scroll' | 'hammer' | 'lens' | 'none';
 export function propOf(duties: readonly string[]): PropKind {
   const d = duties[0];
   if (d === 'design') return 'scroll';
-  if (d === 'implement' || d === 'solo') return 'hammer';
+  if (d === 'implement') return 'hammer';
   if (d === 'verify') return 'lens';
   return 'none';
 }

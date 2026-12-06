@@ -1,12 +1,12 @@
-// 비교 실험 지표 (설계 13절, ②계획 M6). 파이프라인 실행과 단독 실행을 같은 잣대로 센다.
+// 의뢰 한 건의 지표 (설계 11절 기록, 장부). 원래 비교 실험(걷어냄, 설계 결정 49)에서 쓰던 잣대다.
 // 지표: 기준 통과율, 재시도 횟수, 소요 시간(대기 제외), 비용(에이전트별), 사람 개입 횟수.
-import { readSpec, type ImportedSpec } from './engine/engine.js';
+import { readSpec } from './engine/engine.js';
 import { countVerdicts } from './engine/route.js';
 import type { RunStatus, StageKind } from './events.js';
 import type { VerifyResult } from './schemas.js';
 import type { Run, Store } from './store.js';
 
-/** 실행 시간에서 뺄 단계: 기준선(캐시를 쓰는지가 실행마다 다름), 완료(머지·PR은 파이프라인만 함) */
+/** 실행 시간에서 뺄 단계: 기준선(캐시를 쓰는지가 실행마다 다름), 완료(머지·PR) */
 const EXCLUDED_STAGES: readonly StageKind[] = ['baseline', 'complete'];
 
 export interface AgentUsageSummary {
@@ -57,30 +57,10 @@ export interface RunMetrics {
   verifier: { agent: string; models: string[]; isolation: string[] } | null;
 }
 
-export interface ExperimentResult {
-  projectId: string;
-  goal: string;
-  soloAgent: string;
-  solo: RunMetrics;
-  /** 기준을 가져온 파이프라인 실행. 기록이 없으면 null */
-  pipeline: RunMetrics | null;
-  /** 두 쪽 채점 기준이 같은 설계 회차인지 */
-  sameSpec: boolean | null;
-  /** 검증 에이전트, 모델, 격리 설정이 같은지 */
-  sameVerifier: boolean | null;
-  /** 두 쪽에서 모두 쓴 에이전트의 격리 설정이 같은지 */
-  sameIsolation: boolean | null;
-  notes: string[];
-}
-
 const uniq = (xs: Iterable<string>) => [...new Set(xs)].sort();
-const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 function specRound(store: Store, run: Run): number | null {
-  if (run.kind === 'solo') {
-    const imported = store.lastSucceededStage(run.id, 'design', 0)?.output as ImportedSpec | undefined;
-    return imported?.designRound ?? null;
-  }
+  if (run.kind !== 'pipeline') return null;
   const project = store.getProject(run.projectId);
   if (!project || !run.lastAppCommit || !run.runDir) return null;
   try {
@@ -154,49 +134,5 @@ export function runMetrics(store: Store, run: Run): RunMetrics {
     activeMs,
     agents,
     verifier: verify.calls ? { agent: run.config.roles.verify, models: uniq(verify.models), isolation: uniq(verify.isolation) } : null,
-  };
-}
-
-/** 단독 실행 하나와 기준을 가져온 파이프라인 실행을 비교한다 */
-export function experimentResult(store: Store, soloRunId: string): ExperimentResult {
-  const soloRun = store.getRun(soloRunId);
-  if (!soloRun) throw new Error(`실행 없음: ${soloRunId}`);
-  if (soloRun.kind !== 'solo') throw new Error(`단독 실행이 아닙니다: ${soloRunId}`);
-  const pipelineRun = soloRun.specFrom ? store.getRun(soloRun.specFrom) : undefined;
-  const solo = runMetrics(store, soloRun);
-  const pipeline = pipelineRun ? runMetrics(store, pipelineRun) : null;
-  const notes: string[] = [];
-  if (!pipeline) notes.push(`기준을 가져온 파이프라인 실행(${soloRun.specFrom ?? '?'}) 기록이 없습니다`);
-  if (pipelineRun && !['done', 'cancelled', 'failed'].includes(pipelineRun.status)) notes.push('파이프라인 실행이 아직 끝나지 않았습니다');
-  if (!['done', 'cancelled', 'failed'].includes(soloRun.status)) notes.push('단독 실행이 아직 끝나지 않았습니다');
-
-  const sameSpec = pipeline && pipeline.specRound !== null && solo.specRound !== null ? pipeline.specRound === solo.specRound : null;
-  if (sameSpec === false) notes.push(`채점 기준의 설계 회차가 다릅니다 (파이프라인 r${pipeline?.specRound}, 단독 r${solo.specRound})`);
-
-  const pv = pipeline?.verifier;
-  const sv = solo.verifier;
-  const sameVerifier = pv && sv ? pv.agent === sv.agent && sameSet(pv.models, sv.models) && sameSet(pv.isolation, sv.isolation) : null;
-  if (sameVerifier === false) notes.push('검증 에이전트, 모델, 격리 설정 중 다른 것이 있습니다');
-
-  let sameIsolation: boolean | null = null;
-  if (pipeline) {
-    for (const s of solo.agents) {
-      const p = pipeline.agents.find((a) => a.agent === s.agent);
-      if (!p) continue;
-      const same = sameSet(p.isolation, s.isolation) && s.isolation.length === 1;
-      sameIsolation = (sameIsolation ?? true) && same;
-      if (!same) notes.push(`${s.agent}의 격리 설정이 두 쪽에서 다릅니다`);
-    }
-  }
-  return {
-    projectId: soloRun.projectId,
-    goal: soloRun.goal,
-    soloAgent: soloRun.soloAgent ?? '?',
-    solo,
-    pipeline,
-    sameSpec,
-    sameVerifier,
-    sameIsolation,
-    notes,
   };
 }

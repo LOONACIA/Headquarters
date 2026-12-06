@@ -128,7 +128,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN cancel_requested_at TEXT;
   ALTER TABLE runs ADD COLUMN pr_url TEXT;
   `,
-  // M6: 비교 실험의 단독 실행 (채점 기준을 가져온 파이프라인 실행, 단독 실행 에이전트)
+  // M6: 비교 실험의 단독 실행 (채점 기준을 가져온 파이프라인 실행, 단독 실행 에이전트). 기능은 걷어냈고(설계 결정 49) 열만 남는다
   `
   ALTER TABLE runs ADD COLUMN spec_from TEXT;
   ALTER TABLE runs ADD COLUMN solo_agent TEXT;
@@ -190,6 +190,7 @@ export interface Run {
   id: string;
   projectId: string;
   goal: string;
+  /** solo: 걷어낸 비교 실험의 단독 실행 (설계 결정 49). 예전 기록을 읽을 때만 나온다 */
   kind: 'pipeline' | 'solo';
   status: RunStatus;
   statusReason: string | null;
@@ -223,10 +224,6 @@ export interface Run {
   cancelRequestedAt: string | null;
   /** 완료 방식이 PR일 때 만든 PR 주소 */
   prUrl: string | null;
-  /** 단독 실행: 채점 기준(승인된 spec)을 가져온 파이프라인 실행 */
-  specFrom: string | null;
-  /** 단독 실행을 맡은 에이전트 */
-  soloAgent: string | null;
   ownerPid: number | null;
   heartbeatAt: number | null;
   createdAt: string;
@@ -314,8 +311,6 @@ const RUN_COLUMNS: Record<string, string> = {
   stageFloor: 'stage_floor',
   cancelRequestedAt: 'cancel_requested_at',
   prUrl: 'pr_url',
-  specFrom: 'spec_from',
-  soloAgent: 'solo_agent',
 };
 const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
@@ -355,8 +350,6 @@ function toRun(r: Row): Run {
     stageFloor: r.stage_floor as number,
     cancelRequestedAt: (r.cancel_requested_at as string | null) ?? null,
     prUrl: (r.pr_url as string | null) ?? null,
-    specFrom: (r.spec_from as string | null) ?? null,
-    soloAgent: (r.solo_agent as string | null) ?? null,
     ownerPid: (r.owner_pid as number | null) ?? null,
     heartbeatAt: (r.heartbeat_at as number | null) ?? null,
     createdAt: r.created_at as string,
@@ -699,14 +692,6 @@ export class Store {
       ? this.db.prepare('SELECT count(*) n FROM decisions WHERE run_id = ? AND gate = ?').get(runId, gate)
       : this.db.prepare('SELECT count(*) n FROM decisions WHERE run_id = ?').get(runId);
     return (row as Row).n as number;
-  }
-
-  /** 단독 실행 (비교 실험) 목록, 최근 것부터 */
-  listSoloRuns(options: { projectId?: string; limit?: number } = {}): Run[] {
-    const rows = options.projectId
-      ? this.db.prepare("SELECT * FROM runs WHERE kind = 'solo' AND project_id = ? ORDER BY created_at DESC LIMIT ?").all(options.projectId, options.limit ?? 100)
-      : this.db.prepare("SELECT * FROM runs WHERE kind = 'solo' ORDER BY created_at DESC LIMIT ?").all(options.limit ?? 100);
-    return (rows as Row[]).map(toRun);
   }
 
   listAttempts(runId: string): Attempt[] {

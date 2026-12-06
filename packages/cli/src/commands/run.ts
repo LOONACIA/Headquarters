@@ -193,5 +193,4 @@ function printSummary(run: Run): void {
   console.log(`\n실행 ${run.id}: ${STATUS_LABEL[run.status]}${run.statusReason ? ` — ${run.statusReason}` : ''}`);
   if (run.prUrl) console.log(`PR: ${run.prUrl}`);
   if (run.branch) console.log(`브랜치: ${run.branch}${run.runDir ? `, 기록: ${run.runDir}` : ''}`);
-  if (run.kind === 'solo') console.log(`단독 실행 (${run.soloAgent}) · 채점 기준: ${run.specFrom}에서 승인된 것 · 비교 표: hq experiment report ${run.id}`);
 }

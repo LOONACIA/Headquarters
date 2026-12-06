@@ -21,7 +21,6 @@ import {
   suggestProjectConfig,
   type AgentAdapter,
   type AppPaths,
-  type ImportedSpec,
   type Run,
   type Store,
   type StoredEvent,
@@ -358,10 +357,8 @@ export class HqService {
     const project = this.#o.store.getProject(run.projectId);
     if (!project) return null;
     const spec = (): { specMarkdown: string; criteria: unknown[] } | null => {
-      if (run.kind === 'solo') {
-        const imported = this.#o.store.lastSucceededStage(run.id, 'design', 0)?.output as ImportedSpec | undefined;
-        return imported ?? null;
-      }
+      // 걷어낸 비교 실험의 단독 실행 기록: 가져온 채점 기준이 0회차 설계 단계 출력에 있다
+      if (run.kind === 'solo') return (this.#o.store.lastSucceededStage(run.id, 'design', 0)?.output as { specMarkdown: string; criteria: unknown[] } | undefined) ?? null;
       if (run.runDir && run.lastAppCommit && run.lastAppCommit !== run.baseCommit) {
         try {
           return readSpec(project.repoPath, run.lastAppCommit, run.runDir);

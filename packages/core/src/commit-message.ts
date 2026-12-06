@@ -49,18 +49,6 @@ const TRAILER_LINE = /^\s*(co-authored-by|signed-off-by|headquarters-[a-z-]+)\s*
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/**
- * 저장소 기록만으로 만든 형식 안내. 비교 실험의 단독 실행에 쓴다:
- * 설계 담당의 안내에는 이 의뢰에 맞춘 예시(명세 내용)가 들어 있어 단독 실행에 주면 공정하지 않다
- */
-export function guideFromHistory(subjects: readonly string[]): string {
-  if (!subjects.length) return DEFAULT_COMMIT_GUIDE;
-  return `이 저장소에서 사람이 남긴 최근 커밋 제목입니다. 같은 형식과 언어로 쓰세요. 관례가 뚜렷하지 않으면 다음을 따르세요: ${DEFAULT_COMMIT_GUIDE}\n\n${subjects
-    .slice(0, 10)
-    .map((s) => `- ${s}`)
-    .join('\n')}`;
-}
-
 /** 설계 결과에 형식이 없을 때 (이 기능 전에 만든 의뢰, 설계 담당이 규칙에 맞지 않게 답함) */
 export function defaultCommitStyle(title: string): CommitStyle {
   return { title: commitTitle(title) || '의뢰 결과', recordPrefix: DEFAULT_RECORD_PREFIX, language: 'ko', guide: DEFAULT_COMMIT_GUIDE };

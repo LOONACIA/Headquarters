@@ -198,7 +198,7 @@ export class HqView {
   #render(scene: SceneState, animate: boolean): void {
     const byRoom = new Map<RoomId, AgentScene[]>();
     for (const a of Object.values(scene.agents)) {
-      // 직무가 없는 길드원(단독 실행에서 쉬는 쪽)은 접수대에서 쉰다
+      // 직무가 없는 길드원(한 에이전트가 두 직무를 맡아 남는 쪽)은 접수대에서 쉰다
       const list = byRoom.get(a.room) ?? [];
       list.push(a);
       byRoom.set(a.room, list);

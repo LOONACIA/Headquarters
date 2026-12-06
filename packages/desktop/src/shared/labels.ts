@@ -142,7 +142,7 @@ export function decisionText(action: string): string {
 export const DEVSERVER_TEXT: Record<string, string> = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '내림' };
 export const APP_WINDOW_TEXT: Record<string, string> = { starting: '띄우는 중', captured: '찍음', failed: '찍지 못함' };
 
-export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사', solo: '단독 수행' };
+export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사' };
 
 /**
  * 받침에 맞는 조사만 돌려준다: particle('엘린', '이', '가') → '이', particle('미라', '이', '가') → '가'.

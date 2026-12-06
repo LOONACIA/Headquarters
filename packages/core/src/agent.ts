@@ -7,7 +7,7 @@ export type AgentId = (typeof AGENT_IDS)[number];
 /** CLI 기본 모델을 쓰지 않는 에이전트의 기본 모델. agy는 모델 다양성 때문에 Gemini를 항상 지정한다 (설계 4.2절). */
 export const DEFAULT_AGENT_MODELS: Readonly<Partial<Record<AgentId, string>>> = Object.freeze({ antigravity: 'gemini-4-neon-medium' });
 
-export type AgentRole = 'design' | 'implement' | 'verify' | 'solo' | 'suggest';
+export type AgentRole = 'design' | 'implement' | 'verify' | 'suggest';
 export type AgentAccess = 'read-only' | 'workspace-write';
 
 /** 개인 환경 격리 (설계 4.4절). 기본은 둘 다 false = 전부 격리. */

@@ -10,7 +10,7 @@ import { baseState, describeFailure, isRecord, num, runFiles, runProcess, str, t
 export const CLAUDE_ID = 'claude-code';
 const READ_ONLY_TOOLS = 'Read,Grep,Glob';
 /**
- * 쓰기 모드(단독 실행)의 도구. 바깥으로 나가는 도구(웹, 예약, 알림, 하위 에이전트 등)는 뺀다.
+ * 쓰기 모드(Claude가 구현을 맡을 때)의 도구. 바깥으로 나가는 도구(웹, 예약, 알림, 하위 에이전트 등)는 뺀다.
  * Windows에는 Claude용 OS 샌드박스가 없다(S10). 파일 도구는 작업 폴더 밖이 거부되지만,
  * Bash·PowerShell은 전체 허용이라 명령이 worktree 밖에 쓰는 것은 막지 못한다 (결정 41).
  */

@@ -2,15 +2,13 @@
 import { TERMINAL_STATUSES, type GateKind, type RunStatus } from '../events.js';
 
 const FORWARD: Record<RunStatus, readonly RunStatus[]> = {
-  // 단독 실행(비교 실험)은 설계 없이 바로 구현
-  queued: ['designing', 'implementing'],
+  queued: ['designing'],
   designing: ['awaiting_design_approval'],
   awaiting_design_approval: ['designing', 'implementing'],
   implementing: ['checking'],
   // completing: 머지하려고 기본 브랜치를 합친 코드가 검사를 통과하면 바로 머지로
   checking: ['verifying', 'implementing', 'completing'],
-  // done: 단독 실행은 채점(검증)으로 끝난다
-  verifying: ['awaiting_final_approval', 'implementing', 'designing', 'verifying', 'done'],
+  verifying: ['awaiting_final_approval', 'implementing', 'designing', 'verifying'],
   awaiting_final_approval: ['completing', 'implementing'],
   // checking: 기본 브랜치를 충돌 없이 합쳐 검사만 다시. implementing: 합치다 충돌해 구현 담당이 해결
   completing: ['done', 'awaiting_final_approval', 'checking', 'implementing'],

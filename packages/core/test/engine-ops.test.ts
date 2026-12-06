@@ -90,6 +90,21 @@ describe('취소', { timeout: 30_000 }, () => {
     const r = await h.reopen().advance(run.id);
     expect(r.status).toBe('cancelled');
   });
+
+  it('걷어낸 비교 실험의 단독 실행: 끝나지 않은 기록은 이어 갈 때 취소하고, 끝난 기록은 그대로 둔다 (설계 결정 49)', async () => {
+    const h = harness();
+    const config = h.store.getProject('sample')!.config;
+    h.store.insertRun({ id: '20261206-0501', projectId: 'sample', goal: '수량 세기', kind: 'solo', config });
+    h.store.insertRun({ id: '20261206-0502', projectId: 'sample', goal: '수량 세기', kind: 'solo', config });
+    h.store.updateRun('20261206-0502', { status: 'done', statusReason: '채점 끝' });
+
+    const r = await h.engine.advance('20261206-0501');
+    expect(r).toMatchObject({ status: 'cancelled', reason: '단독 실행(비교 실험)은 더 이상 지원하지 않습니다' });
+    expect(h.codex.requests).toHaveLength(0);
+    expect(h.claude.requests).toHaveLength(0);
+    expect(await h.engine.advance('20261206-0502')).toMatchObject({ status: 'done' });
+    expect(h.store.getRun('20261206-0502')!.statusReason).toBe('채점 끝');
+  });
 });
 
 describe('사용 한도', { timeout: 30_000 }, () => {

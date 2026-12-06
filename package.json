@@ -17,7 +17,6 @@
     "hq": "tsc -b && node packages/cli/dist/main.js",
     "smoke": "tsc -b && node scripts/smoke.mjs",
     "check:cancel": "tsc -b && node scripts/check-cancel.mjs",
-    "experiment:sample": "tsc -b && node scripts/experiment-sample.mjs",
     "desktop": "npm run build && node scripts/desktop.mjs",
     "desktop:fake": "npm run build && node scripts/desktop.mjs --fake",
     "check:desktop": "npm run build && node scripts/desktop-smoke.mjs",
