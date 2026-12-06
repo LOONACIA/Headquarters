@@ -62,10 +62,9 @@ export function goalTitle(goal: string): string {
 }
 const goalRest = (goal: string) => goal.trim().includes('\n');
 
-/** 순서 대기 / 앞 의뢰 기다림 표시 (진행 중은 따로) */
-export function drivingChip(s: Pick<RunSummary, 'driving' | 'waitingFor'>): HTMLElement | null {
-  if (s.driving === 'queued') return h('span', { class: 'chip', title: '진행 중인 의뢰가 끝나면 시작합니다' }, '순서 대기');
-  if (s.driving === 'waiting') return h('span', { class: 'chip wait', title: `같은 거래처의 앞 의뢰${s.waitingFor ? ` ${josa(s.waitingFor, '이', '가')}` : '가'} 끝나면 시작합니다` }, '앞 의뢰 기다림');
+/** 순서 대기 표시 (진행 중은 따로) */
+export function drivingChip(s: Pick<RunSummary, 'driving'>): HTMLElement | null {
+  if (s.driving === 'queued') return h('span', { class: 'chip', title: '동시에 진행할 수 있는 의뢰 수가 차 있습니다. 진행 중인 의뢰가 결재나 끝에 닿으면 시작합니다' }, '순서 대기');
   return null;
 }
 
@@ -102,15 +101,6 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
     r.statusReason ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
-    d.driving === 'waiting' && d.waitingFor
-      ? h(
-          'p',
-          { class: 'reason tone-wait' },
-          '같은 거래처의 앞 의뢰 ',
-          h('a', { href: '#', class: 'mono', onclick: (e: Event) => (e.preventDefault(), ctx.select?.(d.waitingFor as string)) }, d.waitingFor),
-          `${particle(d.waitingFor, '이', '가')} 끝나면 시작합니다. 앞 의뢰가 머지된 코드 위에서 설계하려고 기다립니다.`,
-        )
-      : null,
     r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
     h(
       'dl',

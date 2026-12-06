@@ -52,14 +52,10 @@ export class HqService {
   constructor(o: ServiceOptions) {
     this.#o = o;
     this.engine = new Engine({ store: o.store, paths: o.paths, adapters: o.adapters, ...o.engine });
-    this.engine.onEvent((event) => {
-      o.push({ type: 'event', event });
-      // 진행기 밖에서 끝난 실행(결재에서 철회 등)이 있으면 그 뒤를 기다리던 실행을 시작한다
-      if (event.event.type === 'run.status' && isTerminal(event.event.status)) queueMicrotask(() => this.driver.kick());
-    });
+    this.engine.onEvent((event) => o.push({ type: 'event', event }));
     this.driver = new Driver(this.engine, o.store, {
       concurrency: o.concurrency ?? 1,
-      onChange: (runId, driving, waitingFor) => o.push({ type: 'driver', runId, driving, ...(waitingFor ? { waitingFor } : {}) }),
+      onChange: (runId, driving) => o.push({ type: 'driver', runId, driving }),
       log: (level, message) => o.push({ type: 'log', level, message }),
       ...(o.resumeMarginMs !== undefined ? { resumeMarginMs: o.resumeMarginMs } : {}),
     });
@@ -168,8 +164,7 @@ export class HqService {
   }
 
   #summary(run: Run): RunSummary {
-    const waitingFor = this.driver.waitingFor(run.id);
-    return { run, gate: gateOf(run.status) ?? null, driving: this.driver.state(run.id), ...(waitingFor ? { waitingFor } : {}) };
+    return { run, gate: gateOf(run.status) ?? null, driving: this.driver.state(run.id) };
   }
 
   #inspect(dir: string) {

@@ -369,7 +369,7 @@ async function refreshDetail(): Promise<void> {
     if (state.selected !== runId) return;
     state.detail = d;
     const i = state.runs.findIndex((x) => x.run.id === runId);
-    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving, ...(d.waitingFor ? { waitingFor: d.waitingFor } : {}) };
+    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving };
     renderList();
     renderBanner();
     renderHead();
@@ -427,16 +427,12 @@ function onPush(p: Push): void {
   if (p.type === 'event') onEvent(p.event);
   else if (p.type === 'driver') {
     const s = state.runs.find((x) => x.run.id === p.runId);
-    const waiting = p.waitingFor ? { waitingFor: p.waitingFor } : {};
     if (s) {
       s.driving = p.driving;
-      delete s.waitingFor;
-      Object.assign(s, waiting);
       renderList();
     }
     if (p.runId === state.selected && state.detail) {
-      const { waitingFor: _old, ...rest } = state.detail;
-      state.detail = { ...rest, driving: p.driving, ...waiting };
+      state.detail = { ...state.detail, driving: p.driving };
       renderHead();
     }
   } else if (p.message === 'backend:ready') {

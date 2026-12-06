@@ -171,30 +171,29 @@ lint=node -e "process.exit(0)"`);
   check('사용 한도: 스스로 재개해 최종 결재까지', true);
   check('고친 설정이 새 의뢰에 적용 (시험장 깃발 2개)', (await page.locator('.flags .flag').count()) === 2, `${await page.locator('.flags .flag').count()}개`);
 
-  // 같은 거래처의 다음 의뢰는 앞 의뢰가 끝날 때까지 기다린다. 그사이 사용자가 main에 커밋하면 최종 결재에 알린다
+  // 같은 거래처의 다음 의뢰도 앞 의뢰를 기다리지 않고 최신 기본 브랜치에서 바로 시작한다.
+  // 그사이 사용자가 main에 커밋하면 앞 의뢰의 최종 결재에 알린다 (P24)
   gitRaw(t.repo, ['commit', '-q', '--allow-empty', '-m', '사용자가 그사이 커밋함']);
   await page.click('#new-run');
   await page.fill('dialog textarea', '[호출] 망치가 부러지는 의뢰');
   await page.click('dialog >> text=게시판에 붙이기');
   await page.waitForSelector('dialog', { state: 'detached' });
-  await page.waitForSelector('.detail .reason.tone-wait', { timeout: 10_000 });
+  await page.waitForSelector('.gate-design', { timeout: 60_000 });
+  check('앞 의뢰가 최종 결재를 기다리는 동안 다음 의뢰가 바로 시작', /최종 결재/.test(await page.locator('.run-card:has-text("여관에서 쉬었다가")').innerText()));
+  // 결재가 없는 의뢰(끝난 의뢰)를 고르면 앞 의뢰의 결재 패널이 남지 않는다
+  await page.click('.run-card:has-text("hq-fake.md를 만들어")');
+  await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('hq-fake.md를 만들어'));
   await page.waitForTimeout(500);
-  check(
-    '같은 거래처의 다음 의뢰는 앞 의뢰를 기다림',
-    (await page.locator('.run-card.selected .chip.wait').count()) === 1 && (await page.locator('.agent[data-agent="claude-code"].pose-reading, .agent[data-agent="claude-code"].pose-thinking').count()) === 0,
-  );
   check('결재가 없는 의뢰를 고르면 앞 의뢰의 결재 패널이 남지 않음', (await page.locator('.detail .gate').count()) === 0);
-  await shot(page, 'waiting');
-  await page.click('.detail .reason.tone-wait a');
+  await page.click('.run-card:has-text("여관에서 쉬었다가")');
   await page.waitForSelector('.gate-final .warn-box.drift', { timeout: 10_000 });
   check('최종 결재: 기본 브랜치가 앞으로 갔다고 알림 (충돌 없음)', /커밋 1개/.test(await page.locator('.gate-final .warn-box.drift').innerText()));
   await shot(page, 'final-drift');
   await withdraw();
 
-  // 가짜 상황 2: 앞 의뢰를 철회하면 기다리던 의뢰가 시작 → 오류 반복 → 길드장 호출 → 같은 단계 다시 → 최종 결재에서 철회
+  // 가짜 상황 2: 오류 반복 → 길드장 호출 → 같은 단계 다시 → 최종 결재에서 철회
   await page.click('.run-card:has-text("망치가 부러지는")');
   await page.waitForSelector('.gate-design', { timeout: 60_000 });
-  check('앞 의뢰를 철회하자 기다리던 의뢰가 시작', true);
   await page.click('.gate-design button:has-text("승인 도장")');
   await page.waitForSelector('.gate-escalation', { timeout: 60_000 });
   const escText = await page.locator('.gate-escalation').innerText();
@@ -210,7 +209,16 @@ lint=node -e "process.exit(0)"`);
   await page.waitForSelector('.stamp.show.fail', { timeout: 60_000 });
   await page.waitForTimeout(300);
   await shot(page, 'verify-fail');
-  check('감정 불합격 도장', /AC|불합격/.test(await page.locator('.stamp.show.fail').innerText()));
+  // 없어야 할 것: 길드원 이름표와 하는 일(파일, 명령)이 아래층 방의 명패에 가리는 것
+  await page.waitForFunction(() => [...document.querySelectorAll('.agent-detail')].some((e) => e.textContent), null, { timeout: 10_000 }).catch(() => {});
+  const covered = await page.evaluate(() => {
+    const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const plates = [...document.querySelectorAll('.room-label')].map((e) => e.getBoundingClientRect());
+    const tags = [...document.querySelectorAll('.agent-detail, .agent-name')].filter((e) => e.textContent);
+    return { details: tags.filter((e) => e.classList.contains('agent-detail')).length, covered: tags.filter((e) => plates.some((p) => hit(e.getBoundingClientRect(), p))).map((e) => e.textContent) };
+  });
+  check('길드원 이름표와 하는 일이 방 명패에 가리지 않음', covered.details > 0 && covered.covered.length === 0, JSON.stringify(covered));
+  check('감정 불합격 도장',/AC|불합격/.test(await page.locator('.stamp.show.fail').innerText()));
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   check('다시 구현해 2회차 감정에서 합격', /2회차/.test(await page.locator('.gate-final').innerText()) && (await page.locator('.stamp.show.pass').count()) === 1);
   await withdraw();

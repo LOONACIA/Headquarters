@@ -21,13 +21,11 @@ export interface RunSummary {
   run: Run;
   /** 지금 기다리는 결재 */
   gate: GateKind | null;
-  /** 백엔드가 진행 중, 순서를 기다림, 같은 거래처의 앞 의뢰가 끝나길 기다림 */
+  /** 백엔드가 진행 중 (또는 동시 진행 수가 차서 순서를 기다림) */
   driving: Driving;
-  /** driving이 waiting일 때 기다리는 앞 의뢰 */
-  waitingFor?: string;
 }
 
-export type Driving = 'running' | 'queued' | 'waiting' | null;
+export type Driving = 'running' | 'queued' | null;
 
 /** 최종 결재 정보 (엔진의 FinalGateInfo 그대로) */
 export type FinalGateView = FinalGateInfo;
@@ -99,7 +97,7 @@ export type Result<M extends MethodName> = Methods[M]['result'];
 /** 백엔드 → 주 프로세스 → 화면 알림 */
 export type Push =
   | { type: 'event'; event: StoredEvent }
-  | { type: 'driver'; runId: string; driving: Driving; waitingFor?: string }
+  | { type: 'driver'; runId: string; driving: Driving }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string };
 
 /** stdio 한 줄 */
