@@ -59,6 +59,11 @@ const RULES: Rule[] = [
   { re: /^test (\S+) \.\.\. FAILED$/, sig: (m) => `test: ${m[1]}` },
   // tsc: "src/a.ts(3,5): error TS2322: 메시지" 또는 "src/a.ts:3:5 - error TS2322: 메시지"
   { re: /^(.+?)(?:\(\d+,\d+\)|:\d+:\d+)\s*[:-]\s*error (TS\d+): (.*)$/, sig: (m) => `tsc: ${m[1]} ${m[2]} ${m[3]}` },
+  // dotnet test (VSTest: xUnit, NUnit, MSTest): "  Failed 이름 [12 ms]", 한국어 SDK는 "  실패 이름 [12 ms]"
+  { re: /^\s+(?:Failed|실패) (\S.*?) \[[^\]]*\]\s*$/, sig: (m) => `test: ${m[1]}` },
+  // MSBuild (C# 컴파일러, NuGet 등): "src/A.cs(25,20): error CS0103: 메시지 [C:\...\A.csproj]", "A.csproj : error NU1101: 메시지"
+  // 메시지는 SDK 언어로 나온다. 끝의 [프로젝트 경로]는 같은 오류를 프로젝트마다 다시 적는 표시라 뺀다
+  { re: /^(.+?)(?:\(\d+,\d+(?:,\d+,\d+)?\))?\s*:\s*(?:fatal )?error ([A-Z]{2,}\d{3,})\s*:\s*(.*?)(?:\s+\[[^\]]+\])?\s*$/, sig: (m) => `build: ${m[1].trim()} ${m[2]} ${m[3]}` },
 ];
 
 /** eslint stylish 형식: 파일 줄 다음에 "  12:5  error  메시지  규칙" */

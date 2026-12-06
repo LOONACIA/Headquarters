@@ -70,6 +70,33 @@ describe('실패 항목 뽑기', () => {
     expect(extractFailures(eslint, 'C:\\wt').failures).toEqual(["eslint: src/a.js no-unused-vars 'x' is assigned a value but never used"]);
   });
 
+  it('dotnet test와 MSBuild 오류: 영어·한국어 SDK, 프로젝트 경로와 위치는 뺀다', () => {
+    const wt = 'C:\\hq\\wt\\run1';
+    const en = [
+      '  Failed ReadingLog.Tests.Broken.Theory_fails(n: 3) [28 ms]',
+      '  Error Message:',
+      '   Assert.True() Failure',
+      '  Failed ReadingLog.Tests.Broken.Fails_on_purpose [< 1 ms]',
+      'Failed!  - Failed:     2, Passed:     5, Skipped:     0, Total:     7, Duration: 80 ms - ReadingLog.Tests.dll (net10.0)',
+    ].join('\r\n');
+    expect(extractFailures(en, wt)).toEqual({ parsed: true, failures: ['test: ReadingLog.Tests.Broken.Fails_on_purpose', 'test: ReadingLog.Tests.Broken.Theory_fails(n: 3)'] });
+    const ko = '  실패 ReadingLog.Tests.Broken.Fails_on_purpose [2 ms]\n  오류 메시지:\n실패!  - 실패:     1, 통과:     5, 건너뜀:     0, 전체:     6, 기간: 136 ms - ReadingLog.Tests.dll (net10.0)';
+    expect(extractFailures(ko, wt).failures).toEqual(['test: ReadingLog.Tests.Broken.Fails_on_purpose']);
+    const build = [
+      `${wt}\\src\\Core\\Library.cs(25,20): error CS0103: 'bookx' 이름이 현재 컨텍스트에 없습니다. [${wt}\\src\\Core\\Core.csproj]`,
+      `${wt}\\src\\Core\\Library.cs(25,20): error CS0103: 'bookx' 이름이 현재 컨텍스트에 없습니다. [${wt}\\src\\Core\\Core.csproj]`,
+      `${wt}\\src\\App\\App.csproj : error NU1101: Unable to find package Foo. [${wt}\\ReadingLog.sln]`,
+      `${wt}\\src\\Core\\Library.cs(3,1): warning CS8618: 경고는 실패가 아님 [${wt}\\src\\Core\\Core.csproj]`,
+      '    오류 1개',
+    ].join('\r\n');
+    expect(extractFailures(build, wt).failures).toEqual([
+      "build: src/App/App.csproj NU1101 Unable to find package Foo.",
+      "build: src/Core/Library.cs CS0103 'bookx' 이름이 현재 컨텍스트에 없습니다.",
+    ]);
+    // 테스트 실패가 아닌 "Failed ..." 줄은 시간 표시가 없으면 잡지 않는다
+    expect(extractFailures('  Failed to connect to the test host').parsed).toBe(false);
+  });
+
   it('알아볼 수 없는 출력', () => {
     expect(extractFailures('Error: something broke\n    at foo (a.js:1:1)')).toEqual({ failures: [], parsed: false });
   });
