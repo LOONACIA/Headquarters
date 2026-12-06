@@ -715,6 +715,12 @@ export class Store {
     return r && this.getDecision(r.id as number);
   }
 
+  /** 한 실행의 결정들 (오래된 것부터) */
+  decisionsOf(runId: string, gate: GateKind): Decision[] {
+    const rows = this.db.prepare('SELECT id FROM decisions WHERE run_id = ? AND gate = ? ORDER BY id').all(runId, gate) as Row[];
+    return rows.map((r) => this.getDecision(r.id as number) as Decision);
+  }
+
   consumeDecision(id: number): void {
     this.db.prepare('UPDATE decisions SET consumed = 1 WHERE id = ?').run(id);
   }

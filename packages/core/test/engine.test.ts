@@ -21,6 +21,10 @@ describe('엔진 정상 경로', () => {
     expect(h.codex.requests[1]?.prompt).toContain('## 고쳐야 할 문제: 길드장의 수정 요청');
     expect(h.codex.requests[1]?.prompt).toContain('> 목록 마지막 열이 잘립니다.\n> 열 너비를 줄여 주세요');
     expect(h.agy.requests).toHaveLength(2);
+    // 감정사가 명세 밖 변경으로 오해하지 않게 요청을 알려 준다 (첫 감정에는 없음)
+    expect(h.agy.requests[0]?.prompt).not.toContain('의뢰한 사람의 추가 요청');
+    expect(h.agy.requests[1]?.prompt).toContain('## 의뢰한 사람의 추가 요청 (최종 결재에서)');
+    expect(h.agy.requests[1]?.prompt).toContain('- 목록 마지막 열이 잘립니다. / 열 너비를 줄여 주세요');
     const after = h.store.getRun(run.id);
     expect(after).toMatchObject({ implAttempt: 2, verifyRound: 2 });
     expect(after?.stageInput.implement).toBeUndefined();

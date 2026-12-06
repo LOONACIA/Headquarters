@@ -1150,6 +1150,11 @@ export class Engine {
     const spec = this.#approvedSpec(run);
     const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckVerdict[] | undefined) ?? [];
     const previouslyBlocked = run.stageInput.verify?.blocked ?? [];
+    // 최종 결재에서 고쳐 오게 한 요청: 감정사가 명세 밖 변경으로 오해하지 않게, 요청대로 고쳐졌는지도 보게
+    const guildRequests = this.store.decisionsOf(run.id, 'final').flatMap((d) => {
+      const x = d.decision as FinalDecision;
+      return d.consumed && x.action === 'rework' ? [x.feedback] : [];
+    });
     const diff = diffForReview(wt, this.#diffBase(run));
     const context: VerifyPromptInput = {
       specMarkdown: spec.specMarkdown,
@@ -1160,6 +1165,7 @@ export class Engine {
       diffStat: diff.stat,
       guidelines: this.#guidelines(run),
       ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
+      ...(guildRequests.length ? { guildRequests } : {}),
     };
     // e2e 기준이 있고 개발 서버가 설정되어 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
     const useE2e = run.config.devServer !== null && spec.criteria.some((c) => c.verify === 'e2e');

@@ -385,6 +385,8 @@ export interface VerifyPromptInput {
   guidelines: readonly Guideline[];
   /** blocked 재검증: 직전 회차에서 판단하지 못한 기준과 이유 */
   previouslyBlocked?: readonly { id: string; reason: string }[];
+  /** 길드장이 최종 결재에서 고쳐 오게 한 요청 (오래된 것부터) */
+  guildRequests?: readonly string[];
 }
 
 function checkLine(c: CheckSummary): string {
@@ -407,6 +409,15 @@ ${i.previouslyBlocked.map((b) => `- ${b.id}: ${b.reason}`).join('\n')}
 
 `
     : '';
+  const requests = i.guildRequests?.length
+    ? `## 의뢰한 사람의 추가 요청 (최종 결재에서)
+
+의뢰한 사람이 결과를 보고 아래를 고쳐 달라고 해서 구현 담당이 반영했습니다. 명세 밖이어도 이 요청을 반영한 변경은 정상입니다. 요청대로 고쳐졌는지 확인해 notes에 적고, 그 변경 때문에 완료 기준이 깨졌다면 그 기준을 fail로 판정하세요.
+
+${i.guildRequests.map((r) => `- ${r.trim().replace(/\s*\r?\n\s*/g, ' / ')}`).join('\n')}
+
+`
+    : '';
   return `## 명세
 
 ${i.specMarkdown.trim()}
@@ -415,7 +426,7 @@ ${i.specMarkdown.trim()}
 
 ${criteriaList(i.criteria)}
 
-## 정해진 검사 결과 (앱이 실행)
+${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
