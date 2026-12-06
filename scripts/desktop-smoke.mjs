@@ -249,6 +249,8 @@ try {
   const follow = await page.locator('dialog label[data-branch-follow="guild"]').innerText();
   check('거래처 설정: 브랜치 이름은 길드 설정 따르기 (AI 추천)', (await page.locator('dialog label[data-branch-follow="guild"] input').isChecked()) && /AI 추천 \(예: fix\/cart-total\)/.test(follow), follow);
   check('거래처 설정: 커밋 공동 작성자 붙이기는 처음에 켜져 있음', await page.locator('dialog input[data-co-authors]').isChecked());
+  const appDataWarning = page.locator('dialog [data-app-data-warning]');
+  check('거래처 설정: 앱 실행 명령 아래에 실제 데이터 폴더 경고가 보임 (P40)', (await appDataWarning.isVisible()) && /실제 데이터 폴더/.test(await appDataWarning.innerText()));
   await checksBox.fill(`${before}
 lint=node -e "process.exit(0)"`);
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)

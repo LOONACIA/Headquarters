@@ -134,7 +134,14 @@ function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } 
       h('label', { class: 'field' }, h('span', null, '정해진 검사 (한 줄에 이름=명령)'), checks),
       h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 명령'), devCmd),
       h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 주소'), devUrl),
-      h('label', { class: 'field', title: '감정할 때마다 작업 사본에서 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 감정사와 최종 결재에서 그 화면을 봅니다 (Windows). APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄우지만, .NET·Electron처럼 Windows 폴더 API로 위치를 찾는 앱은 실제 데이터 폴더를 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요 (찍은 화면은 감정사에게도 보입니다)' }, h('span', null, '데스크톱 앱 실행 명령 (감정 때 첫 창을 찍음)'), appCmd),
+      h(
+        'label',
+        { class: 'field', title: '감정할 때마다 작업 사본에서 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 감정사와 최종 결재에서 그 화면을 봅니다 (Windows). APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄웁니다 (찍은 화면은 감정사에게도 보입니다)' },
+        h('span', null, '데스크톱 앱 실행 명령 (감정 때 첫 창을 찍음)'),
+        appCmd,
+        // 마우스를 올려야 보이던 경고를 늘 보이게 (P40, 2026-12-06 길드장 결정)
+        h('small', { class: 'hint', dataset: { appDataWarning: '' } }, '주의: .NET·Electron처럼 Windows 폴더 API로 데이터 위치를 찾는 앱은 감정 때 이 컴퓨터의 실제 데이터 폴더를 읽고 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요.'),
+      ),
       h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
       branch.el,
       h(
