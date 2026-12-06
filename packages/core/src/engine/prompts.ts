@@ -536,7 +536,7 @@ ${i.domTruncated ? '\n(DOM이 커서 뒷부분을 잘랐습니다. 화면 코드
 
 - 기준마다 테스트 하나. id는 기준 ID(예: ${e2e[0]?.id ?? 'AC-1'}) 그대로.
 - code는 \`async function (page, assert)\`의 **본문**입니다. page는 Playwright Page이고, 이미 ${i.url} 로 이동해 로드가 끝난 상태입니다. assert는 Node의 assert/strict입니다.
-- import, require, process, 파일·네트워크 접근은 쓸 수 없습니다. page, assert, setTimeout, console.log만 쓰세요. Playwright Test의 expect는 없습니다.
+- import, require, process, 파일·네트워크 접근은 쓸 수 없습니다. page, assert, setTimeout·setInterval, URL·URLSearchParams, console.log만 쓰세요. Playwright Test의 expect는 없습니다.
 - 기준이 기대하는 화면 값을 assert로 확인하세요. 값은 화면에 표시된 문자열 그대로 비교하세요(예: '7,000').
 - 클릭이나 입력 뒤에는 화면 갱신을 기다리세요(예: \`await page.waitForFunction(...)\` 또는 \`page.locator(...).textContent()\`).
 - 테스트마다 페이지가 새로 열려 상태를 공유하지 않습니다. 앞선 상태가 필요하면 테스트 안에서 다시 만드세요.

@@ -129,6 +129,11 @@ describe.skipIf(!process.env.HQ_SLOW)('러너와 진짜 Chrome (HQ_SLOW=1)', () 
             code: "assert.deepEqual(await page.locator('h1').allTextContents(), ['장바구니']);\nassert.deepStrictEqual(await page.evaluate(() => ({ n: 1, a: [2] })), { n: 1, a: [2] });\nassert.notDeepEqual(await page.locator('h1').allTextContents(), []);\nassert.ok(true);",
           },
           { id: 'AC-7', code: "assert.deepEqual(await page.locator('h1').allTextContents(), ['다른 제목']);" },
+          // 주소 다루기: 실제 시험에서 감정사가 new URL(page.url())을 썼다가 ReferenceError로 감정 불가가 됨
+          {
+            id: 'AC-8',
+            code: "const u = new URL(page.url());\nassert.equal(u.pathname, '/');\nassert.equal(new URLSearchParams('q=%EB%8F%84&day=mon').get('q'), '도');\nlet n = 0;\nconst t = setInterval(() => n++, 10);\nawait new Promise((r) => setTimeout(r, 60));\nclearInterval(t);\nassert.ok(n > 0);",
+          },
         ],
         { shotsDir: shots, testTimeoutMs: 2_000, timeoutMs: 120_000 },
       );
@@ -142,6 +147,7 @@ describe.skipIf(!process.env.HQ_SLOW)('러너와 진짜 Chrome (HQ_SLOW=1)', () 
       expect(byId['AC-5']?.error).toMatch(/테스트 시간 초과/);
       expect(byId['AC-6']).toMatchObject({ pass: true, error: null });
       expect(byId['AC-7']?.error).toMatch(/AssertionError/);
+      expect(byId['AC-8']).toMatchObject({ pass: true, error: null });
       expect(byId['AC-1']?.consoleErrors).toContain('콘솔 오류 예시');
       for (const r of results) expect(r.screenshot && existsSync(r.screenshot)).toBe(true);
     } finally {

@@ -102,12 +102,17 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
       let error: string | null = null;
       try {
         await open(page, input.url);
-        // 테스트 코드에는 page, assert, 타이머, console만 보인다 (process, require, import()는 없음)
+        // 테스트 코드에는 page, assert, 타이머, 주소 다루기(URL·URLSearchParams), console만 보인다 (process, require, import()는 없음).
+        // URL은 감정사가 주소의 쿼리를 확인할 때 자연스럽게 쓰는데, 없으면 앱 결함이 아닌 이유로 테스트가 멈춰 감정 불가가 된다 (실제 시험에서 발견)
         const sandbox = vm.createContext({
           page,
           assert: testAssert,
           setTimeout,
           clearTimeout,
+          setInterval,
+          clearInterval,
+          URL,
+          URLSearchParams,
           console: { log: (...a: unknown[]) => logs.length < MAX_LIST && logs.push(clip(a.map(String).join(' '), 300)) },
         });
         const fn = vm.runInContext(`(async function (page, assert) {\n${t.code}\n})`, sandbox, { filename: `${t.id}.js`, timeout: 1_000 }) as (p: Page, a: typeof assert) => Promise<void>;
