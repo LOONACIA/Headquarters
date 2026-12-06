@@ -180,6 +180,8 @@ function layout(): void {
     renderList();
   };
   els.search.onkeydown = (e) => {
+    // 한글 조합 중의 Enter·Esc는 입력기 몫 (조합을 끝내는 Enter로 카드를 고르지 않게)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       if (els.search.value) {
@@ -337,7 +339,7 @@ function renderList(): void {
   // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다
   // 진행 중인 의뢰는 붙인 순서(처리하는 순서)로, 끝난 의뢰는 최근 것부터
   const words = searchWords(state.query);
-  const hit = (s: RunSummary) => runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, STATUS_TEXT[s.run.status]]);
+  const hit = (s: RunSummary) => matchesSearch(words, s);
   const open = state.runs.filter((s) => !FINISHED.has(s.run.status) && hit(s)).reverse();
   const finished = state.runs.filter((s) => FINISHED.has(s.run.status) && hit(s));
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
@@ -354,9 +356,16 @@ function renderList(): void {
     // 스크롤은 그대로 (마우스로 누른 카드도 포커스를 가져서, 굴려 둔 게시판이 튀어 오르면 안 됨).
     // 그 카드가 접힌 "끝난 의뢰"로 들어갔으면 접힌 칸 제목으로
     const el = focused === FOLD_FOCUS ? null : els.list.querySelector<HTMLElement>(`.run-card[data-run="${CSS.escape(focused)}"]`);
-    const target = !el || folded(el) ? els.list.querySelector<HTMLElement>('.run-finished > summary') : el;
+    // 찾는 중에 그 카드가 결과에서 빠지면 첫 카드나 찾는 칸으로 (포커스가 화면 밖으로 떨어지지 않게)
+    const lost = words.length ? (els.list.querySelector<HTMLElement>('.run-card') ?? els.search) : els.list.querySelector<HTMLElement>('.run-finished > summary');
+    const target = !el || folded(el) ? lost : el;
     target?.focus({ preventScroll: true });
   }
+}
+
+/** 게시판 찾기에 맞는 의뢰인지 (의뢰 내용, id, 브랜치, 거래처 이름, 상태 글씨) */
+function matchesSearch(words: readonly string[], s: RunSummary): boolean {
+  return runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, STATUS_TEXT[s.run.status]]);
 }
 
 /** 접힌 "끝난 의뢰" 안의 카드인지. 접힌 details 속은 content-visibility로 숨어서 offsetParent로는 알 수 없고 포커스도 받지 못한다 */
@@ -591,6 +600,14 @@ let loading: { runId: string; early: StoredEvent[] } | null = null;
 async function select(runId: string | null): Promise<void> {
   state.selected = runId;
   state.gateKey = '';
+  // 찾는 중에 결과에 없는 의뢰를 고르면 (알림, 다음 결재, 새 의뢰, 장부) 찾기를 지워 그 카드가 보이게
+  if (runId && state.query) {
+    const s = state.runs.find((x) => x.run.id === runId);
+    if (!s || !matchesSearch(searchWords(state.query), s)) {
+      els.search.value = '';
+      state.query = '';
+    }
+  }
   renderList();
   const load = runId ? { runId, early: [] as StoredEvent[] } : null;
   loading = load;

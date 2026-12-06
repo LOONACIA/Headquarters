@@ -200,9 +200,16 @@ export function completeTruncated(d: ParsedDiff, listed: ListedFile[]): ParsedDi
   const files = listed.map((l): DiffFile => {
     const f = byPath.get(l.path);
     const counts = { add: l.add ?? 0, del: l.del ?? 0 };
-    // 잘린 자리의 파일: 실린 줄 수가 전체보다 적다 (파일 경계에서 잘렸으면 다 실린 것)
-    if (f) return { ...f, ...counts, ...(f === last && l.add !== null && f.add + f.del < counts.add + counts.del ? { partial: true } : {}) };
-    return { path: l.path, ...(l.from ? { from: l.from } : {}), status: l.status, binary: l.add === null, ...counts, lines: [], omitted: true };
+    const listedOnly = { ...(l.from ? { from: l.from } : {}), status: l.status, binary: l.add === null };
+    if (!f) return { path: l.path, ...listedOnly, ...counts, lines: [], omitted: true };
+    if (f !== last) return { ...f, ...counts };
+    // 잘린 자리의 파일: 머리 줄 중간에서 잘렸을 수 있어 종류·옛 이름·바이너리는 목록을 따른다
+    const cut: DiffFile = { ...f, ...listedOnly, ...counts };
+    const shown = f.add + f.del;
+    // 더한 줄·지운 줄을 하나도 싣지 못함: 내용 생략
+    if (shown === 0 && counts.add + counts.del > 0) return { ...cut, lines: [], omitted: true };
+    // 실린 줄 수가 전체보다 적다 (파일 경계에서 잘렸으면 다 실린 것)
+    return l.add !== null && shown < counts.add + counts.del ? { ...cut, partial: true } : cut;
   });
   return { files, add: files.reduce((n, x) => n + x.add, 0), del: files.reduce((n, x) => n + x.del, 0), truncated: true };
 }

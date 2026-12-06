@@ -711,7 +711,7 @@ function diffCounts(f: { add: number; del: number; binary?: boolean }): HTMLElem
 
 /** 내용 줄이 없는 파일의 한 줄 설명 */
 function emptyText(f: DiffFile): string {
-  if (f.omitted) return '변경이 너무 커서 이 파일의 내용은 싣지 못했습니다. 저장소에서 브랜치를 직접 보세요.';
+  if (f.omitted || f.partial) return '변경이 너무 커서 이 파일의 내용은 싣지 못했습니다. 저장소에서 브랜치를 직접 보세요.';
   if (f.binary) return '바이너리 파일이라 내용은 보여 주지 않습니다.';
   if (f.status === 'renamed') return '내용은 그대로이고 이름만 바뀌었습니다.';
   if (f.status === 'copied') return '내용 그대로 복사했습니다.';
@@ -795,8 +795,14 @@ export async function diffTab(runId: string): Promise<HTMLElement> {
       ? h(
           'div',
           { class: 'warn-box diff-truncated' },
-          h('b', null, icon('warn'), ' 변경이 커서 앞부분만 실었습니다'),
-          h('p', null, a.listing ? `파일 목록과 줄 수는 전체입니다. ${omitted ? `뒤쪽 ${omitted}개 파일은 내용을 싣지 못했습니다("내용 생략").` : ''}` : '뒤쪽 파일은 목록에서도 빠졌을 수 있습니다. 결재 패널의 변경 요약(diff --stat)에서 전체 파일을 보세요.'),
+          h('b', null, icon('warn'), omitted && omitted === d.files.length ? ' 변경이 너무 커서 내용을 싣지 못했습니다' : ' 변경이 커서 앞부분만 실었습니다'),
+          h(
+            'p',
+            null,
+            a.listing
+              ? `파일 목록과 줄 수는 전체입니다. ${omitted === d.files.length ? '파일마다 내용은 저장소에서 브랜치를 직접 보세요.' : omitted ? `뒤쪽 ${omitted}개 파일은 내용을 싣지 못했습니다("내용 생략").` : ''}`
+              : '뒤쪽 파일은 목록에서도 빠졌을 수 있습니다. 최종 결재 때는 결재 패널의 변경 요약(diff --stat)에서 전체 파일을 볼 수 있습니다.',
+          ),
         )
       : null,
     h(

@@ -638,6 +638,11 @@ lint=node -e "process.exit(0)"`);
   await logOf('안내 파일 둘째');
   const logAgain = await logOf('안내 파일 첫째');
   check('접수하자마자 연 의뢰의 기록에 빠진 줄이 없음 (다시 열어도 같음)', firstSelected && logFirst.length > 3 && logFirst.join('\n') === logAgain.join('\n'), `${logFirst.length}줄 → ${logAgain.length}줄`);
+  // 찾는 중에 결과에 없는 의뢰를 다른 길(결재 대기 버튼)로 고르면 찾기를 지워 그 카드가 보인다
+  await page.fill('.run-search', '없는낱말');
+  await page.click('#inbox');
+  await page.waitForFunction(() => document.querySelector('.run-search')?.value === '' && document.querySelector('.run-card.selected'), null, { timeout: 5_000 }).catch(() => {});
+  check('게시판 찾기: 결과에 없는 의뢰를 결재 대기로 고르면 찾기를 지워 그 카드가 보임', (await page.inputValue('.run-search')) === '' && (await page.locator('.run-card.selected').count()) === 1);
 
   // 장부: 의뢰마다 결과·회차·결재 수. 줄을 누르면 그 의뢰로 간다
   await page.click('#ledger');

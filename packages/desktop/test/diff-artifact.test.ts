@@ -87,6 +87,47 @@ describe('diffArtifact', () => {
     ]);
   });
 
+  it('잘린 자리가 파일 머리 줄 안이면 종류·바이너리는 목록을 따르고 내용 생략으로', () => {
+    const r = repoWith((write) => {
+      write('a.ts', lines(3, 'a'));
+      write('b.ts', lines(250, 'b'));
+      write('c.bin', 'bin\u0000ary\n');
+    });
+    const full = diffArtifact(r.repo, r.base, r.head).text;
+    // 머리 줄이 시작하는 자리부터 내용(또는 Binary files 줄) 앞까지, 줄 경계마다 잘라 본다
+    const sweep = (from: string, to: string) => {
+      const out: number[] = [];
+      for (let at = full.indexOf(from); at < full.indexOf(to, full.indexOf(from)); at = full.indexOf('\n', at) + 1) out.push(at);
+      return out;
+    };
+    const cutsB = sweep('diff --git a/b.ts', '+b 1');
+    expect(cutsB.length).toBeGreaterThanOrEqual(5);
+    for (const at of cutsB.slice(1)) {
+      const a = diffArtifact(r.repo, r.base, r.head, at);
+      const b = completeTruncated(parseDiff(a.text), a.listing!).files.find((f) => f.path === 'b.ts')!;
+      expect([at, b.status, b.add, b.omitted ?? false, b.partial ?? false]).toEqual([at, 'added', 250, true, false]);
+    }
+    for (const at of sweep('diff --git a/c.bin', 'Binary files').slice(1)) {
+      const a = diffArtifact(r.repo, r.base, r.head, at);
+      const c = completeTruncated(parseDiff(a.text), a.listing!).files.find((f) => f.path === 'c.bin')!;
+      expect([at, c.status, c.binary]).toEqual([at, 'added', true]);
+    }
+  });
+
+  it('git이 읽을 수 있는 것보다 크면 (64MB 넘음) 내용 없이 파일 목록만', { timeout: 120_000 }, () => {
+    const r = repoWith((write) => {
+      write('dist/bundle.js', lines(700_000, 'x'.repeat(90)));
+      write('src/a.ts', lines(2, 'a'));
+    });
+    const a = diffArtifact(r.repo, r.base, r.head);
+    expect([a.truncated, a.text]).toEqual([true, '']);
+    const d = completeTruncated(parseDiff(a.text), a.listing!);
+    expect(d.files.map((f) => [f.path, f.add, f.omitted ?? false])).toEqual([
+      ['dist/bundle.js', 700_000, true],
+      ['src/a.ts', 2, true],
+    ]);
+  });
+
   it('권한 변경과 복사, 지운 파일', () => {
     const r = repoWith((write, repo) => {
       write('tool.sh', 'echo hi\necho bye\n');
