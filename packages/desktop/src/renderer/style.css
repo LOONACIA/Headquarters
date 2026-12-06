@@ -1170,6 +1170,7 @@ dialog {
 .pose-celebrating .agent-icon {
   animation: ring-step 0.6s steps(2, jump-none) infinite;
 }
+.hq-view.compact .agent-name .duty,
 .pose-resting .agent-name .duty,
 .pose-celebrating .agent-name .duty {
   display: none;
