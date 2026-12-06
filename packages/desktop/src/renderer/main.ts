@@ -431,10 +431,16 @@ async function renderTabBody(): Promise<void> {
   }
 }
 
+/** select()가 의뢰 기록을 불러오는 동안 온 그 의뢰의 이벤트. 불러온 기록 뒤에 이어 붙인다.
+ * 전에는 그사이 온 이벤트가 앞 의뢰의 장면에 들어갔다가 버려져, 접수하자마자 연 의뢰의 기록에서 몇 줄이 빠졌다 */
+let loading: { runId: string; early: StoredEvent[] } | null = null;
+
 async function select(runId: string | null): Promise<void> {
   state.selected = runId;
   state.gateKey = '';
   renderList();
+  const load = runId ? { runId, early: [] as StoredEvent[] } : null;
+  loading = load;
   if (!runId) {
     state.detail = null;
     state.scene = initialScene();
@@ -447,10 +453,20 @@ async function select(runId: string | null): Promise<void> {
   try {
     const [d, events] = await Promise.all([api.call('runs.get', { runId }), api.call('runs.events', { runId })]);
     if (state.selected !== runId) return;
+    if (loading === load) loading = null;
     state.detail = d;
     logEvents = events;
     const r = d.run;
     state.scene = buildScene(initialScene({ runId, roles: r.config.roles }), events);
+    let stale = false;
+    for (const se of load?.early ?? []) {
+      if (se.id <= state.scene.lastEventId) continue;
+      state.scene = reduceScene(state.scene, se);
+      logEvents.push(se);
+      stale ||= DETAIL_EVENTS.has(se.event.type);
+    }
+    // 불러온 상세보다 새 상태가 왔으면 다시 묻는다
+    if (stale) scheduleDetail();
     view.reset(state.scene);
     applyGateTab(d);
     renderBanner();
@@ -458,6 +474,7 @@ async function select(runId: string | null): Promise<void> {
     renderTabs();
     await renderTabBody();
   } catch (e) {
+    if (loading === load) loading = null;
     toast('error', errorText(e));
   }
 }
@@ -588,6 +605,10 @@ function onEvent(se: StoredEvent): void {
     summary.gate = GATE_OF[se.event.status] ?? null;
     renderList();
   }
+  if (loading && se.runId === loading.runId) {
+    loading.early.push(se);
+    return;
+  }
   if (se.runId !== state.selected || se.id <= state.scene.lastEventId) return;
   state.scene = reduceScene(state.scene, se);
   view.update(state.scene, se);
@@ -615,7 +636,8 @@ function onPush(p: Push): void {
       s.driving = p.driving;
       renderList();
     }
-    if (p.runId === state.selected && state.detail) {
+    // 다른 의뢰를 불러오는 중이면 state.detail은 아직 앞 의뢰다
+    if (p.runId === state.selected && state.detail?.run.id === p.runId) {
       state.detail = { ...state.detail, driving: p.driving };
       renderHead();
     }

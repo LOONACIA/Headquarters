@@ -534,6 +534,21 @@ lint=node -e "process.exit(0)"`);
   await page.waitForFunction(() => document.querySelectorAll('.run-list > .run-card .gate-dot').length === 3, null, { timeout: 60_000 });
   check('여러 건: 셋 다 서로 기다리지 않고 설계 결재까지', true);
   await shot(page, 'many-board');
+  // 접수하자마자 연 의뢰의 기록: 불러오는 동안 온 이벤트도 빠지지 않는다 (다른 의뢰를 열었다 돌아와도 줄 수가 같다)
+  const logOf = async (goal) => {
+    await page.locator('.run-list > .run-card', { hasText: goal }).click();
+    await page.waitForFunction((g) => document.querySelector('.run-card.selected')?.textContent?.includes(g) && document.querySelector('.detail-head .goal')?.textContent?.includes(g), goal, { timeout: 5_000 });
+    await page.click('.tab[data-tab="log"]');
+    await page.waitForSelector('.tab-body .log');
+    return page.locator('.tab-body .log .log-line').allInnerTexts();
+  };
+  await page.click('.tab[data-tab="log"]');
+  await page.waitForSelector('.tab-body .log');
+  const logFirst = await page.locator('.tab-body .log .log-line').allInnerTexts();
+  const firstSelected = /안내 파일 첫째/.test(await page.locator('.run-card.selected').innerText());
+  await logOf('안내 파일 둘째');
+  const logAgain = await logOf('안내 파일 첫째');
+  check('접수하자마자 연 의뢰의 기록에 빠진 줄이 없음 (다시 열어도 같음)', firstSelected && logFirst.length > 3 && logFirst.join('\n') === logAgain.join('\n'), `${logFirst.length}줄 → ${logAgain.length}줄`);
 
   // 장부: 의뢰마다 결과·회차·결재 수. 줄을 누르면 그 의뢰로 간다
   await page.click('#ledger');
