@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>3D 도트 시제품 (스프라이트 스태킹)</title>
+    <style>
+      @font-face {
+        font-family: 'Galmuri11';
+        src: url('./fonts/Galmuri11-Bold.woff2') format('woff2');
+        font-weight: 700;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: radial-gradient(ellipse at 50% 45%, #3a2f45 0%, #1c1724 70%);
+        color: #f4e2bd;
+        font-family: 'Galmuri11', 'Malgun Gothic', sans-serif;
+        font-weight: 700;
+      }
+      #stage {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 1000px;
+        height: 640px;
+        transform-origin: 0 0;
+      }
+      #stage canvas {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .tag {
+        position: absolute;
+        left: 0;
+        top: 0;
+        font-size: 11px;
+        padding: 1px 5px 2px;
+        background: #2a2036e0;
+        border: 2px solid #5d4a6e;
+        white-space: nowrap;
+      }
+      .tag.gm {
+        border-color: #a8343a;
+      }
+      #bar {
+        position: absolute;
+        left: 12px;
+        top: 8px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        z-index: 5;
+        font-size: 12px;
+      }
+      button {
+        font: inherit;
+        color: #2a1d14;
+        background: #e8c98e;
+        border: 2px solid #6e4a2c;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      #stats {
+        font-family: 'Cascadia Mono', Consolas, monospace;
+        font-weight: 400;
+        font-size: 11px;
+        color: #cdbfd8;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <button id="ccw" type="button">◀ 돌리기 (Q)</button>
+      <button id="cw" type="button">돌리기 ▶ (E)</button>
+      <span id="stats"></span>
+    </div>
+    <div id="stage"><div id="overlay"></div></div>
+    <script type="module" src="./voxel/preview.ts"></script>
+  </body>
+</html>

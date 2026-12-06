@@ -1,0 +1,282 @@
+// 3D 도트 본부 무대: 맵(방향마다 한 번 그려 둠), 길드장, 길드원을 캔버스 하나에 그린다.
+// 길드원을 어느 일터 몇째 자리로 보낼지는 바깥(앱 본부 화면, 시제품 페이지)이 정하고,
+// 무대는 길을 찾아 걷게 하고(가구를 돌아 통로로), 바라보는 방향을 부드럽게 돌리고, 몸짓 프레임을 고른다.
+import type { Pose, RoomId } from '../../shared/scene.js';
+import { upscale } from '../pixel/engine.js';
+import { charClip, type CharClip, type CharPose, type Duty } from './chars.js';
+import type { Vox } from './model.js';
+import { BH, BW, drawVox, Frame, fromCam, glow, project, Screen, shadow, type Camera, type Turn } from './render.js';
+import { FIRES, fireFrames, FLOOR, GM_SPOT, MAP_D, MAP_W, route, SPOTS, staticScene, ZONES, type Spot } from './world.js';
+
+/** 도트 화소 하나의 무대 크기 (px) */
+export const ART = 2;
+export const STAGE_W = BW * ART;
+export const STAGE_H = BH * ART;
+
+/** 걷는 빠르기 (복셀/초). 길이 길면 MAX_WALK_S 안에 닿도록 빨라진다 */
+const WALK_SPEED = 34;
+const MAX_WALK_S = 3.2;
+/** 도는 빠르기 (라디안/초) */
+const TURN_SPEED = 9;
+/** 쉬거나 기다리거나 축하할 때는 카메라 쪽을 본다 (얼굴이 보이게) */
+const FACE_CAMERA = new Set<CharPose>(['idle', 'waiting', 'celebrating', 'resting']);
+
+interface Actor {
+  id: string;
+  duty: Duty;
+  room: RoomId;
+  spot: Spot;
+  x: number;
+  y: number;
+  rot: number;
+  path: [number, number][];
+  speed: number;
+  pose: Pose;
+  shown: CharPose;
+  t0: number;
+}
+
+/** 자리: 일터의 index째 자리. 자리보다 사람이 많으면 옆으로 비켜 선다 */
+function spotOf(room: RoomId, index: number): Spot {
+  const list = SPOTS[room];
+  const base = list[index % list.length]!;
+  const extra = Math.floor(index / list.length);
+  return extra ? { ...base, x: base.x + extra * 9, y: base.y + extra * 5 } : base;
+}
+
+function pathLength(x: number, y: number, path: readonly [number, number][]): number {
+  let len = 0;
+  for (const [px, py] of path) {
+    len += Math.hypot(px - x, py - y);
+    x = px;
+    y = py;
+  }
+  return len;
+}
+
+export class VoxelStage {
+  readonly canvas: HTMLCanvasElement;
+  readonly cam: Camera = { turn: 0, cx: MAP_W / 2, cy: MAP_D / 2, ox: BW / 2, oy: 182 };
+  readonly #screen: Screen;
+  readonly #work = new Frame();
+  readonly #static = new Map<Turn, Frame>();
+  readonly #actors = new Map<string, Actor>();
+  readonly #fire = fireFrames();
+  readonly #reduced: boolean;
+  #gmPose: Pose = 'idle';
+  #lit: RoomId[] = [];
+  #gmT0 = 0;
+  /** 마지막 그리기에 걸린 시간 (ms) */
+  drawMs = 0;
+  /** 방향마다 맵을 처음 그리는 데 걸린 시간 (ms) */
+  readonly buildMs: Partial<Record<Turn, number>> = {};
+
+  constructor(opts: { reduced?: boolean } = {}) {
+    this.#reduced = opts.reduced ?? false;
+    this.#screen = new Screen(upscale(ART), ART);
+    this.canvas = this.#screen.el;
+  }
+
+  get turn(): Turn {
+    return this.cam.turn;
+  }
+
+  setTurn(t: Turn): void {
+    this.cam.turn = t;
+  }
+
+  rotate(by: 1 | -1): void {
+    this.cam.turn = ((((this.cam.turn + by) % 4) + 4) % 4) as Turn;
+  }
+
+  /** 정적인 맵 (방향마다 한 번 그린다) */
+  #staticFor(turn: Turn): Frame {
+    let f = this.#static.get(turn);
+    if (!f) {
+      const t = performance.now();
+      f = new Frame();
+      const c = { ...this.cam, turn };
+      for (const p of staticScene(c)) drawVox(f, c, p.vox, p.at);
+      this.buildMs[turn] = Math.round(performance.now() - t);
+      this.#static.set(turn, f);
+    }
+    return f;
+  }
+
+  has(id: string): boolean {
+    return this.#actors.has(id);
+  }
+
+  /** 길드원을 일터의 index째 자리로 보낸다. animate면 길을 따라 걸어가고, 아니면 바로 선다 */
+  place(id: string, duty: Duty, room: RoomId, index: number, pose: Pose, animate: boolean, now: number): void {
+    const spot = spotOf(room, index);
+    let a = this.#actors.get(id);
+    if (!a) {
+      a = { id, duty, room, spot, x: spot.x, y: spot.y, rot: spot.rot, path: [], speed: WALK_SPEED, pose, shown: pose, t0: now };
+      this.#actors.set(id, a);
+      return;
+    }
+    a.duty = duty;
+    if (a.pose !== pose) {
+      a.pose = pose;
+      if (!a.path.length) this.#show(a, pose, now);
+    }
+    if (a.room === room && a.spot.x === spot.x && a.spot.y === spot.y) return;
+    if (!animate || this.#reduced) {
+      Object.assign(a, { room, spot, x: spot.x, y: spot.y, rot: spot.rot, path: [] });
+      this.#show(a, pose, now);
+      return;
+    }
+    // 걷는 중이면 지금 길 끝까지 가서 이어 간다 (가로지르면 가구를 뚫는다)
+    const more = route(a.room, a.spot, room, spot);
+    a.path = [...a.path, ...more];
+    a.speed = Math.max(WALK_SPEED, pathLength(a.x, a.y, a.path) / MAX_WALK_S);
+    a.room = room;
+    a.spot = spot;
+    this.#show(a, 'walk', now);
+  }
+
+  remove(id: string): void {
+    this.#actors.delete(id);
+  }
+
+  ids(): string[] {
+    return [...this.#actors.keys()];
+  }
+
+  /** 길드원이 있는 일터와 지금 보이는 몸짓 (걷는 중이면 walk) */
+  info(id: string): { room: RoomId; shown: CharPose } | null {
+    const a = this.#actors.get(id);
+    return a ? { room: a.room, shown: a.shown } : null;
+  }
+
+  walking(id: string): boolean {
+    return (this.#actors.get(id)?.path.length ?? 0) > 0;
+  }
+
+  /** 바닥을 밝힐 일터 (일하는 길드원이 있는 곳) */
+  setLit(rooms: RoomId[]): void {
+    this.#lit = rooms;
+  }
+
+  setGm(pose: Pose, now: number): void {
+    if (this.#gmPose === pose) return;
+    this.#gmPose = pose;
+    this.#gmT0 = now;
+  }
+
+  #show(a: Actor, p: CharPose, now: number): void {
+    if (a.shown === p) return;
+    a.shown = p;
+    a.t0 = now;
+  }
+
+  /** 지금 카메라를 정면으로 보는 회전 */
+  towardCamera(): number {
+    const t = (this.cam.turn * Math.PI) / 2;
+    // 카메라 공간 (1, 1)을 세계로 되돌린다
+    const dx = Math.cos(t) + Math.sin(t);
+    const dy = -Math.sin(t) + Math.cos(t);
+    return Math.atan2(-dx, dy);
+  }
+
+  /** 쉴 때는 카메라 정면, 일할 때는 작업대 쪽에서 카메라 쪽으로 최대 45도 (카메라가 등 뒤면 그대로) */
+  #restRot(a: Actor): number {
+    const cam = this.towardCamera();
+    if (FACE_CAMERA.has(a.pose)) return cam;
+    const station = a.spot.rot;
+    const d = Math.atan2(Math.sin(cam - station), Math.cos(cam - station));
+    if (Math.abs(d) > Math.PI / 2) return station;
+    return station + Math.max(-Math.PI / 4, Math.min(Math.PI / 4, d));
+  }
+
+  #step(a: Actor, now: number, dt: number): void {
+    let goal: number;
+    if (a.path.length) {
+      let move = a.speed * dt;
+      goal = a.rot;
+      while (move > 0 && a.path.length) {
+        const [tx, ty] = a.path[0]!;
+        const dx = tx - a.x;
+        const dy = ty - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.01) goal = Math.atan2(-dx, dy);
+        if (dist <= move) {
+          a.x = tx;
+          a.y = ty;
+          move -= dist;
+          a.path.shift();
+        } else {
+          a.x += (dx / dist) * move;
+          a.y += (dy / dist) * move;
+          move = 0;
+        }
+      }
+      if (!a.path.length) {
+        a.speed = WALK_SPEED;
+        this.#show(a, a.pose, now);
+        goal = this.#restRot(a);
+      }
+    } else goal = this.#restRot(a);
+    if (this.#reduced) {
+      a.rot = goal;
+      return;
+    }
+    const d = Math.atan2(Math.sin(goal - a.rot), Math.cos(goal - a.rot));
+    const k = TURN_SPEED * dt;
+    a.rot += Math.abs(d) <= k ? d : Math.sign(d) * k;
+  }
+
+  #frameOf(c: CharClip, t0: number, now: number): { vox: Vox; lift: number } {
+    if (this.#reduced || c.frames.length === 1) return { vox: c.frames[0]!, lift: 0 };
+    const total = c.ms.reduce((s, m) => s + m, 0);
+    let t = (now - t0) % total;
+    for (let i = 0; i < c.frames.length; i++) {
+      t -= c.ms[i]!;
+      if (t < 0) return { vox: c.frames[i]!, lift: c.lift[i] ?? 0 };
+    }
+    return { vox: c.frames[0]!, lift: 0 };
+  }
+
+  /** 시간을 dt초 진행하고 그린다 */
+  frame(now: number, dt: number): void {
+    for (const a of this.#actors.values()) this.#step(a, now, dt);
+    const t = performance.now();
+    const w = this.#work;
+    const cam = this.cam;
+    w.copyFrom(this.#staticFor(cam.turn));
+    for (const id of this.#lit) for (const r of ZONES[id].rects) glow(w, cam, r, FLOOR);
+    for (const [i, p] of FIRES.entries()) drawVox(w, cam, this.#fire[this.#reduced ? 0 : (Math.floor(now / 130) + i) % this.#fire.length]!, p);
+    shadow(w, cam, GM_SPOT.x, GM_SPOT.y, GM_SPOT.z, 5.5);
+    for (const a of this.#actors.values()) shadow(w, cam, a.x, a.y, FLOOR, 5.5);
+    const gm = this.#frameOf(charClip('guild-master', null, this.#gmPose), this.#gmT0, now);
+    drawVox(w, cam, gm.vox, { x: GM_SPOT.x, y: GM_SPOT.y, z: GM_SPOT.z, rot: this.towardCamera() });
+    for (const a of this.#actors.values()) {
+      const f = this.#frameOf(charClip(a.id, a.duty, a.shown), a.t0, now);
+      drawVox(w, cam, f.vox, { x: a.x, y: a.y, z: FLOOR + f.lift, rot: a.rot });
+    }
+    this.#screen.present(w);
+    this.drawMs = performance.now() - t;
+  }
+
+  /** 세계 좌표 → 무대 px */
+  toStage(x: number, y: number, z: number): [number, number] {
+    const [sx, sy] = project(this.cam, x, y, z);
+    return [sx * ART, sy * ART];
+  }
+
+  /** 길드원 발 위치 (세계 좌표) */
+  actorAt(id: string): { x: number; y: number; z: number } | null {
+    const a = this.#actors.get(id);
+    return a ? { x: a.x, y: a.y, z: FLOOR } : null;
+  }
+
+  /** 무대 px → 그 화소에 보이는 바닥의 세계 좌표 (마우스 위치로 일터 찾기) */
+  floorAt(px: number, py: number): [number, number] | null {
+    const sx = px / ART - this.cam.ox;
+    const s = 2 * (py / ART - this.cam.oy + FLOOR);
+    const [x, y] = fromCam(this.cam, (sx + s) / 2, (s - sx) / 2);
+    return x >= 0 && y >= 0 && x < MAP_W && y < MAP_D ? [x, y] : null;
+  }
+}
+
