@@ -133,7 +133,7 @@ function layout(): void {
       h(
         'div',
         { class: 'side-tools' },
-        h('button', { class: 'btn primary', id: 'new-run', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r), toast) }, icon('pin'), '새 의뢰'),
+        h('button', { class: 'btn primary', id: 'new-run', title: '새 의뢰 (Ctrl+N)', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r), toast) }, icon('pin'), '새 의뢰'),
         h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, icon('castle'), '거래처 등록'),
       ),
       h(
@@ -151,6 +151,13 @@ function layout(): void {
     h('section', { class: 'right' }, els.detail),
     els.toasts,
   );
+  // Ctrl+N: 새 의뢰 (다른 대화창이 열려 있으면 하지 않음)
+  addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'n' || e.key === 'N') && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      document.getElementById('new-run')?.click();
+    }
+  });
   els.filter.onchange = () => {
     state.filter = els.filter.value;
     localStorage.setItem('hq.filter', state.filter);

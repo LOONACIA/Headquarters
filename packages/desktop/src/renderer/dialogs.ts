@@ -57,7 +57,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   };
   select.onchange = showRoles;
   showRoles();
-  const submit = h('button', { class: 'btn primary', type: 'button' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
+  const submit = h('button', { class: 'btn primary', type: 'button', title: 'Ctrl+Enter' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
   const label = submit.lastChild as Text;
   const goals = () => splitGoals(goal.value);
   const showMany = () => {
@@ -70,10 +70,17 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
             h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로 접수해 함께 진행합니다. 앞 의뢰의 결과가 필요한 의뢰는 앞 의뢰가 머지된 뒤에 붙이세요.`),
             h('ol', { class: 'goal-list' }, list.map((g) => h('li', null, goalHeadline(g)))),
           ]
-        : h('p', { class: 'hint' }, '여러 의뢰를 한 번에 붙이려면 의뢰 사이에 --- 만 있는 줄을 넣으세요.'),
+        : h('p', { class: 'hint' }, '여러 의뢰를 한 번에 붙이려면 의뢰 사이에 --- 만 있는 줄을 넣으세요. Ctrl+Enter로 바로 붙입니다.'),
     );
   };
   goal.oninput = showMany;
+  // 글을 다 쓰고 손을 떼지 않고 붙이기 (Enter만으로는 줄바꿈)
+  goal.onkeydown = (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && !submit.disabled) {
+      e.preventDefault();
+      submit.click();
+    }
+  };
   showMany();
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const dlg = modal('새 의뢰', h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal), many), h('div', { class: 'buttons' }, submit, close));

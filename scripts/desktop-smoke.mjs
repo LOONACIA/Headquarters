@@ -398,10 +398,13 @@ lint=node -e "process.exit(0)"`);
   // 같은 거래처의 다음 의뢰도 앞 의뢰를 기다리지 않고 최신 기본 브랜치에서 바로 시작한다.
   // 그사이 사용자가 main에 커밋하면 앞 의뢰의 최종 결재에 알린다 (P24)
   gitRaw(t.repo, ['commit', '-q', '--allow-empty', '-m', '사용자가 그사이 커밋함']);
-  await page.click('#new-run');
+  // 키보드로: Ctrl+N으로 새 의뢰 창, Ctrl+Enter로 붙이기
+  await page.keyboard.press('Control+n');
+  await page.waitForSelector('dialog textarea');
   await page.fill('dialog textarea', '[호출] 망치가 부러지는 의뢰');
-  await page.click('dialog >> text=게시판에 붙이기');
+  await page.keyboard.press('Control+Enter');
   await page.waitForSelector('dialog', { state: 'detached' });
+  check('Ctrl+N으로 새 의뢰 창, Ctrl+Enter로 붙이기', true);
   await page.waitForSelector('.gate-design', { timeout: 60_000 });
   check('앞 의뢰가 최종 결재를 기다리는 동안 다음 의뢰가 바로 시작', /최종 결재/.test(await page.locator('.run-card:has-text("여관에서 쉬었다가")').innerText()));
   // 결재가 없는 의뢰(끝난 의뢰)를 고르면 앞 의뢰의 결재 패널이 남지 않는다
