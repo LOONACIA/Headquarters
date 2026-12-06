@@ -274,7 +274,17 @@ function renderList(): void {
     const project = state.projects.find((p) => p.id === r.projectId);
     return h(
       'div',
-      { class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`, dataset: { run: r.id }, onclick: () => void select(r.id), title: r.goal },
+      {
+        class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`,
+        dataset: { run: r.id },
+        onclick: () => void select(r.id),
+        onkeydown: cardKey,
+        title: r.goal,
+        // 키보드로도: Tab으로 오고 Enter·스페이스로 고르고 ↑↓로 옮긴다
+        tabindex: 0,
+        role: 'button',
+        'aria-current': r.id === state.selected ? 'true' : null,
+      },
       h(
         'div',
         { class: 'run-top' },
@@ -296,7 +306,26 @@ function renderList(): void {
   const finished = state.runs.filter((s) => FINISHED.has(s.run.status));
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
   fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
+  // 목록을 다시 그려도 키보드로 머물던 카드에 그대로 머문다
+  const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.run-card')?.dataset.run;
   replace(els.list, open.map(card), finished.length ? fold : null);
+  if (focused) els.list.querySelector<HTMLElement>(`.run-card[data-run="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function cardKey(e: KeyboardEvent): void {
+  const el = e.currentTarget as HTMLElement;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    el.click();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    // 접힌 "끝난 의뢰" 안의 카드는 건너뛴다
+    const cards = [...els.list.querySelectorAll<HTMLElement>('.run-card')].filter((c) => c.offsetParent !== null);
+    const next = cards[cards.indexOf(el) + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    }
+  }
 }
 
 const FINISHED = new Set<string>(['done', 'cancelled', 'failed']);

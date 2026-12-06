@@ -598,6 +598,20 @@ lint=node -e "process.exit(0)"`);
   check('장부: 모든 거래처를 볼 때만 줄마다 거래처 이름', oneProject && projectCells.length === 9 && projectCells.every((t) => t === '샘플 저장소') && /장부 · 모든 거래처/.test(await page.locator('dialog.wide').innerText()), `한 거래처일 때 칸 없음=${oneProject} · ${projectCells.length}칸`);
   await page.click('dialog.wide button:has-text("닫기")');
 
+  // 키보드로 게시판 카드 옮기기: ↓(마지막 카드면 ↑)로 옮기고 Enter로 고름. 목록을 다시 그려도 그 카드에 머문다
+  const kbBefore = await page.locator('.run-card.selected').getAttribute('data-run');
+  await page.locator('.run-card.selected').focus();
+  await page.keyboard.press('ArrowDown');
+  if ((await page.evaluate(() => document.activeElement?.dataset?.run)) === kbBefore) await page.keyboard.press('ArrowUp');
+  const kbTarget = await page.evaluate(() => document.activeElement?.dataset?.run ?? null);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((id) => document.querySelector('.run-card.selected')?.dataset.run === id, kbTarget, { timeout: 5_000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const kbSelected = await page.locator('.run-card.selected').getAttribute('data-run');
+  const kbFocused = await page.evaluate(() => document.activeElement?.dataset?.run ?? null);
+  check('게시판 카드: 키보드로 옮기고 Enter로 고름, 다시 그려도 그 카드에 머묾', !!kbTarget && kbTarget !== kbBefore && kbSelected === kbTarget && kbFocused === kbTarget, `${kbBefore} → ${kbTarget}`);
+  await page.click(`.run-card[data-run="${kbBefore}"]`);
+
   log('앱을 닫습니다');
   const closing = Date.now();
   await app.close();
