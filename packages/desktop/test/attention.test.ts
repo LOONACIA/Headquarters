@@ -58,6 +58,19 @@ describe('길드장 호출 풀이', () => {
     expect(escalationAdvice('stage_error', '설계 단계가 2번 실패했습니다: claude-code no_output', all)).toMatchObject({ recommend: 'retry_stage', checkAgents: false });
     expect(escalationAdvice('stage_error', null, ['cancel']).recommend).toBeNull();
   });
+  it('단계 오류: 개발 서버 주소를 다른 프로그램이 쓰면 그 주소와 거래처 설정을 알린다 (그대로 다시 하면 같은 오류)', () => {
+    const taken = escalationAdvice(
+      'stage_error',
+      '검증 단계가 2번 실패했습니다: 개발 서버: 다른 프로그램이 이미 127.0.0.1:5199를 쓰고 있어 개발 서버를 띄우지 않았습니다. 그 프로그램을 끄거나 프로젝트 설정의 개발 서버 주소(포트)를 바꾸세요.',
+      all,
+    );
+    expect(taken).toMatchObject({ recommend: 'retry_stage', checkAgents: false, checkProject: true });
+    expect(taken.explain).toMatch(/127\.0\.0\.1:5199/);
+    expect(taken.explain).toMatch(/그대로 다시 하면 같은 오류/);
+    const other = escalationAdvice('stage_error', '검증 단계가 2번 실패했습니다: 개발 서버: 개발 서버가 60초 안에 http://127.0.0.1:5199/에서 응답하지 않았습니다', all);
+    expect(other).toMatchObject({ checkProject: true });
+    expect(other.explain).toMatch(/개발 서버 명령·주소/);
+  });
   it('검사·감정·머지: 고를 수 있는 것 가운데 권한다', () => {
     expect(escalationAdvice('checks', '구현 재시도(3회)를 모두 썼습니다: 검사 test 실패', all).recommend).toBe('retry_implement');
     expect(escalationAdvice('verify', '스펙 결함(AC-2)이 있는데 설계 복귀를 모두 썼습니다', all).recommend).toBe('redesign');

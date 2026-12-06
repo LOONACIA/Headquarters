@@ -96,6 +96,8 @@ export interface EscalationAdvice {
   recommend: EscalationAction | null;
   /** 길드원 프로그램(설치·로그인) 문제일 수 있음 */
   checkAgents: boolean;
+  /** 거래처 설정(개발 서버 명령·주소 등)을 고쳐야 풀릴 수 있음 */
+  checkProject?: boolean;
 }
 
 /** 단계 오류의 원인 (어댑터의 결과 코드) */
@@ -111,6 +113,18 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
   const pick = (...want: EscalationAction[]) => want.find((a) => options.includes(a)) ?? null;
   const r = reason ?? '';
   if (kind === 'stage_error') {
+    // 개발 서버를 띄우지 못함: 같은 단계를 그대로 다시 하면 같은 오류가 나므로 원인부터 알린다
+    if (/개발 서버: /.test(r)) {
+      const taken = /다른 프로그램이 이미 (\S+)를 쓰고/.exec(r)?.[1];
+      return {
+        explain: taken
+          ? `감정에 쓸 개발 서버 주소(${taken})를 다른 프로그램이 이미 쓰고 있습니다. 그 프로그램을 끄거나 거래처 설정에서 개발 서버 주소를 바꾼 뒤 같은 단계를 다시 하세요. 그대로 다시 하면 같은 오류가 납니다.`
+          : '개발 서버를 띄우지 못했습니다. 아래 자세한 사유와 기록 탭의 개발 서버 줄을 보고, 거래처 설정의 개발 서버 명령·주소를 확인한 뒤 같은 단계를 다시 하세요.',
+        recommend: pick('retry_stage'),
+        checkAgents: false,
+        checkProject: true,
+      };
+    }
     const code = /\b(agent_error|spawn_error|no_output|timeout|sandbox_mismatch)\b/.exec(r)?.[1];
     const o = code ? OUTCOME_ADVICE[code] : undefined;
     return {
