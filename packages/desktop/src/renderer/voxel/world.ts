@@ -422,7 +422,6 @@ const BANNER = [
   '....gggg....',
 ];
 const BANNER_W = 12;
-const BANNER_H = BANNER.length;
 
 /** 깃발을 찍는다. set(열, 위에서 몇째 줄, 재질) */
 function paintBanner(set: (c: number, r: number, m: number) => void): void {

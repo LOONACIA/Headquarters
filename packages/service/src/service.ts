@@ -30,7 +30,7 @@ import {
   type Store,
   type StoredEvent,
 } from '@hq/core';
-import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from './protocol/rpc.js';
+import type { CodexSandboxView, Decision, GateView, MethodName, Params, Push, Result, RunSummary } from './protocol/rpc.js';
 import { sameWaiting, type Notice, type WaitingGate } from './protocol/attention.js';
 import { goalHeadline, MAX_GOALS } from './protocol/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from './protocol/ledger.js';
