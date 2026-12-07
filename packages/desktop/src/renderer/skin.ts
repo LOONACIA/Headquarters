@@ -4,7 +4,7 @@
 import type { ArtifactKind } from '@hq/core';
 import { characterOf, dutyOfLook, type CrewPick } from '../shared/crowd.js';
 import { agentText, AGENT_DUTY_TEXT, type Names } from '../shared/labels.js';
-import { dutyOf, type Duty, type DutyContext, type Pose } from '../shared/scene.js';
+import { dutyOf, handoffDuty, type Duty, type DutyContext, type Pose } from '../shared/scene.js';
 import type { IconName } from './pixel/icons.js';
 import { CHARACTER_COLOR } from './pixel/sprites.js';
 
@@ -91,12 +91,17 @@ export function memberName(duty: Duty, runId?: string | null): string {
  * 에이전트의 일은 그때 그 일을 맡은 직무의 길드원 이름으로, 직무를 맡지 않은 에이전트는 에이전트 이름으로
  */
 export function namesFor(runId: string, ctx: DutyContext): Names {
+  const member = (agent: string): string => {
+    if (agent === 'guild-master') return '길드장';
+    if (agent === 'checks') return '시험장';
+    const d = dutyOf(ctx, agent);
+    return d ? memberName(d, runId) : agentText(agent);
+  };
   return {
-    member: (agent) => {
-      if (agent === 'guild-master') return '길드장';
-      if (agent === 'checks') return '시험장';
-      const d = dutyOf(ctx, agent);
-      return d ? memberName(d, runId) : agentText(agent);
+    member,
+    handoff: (agent, artifact, side) => {
+      const d = handoffDuty(ctx.roles, agent, artifact, side);
+      return d ? memberName(d, runId) : member(agent);
     },
     duty: (duty) => memberName(duty, runId),
     agent: agentText,

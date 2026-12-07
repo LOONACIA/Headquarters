@@ -158,9 +158,9 @@ export function nextDuties(c: DutyContext, e: HqEvent): DutyContext {
   return c;
 }
 
-/** 산출물을 주고받는 에이전트가 맡은 직무. 한 에이전트가 두 직무를 맡았으면 산출물로 고른다 */
-function handoffDuty(s: SceneState, agent: string, artifact: ArtifactKind, side: 'from' | 'to'): Duty | null {
-  const mine = DUTIES.filter((d) => s.roles[d] === agent);
+/** 산출물을 주고받는 에이전트가 맡은 직무. 한 에이전트가 두 직무를 맡았으면 산출물로 고른다 (장면의 방과 기록 문장이 함께 쓴다) */
+export function handoffDuty(roles: Roles, agent: string, artifact: ArtifactKind, side: 'from' | 'to'): Duty | null {
+  const mine = DUTIES.filter((d) => roles[d] === agent);
   if (mine.length < 2) return mine[0] ?? null;
   const prefer: Duty = side === 'from' ? (artifact === 'spec' ? 'design' : artifact === 'build' ? 'implement' : 'verify') : artifact === 'spec' || artifact === 'report' ? 'implement' : 'verify';
   return mine.includes(prefer) ? prefer : mine[0]!;
@@ -254,7 +254,7 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     case 'artifact.handoff': {
       const room = (party: string, side: 'from' | 'to'): RoomId => {
         if (PARTY_ROOM[party]) return PARTY_ROOM[party];
-        const d = handoffDuty(s, party, e.artifact, side);
+        const d = handoffDuty(s.roles, party, e.artifact, side);
         if (!d) return 'reception';
         // 보내는 쪽은 지금 서 있는 곳(의뢰서는 전략실), 받는 쪽은 그 직무의 일터
         if (side === 'to') return homeRoom(d);
@@ -317,6 +317,20 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     if (!m.joined && (m.pose !== 'idle' || m.room !== homeRoom(m.duty))) m.joined = true;
   }
   return s;
+}
+
+/**
+ * 의뢰를 시작할 때의 역할 배정. 의뢰 기록의 배정(runs.config.roles)은 사용 한도로 넘기면 넘겨받은 에이전트로 바뀌므로,
+ * 기록의 limit.handover를 거꾸로 되짚는다. 이것으로 기록을 처음부터 읽어야 넘기기 전 이벤트(구현 단계 전에 옛 대장장이에게
+ * 건넨 의뢰서 등)의 에이전트를 직무로 찾는다 (다시 열어도 실시간으로 본 것과 같게)
+ */
+export function startRoles(current: Roles, events: readonly StoredEvent[]): Roles {
+  const roles = { ...current };
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!.event;
+    if (e.type === 'limit.handover') roles[e.role] = e.from;
+  }
+  return roles;
 }
 
 export function buildScene(base: SceneState, events: readonly StoredEvent[]): SceneState {

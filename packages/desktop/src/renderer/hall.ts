@@ -5,7 +5,7 @@
 import type { RunStatus, StoredEvent } from '@hq/core';
 import type { RunSummary } from '@hq/service/protocol';
 import { assignCrews, layoutCrowd, type Crew, type CrewPick, type Focus } from '../shared/crowd.js';
-import { buildScene, DUTIES, initialScene, reduceScene, type Handoff, type SceneState } from '../shared/scene.js';
+import { buildScene, DUTIES, initialScene, reduceScene, startRoles, type Handoff, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import type { HqView } from './hq-view.js';
 import { CREW, legacyCrew } from './skin.js';
@@ -115,7 +115,7 @@ export class Hall {
     void api.call('runs.events', { runId: r.id }).then(
       (events) => {
         if (this.#runs.get(r.id) !== e) return;
-        let scene = buildScene(initialScene({ runId: r.id, roles: r.config.roles }), events);
+        let scene = buildScene(initialScene({ runId: r.id, roles: startRoles(r.config.roles, events) }), events);
         for (const se of e.early) if (se.id > scene.lastEventId) scene = reduceScene(scene, se);
         e.scene = scene;
         e.early = [];

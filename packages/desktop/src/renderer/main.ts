@@ -8,7 +8,7 @@ import { runMatches, searchWords } from '../shared/run-search.js';
 import { windowTitle } from '../shared/attention.js';
 import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
 import type { Push, RunDetail, RunSummary, TryOutState, TypicalTimes } from '@hq/service/protocol';
-import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, nextDuties, reduceScene, ROOM_LABEL, type DutyContext, type Pose, type SceneState } from '../shared/scene.js';
+import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, nextDuties, reduceScene, ROOM_LABEL, startRoles, type DutyContext, type Pose, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
@@ -823,7 +823,7 @@ function logLine(se: StoredEvent, ctx: DutyContext): HTMLElement | null {
 
 /** 고른 의뢰의 기록 전체: 처음부터 직무 배정을 따라가며 */
 function logLines(): (HTMLElement | null)[] {
-  let ctx: DutyContext = { roles: state.detail?.run.config.roles ?? DEFAULT_ROLES, active: null };
+  let ctx: DutyContext = { roles: startRoles(state.detail?.run.config.roles ?? DEFAULT_ROLES, logEvents), active: null };
   return logEvents.map((se) => {
     ctx = nextDuties(ctx, se.event);
     return logLine(se, ctx);
@@ -890,7 +890,7 @@ async function select(runId: string | null): Promise<void> {
     state.detail = withLatestTryOut(d);
     logEvents = events;
     const r = d.run;
-    state.scene = buildScene(initialScene({ runId, roles: r.config.roles }), events);
+    state.scene = buildScene(initialScene({ runId, roles: startRoles(r.config.roles, events) }), events);
     let stale = false;
     for (const se of load?.early ?? []) {
       if (se.id <= state.scene.lastEventId) continue;
