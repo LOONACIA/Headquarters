@@ -104,8 +104,12 @@ export class Hall {
 
   #add(s: RunSummary): void {
     const r = s.run;
+    // 파티는 가장 많이 아는 쪽으로: 게시판 요약(이벤트로 들어올 때는 순서를 기다릴 때 읽은 낡은 값일 수 있음)과
+    // 순서를 기다리는 동안 잡아 둔 파티(백엔드에서 새로 읽었거나, 홀을 떠나 다시 기다리는 의뢰가 남긴 것)
+    const held = this.#queued.get(r.id)?.crew ?? {};
     this.#queued.delete(r.id);
-    const crew = Object.keys(r.crew).length ? r.crew : legacyCrew(r.id);
+    const known = Object.keys(held).length > Object.keys(r.crew).length ? held : r.crew;
+    const crew = Object.keys(known).length ? known : legacyCrew(r.id);
     const e: Entry = { projectId: r.projectId, createdAt: r.createdAt, goal: r.goal, crew, scene: null, early: [] };
     this.#runs.set(r.id, e);
     void api.call('runs.events', { runId: r.id }).then(
@@ -145,6 +149,11 @@ export class Hall {
         // 축하하고 나간다
         clearTimeout(e.leaveTimer);
         e.leaveTimer = setTimeout(() => this.#remove(se.runId), CELEBRATE_MS);
+      } else if (e && status === 'queued') {
+        // 홀을 떠나 다시 순서를 기다림 (길드장 호출의 "같은 단계 다시"가 준비부터 다시 할 때): 파티를 잡아 둔다.
+        // 한 번 정한 파티는 의뢰가 끝날 때까지 그대로이고, 기다리는 동안 다른 의뢰가 그 길드원을 채워 가지 않게
+        this.#queued.set(se.runId, { goal: e.goal, crew: e.crew });
+        this.#remove(se.runId);
       } else if (e && !ON_STAGE.has(status)) this.#remove(se.runId);
       else if (!e && !ON_STAGE.has(status) && status !== 'queued' && this.#queued.delete(se.runId)) this.render();
     }

@@ -671,6 +671,15 @@ export class Store {
     return this.getRun(id) as Run;
   }
 
+  /**
+   * 의뢰를 맡은 길드원(화면의 꾸밈 값, 엔진은 읽지 않음)을 적는다. updated_at은 건드리지 않는다:
+   * 실행이 진행한 것이 아니고, updated_at은 결재를 기다린 시각(차례, 기다린 시간)과 hq wait의 멈춤 표시에 쓰인다
+   */
+  setCrew(id: string, crew: RunCrew): Run {
+    this.db.prepare('UPDATE runs SET crew_json = ? WHERE id = ?').run(JSON.stringify(parseCrew(crew)), id);
+    return this.getRun(id) as Run;
+  }
+
   /** 현재 상태가 from일 때만 바꾼다 (다른 프로세스와의 경합 방지) */
   transition(id: string, from: RunStatus, to: RunStatus, patch: RunPatch = {}): Run {
     return this.tx(() => {

@@ -23,6 +23,14 @@ describe('의뢰의 길드원 구성', () => {
     expect(store.getRun('auto')?.crew).toEqual({ design: 'design', implement: 'implement#1', verify: 'verify#3' });
   });
 
+  it('파티를 적어도 updated_at은 그대로다 (결재를 기다린 차례와 hq wait 멈춤 표시가 쓴다)', async () => {
+    const before = store.insertRun({ id: 'waiting', projectId: 'p', goal: 'g', config }).updatedAt;
+    await new Promise((r) => setTimeout(r, 5)); // 지금 시각으로 덮어쓰면 달라지게
+    const after = store.setCrew('waiting', { design: 'design#1', implement: 'implement#1', verify: 'verify#1' });
+    expect(after.crew).toEqual({ design: 'design#1', implement: 'implement#1', verify: 'verify#1' });
+    expect(after.updatedAt).toBe(before);
+  });
+
   it('그 직무의 길드원 키만 남긴다 (다른 직무의 길드원, 모르는 키, 글자가 아닌 값은 버림)', () => {
     const crew = { design: 'implement#1', implement: 'implement#0', verify: 'verify#12', extra: 'design', ...{ x: 1 } };
     store.insertRun({ id: 'mixed', projectId: 'p', goal: 'g', config, crew: crew as never });

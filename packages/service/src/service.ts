@@ -192,7 +192,7 @@ export class HqService {
         return runs;
       },
       // 본부 화면이 고르지 않은 직무를 쉬는 길드원으로 채울 때 (의뢰가 홀에 나올 때 한 번)
-      'runs.setCrew': ({ runId, crew }) => o.store.updateRun(this.#run(runId).id, { crew: parseCrew(crew) }),
+      'runs.setCrew': ({ runId, crew }) => o.store.setCrew(this.#run(runId).id, crew),
       'runs.decide': async (p) => {
         const run = this.#run(p.runId);
         const d = p as Params<'runs.decide'> & Decision;
