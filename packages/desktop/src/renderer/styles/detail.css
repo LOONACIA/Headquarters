@@ -558,7 +558,8 @@ pre.error {
 }
 .criteria li {
   display: grid;
-  grid-template-columns: 46px max-content 1fr;
+  /* 글 칸은 남는 폭까지만 (1fr의 최소는 가장 긴 낱말이라 좁은 탭에서 기준 글이 오른쪽으로 넘쳤다) */
+  grid-template-columns: 46px max-content minmax(0, 1fr);
   gap: 6px;
   padding: 5px 0;
   border-bottom: 2px dotted var(--line);
@@ -1024,11 +1025,20 @@ tr.st-running td {
 }
 .md table {
   border-collapse: collapse;
+  /* 넓은 표는 문서 전체가 아니라 표만 옆으로 넘긴다 */
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .md th,
 .md td {
   border: 1px solid rgba(0, 0, 0, 0.2);
   padding: 3px 6px;
+}
+/* 칸 안의 긴 경로·코드(/admin/pass-products/:id/sale)는 접어서 표가 탭 폭에 들게 (한글 낱말은 끊지 않음) */
+.md td code,
+.md th code {
+  overflow-wrap: anywhere;
 }
 .md blockquote {
   border-left: 4px solid #b79a6a;
