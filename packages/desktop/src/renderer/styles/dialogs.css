@@ -146,6 +146,11 @@
   height: 70px;
   overflow: hidden;
 }
+/* 순서를 기다리는 의뢰의 고르지 않은 직무: 아직 누가 맡을지 모른다 (흐린 그림자) */
+.crew-card.undecided .crew-avatar {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
 /* 새 의뢰 창의 파티 고르기: 직무마다 "자동"과 명단 넷 */
 .crew-pick summary {
   cursor: pointer;

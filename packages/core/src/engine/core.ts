@@ -206,14 +206,14 @@ export class EngineCore {
       return `준비 확인에 실패했습니다 (${oneLine(errMessage(e), 120)})`;
     }
     if (!settings.ownerAgents.includes(agent)) return null;
-    // 길드장이 직접 쓰는 에이전트: 사용률을 읽지 못하면 길드장 몫을 지키는 쪽으로 넘기지 않는다
-    const owner = '길드장이 직접 쓰는 에이전트';
+    // 사람이 직접 쓰는 에이전트: 사용률을 읽지 못하면 사람 몫을 지키는 쪽으로 넘기지 않는다
+    const owner = '사람이 직접 쓰는 에이전트';
     if (!adapter.readUsage) return `${owner}인데 사용량을 읽을 수 없습니다`;
     try {
       const u = await adapter.readUsage();
       if (!u.ok || u.windows.length === 0) return `${owner}인데 사용량을 읽지 못했습니다${u.error ? ` (${oneLine(u.error, 120)})` : ''}`;
       const top = Math.max(...u.windows.map((w) => w.usedPercent));
-      return top >= OWNER_USAGE_CAP ? `${owner}이라 사용률 ${OWNER_USAGE_CAP}% 아래일 때만 넘겨받습니다 (지금 ${top}%)` : null;
+      return top >= OWNER_USAGE_CAP ? `${owner}라 사용률 ${OWNER_USAGE_CAP}% 아래일 때만 넘겨받습니다 (지금 ${top}%)` : null;
     } catch (e) {
       return `${owner}인데 사용량을 읽지 못했습니다 (${oneLine(errMessage(e), 120)})`;
     }

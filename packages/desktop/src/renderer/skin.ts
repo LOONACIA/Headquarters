@@ -70,10 +70,15 @@ export function legacyCrew(runId: string): CrewPick {
   return p ? { design: characterOf('design', p), implement: characterOf('implement', p), verify: characterOf('verify', p) } : {};
 }
 
-/** 그 의뢰에서 이 직무를 맡은 길드원의 그림·이름 키 (모르면 엘린·도른·미라) */
+/** 그 의뢰에서 이 직무를 맡은 것으로 정해진 길드원 (의뢰 기록, 본부 화면이 채운 것, 예전 파티 번호). 아직 정하지 않았으면 undefined */
+export function pickedMember(duty: Duty, runId: string): string | undefined {
+  return CREW.get(runId)?.[duty] ?? legacyCrew(runId)[duty];
+}
+
+/** 그 의뢰에서 이 직무를 맡은 길드원의 그림·이름 키 (모르면 엘린·도른·미라: 파티를 남기기 전의 끝난 의뢰는 첫 파티였다) */
 export function memberOf(duty: Duty, runId?: string | null): string {
   if (!runId) return duty;
-  return CREW.get(runId)?.[duty] ?? legacyCrew(runId)[duty] ?? duty;
+  return pickedMember(duty, runId) ?? duty;
 }
 
 /** 그 의뢰에서 이 직무를 맡은 길드원 이름 */
