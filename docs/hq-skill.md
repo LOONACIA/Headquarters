@@ -36,13 +36,26 @@
 
 ## 3. 쓰는 법
 
+앱의 **길드 설정 → Claude Code 스킬**에 상태와 버튼이 있다 (12-07 길드장 제안, Orca처럼).
+
+| 상태 | 보이는 것 |
+|---|---|
+| 없음 | "설치하지 않았습니다." · [설치] |
+| 최신 | "설치됨: <파일>" · [제거] |
+| 이전 것 (앱의 스킬 글이나 hq 경로가 바뀜) | "업데이트가 필요합니다" · [업데이트] [제거] |
+| 같은 이름의 다른 스킬 | "건드리지 않습니다" (버튼 없음. CLI `--force`로만 덮어씀) |
+
+버튼은 저장과 따로 바로 적용된다. 설치 위치는 `~/.claude/skills/hq` (`CLAUDE_CONFIG_DIR`가 있으면 그 아래 `skills/hq`).
+설치 로직은 core(`packages/core/src/hq-skill.ts`)에 있고 CLI와 앱이 함께 쓴다. CLI:
+
 ```powershell
-npm run build
-npm run hq -- skill install            # ~/.claude/skills/hq (전역). 저장소 하나에만: --dir <저장소>\.claude\skills
+npm run hq -- skill install            # 전역. 저장소 하나에만: --dir <저장소>\.claude\skills
 npm run hq -- skill install --print    # 설치하지 않고 내용만 보기
+npm run hq -- skill status             # 상태
+npm run hq -- skill uninstall          # 제거 (이 앱이 설치한 것만, 폴더가 비면 폴더도)
 ```
 
-설치는 길드장이 직접 한다. 그 뒤 Claude Code 세션에서 대상 저장소(앱에 거래처로 등록된 것)를 열고 "이 일은 HQ에 맡겨"처럼 말하면 된다.
+설치는 길드장이 직접 한다 (점검·테스트는 임시 폴더에만 설치한다: 서비스 테스트는 `skillsDir`, 화면 스모크는 `CLAUDE_CONFIG_DIR`). 그 뒤 Claude Code 세션에서 대상 저장소(앱에 거래처로 등록된 것)를 열고 "이 일은 HQ에 맡겨"처럼 말하면 된다.
 앱이 열려 있어야 바로 시작한다.
 
 `hq wait`의 기다림 세 가지:
@@ -55,8 +68,8 @@ npm run hq -- skill install --print    # 설치하지 않고 내용만 보기
 
 ## 4. 시험 결과
 
-- 단위·통합 테스트: 전체 **469 통과** (새 테스트: core 3, CLI 8, 서비스 1. 가짜 CLI 테스트에 길드원 표시 확인 추가)
-- 화면 스모크 (`npm run check:desktop`): **102/102** (넘기기 코드가 화면 흐름을 깨지 않음)
+- 단위·통합 테스트: 전체 **472 통과** (새 테스트: core 6, CLI 7, 서비스 2. 가짜 CLI 테스트에 길드원 표시 확인 추가)
+- 화면 스모크 (`npm run check:desktop`): **103/103** (넘기기 코드가 화면 흐름을 깨지 않음. 새 점검: 길드 설정의 스킬 없음 → 설치 → 제거, 점검용 CLAUDE_CONFIG_DIR에만)
 - 넘기기 점검 (`npm run check:handoff`, 새로 넣음): **14/14**. 실제 앱 백엔드 프로세스(가짜 길드원)와 실제 `hq` CLI로
   길드원 안에서 거절 → submit(앱이 열려 있다고 알림) → 앱이 약 4초 만에 맡아 설계 결재까지 → 앱 목록·알림에 보임 →
   `--until next`가 지금 결재를 건너뜀 → 앱에서 승인 → 최종 결재(감정 요약) → 앱에서 머지 → done, main에 들어감 →

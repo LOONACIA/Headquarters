@@ -1,5 +1,5 @@
 // 데스크톱 백엔드 서비스: 화면이 부르는 RPC를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { CODEX_SANDBOX_SETTING_KEY, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
@@ -34,6 +34,8 @@ function setup(o: { concurrency?: number | 'setting'; adapters?: ReturnType<type
     ...(o.concurrency === 'setting' ? {} : { concurrency: o.concurrency ?? 1 }),
     push: (p) => pushes.push(p),
     engine: { isAlive: (pid: number) => pid === process.pid },
+    // 길드장의 ~/.claude를 건드리지 않게
+    skillsDir: path.join(t.root, 'claude-skills'),
   });
   cleanups.push(async () => {
     await service.close();
@@ -152,6 +154,17 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
 
     await service.close();
     expect(desktopAlive(store)).toBeNull();
+  });
+
+  it('Claude Code 스킬: 상태 → 설치 → 제거 (임시 폴더)', async () => {
+    const { t, service } = setup();
+    const file = path.join(t.root, 'claude-skills', 'hq', 'SKILL.md');
+    expect(await service.call('skill.status', {})).toEqual({ state: 'missing', file });
+    expect(await service.call('skill.install', {})).toEqual({ state: 'current', file });
+    expect(readFileSync(file, 'utf8')).toMatch(/HQ 명령: `node ".+main\.js"`/);
+    expect((await service.call('skill.status', {})).state).toBe('current');
+    expect(await service.call('skill.uninstall', {})).toEqual({ state: 'missing', file });
+    expect(existsSync(file)).toBe(false);
   });
 
   it('진행 중 철회: 에이전트를 멈추고 cancelled', async () => {

@@ -47,9 +47,12 @@ npm run hq -- --help   # 개발용 CLI
 Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고 결과를 기다리게 할 수 있습니다.
 진행은 열려 있는 앱이 맡고, **결재는 언제나 길드장이 앱에서** 합니다.
 
+설치는 앱의 **길드 설정 → Claude Code 스킬**에서 버튼으로 합니다 (설치·업데이트·제거). CLI로도 됩니다.
+
 ```powershell
-npm run build
 npm run hq -- skill install          # ~/.claude/skills/hq 에 설치 (저장소 하나에만: --dir <저장소>\.claude\skills)
+npm run hq -- skill status           # 설치 상태 (없음, 최신, 이전 것, 같은 이름의 다른 스킬)
+npm run hq -- skill uninstall        # 제거 (이 앱이 설치한 것만)
 ```
 
 스킬이 쓰는 명령은 둘입니다. 직접 써도 됩니다.

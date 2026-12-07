@@ -14,6 +14,7 @@ import type {
   FinalGateInfo,
   FinalDecision,
   GateKind,
+  HqSkillStatus,
   Project,
   ProjectSuggestionResult,
   Run,
@@ -119,6 +120,10 @@ export interface Methods {
   'codex.sandbox': { params: { refresh?: boolean }; result: CodexSandboxView | null };
   /** Codex 샌드박스 설정을 바꾸고 다시 점검한다 */
   'codex.setSandbox': { params: { setting: CodexSandboxSetting }; result: CodexSandboxView | null };
+  /** Claude Code 스킬 "hq" (다른 세션이 HQ에 의뢰를 넘기는 법): 설치 상태, 설치·업데이트, 제거 */
+  'skill.status': { params: Record<string, never>; result: HqSkillStatus };
+  'skill.install': { params: Record<string, never>; result: HqSkillStatus };
+  'skill.uninstall': { params: Record<string, never>; result: HqSkillStatus };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.inspect': { params: { path: string }; result: ProjectDraft };
   'projects.suggest': { params: { repoPath: string }; result: { ok: true; suggestion: ProjectSuggestionResult } | { ok: false; error: string } };

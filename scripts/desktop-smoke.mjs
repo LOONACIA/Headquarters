@@ -24,7 +24,9 @@ const ghDir = path.join(t.root, 'gh-config');
 mkdirSync(ghDir, { recursive: true });
 const gitGlobal = path.join(t.root, 'gitconfig');
 writeFileSync(gitGlobal, '[user]\n\tname = Hong Gildong\n\temail = gildong@example.invalid\n');
-const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal };
+// Claude Code 스킬 설치 버튼이 길드장의 ~/.claude를 건드리지 않게
+const claudeConfig = path.join(t.root, 'claude-config');
+const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal, CLAUDE_CONFIG_DIR: claudeConfig };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const t0 = Date.now();
@@ -379,6 +381,18 @@ lint=node -e "process.exit(0)"`);
   const sandboxState = await page.locator('#codex-sandbox-state').filter({ hasText: '가짜 길드원' }).textContent({ timeout: 10_000 }).catch(() => '');
   check('길드 설정: Codex 샌드박스 칸 (가짜 길드원 모드 안내)', !!sandboxState && (await page.locator('#codex-sandbox').isDisabled()), sandboxState ?? '');
   await shot(page, 'guild-settings');
+  // Claude Code 스킬: 없음 → 설치(바로 적용) → 제거. 설치 위치는 점검용 CLAUDE_CONFIG_DIR
+  const skillFile = path.join(claudeConfig, 'skills', 'hq', 'SKILL.md');
+  const skillAt = async (state) => page.waitForSelector(`#hq-skill-state[data-state="${state}"]`, { timeout: 10_000 }).then(() => true, () => false);
+  const skillButtons = async () => [await page.locator('#hq-skill-install').isVisible(), await page.locator('#hq-skill-uninstall').isVisible()];
+  const skillMissing = (await skillAt('missing')) && JSON.stringify(await skillButtons()) === '[true,false]';
+  await page.click('#hq-skill-install');
+  const skillInstalled = (await skillAt('current')) && JSON.stringify(await skillButtons()) === '[false,true]' && existsSync(skillFile) && readFileSync(skillFile, 'utf8').includes('hq skill install로 만든 파일');
+  await page.locator('#hq-skill').scrollIntoViewIfNeeded();
+  await shot(page, 'guild-skill');
+  await page.click('#hq-skill-uninstall');
+  const skillRemoved = (await skillAt('missing')) && !existsSync(skillFile);
+  check('길드 설정: Claude Code 스킬 설치·제거 (점검용 폴더)', skillMissing && skillInstalled && skillRemoved, `없음 ${skillMissing} → 설치 ${skillInstalled} → 제거 ${skillRemoved}`);
   await page.selectOption('#concurrency', '');
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });

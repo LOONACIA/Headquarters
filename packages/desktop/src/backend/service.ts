@@ -3,7 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, isWindowsSandboxSetting, secretPaths, type WindowsSandboxSelector, type WindowsSandboxStatus } from '@hq/adapters';
 import {
+  currentHqSkill,
+  defaultSkillsDir,
   DESKTOP_ALIVE_KEY,
+  hqSkillStatus,
+  installHqSkill,
+  uninstallHqSkill,
   defaultBranch,
   desktopAlive,
   markDesktopAlive,
@@ -54,6 +59,8 @@ export interface ServiceOptions {
   /** 엔진 옵션 (테스트용) */
   engine?: Partial<ConstructorParameters<typeof Engine>[0]>;
   resumeMarginMs?: number;
+  /** Claude Code 스킬 폴더 (테스트용). 없으면 ~/.claude/skills (CLAUDE_CONFIG_DIR가 있으면 그 아래) */
+  skillsDir?: string;
 }
 
 /** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
@@ -130,6 +137,10 @@ export class HqService {
           }),
         ),
       'agents.usage': ({ refresh }) => (refresh ? this.usage.refresh({ force: true }) : this.usage.current()),
+      // 스킬 글은 부를 때마다 다시 읽는다 (앱을 업데이트하면 "이전 것"으로 보이게)
+      'skill.status': () => hqSkillStatus(o.skillsDir ?? defaultSkillsDir(), currentHqSkill()),
+      'skill.install': () => installHqSkill(o.skillsDir ?? defaultSkillsDir(), currentHqSkill()),
+      'skill.uninstall': () => uninstallHqSkill(o.skillsDir ?? defaultSkillsDir(), currentHqSkill()),
       'codex.sandbox': async ({ refresh }) => {
         if (!o.codexSandbox) return null;
         if (refresh) o.codexSandbox.invalidate();

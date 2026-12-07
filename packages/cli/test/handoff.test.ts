@@ -1,11 +1,11 @@
 // hq submit / hq wait: 다른 에이전트가 의뢰를 넘기고 기다리는 길 (진행은 열린 앱, 결재는 길드장)
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appPaths, GUILD_AGENT_ENV, markDesktopAlive, parseProjectConfig, Store, type RunBrief } from '@hq/core';
 import { makeTempRepo, type TempRepo } from '@hq/core/testing';
 import { reached, submitCommand, waitCommand } from '../src/commands/handoff.js';
-import { hqCommand, renderSkill, skillCommand } from '../src/commands/skill.js';
+import { skillCommand } from '../src/commands/skill.js';
 
 let t: TempRepo;
 let out: string[];
@@ -115,25 +115,25 @@ describe('hq wait', () => {
   });
 });
 
-describe('hq skill install', () => {
-  it('스킬 글의 {{HQ}} 자리에 이 컴퓨터의 hq 명령을 넣고, 머리 뒤에 표시를 남긴다', () => {
-    const text = renderSkill(readFileSync(new URL('../skill/SKILL.md', import.meta.url), 'utf8'), 'node "C:/x/hq/dist/main.js"');
-    expect(text.startsWith('---\nname: hq\n')).toBe(true);
-    expect(text).not.toContain('{{HQ}}');
-    expect(text).toContain('HQ 명령: `node "C:/x/hq/dist/main.js"`');
-    expect(text.split('\n---\n')[1]).toMatch(/^<!-- hq skill install로 만든 파일/);
-    expect(hqCommand('C:/x/hq/dist/main.js')).toBe('node "C:/x/hq/dist/main.js"');
-  });
-
-  it('임시 폴더에 설치하고, 다시 설치는 덮어쓰지만 남의 hq 스킬은 --force 없이 덮어쓰지 않는다', async () => {
+describe('hq skill', () => {
+  it('임시 폴더에 설치 → 상태 → 다시 설치 → 남의 hq 스킬은 --force 없이 덮어쓰지 않음 → 제거', async () => {
     const dir = path.join(t.root, 'skills');
-    expect(await skillCommand(['install', '--dir', dir])).toBe(0);
     const file = path.join(dir, 'hq', 'SKILL.md');
-    expect(readFileSync(file, 'utf8')).toContain('hq skill install로 만든 파일');
+    expect(await skillCommand(['status', '--dir', dir])).toBe(0);
+    expect(out.at(-1)).toContain('설치하지 않음');
+    expect(await skillCommand(['install', '--dir', dir])).toBe(0);
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('hq skill install로 만든 파일');
+    expect(text).not.toContain('{{HQ}}');
+    expect(text).toMatch(/HQ 명령: `node ".+\/packages\/cli\/dist\/main\.js"`/);
+    expect(await skillCommand(['status', '--dir', dir])).toBe(0);
+    expect(out.at(-1)).toContain('설치됨 (최신)');
     expect(await skillCommand(['install', '--dir', dir])).toBe(0);
     writeFileSync(file, '---\nname: hq\ndescription: 다른 것\n---\n');
-    await expect(skillCommand(['install', '--dir', dir])).rejects.toThrow(/이미 다른 "hq" 스킬/);
+    await expect(skillCommand(['install', '--dir', dir])).rejects.toThrow(/이미 다른 "hq" 스킬.*--force/);
+    await expect(skillCommand(['uninstall', '--dir', dir])).rejects.toThrow(/이 앱이 설치한 스킬이 아니라/);
     expect(await skillCommand(['install', '--dir', dir, '--force'])).toBe(0);
-    expect(readFileSync(file, 'utf8')).toContain('hq skill install로 만든 파일');
+    expect(await skillCommand(['uninstall', '--dir', dir])).toBe(0);
+    expect(existsSync(path.join(dir, 'hq'))).toBe(false);
   });
 });

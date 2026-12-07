@@ -1,5 +1,5 @@
 // 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
-import type { Project, ProjectConfig, Run } from '@hq/core';
+import type { HqSkillStatus, Project, ProjectConfig, Run } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
 import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft, RunSummary } from '../shared/rpc.js';
 import { api } from './api.js';
@@ -493,7 +493,15 @@ export function sandboxSummary(v: CodexSandboxView): { text: string; bad: boolea
   return { text: `지금 쓰는 샌드박스: ${v.mode}. ${deny}${tried ? ` 점검: ${tried}` : ''}`, bad: v.mode === 'unelevated' };
 }
 
-/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수, Codex 샌드박스 */
+/** 길드 설정에 보여 줄 Claude Code 스킬 상태와 쓸 수 있는 버튼 */
+export function skillSummary(s: HqSkillStatus): { text: string; bad: boolean; install: string | null; uninstall: boolean } {
+  if (s.state === 'missing') return { text: '설치하지 않았습니다.', bad: false, install: '설치', uninstall: false };
+  if (s.state === 'current') return { text: `설치됨: ${s.file}`, bad: false, install: null, uninstall: true };
+  if (s.state === 'outdated') return { text: `설치됨 · 앱의 스킬 글과 달라 업데이트가 필요합니다: ${s.file}`, bad: true, install: '업데이트', uninstall: true };
+  return { text: `같은 이름의 다른 스킬이 있어 건드리지 않습니다: ${s.file}`, bad: true, install: null, uninstall: false };
+}
+
+/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수, Codex 샌드박스, Claude Code 스킬 */
 export async function openGuildSettings(toast: Toast): Promise<void> {
   let info;
   try {
@@ -545,6 +553,38 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
   };
   recheck.onclick = () => loadSandbox(true);
   loadSandbox(false);
+  // Claude Code 스킬: 버튼은 바로 적용 (저장과 따로)
+  const skillState = h('p', { class: 'hint', id: 'hq-skill-state' }, 'Claude Code 스킬을 확인하는 중…');
+  const skillInstall = h('button', { class: 'btn', type: 'button', id: 'hq-skill-install' }, '설치') as HTMLButtonElement;
+  const skillRemove = h('button', { class: 'btn', type: 'button', id: 'hq-skill-uninstall' }, '제거') as HTMLButtonElement;
+  skillInstall.hidden = skillRemove.hidden = true;
+  const showSkill = (s: HqSkillStatus) => {
+    const sum = skillSummary(s);
+    skillState.className = sum.bad ? 'hint bad' : 'hint';
+    skillState.dataset.state = s.state;
+    replace(skillState, sum.text);
+    skillInstall.hidden = !sum.install;
+    if (sum.install) replace(skillInstall, sum.install);
+    skillRemove.hidden = !sum.uninstall;
+    skillInstall.disabled = skillRemove.disabled = false;
+  };
+  const skillCall = (method: 'skill.status' | 'skill.install' | 'skill.uninstall', done?: string) => {
+    skillInstall.disabled = skillRemove.disabled = true;
+    api.call(method, {}).then(
+      (s) => {
+        showSkill(s);
+        if (done) toast('info', done);
+      },
+      (e: unknown) => {
+        skillInstall.disabled = skillRemove.disabled = false;
+        skillState.className = 'hint bad';
+        replace(skillState, errorText(e));
+      },
+    );
+  };
+  skillInstall.onclick = () => skillCall('skill.install', 'Claude Code 스킬 "hq"를 설치했습니다. 새 세션부터 씁니다');
+  skillRemove.onclick = () => skillCall('skill.uninstall', 'Claude Code 스킬 "hq"를 제거했습니다');
+  skillCall('skill.status');
   const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const dlg = modal(
@@ -567,6 +607,13 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         'p',
         { class: 'hint' },
         '대장장이(Codex)가 실행하는 명령을 가두는 방식입니다. MXC는 관리자 승인 없이 되고 Windows 11 24H2 이상이 필요합니다. elevated는 관리자 승인을 받아 한 번 설치해야 합니다. 둘 다 작업 폴더 밖에 쓰지 못하게 하고, 로그인 정보 같은 비밀 경로를 읽지 못하게 막습니다.',
+      ),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline', id: 'hq-skill' }, h('span', null, 'Claude Code 스킬'), skillInstall, skillRemove)),
+      skillState,
+      h(
+        'p',
+        { class: 'hint' },
+        'Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고, 결재를 기다리게 되면 알려 줍니다. 진행은 이 앱이 하고 결재는 언제나 이 앱에서 합니다. 새 세션부터 적용되고, HQ의 길드원은 쓰지 못하게 막혀 있습니다.',
       ),
     ),
     h('div', { class: 'buttons' }, save, close),
