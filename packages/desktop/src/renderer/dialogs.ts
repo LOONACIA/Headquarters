@@ -889,6 +889,11 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
 
 // ---------------------------------------------------------------- 장부
 
+/** 현지 날짜 YYYY-MM-DD. toISOString은 UTC라 한국 시간 오전 9시 전에는 전날이 된다 (의뢰 id도 현지 날짜를 쓴다) */
+function localDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /** 장부: 거래처의 의뢰마다 결과·회차·결재 수·일한 시간·기다린 시간·비용. 줄을 누르면 그 의뢰로 간다 */
 export async function openLedger(project: Project | null, onSelect: (runId: string) => void, toast: Toast): Promise<void> {
   let rows: LedgerRow[];
@@ -947,7 +952,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
   dlg.classList.add('wide');
   close.onclick = () => dlg.close();
   save.onclick = () => {
-    const a = h('a', { href: URL.createObjectURL(new Blob([ledgerCsv(rows)], { type: 'text/csv' })), download: `ledger-${project?.id ?? 'all'}-${new Date().toISOString().slice(0, 10)}.csv` }) as HTMLAnchorElement;
+    const a = h('a', { href: URL.createObjectURL(new Blob([ledgerCsv(rows)], { type: 'text/csv' })), download: `ledger-${project?.id ?? 'all'}-${localDay(new Date())}.csv` }) as HTMLAnchorElement;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   };
