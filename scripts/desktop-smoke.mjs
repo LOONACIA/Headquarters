@@ -3,7 +3,9 @@
 // 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 단계 다시)를 거친 뒤
 // (그 사이에 같은 거래처의 다음 의뢰가 앞 의뢰를 기다리지 않는지, 기본 브랜치가 앞으로 가면 최종 결재에 알리는지도 본다)
 // 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
-// usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>]
+// 창은 숨긴 채로 돌린다 (HQ_HIDDEN=1: 창을 보이지 않고 포커스도 가져가지 않음, 스크린샷은 CDP로).
+// usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>] [--show]
+//   --show  창을 띄워 진행을 눈으로 본다 (길드장이 직접 볼 때만)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +16,7 @@ import { _electron as electron } from 'playwright-core';
 import { gitRaw, HQ_SKILL_MARK } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 
-const { values } = parseArgs({ options: { out: { type: 'string' }, keep: { type: 'boolean', default: false }, delay: { type: 'string', default: '900' } } });
+const { values } = parseArgs({ options: { out: { type: 'string' }, keep: { type: 'boolean', default: false }, delay: { type: 'string', default: '900' }, show: { type: 'boolean', default: false } } });
 const desktop = fileURLToPath(new URL('../packages/desktop', import.meta.url));
 // package.json: 거래처 등록에서 파일만 보고 바로 채우는 것(설치 명령·검사·개발 서버)을 보려고 둔다. 의존성이 없어 설치하지 않는다
 const t = makeTempRepo(
@@ -35,6 +37,8 @@ writeFileSync(gitGlobal, '[user]\n\tname = Hong Gildong\n\temail = gildong@examp
 const claudeConfig = path.join(t.root, 'claude-config');
 const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal, CLAUDE_CONFIG_DIR: claudeConfig };
 delete env.ELECTRON_RUN_AS_NODE;
+if (values.show) delete env.HQ_HIDDEN;
+else env.HQ_HIDDEN = '1';
 
 const t0 = Date.now();
 const results = [];

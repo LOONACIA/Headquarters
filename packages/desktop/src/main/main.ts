@@ -10,8 +10,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.resolve(here, '../renderer');
 const PRELOAD = path.resolve(here, '../preload/preload.cjs');
 const ICON = path.resolve(here, '../../assets/icon.png');
-/** 자동 점검용: 트레이와 Windows 알림을 쓰지 않는다 */
-const QUIET = process.env.HQ_QUIET === '1';
+/**
+ * 점검·에이전트용 숨김 실행: 창을 한 번도 보이지 않고 포커스도 가져가지 않는다. 화면은 CDP 스크린샷으로 본다.
+ * Windows는 한 번도 보인 적 없는 창을 초당 1프레임으로 묶는다 (장면의 걷기가 10배 느려지고 스크린샷 한 장에 3~4초).
+ * 프레임 제한 해제로 풀린다. 배경 스로틀링 해제, 가림 계산 끄기, 프레임 펌프로는 풀리지 않았다.
+ */
+const HIDDEN = process.env.HQ_HIDDEN === '1';
+if (HIDDEN) app.commandLine.appendSwitch('disable-frame-rate-limit');
+/** 자동 점검용: 트레이, Windows 알림, 외부 브라우저를 쓰지 않는다. 숨김 실행은 늘 조용하다 (주 프로세스에서 창이 늘 포커스 없음이라 알림이 뜬다) */
+const QUIET = HIDDEN || process.env.HQ_QUIET === '1';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'hq', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -19,7 +26,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'hq', privileges: { standard: tr
 // 단일 실행 잠금도 그 아래로 둔다. 점검이 길드장 앱의 화면 설정을 바꾸지 않고, 앱을 켜 둔 채로도 점검을 돌릴 수 있게
 if (process.env.HQ_HOME) app.setPath('userData', path.join(path.resolve(process.env.HQ_HOME), 'electron'));
 
-if (!app.requestSingleInstanceLock()) app.exit(0);
+// 숨김 실행이 잠금에 막히면, 먼저 떠 있던 앱(길드장 앱일 수 있음)이 창을 앞으로 가져오지 않게 알린다
+if (!app.requestSingleInstanceLock({ hidden: HIDDEN })) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -120,7 +128,7 @@ function createWindow(): void {
   win.removeMenu();
   win.on('focus', () => win?.flashFrame(false));
   win.once('ready-to-show', () => {
-    if (process.env.HQ_HIDDEN !== '1') win?.show();
+    if (!HIDDEN) win?.show();
   });
   win.on('close', (e) => {
     // 진행 중인 의뢰가 있으면 창만 숨기고 트레이에 남는다
@@ -130,7 +138,7 @@ function createWindow(): void {
     }
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    if (/^https?:\/\//.test(url)) void openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -166,7 +174,14 @@ async function quit(): Promise<void> {
   }
 }
 
-app.on('second-instance', () => {
+/** 자동 점검은 길드장 PC의 브라우저를 열지 않고 알림으로만 남긴다 */
+async function openExternal(url: string): Promise<void> {
+  if (QUIET) send({ type: 'log', level: 'info', message: `(점검) 브라우저로 열기: ${url}` });
+  else await shell.openExternal(url);
+}
+
+app.on('second-instance', (_e, _argv, _cwd, data) => {
+  if (HIDDEN || (data as { hidden?: boolean } | null)?.hidden) return;
   win?.show();
   win?.focus();
 });
@@ -189,9 +204,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('hq:openExternal', async (_e, url: string) => {
     if (!/^https?:\/\//.test(url)) return;
-    // 자동 점검은 길드장 PC의 브라우저를 열지 않고 알림으로만 남긴다
-    if (QUIET) send({ type: 'log', level: 'info', message: `(점검) 브라우저로 열기: ${url}` });
-    else await shell.openExternal(url);
+    await openExternal(url);
   });
   ipcMain.handle('hq:restartBackend', async () => {
     if (backend && !backend.exited) return;

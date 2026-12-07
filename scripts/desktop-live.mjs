@@ -2,8 +2,10 @@
 // 화면 샘플 저장소(한글 경로, 개발 서버 있음)를 만들고, 앱 화면에서
 // 거래처 등록(엘린의 제안) → 새 의뢰 → 설계 결재(제안안 채택 승인) → 구현·검사·E2E 감정 → 최종 결재(머지)까지 진행한다.
 // 장면이 바뀔 때마다 스크린샷을 남긴다. 실제 에이전트를 부르므로 보통 3~5분, 길면 30분 걸리고 사용 한도를 쓴다.
-// usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake] [--roles design=codex,implement=claude-code]
+// 창은 숨긴 채로 돌린다 (HQ_HIDDEN=1: 창을 보이지 않고 포커스도 가져가지 않음, 스크린샷은 CDP로).
+// usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake] [--roles design=codex,implement=claude-code] [--show]
 //   --fake   가짜 길드원으로 이 스크립트의 흐름만 빠르게 확인
+//   --show   창을 띄워 진행을 눈으로 본다 (길드장이 직접 볼 때만)
 //   --roles  등록한 뒤 거래처 설정의 고급 칸에서 역할을 바꾸고, 그 길드원이 그 단계를 했는지 본다
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -18,7 +20,7 @@ import { gitRaw, portInUse } from '@hq/core';
 const GOAL =
   "장바구니 화면에 '쿠폰 제거' 버튼을 추가해 줘. 누르면 적용한 쿠폰이 빠지고, 화면의 할인은 0원, 총액은 할인 전 금액으로 바로 보여야 한다. 쿠폰이 없을 때 눌러도 아무 일도 일어나지 않는다.";
 const { values } = parseArgs({
-  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false }, roles: { type: 'string' } },
+  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false }, roles: { type: 'string' }, show: { type: 'boolean', default: false } },
 });
 /** --roles design=codex,implement=claude-code */
 const ROLES = values.roles ? Object.fromEntries(values.roles.split(',').map((kv) => kv.split('=').map((x) => x.trim()))) : null;
@@ -45,6 +47,8 @@ if (!values.fake && (await portInUse(DEV_URL))) {
 const env = { ...process.env, HQ_HOME: hqHome, HQ_QUIET: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.HQ_FAKE_AGENTS;
+if (values.show) delete env.HQ_HIDDEN;
+else env.HQ_HIDDEN = '1';
 if (values.fake) Object.assign(env, { HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: '700' });
 const deadline = Date.now() + Number(values['timeout-min']) * 60_000;
 const t0 = Date.now();
