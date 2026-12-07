@@ -1140,6 +1140,9 @@ function onPush(p: Push): void {
   } else if (p.type === 'notice') {
     // Windows 알림은 주 프로세스가 띄운다 (창을 보고 있지 않을 때). 돌려보낸 납품은 앱 안에서도 알린다: 끝난 의뢰를 다시 들여다보지 않아도 알게
     if (p.notice.kind === 'returned') toast('warn', `의뢰인이 납품을 돌려보냈습니다 (PR을 머지하지 않고 닫음): ${p.notice.title}`);
+  } else if (p.type === 'pr') {
+    // 주기 확인이 PR을 확인함: 확인 시각과 "상태를 읽지 못함"은 상세에만 있다 (실패는 이벤트가 없다)
+    if (p.runId === state.selected) scheduleDetail();
   } else if (p.type === 'tryout') {
     // 의뢰를 여는 동안 온 상태도 남겨 두고, 늦게 온 옛 상태로 덮지 않는다
     const seen = tryOutSeen.get(p.state.runId);

@@ -184,7 +184,12 @@ export type Push =
   /** Windows 알림으로 띄울 것 (주 프로세스가 창을 보고 있지 않을 때만 띄움) */
   | { type: 'notice'; notice: Notice }
   /** 직접 써 보기 상태가 바뀜 */
-  | { type: 'tryout'; state: TryOutState };
+  | { type: 'tryout'; state: TryOutState }
+  /**
+   * 주기 확인이 이 실행의 PR을 확인함 (확인한 시각, 실패 까닭이 바뀜). 상태가 바뀌면 pr.state 이벤트도 따로 온다.
+   * 실패는 기록 이벤트를 내지 않으므로(몇 분마다 쌓임) 상세를 보고 있는 화면이 이것으로 다시 읽는다
+   */
+  | { type: 'pr'; runId: string };
 
 /** stdio 한 줄 */
 export type WireIn = { id: number; method: MethodName; params: unknown };

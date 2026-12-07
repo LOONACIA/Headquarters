@@ -54,14 +54,21 @@ const STOP_STATE: Partial<Record<RunStatus, ProgressState>> = { escalated: 'esca
 export function syncingAfterApproval(status: RunStatus, events: readonly Pick<StoredEvent, 'event'>[]): boolean {
   if (status !== 'checking') return false;
   let synced = false;
-  for (const { event: e } of events) {
-    if (e.type === 'gate.decided' || (e.type === 'run.status' && e.status === 'implementing')) synced = false;
-    else if (e.type === 'stage.ended' && e.stage === 'complete' && e.outcome === 'synced') synced = true;
-  }
+  for (const { event: e } of events) synced = syncedAfter(synced, e);
   return synced;
 }
 
-/** 상태와 기록으로 지금 칸을 고른다. 호출·휴식·철회·실패는 그 직전에 있던 칸 (기록의 마지막 run.status 가운데 칸이 있는 것) */
+/** 이 이벤트를 지난 뒤 "승인 뒤 합친 코드를 검사하는 중"인지 (syncingAfterApproval을 기록을 따라가며) */
+function syncedAfter(synced: boolean, e: StoredEvent['event']): boolean {
+  if (e.type === 'gate.decided' || (e.type === 'run.status' && e.status === 'implementing')) return false;
+  if (e.type === 'stage.ended' && e.stage === 'complete' && e.outcome === 'synced') return true;
+  return synced;
+}
+
+/**
+ * 상태와 기록으로 지금 칸을 고른다. 호출·휴식·철회·실패는 그 직전에 있던 칸 (기록의 마지막 run.status 가운데 칸이 있는 것).
+ * 승인 뒤 합친 코드를 검사하다 멈췄으면 완료 칸이다 (그 검사는 진행 줄에서 완료 처리로 보인다)
+ */
 export function progressOf(status: RunStatus, events: readonly Pick<StoredEvent, 'event'>[]): Progress {
   const at = (id: ProgressStepId | undefined) => Math.max(0, PROGRESS_STEPS.findIndex((s) => s.id === id));
   if (syncingAfterApproval(status, events)) return { index: at('complete'), state: 'active' };
@@ -72,7 +79,11 @@ export function progressOf(status: RunStatus, events: readonly Pick<StoredEvent,
     return { index, state };
   }
   let last: ProgressStepId | undefined;
-  for (const se of events) if (se.event.type === 'run.status' && STATUS_STEP[se.event.status] && se.event.status !== 'queued') last = STATUS_STEP[se.event.status];
+  let synced = false;
+  for (const { event: e } of events) {
+    synced = syncedAfter(synced, e);
+    if (e.type === 'run.status' && STATUS_STEP[e.status] && e.status !== 'queued') last = synced && e.status === 'checking' ? 'complete' : STATUS_STEP[e.status];
+  }
   return { index: at(last), state: stop };
 }
 

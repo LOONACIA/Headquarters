@@ -337,6 +337,9 @@ export class HqService {
       busy = true;
       this.engine
         .followPrs({ signal: abort.signal })
+        .then((checked) => {
+          for (const r of checked) this.#o.push({ type: 'pr', runId: r.runId });
+        })
         .catch(() => {}) // 저장소가 잠깐 잠김 등: 다음 차례에 다시
         .finally(() => (busy = false));
     };
