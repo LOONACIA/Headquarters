@@ -246,11 +246,47 @@ async function afterRemoveProject(id: string): Promise<void> {
 
 // ---------------------------------------------------------------- 알림
 
-export function toast(level: 'info' | 'warn' | 'error', message: string): void {
-  const t = h('div', { class: `toast ${level}`, onclick: () => t.remove() }, message);
+/** action: 알림 안의 버튼 (누르면 알림을 닫고 실행). 버튼이 있으면 오래 둔다 */
+export function toast(level: 'info' | 'warn' | 'error', message: string, action?: { label: string; id?: string; run: () => void }): void {
+  const button = action
+    ? h(
+        'button',
+        {
+          class: 'btn small toast-action',
+          type: 'button',
+          ...(action.id ? { id: action.id } : {}),
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            t.remove();
+            action.run();
+          },
+        },
+        action.label,
+      )
+    : null;
+  const t = h('div', { class: `toast ${level}`, onclick: () => t.remove() }, message, button);
   els.toasts.append(t);
   while (els.toasts.childElementCount > 3) els.toasts.firstElementChild?.remove();
-  window.setTimeout(() => t.remove(), level === 'error' ? 12_000 : level === 'warn' ? 8_000 : 4_000);
+  window.setTimeout(() => t.remove(), action ? 30_000 : level === 'error' ? 12_000 : level === 'warn' ? 8_000 : 4_000);
+}
+
+/** 설치한 Claude Code 스킬이 이전 것이면(앱의 스킬 글이나 hq 경로가 바뀜) 앱을 열 때 알리고 버튼으로 업데이트 */
+function checkSkill(): void {
+  api.call('skill.status', {}).then(
+    (s) => {
+      if (s.state !== 'outdated') return;
+      toast('warn', 'Claude Code 스킬 "hq"가 이전 것입니다. 새 세션이 바뀐 사용법을 쓰려면 업데이트하세요.', {
+        label: '업데이트',
+        id: 'skill-update',
+        run: () =>
+          void api.call('skill.install', {}).then(
+            () => toast('info', 'Claude Code 스킬 "hq"를 업데이트했습니다. 새 세션부터 씁니다'),
+            (e: unknown) => toast('error', `스킬 업데이트 실패: ${errorText(e)}`),
+          ),
+      });
+    },
+    () => {}, // 빌드 전 등: 길드 설정에서 다시 볼 수 있음
+  );
 }
 
 const ctx: PanelCtx = {
@@ -866,6 +902,7 @@ async function boot(): Promise<void> {
       booted = true;
       const first = state.runs.find((x) => x.gate) ?? state.runs.find((x) => x.driving) ?? null;
       await select(first?.run.id ?? null);
+      checkSkill();
     } else if (state.selected) await select(state.selected);
   } catch (e) {
     toast('error', `백엔드에 연결하지 못했습니다: ${errorText(e)}`);

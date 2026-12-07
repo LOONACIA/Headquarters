@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appPaths, GUILD_AGENT_ENV, markDesktopAlive, parseProjectConfig, Store, type RunBrief } from '@hq/core';
 import { makeTempRepo, type TempRepo } from '@hq/core/testing';
 import { reached, submitCommand, waitCommand } from '../src/commands/handoff.js';
+import { appCommand, appEnv } from '../src/commands/app.js';
 import { skillCommand } from '../src/commands/skill.js';
 
 let t: TempRepo;
@@ -135,5 +136,17 @@ describe('hq skill', () => {
     expect(await skillCommand(['install', '--dir', dir, '--force'])).toBe(0);
     expect(await skillCommand(['uninstall', '--dir', dir])).toBe(0);
     expect(existsSync(path.join(dir, 'hq'))).toBe(false);
+  });
+});
+
+describe('hq app', () => {
+  it('앱에는 부른 쪽(Claude Code 세션·길드원)의 표시를 넘기지 않는다', () => {
+    const env = appEnv({ PATH: 'p', HQ_HOME: 'h', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', claude_code_sse_port: '1', CLAUDE_CONFIG_DIR: 'c', HQ_GUILD_AGENT: 'design', ELECTRON_RUN_AS_NODE: '1' });
+    expect(env).toEqual({ PATH: 'p', HQ_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' });
+  });
+
+  it('길드원 안에서는 거절', async () => {
+    process.env[GUILD_AGENT_ENV] = 'verify';
+    await expect(appCommand([])).rejects.toThrow(/길드원\(verify 역할\) 안에서는 앱을 열 수 없습니다/);
   });
 });

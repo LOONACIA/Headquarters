@@ -2105,6 +2105,10 @@ tr.st-running td {
   animation: toast-in 0.2s steps(3);
   font-size: 13px;
 }
+.toast-action {
+  margin-left: 10px;
+  vertical-align: middle;
+}
 .toast.warn {
   box-shadow:
     inset 6px 0 0 var(--warn),

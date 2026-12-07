@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
-import { gitRaw } from '@hq/core';
+import { gitRaw, HQ_SKILL_MARK } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, keep: { type: 'boolean', default: false }, delay: { type: 'string', default: '900' } } });
@@ -53,11 +53,27 @@ const shot = async (page, name) => {
   log(`스크린샷 ${path.basename(file)}`);
 };
 
+// 앱을 열 때 이전 스킬 알림: 이 앱이 설치했지만 지금 스킬 글과 다른 파일을 미리 둔다
+const skillFile = path.join(claudeConfig, 'skills', 'hq', 'SKILL.md');
+mkdirSync(path.dirname(skillFile), { recursive: true });
+writeFileSync(skillFile, `---\nname: hq\ndescription: 이전 것\n---\n${HQ_SKILL_MARK}\n이전 스킬 글\n`);
+
 let exitCode = 0;
 try {
   log(`작업 폴더 ${t.root}`);
   const { app, page } = await launch();
   await page.waitForSelector('.welcome');
+  // 이전 스킬 알림 → 업데이트 단추
+  const skillToast = await page.waitForSelector('#skill-update', { timeout: 10_000 }).then(() => true, () => false);
+  if (skillToast) await page.click('#skill-update');
+  const skillUpdated = await page
+    .waitForFunction(() => [...document.querySelectorAll('.toast')].some((x) => x.textContent?.includes('업데이트했습니다')), null, { timeout: 10_000 })
+    .then(() => true, () => false);
+  const skillText = readFileSync(skillFile, 'utf8');
+  check('앱을 열 때 이전 스킬이면 알림, 단추로 업데이트', skillToast && skillUpdated && !skillText.includes('이전 스킬 글') && skillText.includes(HQ_SKILL_MARK) && !skillText.includes('{{HQ}}'));
+  // 알림은 누르면 닫힌다. 남겨 두면 본부 화면의 높이 손잡이를 가려 다음 점검이 끌지 못한다
+  for (const t of await page.locator('.toast').all()) await t.click().catch(() => {});
+  await page.waitForFunction(() => !document.querySelector('.toast'), null, { timeout: 5_000 }).catch(() => {});
   // 구독 사용량: 첫 화면 소개 카드마다 5시간·주간 막대. 가짜 도른의 주간 86%는 주의 색
   await page.waitForFunction(() => document.querySelectorAll('.welcome-card .usage-win').length === 6, null, { timeout: 15_000 }).catch(() => {});
   const welcomeUsage = await page.locator('.welcome-card .usage').allInnerTexts();
@@ -381,18 +397,19 @@ lint=node -e "process.exit(0)"`);
   const sandboxState = await page.locator('#codex-sandbox-state').filter({ hasText: '가짜 길드원' }).textContent({ timeout: 10_000 }).catch(() => '');
   check('길드 설정: Codex 샌드박스 칸 (가짜 길드원 모드 안내)', !!sandboxState && (await page.locator('#codex-sandbox').isDisabled()), sandboxState ?? '');
   await shot(page, 'guild-settings');
-  // Claude Code 스킬: 없음 → 설치(바로 적용) → 제거. 설치 위치는 점검용 CLAUDE_CONFIG_DIR
-  const skillFile = path.join(claudeConfig, 'skills', 'hq', 'SKILL.md');
+  // Claude Code 스킬 (앞에서 업데이트해 최신): 제거 → 설치(바로 적용) → 제거. 설치 위치는 점검용 CLAUDE_CONFIG_DIR
   const skillAt = async (state) => page.waitForSelector(`#hq-skill-state[data-state="${state}"]`, { timeout: 10_000 }).then(() => true, () => false);
   const skillButtons = async () => [await page.locator('#hq-skill-install').isVisible(), await page.locator('#hq-skill-uninstall').isVisible()];
-  const skillMissing = (await skillAt('missing')) && JSON.stringify(await skillButtons()) === '[true,false]';
+  const skillWasCurrent = (await skillAt('current')) && JSON.stringify(await skillButtons()) === '[false,true]';
+  await page.click('#hq-skill-uninstall');
+  const skillMissing = (await skillAt('missing')) && JSON.stringify(await skillButtons()) === '[true,false]' && !existsSync(skillFile);
   await page.click('#hq-skill-install');
   const skillInstalled = (await skillAt('current')) && JSON.stringify(await skillButtons()) === '[false,true]' && existsSync(skillFile) && readFileSync(skillFile, 'utf8').includes('hq skill install로 만든 파일');
   await page.locator('#hq-skill').scrollIntoViewIfNeeded();
   await shot(page, 'guild-skill');
   await page.click('#hq-skill-uninstall');
   const skillRemoved = (await skillAt('missing')) && !existsSync(skillFile);
-  check('길드 설정: Claude Code 스킬 설치·제거 (점검용 폴더)', skillMissing && skillInstalled && skillRemoved, `없음 ${skillMissing} → 설치 ${skillInstalled} → 제거 ${skillRemoved}`);
+  check('길드 설정: Claude Code 스킬 설치·제거 (점검용 폴더)', skillWasCurrent && skillMissing && skillInstalled && skillRemoved, `최신 ${skillWasCurrent} → 제거 ${skillMissing} → 설치 ${skillInstalled} → 제거 ${skillRemoved}`);
   await page.selectOption('#concurrency', '');
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
