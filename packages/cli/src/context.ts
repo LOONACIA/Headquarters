@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters, type WindowsSandboxSelector } from '@hq/adapters';
-import { appPaths, Engine, git, gitRaw, isGitRepo, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
+import { appPaths, Engine, git, gitRaw, hiddenOnlyAppCapture, isGitRepo, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
 
 export class CliError extends Error {
   constructor(
@@ -47,7 +47,9 @@ export function cliAdapters(ctx?: Context, sandbox = cliSandboxSelector(ctx)) {
 }
 
 export function openEngine(ctx: Context): Engine {
-  return new Engine({ store: ctx.store, paths: ctx.paths, adapters: cliAdapters(ctx) });
+  // HQ_HIDDEN=1이면 감정의 앱 창 찍기를 숨은 데스크톱에서만 한다 (에이전트가 hq run을 돌릴 때 길드장 화면에 앱 창이 뜨지 않게. 데스크톱 앱 백엔드와 같은 기준)
+  const hidden = process.env.HQ_HIDDEN === '1';
+  return new Engine({ store: ctx.store, paths: ctx.paths, adapters: cliAdapters(ctx), ...(hidden ? { appWindow: hiddenOnlyAppCapture } : {}) });
 }
 
 /** 인자가 없으면 끝나지 않은 가장 최근 실행, 그것도 없으면 가장 최근 실행 */

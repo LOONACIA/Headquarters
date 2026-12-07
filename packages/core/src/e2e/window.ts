@@ -37,7 +37,10 @@ export interface AppWindowShot {
   desktop?: 'hidden' | 'visible';
   /** 숨은 데스크톱에서 내용이 그려지지 않아 보이는 화면에서 다시 찍었다 */
   fellBack?: boolean;
-  /** 제목 줄·테두리 안의 내용 칸이 한 가지 색 (숨은 데스크톱에서 그리지 않는 앱이거나 첫 화면이 정말 비었음) */
+  /**
+   * 내용 칸(제목 줄·테두리 안)이 한 가지 색이다: 첫 화면이 정말 비었거나, 숨은 데스크톱에서 그리지 않는 앱(하드웨어로 그리는 WPF).
+   * 숨은 데스크톱의 WPF 유리 틀 창(WindowChrome의 GlassFrameThickness)은 DWM이 그린 창 단추 띠 아래만 본다
+   */
   contentBlank?: boolean;
 }
 
@@ -56,7 +59,10 @@ export interface CaptureAppWindowOptions {
   env?: Record<string, string>;
   /** 처음부터 보이는 화면에서 띄운다 (기본은 숨은 데스크톱) */
   visible?: boolean;
-  /** 숨은 데스크톱에서 그려지지 않은 WPF 창을 보이는 화면에서 다시 띄워 찍는다 (기본 true. 숨긴 실행에서는 false) */
+  /**
+   * 숨은 데스크톱에서 그려지지 않은 WPF 창을 보이는 화면에서 다시 띄워 찍는다 (기본 true).
+   * false는 숨긴 실행이다: 다시 띄우지 않고, 숨은 데스크톱에서 띄울 수 없으면(도우미가 없거나 데스크톱을 만들지 못함) 앱을 띄우지 않고 실패한다
+   */
   fallBack?: boolean;
 }
 
@@ -71,7 +77,8 @@ const TAIL = 4000;
 // 작업 개체면 루트는 작업 개체 도우미이고, 도우미는 작업 개체가 빌 때 끝난다. 작업 개체는 띄운 쪽(Node)이 끈다.
 // 작업 개체가 없으면 끝날 때 같은 트리의 살아 있는 프로세스를 끈다 (start로 띄워 부모가 먼저 끝난 앱도).
 // Desktop이 있으면 그 숨은 데스크톱도 찾는다 (도우미가 아직 만들지 않았으면 다음 바퀴에 다시 연다). 찍은 창이 어디 있었는지(hidden)와
-// 내용 칸(제목 줄·테두리 밖)이 한 가지 색인지(contentBlank, 모든 점), WPF 창인지(wpf)를 함께 돌려준다: 숨은 데스크톱에서 그리지 않는 앱을 알아보려고.
+// 내용 칸(제목 줄·테두리 밖)이 한 가지 색인지(contentBlank, 모든 점. 숨은 데스크톱의 WPF 유리 틀 창은 DWM 창 단추 띠 아래만), WPF 창인지(wpf, 레이어 창 빼고)를
+// 함께 돌려준다: 숨은 데스크톱에서 그리지 않는 앱을 알아보려고.
 // 점 몇 개만 보면 얇은 글씨 획을 놓쳐 글씨만 있는 폼도 한 색으로 판정됐다 (2026-12-08 검토).
 const SCRIPT = `param([int]$RootPid, [int]$TimeoutMs, [int]$SettleMs, [string]$Out, [string]$Job = '', [string]$Desktop = '')
 $ErrorActionPreference = 'Stop'
@@ -99,6 +106,7 @@ public static class HqWindow {
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int index);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -156,8 +164,18 @@ public static class HqWindow {
     return r;
   }
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
-  // WPF 최상위 창의 클래스 이름은 HwndWrapper[앱;;GUID]
-  public static bool Wpf(IntPtr h) { var s = new StringBuilder(256); GetClassNameW(h, s, 256); return s.ToString().StartsWith("HwndWrapper["); }
+  // DWM이 그리는 창 단추 칸 (DWMWA_CAPTION_BUTTON_BOUNDS, 창 왼쪽 위 기준). 못 읽으면 빈 칸
+  public static RECT Buttons(IntPtr h) {
+    RECT r;
+    if (DwmGetWindowAttribute(h, 5, out r, Marshal.SizeOf(typeof(RECT))) != 0) r = new RECT();
+    return r;
+  }
+  // WPF 최상위 창(클래스 이름 HwndWrapper[앱;;GUID])이고 레이어 창(AllowsTransparency, WS_EX_LAYERED)이 아니다.
+  // 이런 창은 숨은 데스크톱에서 하드웨어로 그리면 내용을 그리지 않는다. 레이어 창과 소프트웨어 렌더링(RenderOptions.ProcessRenderMode)은 그린다 (2026-12-08 확인)
+  public static bool Wpf(IntPtr h) {
+    var s = new StringBuilder(256); GetClassNameW(h, s, 256);
+    return s.ToString().StartsWith("HwndWrapper[") && (GetWindowLongW(h, -20) & 0x80000) == 0;
+  }
   // 칸 안의 모든 점이 같은 색인가 (알파는 보지 않음)
   public static bool Uniform(Bitmap bmp, int x, int y, int w, int h) {
     if (w < 1 || h < 1) return false;
@@ -170,6 +188,22 @@ public static class HqWindow {
         for (int i = 0; i < w; i++) if ((row[i] & 0xFFFFFF) != first) return false;
       }
       return true;
+    } finally {
+      bmp.UnlockBits(d);
+    }
+  }
+  // 칸의 맨 아래 줄부터 위로, 맨 아래 왼쪽 점과 같은 색인 줄이 이어지는 가장 위 줄 (칸 기준). 칸 전체가 그 색이면 0
+  public static int UniformTop(Bitmap bmp, int x, int y, int w, int h) {
+    if (w < 1 || h < 1) return h;
+    BitmapData d = bmp.LockBits(new Rectangle(x, y, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+    try {
+      int[] row = new int[w];
+      int first = Marshal.ReadInt32(new IntPtr(d.Scan0.ToInt64() + (long)(h - 1) * d.Stride)) & 0xFFFFFF;
+      for (int j = h - 1; j >= 0; j--) {
+        Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)j * d.Stride), row, 0, w);
+        for (int i = 0; i < w; i++) if ((row[i] & 0xFFFFFF) != first) return j + 1;
+      }
+      return 0;
     } finally {
       bmp.UnlockBits(d);
     }
@@ -262,6 +296,18 @@ try {
   $contentBlank = [HqWindow]::Uniform($bmp, $cx, $cy, $cw2, $ch2)
   $hidden = [HqWindow]::OnDesk($hwnd)
   $wpf = [HqWindow]::Wpf($hwnd)
+  # 유리 틀(WindowChrome의 GlassFrameThickness)인 WPF 창은 DWM이 창 단추와 유리 띠를 내용 칸 위쪽에 그린다.
+  # 숨은 데스크톱에서 WPF가 그리지 않으면 그 띠 아래는 흰색이나 검정 한 가지다. 띠는 단추 칸보다 조금 클 수 있어 단추 높이의 1.5배까지 본다.
+  # 그린 앱이 위쪽에만 무언가 있는 경우와 헷갈리지 않게 색도 본다 (흰색·검정이 아니면 그린 것)
+  if (-not $contentBlank -and $hidden -and $wpf) {
+    $b = [HqWindow]::Buttons($hwnd)
+    $band = $b.Bottom - $y - $cy
+    if ($b.Bottom -gt $b.Top -and $band -gt 0 -and $cw2 -gt 0 -and $ch2 -gt 0) {
+      $top = [HqWindow]::UniformTop($bmp, $cx, $cy, $cw2, $ch2)
+      $color = $bmp.GetPixel($cx, $cy + $ch2 - 1).ToArgb() -band 0xFFFFFF
+      $contentBlank = $top -le $band * 1.5 -and $top -lt $ch2 / 2 -and ($color -eq 0 -or $color -eq 0xFFFFFF)
+    }
+  }
   $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
   Finish @{ ok = $true; title = $title; width = $bmp.Width; height = $bmp.Height; readyMs = $readyMs; blank = $blank; contentBlank = $contentBlank; hidden = $hidden; wpf = $wpf }
 } catch {
@@ -295,14 +341,18 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   // 작업 개체 도우미 (처음 한 번 컴파일). 숨은 데스크톱은 도우미가 만든다
   const launcher = await jobLauncher();
   if (o.signal?.aborted) throw abortError();
-  const first = await captureOnce(o, launcher, !o.visible && !!launcher.exe, false);
-  // 숨은 데스크톱에서 WPF 창의 내용이 그려지지 않았다: 보이는 화면에서 다시 (WPF 앱이 정말 빈 화면이면 같은 결과를 한 번 더 기다린 셈이다)
+  // 숨긴 실행은 숨은 데스크톱에서만 띄운다. 도우미가 없으면 띄우지 않는다 (도우미가 데스크톱을 만들지 못해도 띄우지 않고 실패한다: 'only')
+  const hiddenOnly = o.fallBack === false && !o.visible;
+  if (hiddenOnly && !launcher.exe) throw new AppWindowError(`숨긴 실행이라 보이는 화면에는 앱을 띄우지 않습니다. 작업 개체 도우미를 준비하지 못했습니다: ${launcher.problem ?? '까닭 모름'}`);
+  const first = await captureOnce(o, launcher, hiddenOnly ? 'only' : !o.visible && !!launcher.exe, false);
+  // 숨은 데스크톱에서 WPF 창의 내용이 그려지지 않았다: 보이는 화면에서 다시 (WPF 앱이 정말 빈 화면이면 같은 결과를 한 번 더 기다린 셈이다).
+  // 숨긴 실행이면 그대로 돌려준다 (감정 프롬프트가 contentBlank를 알린다)
   if (first.shot.desktop !== 'hidden' || !first.shot.contentBlank || !first.wpf || o.fallBack === false) return first.shot;
   if (o.signal?.aborted) throw abortError();
   return { ...(await captureOnce(o, launcher, false, true)).shot, fellBack: true };
 }
 
-async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hidden: boolean, again: boolean): Promise<{ shot: AppWindowShot; wpf: boolean }> {
+async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hidden: boolean | 'only', again: boolean): Promise<{ shot: AppWindowShot; wpf: boolean }> {
   mkdirSync(path.dirname(o.outFile), { recursive: true });
   mkdirSync(path.dirname(o.logFile), { recursive: true });
   const script = path.join(path.dirname(o.outFile), 'capture-window.ps1');

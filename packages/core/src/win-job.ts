@@ -27,6 +27,7 @@ const SOURCE = String.raw`// hq-job: 명령을 Windows 작업 개체 안에서 �
 // - 이 프로세스가 죽으면 작업 개체 핸들이 닫혀 KILL_ON_JOB_CLOSE로 안의 프로세스가 모두 끝난다.
 // - HQ_JOB_DESKTOP(데스크톱 이름)이 있으면 그 이름으로 새 데스크톱을 만들어 그 위에서 띄운다. 화면에 보이지 않고 포커스도 가져가지 않는다.
 //   명령이 띄운 앱도 그 데스크톱을 물려받는다. 만들지 못하면 지금 데스크톱에서 띄운다 (찍는 쪽이 두 데스크톱을 모두 찾는다).
+//   HQ_JOB_DESKTOP_ONLY=1이면 만들지 못했을 때 띄우지 않고 실패한다 (숨긴 실행: 길드장 화면에 창을 띄우지 않는다).
 //   데스크톱 핸들은 끝날 때까지 쥔다 (마지막 핸들이 닫히면 데스크톱이 사라진다).
 using System;
 using System.Runtime.InteropServices;
@@ -130,9 +131,11 @@ static class HqJob {
     string command = Environment.GetEnvironmentVariable("HQ_JOB_COMMAND");
     if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(command)) return Fail("HQ_JOB_NAME과 HQ_JOB_COMMAND가 필요합니다");
     string desktop = Environment.GetEnvironmentVariable("HQ_JOB_DESKTOP");
+    bool desktopOnly = Environment.GetEnvironmentVariable("HQ_JOB_DESKTOP_ONLY") == "1";
     Environment.SetEnvironmentVariable("HQ_JOB_NAME", null);
     Environment.SetEnvironmentVariable("HQ_JOB_COMMAND", null);
     Environment.SetEnvironmentVariable("HQ_JOB_DESKTOP", null);
+    Environment.SetEnvironmentVariable("HQ_JOB_DESKTOP_ONLY", null);
 
     IntPtr job = CreateJobObjectW(IntPtr.Zero, name);
     if (job == IntPtr.Zero) return Fail("작업 개체를 만들지 못했습니다");
@@ -167,9 +170,10 @@ static class HqJob {
     si.hStdInput = inRead;
     si.hStdOutput = stdout;
     si.hStdError = stderr;
-    // 숨은 데스크톱 (GENERIC_ALL, 물려주지 않는 핸들). 이 프로세스가 끝날 때 닫힌다. 못 만들면 앱 출력에 한 줄 남기고 보이는 화면에서 띄운다
+    // 숨은 데스크톱 (GENERIC_ALL, 물려주지 않는 핸들). 이 프로세스가 끝날 때 닫힌다. 못 만들면 앱 출력에 한 줄 남기고 보이는 화면에서 띄운다 (DESKTOP_ONLY면 실패)
     if (!string.IsNullOrEmpty(desktop)) {
       if (CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) != IntPtr.Zero) si.lpDesktop = desktop;
+      else if (desktopOnly) return Fail("숨은 데스크톱을 만들지 못했습니다. 숨긴 실행이라 보이는 화면에는 띄우지 않습니다");
       else Note("숨은 데스크톱을 만들지 못해 보이는 화면에서 띄웁니다");
     }
     ProcessInfo pi;
@@ -335,25 +339,27 @@ export interface AppProcess {
 /**
  * 앱 명령을 띄운다. Windows는 cmd로, 도우미(jobLauncher)가 있으면 작업 개체 안에서.
  * 콘솔 창은 숨긴다. GUI 앱의 창은 숨김이 넘어가지 않는다 (cmd가 자식에게 STARTUPINFO를 물려주지 않음).
- * hidden이면 GUI 앱도 보이지 않는 새 데스크톱에서 띄운다 (도우미가 있을 때만. 데스크톱은 자식이 물려받는다)
+ * hidden이면 GUI 앱도 보이지 않는 새 데스크톱에서 띄운다 (도우미가 있을 때만. 데스크톱은 자식이 물려받는다).
+ * hidden 'only'는 숨긴 실행용이다: 숨은 데스크톱에서 띄울 수 없으면(도우미가 없거나 데스크톱을 만들지 못함) 보이는 화면에서 띄우지 않고 실패한다
  */
-export function spawnAppCommand(command: string, o: { cwd: string; env: Record<string, string>; launcher: string | null; hidden?: boolean }): AppProcess {
+export function spawnAppCommand(command: string, o: { cwd: string; env: Record<string, string>; launcher: string | null; hidden?: boolean | 'only' }): AppProcess {
   const job = process.platform === 'win32' && o.launcher ? jobName() : null;
+  if (o.hidden === 'only' && process.platform === 'win32' && !job) throw new Error('작업 개체 도우미가 없어 숨은 화면에서 띄울 수 없습니다. 숨긴 실행이라 보이는 화면에는 띄우지 않습니다');
   const desktop = job && o.hidden ? `hq-desk-${process.pid}-${randomBytes(6).toString('hex')}` : null;
   const child =
     process.platform !== 'win32'
       ? spawn('/bin/sh', ['-c', command], { cwd: o.cwd, env: o.env, detached: true })
       : job && o.launcher
-        ? spawn(o.launcher, [], { cwd: o.cwd, env: { ...o.env, HQ_JOB_NAME: job, HQ_JOB_COMMAND: cmdLine(command), ...(desktop ? { HQ_JOB_DESKTOP: desktop } : {}) }, windowsHide: true })
+        ? spawn(o.launcher, [], { cwd: o.cwd, env: { ...o.env, HQ_JOB_NAME: job, HQ_JOB_COMMAND: cmdLine(command), ...(desktop ? { HQ_JOB_DESKTOP: desktop } : {}), ...(desktop && o.hidden === 'only' ? { HQ_JOB_DESKTOP_ONLY: '1' } : {}) }, windowsHide: true })
         : spawn(comspec(), ['/d', '/s', '/c', `"${command}"`], { cwd: o.cwd, env: o.env, windowsHide: true, windowsVerbatimArguments: true });
-  // 도우미가 명령을 띄우기 전에 실패하면 그 까닭이 표준 오류의 앞부분에 있다
+  // 도우미가 명령을 띄우기 전에 실패하면 그 까닭이 표준 오류의 앞부분에 있다. 실패 줄은 마지막 hq-job: 줄이다 (앞에 "숨은 데스크톱을 만들지 못해…" 알림 줄이 있을 수 있다)
   let head = Buffer.alloc(0);
   if (job) child.stderr?.on('data', (d: Buffer) => head.length < 2000 && (head = Buffer.concat([head, d])));
   let done = false;
   const exited = new Promise<AppExit>((resolve) => {
     child.once('error', (e) => resolve({ code: null, error: e.message }));
     child.once('exit', (code) => {
-      if (job && code === SETUP_FAILED) resolve({ code: null, error: decodeOutput(head).trim().split(/\r?\n/).find((l) => l.startsWith('hq-job:')) ?? '작업 개체로 명령을 띄우지 못했습니다' });
+      if (job && code === SETUP_FAILED) resolve({ code: null, error: decodeOutput(head).trim().split(/\r?\n/).findLast((l) => l.startsWith('hq-job:')) ?? '작업 개체로 명령을 띄우지 못했습니다' });
       else resolve({ code });
     });
   }).finally(() => {

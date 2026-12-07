@@ -147,7 +147,34 @@ describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크
     expect(() => process.kill(pid, 0)).toThrow();
   }, 60_000);
 
-  const wpf = `powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; $w = New-Object System.Windows.Window; $w.Title = 'HQ WPF 창'; $w.Width = 420; $w.Height = 300; $t = New-Object System.Windows.Controls.TextBlock; $t.Text = '첫 화면'; $t.FontSize = 32; $t.Background = 'Orange'; $w.Content = $t; [void]$w.ShowDialog()"`;
+  // before: 창을 만들기 전 (렌더링 방식), setup: 창을 만든 뒤 내용 전 (유리 틀 등)
+  const wpfWith = (title: string, setup = '', before = '') =>
+    `powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; ${before} $w = New-Object System.Windows.Window; $w.Title = '${title}'; $w.Width = 420; $w.Height = 300; ${setup} $t = New-Object System.Windows.Controls.TextBlock; $t.Text = '첫 화면'; $t.FontSize = 32; $t.Background = 'Orange'; $w.Content = $t; [void]$w.ShowDialog()"`;
+  const wpf = wpfWith('HQ WPF 창');
+
+  // 아래 셋은 고친 코드에서는 숨은 데스크톱에서만 찍는다. 판정이 틀리면 보이는 화면에서 다시 띄워(창이 뜸) 실패한다
+  it('내용 칸이 빈 WinForms 폼은 정말 빈 화면으로 보고 다시 띄우지 않는다 (다시 띄우기는 WPF만)', async () => {
+    const empty = `powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'HQ 빈 폼'; $f.Width = 420; $f.Height = 300; [System.Windows.Forms.Application]::Run($f)"`;
+    const shot = await captureAppWindow(opts('form-empty', empty));
+    expect(shot.title).toBe('HQ 빈 폼');
+    expect(shot.desktop).toBe('hidden');
+    expect(shot.contentBlank).toBe(true);
+    expect(shot.fellBack).toBeUndefined();
+  }, 60_000);
+
+  it('소프트웨어로 그리는 WPF 창은 숨은 데스크톱에서도 그려져 그대로 찍는다 (유리 틀이어도)', async () => {
+    const software = "[System.Windows.Media.RenderOptions]::ProcessRenderMode = 'SoftwareOnly';";
+    const glass = '$c = New-Object System.Windows.Shell.WindowChrome; $c.GlassFrameThickness = New-Object System.Windows.Thickness -1; [System.Windows.Shell.WindowChrome]::SetWindowChrome($w, $c);';
+    for (const [name, setup] of [
+      ['wpf-software', ''],
+      ['wpf-software-glass', glass],
+    ] as const) {
+      const shot = await captureAppWindow({ ...opts(name, wpfWith('HQ WPF 소프트웨어', setup, software)), settleMs: 1_500 });
+      expect(shot.desktop, name).toBe('hidden');
+      expect(shot.contentBlank, name).toBeUndefined();
+      expect(shot.fellBack, name).toBeUndefined();
+    }
+  }, 90_000);
 
   it('숨긴 실행(fallBack: false)이면 그려지지 않은 WPF 창도 다시 띄우지 않고 내용 칸이 한 색이라고 알린다', async () => {
     const shot = await captureAppWindow({ ...opts('wpf-hidden', wpf), settleMs: 1_500, fallBack: false });
@@ -155,6 +182,16 @@ describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크
     expect(shot.desktop).toBe('hidden');
     expect(shot.contentBlank).toBe(true);
     expect(shot.fellBack).toBeUndefined();
+    // 유리 틀(WindowChrome)이면 DWM이 창 단추와 유리 띠를 내용 칸에 그려 칸 전체로는 한 색이 아니다. 그 띠 아래로 본다
+    for (const [name, thickness] of [
+      ['wpf-glass', '-1'],
+      ['wpf-glass-top', '0,32,0,0'],
+    ] as const) {
+      const glass = `$c = New-Object System.Windows.Shell.WindowChrome; $c.CaptionHeight = 32; $c.GlassFrameThickness = New-Object System.Windows.Thickness ${thickness}; [System.Windows.Shell.WindowChrome]::SetWindowChrome($w, $c);`;
+      const g = await captureAppWindow({ ...opts(name, wpfWith('HQ WPF 유리', glass)), settleMs: 1_500, fallBack: false });
+      expect(g.desktop, name).toBe('hidden');
+      expect(g.contentBlank, name).toBe(true);
+    }
   }, 60_000);
 
   it.runIf(!!process.env.HQ_SLOW_VISIBLE)('숨은 데스크톱에서 그리지 않는 WPF 창은 보이는 화면에서 다시 찍는다 (창이 뜸)', async () => {

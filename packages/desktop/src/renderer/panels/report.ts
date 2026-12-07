@@ -181,7 +181,7 @@ function appWindowBox(w: ReportLike['window'], runId: string): HTMLElement | nul
   return h(
     'details',
     { class: 'app-window', open: true },
-    h('summary', null, `앱 첫 화면 · ${w.title ? `"${w.title}" ` : ''}${w.width}×${w.height}${w.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : ''}`),
+    h('summary', null, `앱 첫 화면 · ${w.title ? `"${w.title}" ` : ''}${w.width}×${w.height}${w.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : w.contentBlank ? ' · 내용 칸이 그려지지 않음 (제대로 찍히지 않았을 수 있음)' : ''}`),
     screenshot(runId, w.screenshot),
     h('p', { class: 'hint', title: w.command }, '감정 전에 앱을 띄운 직후의 화면입니다 (조작 없음). 감정사도 같은 그림을 봤습니다. 눌러서 크게 보기'),
   );

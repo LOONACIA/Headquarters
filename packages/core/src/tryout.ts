@@ -269,7 +269,14 @@ export class TryOuts {
     if (launcher.problem) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
     const env = cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') });
     const since = Date.now();
-    const app = spawnAppCommand(command, { cwd: run.worktreePath!, env, launcher: launcher.exe, hidden: this.#o.hidden ?? false });
+    // 숨긴 점검이면 숨은 데스크톱에서만 띄운다 (못 하면 띄우지 않고 실패: 길드장 화면에 창을 띄우지 않는다)
+    let app: ReturnType<typeof spawnAppCommand>;
+    try {
+      app = spawnAppCommand(command, { cwd: run.worktreePath!, env, launcher: launcher.exe, hidden: this.#o.hidden ? 'only' : false });
+    } catch (err) {
+      log.end(`[${message(err)}]\n`);
+      return void this.#finish(e, { status: 'failed', reason: 'failed', note: message(err) });
+    }
     app.child.stdout?.on('data', (d: Buffer) => log.writable && log.write(d));
     app.child.stderr?.on('data', (d: Buffer) => log.writable && log.write(d));
     // 작업 개체 없이 띄웠으면 (도우미를 준비하지 못함) 자손을 기록해 둔다: cmd가 띄우고 바로 끝나는 명령(start "")이 남긴 앱도 끌 때 찾는다.

@@ -171,7 +171,7 @@ export interface E2eReport {
 }
 
 /** report-N.json의 window 절: 데스크톱 앱 첫 화면 (경로는 run 폴더 기준) */
-export type AppWindowReport = { command: string; log: string } & ({ screenshot: string; title: string; width: number; height: number; readyMs: number; blank: boolean } | { error: string });
+export type AppWindowReport = { command: string; log: string } & ({ screenshot: string; title: string; width: number; height: number; readyMs: number; blank: boolean; contentBlank?: boolean } | { error: string });
 
 /** criteria: 판정한 기준 (앞 단계 E2E가 다시 실패하면 그 기준이 더해짐). 없으면 감정에 넘긴 기준 그대로 */
 export type VerifyRun = { stop: AdvanceResult | undefined } | { data: VerifyOutput; model: string | null; verifierModifiedFiles: boolean; e2e?: E2eReport; criteria?: readonly Criterion[] };
