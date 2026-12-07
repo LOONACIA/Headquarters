@@ -1,5 +1,5 @@
 // 단계로 나눈 의뢰 (설계 3.3절): 한 의뢰 안에서 구현·검사·감정을 단계마다 돈다
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -212,6 +212,57 @@ describe('단계로 나눈 의뢰', { timeout: 30_000 }, () => {
     expect(await h.engine.advance(id)).toMatchObject({ status: 'awaiting_final_approval' });
     expect(h.agy.requests.map((r) => judgedIds(r.prompt))).toEqual([['AC-1'], ['AC-2'], ['AC-1'], ['AC-2']]);
     expect(h.store.getRun(id)?.steps.map((s) => s.passedRound)).toEqual([3, 4]);
+  });
+
+  it('처음부터 다시: 지금 단계의 구현만 되감고 앞 단계는 그대로 둔 채 새 세션에 맡긴다', async () => {
+    let atRestart: { clear: boolean; subjects: string[] } | undefined;
+    const h = harness(
+      {
+        design: () => ({ structured: STEP_DESIGN }),
+        implement: (req, call) => {
+          if (call === 3) atRestart = { clear: existsSync(path.join(req.cwd, 'src', 'clear.js')), subjects: git(req.cwd, 'log', '--format=%s', '-n', '3').split('\n') };
+          return stepImpl(req, call);
+        },
+        verify: (_req, call) => ({
+          structured: call === 2 ? { results: [{ id: 'AC-2', verdict: 'fail', defect: 'implementation', reason: 'clear가 원본을 비우지 않음', evidence: [] }], notes: '' } : pass(['AC-1', 'AC-2']),
+        }),
+      },
+      { maxImplRetries: 0 },
+    );
+    const id = await approved(h);
+    expect(await h.engine.advance(id)).toMatchObject({ status: 'escalated' });
+    expect(h.store.getRun(id)).toMatchObject({ step: 2 });
+    h.engine.submitDecision(id, 'escalation', { action: 'restart_step' });
+    expect(await h.engine.advance(id)).toMatchObject({ status: 'awaiting_final_approval' });
+
+    const restart = h.codex.requests[2];
+    expect(restart?.resumeSessionId).toBeUndefined();
+    expect(restart?.prompt).toContain('이번에 맡을 것은 단계 2입니다. 앞선 시도가 검사나 검증을 통과하지 못해 사람이 이 단계를 처음부터 다시 하기로 했습니다');
+    expect(restart?.prompt).toContain('- AC-2: clear가 원본을 비우지 않음');
+
+    // 다시 맡길 때: 단계 2의 구현은 빠지고 단계 1의 커밋은 그대로, 단계 2의 불합격 보고서는 기록 커밋으로 남았다
+    expect(atRestart).toEqual({
+      clear: false,
+      subjects: ['chore(hq): 장바구니 상품 개수 검증 보고서', 'chore(hq): 장바구니 상품 개수 검증 보고서', 'feat(cart): itemCount 추가'],
+    });
+
+    const run = h.store.getRun(id);
+    const wt = run?.worktreePath as string;
+    // 단계마다 구현 커밋 하나와 기록 커밋 하나
+    expect(git(wt, 'log', '--format=%s', `${run?.baseCommit}..HEAD`).split('\n').reverse()).toEqual([
+      'chore(hq): 장바구니 상품 개수 명세와 완료 기준',
+      'feat(cart): itemCount 추가',
+      'chore(hq): 장바구니 상품 개수 검증 보고서',
+      'feat(cart): itemCount 추가',
+      'chore(hq): 장바구니 상품 개수 검증 보고서',
+    ]);
+    expect(run?.steps.map((s) => [s.passedRound, s.commit])).toEqual([
+      [1, git(wt, 'rev-parse', 'HEAD~3')],
+      [3, git(wt, 'rev-parse', 'HEAD~1')],
+    ]);
+    expect(git(wt, 'diff', '--name-status', 'HEAD~2', 'HEAD~1')).toBe('A\tsrc/clear.js\nA\ttest/clear.test.js');
+    expect(git(wt, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual([`${run?.runDir}/report-2.json`, `${run?.runDir}/report-3.json`]);
+    expect(git(wt, 'show', 'HEAD:src/cart.js')).toContain('itemCount');
   });
 
   it('길드장이 중간 단계에서 최종 결재로 보내면 뒤 단계를 구현하지 않았다고 적는다', async () => {

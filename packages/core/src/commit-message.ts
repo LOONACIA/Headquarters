@@ -3,7 +3,7 @@
 // - 구현 커밋의 제목과 본문은 구현 담당이 쓰고, 의뢰서·감정·합치기 기록 커밋은 앱이 쓴다.
 //   기록 커밋에는 담긴 것(의뢰서와 완료 기준, 감정 보고서)을 적고, 승인·판정 같은 진행 단계는 적지 않는다
 // - 회차는 넣지 않는다. 의뢰 번호는 끝 표기(Headquarters-Run)로 남긴다
-// - 공동 작성자는 그 일을 한 에이전트만 각 회사의 공식 표기로 붙인다 (거래처 설정으로 끌 수 있음)
+// - 공동 작성자는 그 일을 한 에이전트만 각 회사의 공식 표기로 늘 붙인다 (2026-12-07 길드장 결정으로 끄는 설정을 뺌)
 import type { AgentId } from './agent.js';
 
 export type CommitLanguage = 'ko' | 'en';
@@ -88,7 +88,11 @@ export function requestName(title: string): string {
   return clip(t.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '') || t, NAME_MAX);
 }
 
-export type RecordCommit = { kind: 'spec'; revised: boolean } | { kind: 'verify' } | { kind: 'sync'; branch: string };
+export type RecordCommit =
+  | { kind: 'spec'; revised: boolean }
+  /** withSpec: 단계를 정리하며 의뢰서 수정까지 한 커밋에 묶음 */
+  | { kind: 'verify'; withSpec?: boolean }
+  | { kind: 'sync'; branch: string };
 
 /**
  * 앱 기록 커밋 제목: 그 커밋에 담긴 것(의뢰서와 완료 기준, 감정 보고서)과 의뢰 이름.
@@ -104,8 +108,8 @@ export function recordTitle(style: Pick<CommitStyle, 'title' | 'recordPrefix' | 
         : `${name} 명세와 완료 기준${r.revised ? ' 수정' : ''}`
       : r.kind === 'verify'
         ? en
-          ? `verification report (${name})`
-          : `${name} 검증 보고서`
+          ? `${r.withSpec ? 'revised spec and ' : ''}verification report (${name})`
+          : `${name} ${r.withSpec ? '명세 수정과 ' : ''}검증 보고서`
         : en
           ? `merge ${r.branch}`
           : `${r.branch} 합치기`;

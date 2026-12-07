@@ -265,6 +265,7 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
 const ESCALATION_MENU: Record<EscalationAction, { key: string; label: string }> = {
   retry_stage: { key: 's', label: '같은 단계 다시' },
   retry_implement: { key: 'i', label: '구현 재시도' },
+  restart_step: { key: 'r', label: '처음부터 다시 (메모)' },
   reverify: { key: 'v', label: '재검증' },
   redesign: { key: 'd', label: '재설계 (메모)' },
   final: { key: 'f', label: '최종 결재로' },
@@ -321,6 +322,13 @@ async function escalationGate(engine: Engine, run: Run, rl: Interface, say: Say)
       const gateDir = engine.paths.run(run.id).gate;
       const feedback = await askLong(rl, '설계자에게 줄 메모 (Enter=없음, !=편집기): ', path.join(gateDir, `escalation-redesign-a${run.implAttempt}.md`), `재설계 메모 (run ${run.id})`);
       engine.submitDecision(run.id, 'escalation', feedback ? { action: 'redesign', feedback } : { action: 'redesign' });
+      return 'submitted';
+    }
+    if (picked.action === 'restart_step') {
+      // 이번 단계의 구현을 되돌리고 새 세션으로. 메모는 앞선 시도가 막힌 곳과 함께 구현 담당에게 간다
+      const gateDir = engine.paths.run(run.id).gate;
+      const feedback = await askLong(rl, '구현 담당에게 줄 메모 (Enter=없음, !=편집기): ', path.join(gateDir, `escalation-restart-a${run.implAttempt}.md`), `처음부터 다시 메모 (run ${run.id})`);
+      engine.submitDecision(run.id, 'escalation', feedback ? { action: 'restart_step', feedback } : { action: 'restart_step' });
       return 'submitted';
     }
     engine.submitDecision(run.id, 'escalation', { action: picked.action });

@@ -1,10 +1,11 @@
 // 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
-import type { HqSkillStatus, Project, ProjectConfig, Run } from '@hq/core';
+import type { HqSkillStatus, Project, ProjectConfig, ProjectDetection, Run } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
 import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft, RunSummary } from '@hq/service/protocol';
 import { api } from './api.js';
 import { branchNamingForm } from './branch-form.js';
-import { errorText, h, replace } from './dom.js';
+import { clear, errorText, h, replace, type Child } from './dom.js';
+import { devUrlFor, portOfCommand, readCheckRows, type CheckRow } from '../shared/project-form.js';
 import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
 import { AGENTS, DEFAULT_MODELS, DEFAULT_ROLES, isDefaultRoles, isTestedRoles, rolesProblem, TESTED_ROLES, WRITERS, type Roles } from '../shared/agents.js';
@@ -145,77 +146,246 @@ function withSubject(name: string): string {
   return name + (c >= 0 && c < 11172 && c % 28 !== 0 ? '이' : '가');
 }
 
-function parseChecks(text: string): { name: string; command: string }[] {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const i = l.indexOf('=');
-      if (i <= 0) throw new Error(`검사는 "이름=명령" 형식으로 한 줄에 하나씩: ${l}`);
-      return { name: l.slice(0, i).trim(), command: l.slice(i + 1).trim() };
-    });
+/** 일하는 방식을 채우는 값: 즉시 추정(ProjectDetection)과 엘린 제안(ProjectSuggestionResult)이 같은 모양 */
+interface WorkFill {
+  setupCommand: string | null;
+  setupWhy?: string;
+  checks: readonly { name: string; command: string; why?: string }[];
+  devServer: { command: string; url: string } | null;
+  devServerWhy?: string | null;
+  desktopApp: { command: string } | null;
+  /** 데스크톱 앱으로 보이지만 실행 명령을 비워 둔 때 (즉시 추정) */
+  desktop?: string | null;
 }
 
-/** 거래처 설정 칸 (등록과 설정 고치기가 함께 쓴다). 브랜치 이름은 길드 설정을 따르거나 따로 정한다 */
-function projectForm(o: { branch?: ProjectConfig['branch']; repoPath?: string } = {}) {
+// 마우스를 올려야 보이던 경고를 늘 보이게 (P40, 2026-12-06 길드장 결정)
+const APP_DATA_WARNING = '주의: .NET·Electron처럼 Windows 폴더 API로 데이터 위치를 찾는 앱은 감정 때 이 컴퓨터의 실제 데이터 폴더를 읽고 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요.';
+
+/** 즉시 추정을 무엇으로 보았는지 */
+function detectedOrigin(d: ProjectDetection): string {
+  return d.kind ? `파일을 보고 추정 · ${d.kind} · ${d.basis.join(', ')}` : '파일로는 알아보지 못함';
+}
+
+/** 정해진 검사: 한 줄에 이름 칸과 명령 칸 하나씩, 더하기와 빼기 (2026-12-07 길드장 결정, 전에는 "이름=명령" 글상자) */
+function checkRowsForm(onChange: () => void) {
+  const list = h('div', { class: 'check-rows', dataset: { checks: '' } });
+  const addRow = (name = '', command = ''): HTMLElement => {
+    const n = h('input', { class: 'input mono', placeholder: '비우면 자동', value: name, spellcheck: false, 'aria-label': '검사 이름', dataset: { checkName: '' } }) as HTMLInputElement;
+    const c = h('input', { class: 'input mono', placeholder: '예: npm test', value: command, spellcheck: false, 'aria-label': '검사 명령', dataset: { checkCommand: '' } }) as HTMLInputElement;
+    const x = h('button', { class: 'btn small', type: 'button', title: '이 검사 빼기', 'aria-label': '이 검사 빼기', dataset: { removeCheck: '' } }, '✕') as HTMLButtonElement;
+    const row = h('div', { class: 'check-row' }, n, c, x);
+    n.oninput = onChange;
+    c.oninput = onChange;
+    x.onclick = () => {
+      row.remove();
+      if (!list.children.length) addRow();
+      onChange();
+    };
+    list.append(row);
+    return row;
+  };
+  const more = h('button', { class: 'btn small', type: 'button', dataset: { addCheck: '' } }, '+ 검사 추가') as HTMLButtonElement;
+  more.onclick = () => {
+    (addRow().querySelector('[data-check-command]') as HTMLInputElement).focus();
+    onChange();
+  };
+  const value = (row: Element, sel: string) => (row.querySelector(sel) as HTMLInputElement).value;
+  return {
+    el: h('div', { class: 'checks-box' }, h('div', { class: 'check-head' }, h('span', null, '이름'), h('span', null, '명령')), list, more),
+    set(cs: readonly CheckRow[]): void {
+      clear(list);
+      for (const c of cs) addRow(c.name, c.command);
+      if (!cs.length) addRow();
+    },
+    rows: (): CheckRow[] => [...list.querySelectorAll('.check-row')].map((r) => ({ name: value(r, '[data-check-name]'), command: value(r, '[data-check-command]') })),
+  };
+}
+
+/**
+ * 거래처 설정 칸 (등록과 설정 고치기가 함께 쓴다). 브랜치 이름은 길드 설정을 따르거나 따로 정한다.
+ * 등록(add): 설치 명령·검사·개발 서버·앱 실행 명령은 "일하는 방식" 요약으로 보이고, "직접 고치기"를 펼쳐야 칸이 나온다.
+ *   브랜치 이름도 접어 둔다 (2026-12-07 길드장 결정: 등록 때 명령을 직접 적는 장벽을 낮춤).
+ * 설정(edit): 고치러 들어온 창이라 칸을 모두 펼쳐 둔다.
+ * 커밋 공동 작성자는 설정하지 않고 늘 붙인다 (2026-12-07 길드장 결정).
+ */
+function projectForm(o: { mode: 'add' | 'edit'; branch?: ProjectConfig['branch']; repoPath?: string }) {
+  const add = o.mode === 'add';
   const guild = api.call('app.branchNaming', {});
   guild.catch(() => {});
   const branch = branchNamingForm({ initial: o.branch ?? null, guild, ...(o.repoPath ? { repoPath: o.repoPath } : {}) });
-  const setup = h('input', { class: 'input mono', placeholder: '예: npm ci (없으면 비움)' }) as HTMLInputElement;
-  const checks = h('textarea', { class: 'input mono', rows: 3, placeholder: 'test=npm test\nbuild=npm run build' }) as HTMLTextAreaElement;
-  const devCmd = h('input', { class: 'input mono', placeholder: '예: npm run dev -- --port 5199 --strictPort (없으면 비움)' }) as HTMLInputElement;
-  const devUrl = h('input', { class: 'input mono', placeholder: '예: http://127.0.0.1:5199' }) as HTMLInputElement;
-  const appCmd = h('input', { class: 'input mono', placeholder: '예: dotnet run --project src/App --no-build (없으면 비움)' }) as HTMLInputElement;
+  /** 채운 뒤 길드장이 칸을 고쳤는가 */
+  let edited = false;
+  let refresh = (): void => {};
+  const changed = () => {
+    edited = true;
+    refresh();
+  };
+  const setup = h('input', { class: 'input mono', placeholder: '예: npm ci', spellcheck: false, dataset: { field: 'setup' } }) as HTMLInputElement;
+  const checks = checkRowsForm(changed);
+  // 처음에도 빈 줄 하나는 보이게
+  checks.set([]);
+  const devCmd = h('input', { class: 'input mono', placeholder: '예: npm run dev -- --port 5199 --strictPort', spellcheck: false, dataset: { field: 'devCmd' } }) as HTMLInputElement;
+  const devUrl = h('input', { class: 'input mono', placeholder: '예: http://localhost:5199/', spellcheck: false, dataset: { field: 'devUrl' } }) as HTMLInputElement;
+  const appCmd = h('input', { class: 'input mono', placeholder: '예: dotnet run --project src/App --no-build', spellcheck: false, dataset: { field: 'appCmd' } }) as HTMLInputElement;
+  // 주소는 명령의 포트를 따라간다 (길드장이 주소를 따로 적었으면 건드리지 않음)
+  let autoUrl = '';
+  devCmd.oninput = () => {
+    const port = portOfCommand(devCmd.value);
+    const auto = !devUrl.value.trim() || devUrl.value === autoUrl;
+    if (auto && port) devUrl.value = autoUrl = devUrlFor(port);
+    else if (auto && !devCmd.value.trim()) devUrl.value = autoUrl = '';
+    changed();
+  };
+  setup.oninput = changed;
+  devUrl.oninput = changed;
+  appCmd.oninput = changed;
   const completion = h('select', { class: 'input' }, h('option', { value: 'merge' }, '로컬 머지 (보상 수령)'), h('option', { value: 'pr' }, 'PR 만들기 (납품)')) as HTMLSelectElement;
   const retries = h('input', { class: 'input small', type: 'number', min: '0', max: '10', step: '1' }) as HTMLInputElement;
-  const coAuthors = h('input', { type: 'checkbox', checked: true, dataset: { coAuthors: '' } }) as HTMLInputElement;
+  const field = (label: string, control: HTMLElement, hint: string, attrs: Record<string, unknown> = {}, ...more: HTMLElement[]) =>
+    // 칸이 여럿인 검사 줄은 label로 감싸지 않는다 (누르면 첫 칸으로만 가므로)
+    h(control instanceof HTMLInputElement ? 'label' : 'div', { class: 'field', ...attrs }, h('span', null, label), control, h('small', { class: 'hint' }, hint), ...more);
+  const workFields = [
+    field('설치 명령', setup, '새 작업 사본(worktree)마다 처음에 한 번 실행해 의존성을 설치합니다. 설치할 것이 없으면 비웁니다.'),
+    field('정해진 검사', checks.el, '구현이 끝날 때마다 위에서부터 차례로 실행해, 종료 코드로 통과를 정합니다. 감시(watch) 모드처럼 끝나지 않는 명령은 안 됩니다.'),
+    field('웹 화면: 개발 서버 명령', devCmd, '감정사가 진짜 Chrome으로 화면을 확인할 때 작업 사본에서 띄웁니다. 웹 앱이 아니면 비웁니다.'),
+    field('웹 화면: 주소', devUrl, '명령에 포트가 있으면 저절로 채웁니다. 이 주소가 응답하면 준비된 것으로 봅니다.'),
+    field(
+      '데스크톱 앱: 실행 명령',
+      appCmd,
+      '감정할 때마다 작업 사본에서 앱을 띄워 첫 창을 찍고 끕니다 (Windows). 데스크톱 앱이 아니면 비웁니다.',
+      { title: '감정사와 최종 결재에서 그 화면을 봅니다. APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄웁니다 (찍은 화면은 감정사에게도 보입니다)' },
+      h('small', { class: 'hint', dataset: { appDataWarning: '' } }, APP_DATA_WARNING),
+    ),
+  ];
+  const completionField = h('label', { class: 'field' }, h('span', null, '완료 방식'), completion);
+
+  // 등록: 일하는 방식 요약
+  let origin: string | null = null;
+  let whys = { setup: new Map<string, string>(), check: new Map<string, string>(), dev: new Map<string, string>() };
+  let desktopSeen: string | null = null;
+  const source = h('span', { class: 'work-source', dataset: { workSource: '' } });
+  const actions = h('span', { class: 'work-actions' });
+  const summary = h('dl', { class: 'work-summary', dataset: { workSummary: '' } });
+  const status = h('div', { class: 'hint work-status', dataset: { workStatus: '' } });
+  const notes = h('div', { class: 'work-notes', dataset: { workNotes: '' } });
+  const edit = h('details', { class: 'work-edit', dataset: { workEdit: '' } }, h('summary', null, '직접 고치기'), ...workFields) as HTMLDetailsElement;
+  const work = h('section', { class: 'work', dataset: { work: '' } }, h('div', { class: 'work-head' }, h('span', { class: 'work-title' }, '일하는 방식'), source, actions), summary, status, notes, edit);
+  const moreOptions = h('details', { class: 'work-more', dataset: { moreOptions: '' } }, h('summary', null, '브랜치 이름'), branch.el) as HTMLDetailsElement;
+  refresh = () => {
+    if (!add) return;
+    source.textContent = origin ? `${origin}${edited ? ' · 직접 고침' : ''}` : edited ? '직접 적음' : '폴더를 고르면 저장소 파일을 보고 채웁니다';
+    // 폴더를 고르기 전에는 "없음" 줄을 미리 보이지 않는다
+    summary.hidden = !origin && !edited;
+    const why = (m: Map<string, string>, k: string) => (m.get(k) ? h('small', { class: 'hint why' }, m.get(k)) : null);
+    const none = (t: string) => h('span', { class: 'hint' }, t);
+    let list: CheckRow[];
+    let checkProblem: string | null = null;
+    try {
+      list = readCheckRows(checks.rows());
+    } catch (e) {
+      checkProblem = errorText(e);
+      list = checks.rows().filter((r) => r.command.trim());
+    }
+    const sv = setup.value.trim();
+    const dc = devCmd.value.trim();
+    const du = devUrl.value.trim();
+    const ac = appCmd.value.trim();
+    replace(
+      summary,
+      h('dt', null, '설치'),
+      h('dd', { dataset: { summary: 'setup' } }, sv ? h('code', null, sv) : none('없음'), why(whys.setup, sv)),
+      h('dt', null, '검사'),
+      h(
+        'dd',
+        { dataset: { summary: 'checks' } },
+        list.length ? h('ul', { class: 'work-checks' }, list.map((c) => h('li', null, h('b', null, c.name.trim() || '?'), ' ', h('code', null, c.command.trim()), why(whys.check, c.command.trim())))) : none('없음: 구현 뒤에 돌릴 검사 없이 감정사의 확인만 받습니다'),
+        checkProblem ? h('small', { class: 'hint bad why' }, checkProblem) : null,
+      ),
+      h('dt', null, '웹 화면'),
+      h(
+        'dd',
+        { dataset: { summary: 'devServer' } },
+        dc ? [h('code', null, dc), du ? h('span', { class: 'hint' }, ` → ${du}`) : h('small', { class: 'hint bad why' }, '주소를 적어야 합니다 (직접 고치기)'), why(whys.dev, dc)] : none('없음 (웹 앱이 아니면 비워 둡니다)'),
+      ),
+      h('dt', null, '데스크톱 앱'),
+      h(
+        'dd',
+        { dataset: { summary: 'desktopApp' } },
+        ac
+          ? [h('code', null, ac), h('small', { class: 'hint warn why' }, APP_DATA_WARNING)]
+          : desktopSeen
+            ? h('span', { class: 'hint warn' }, `비어 있음: ${desktopSeen}으로 보입니다. 실행 명령은 엘린에게 제안을 받으세요 (앱이 데이터를 어디에 쓰는지 확인해야 합니다)`)
+            : none('없음'),
+      ),
+    );
+  };
+  refresh();
+
+  /** 칸 값이 틀리면 그 칸을 보이게 펼치고 알린다 */
+  const fail = (message: string, focus?: HTMLElement, box: HTMLDetailsElement = edit): never => {
+    if (add) box.open = true;
+    focus?.focus();
+    throw new Error(message);
+  };
   return {
-    setup,
-    checks,
-    devCmd,
-    devUrl,
-    appCmd,
-    fields: [
-      h('label', { class: 'field' }, h('span', null, '설치 명령 (worktree를 만든 뒤 한 번)'), setup),
-      h('label', { class: 'field' }, h('span', null, '정해진 검사 (한 줄에 이름=명령)'), checks),
-      h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 명령'), devCmd),
-      h('label', { class: 'field' }, h('span', null, 'E2E 개발 서버 주소'), devUrl),
-      h(
-        'label',
-        { class: 'field', title: '감정할 때마다 작업 사본에서 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 감정사와 최종 결재에서 그 화면을 봅니다 (Windows). APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄웁니다 (찍은 화면은 감정사에게도 보입니다)' },
-        h('span', null, '데스크톱 앱 실행 명령 (감정 때 첫 창을 찍음)'),
-        appCmd,
-        // 마우스를 올려야 보이던 경고를 늘 보이게 (P40, 2026-12-06 길드장 결정)
-        h('small', { class: 'hint', dataset: { appDataWarning: '' } }, '주의: .NET·Electron처럼 Windows 폴더 API로 데이터 위치를 찾는 앱은 감정 때 이 컴퓨터의 실제 데이터 폴더를 읽고 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요.'),
-      ),
-      h('label', { class: 'field' }, h('span', null, '완료 방식'), completion),
-      branch.el,
-      h(
-        'label',
-        { class: 'field inline', title: '의뢰서 커밋에는 설계 담당, 구현 커밋에는 구현 담당, 머지 커밋에는 둘 다 붙입니다. 공식 표기가 있는 Claude와 Codex만 붙고, Antigravity(감정)는 붙지 않습니다' },
-        coAuthors,
-        h('span', null, '커밋에 공동 작성자(Co-authored-by) 붙이기'),
-      ),
-    ],
+    fields: add ? [work, completionField, moreOptions] : [...workFields, completionField, branch.el],
+    /** 등록: 일하는 방식 머리에 단추를 붙일 자리 */
+    actions,
     retriesField: h('label', { class: 'field inline' }, h('span', null, '구현 재시도 (0~10번)'), retries),
+    /** 등록: 추정이나 제안으로 일하는 방식을 채운다 (길드장이 고친 칸도 덮어씀) */
+    apply(f: WorkFill, from: string, noteItems: Child): void {
+      setup.value = f.setupCommand ?? '';
+      checks.set(f.checks);
+      devCmd.value = f.devServer?.command ?? '';
+      devUrl.value = autoUrl = f.devServer?.url ?? '';
+      appCmd.value = f.desktopApp?.command ?? '';
+      whys = {
+        setup: new Map(f.setupWhy ? [[setup.value.trim(), f.setupWhy]] : []),
+        check: new Map(f.checks.flatMap((c) => (c.why ? [[c.command.trim(), c.why] as [string, string]] : []))),
+        dev: new Map(f.devServer && f.devServerWhy ? [[f.devServer.command.trim(), f.devServerWhy]] : []),
+      };
+      desktopSeen = f.desktop ?? null;
+      origin = from;
+      edited = false;
+      replace(notes, noteItems);
+      refresh();
+    },
+    /** 등록: 진행 상황이나 실패 한 줄 (비우면 지움) */
+    setStatus(text: string, bad = false): void {
+      status.textContent = text;
+      status.classList.toggle('bad', bad);
+    },
     fill(c: ProjectConfig): void {
       setup.value = c.setupCommand ?? '';
-      checks.value = c.checks.map((x) => `${x.name}=${x.command}`).join('\n');
+      checks.set(c.checks);
       devCmd.value = c.devServer?.command ?? '';
-      devUrl.value = c.devServer?.url ?? '';
+      devUrl.value = autoUrl = c.devServer?.url ?? '';
       appCmd.value = c.desktopApp?.command ?? '';
       completion.value = c.completion;
       retries.value = String(c.maxImplRetries);
-      coAuthors.checked = c.commitCoAuthors;
     },
     /** 화면의 값 → 설정 일부 (재시도 칸은 고치기에서만) */
     read(withRetries: boolean): Record<string, unknown> {
-      const devServer = devCmd.value.trim() ? { command: devCmd.value.trim(), url: devUrl.value.trim() } : null;
-      const desktopApp = appCmd.value.trim() ? { command: appCmd.value.trim() } : null;
+      let checkList: CheckRow[] = [];
+      try {
+        checkList = readCheckRows(checks.rows());
+      } catch (e) {
+        fail(errorText(e), checks.el.querySelector<HTMLElement>('[data-check-command]') ?? undefined);
+      }
+      const dc = devCmd.value.trim();
+      const du = devUrl.value.trim();
+      if (dc && !du) fail('웹 화면 주소를 적으세요 (예: http://localhost:5199/)', devUrl);
+      if (!dc && du) fail('웹 화면 주소만 있고 개발 서버 명령이 없습니다. 명령을 적거나 주소를 비우세요', devCmd);
       const bad = branch.problem();
-      if (bad) throw new Error(`브랜치 이름: ${bad}`);
-      const out: Record<string, unknown> = { setupCommand: setup.value.trim() || null, checks: parseChecks(checks.value), devServer, desktopApp, completion: completion.value, branch: branch.read(), commitCoAuthors: coAuthors.checked };
+      if (bad) fail(`브랜치 이름: ${bad}`, undefined, moreOptions);
+      const out: Record<string, unknown> = {
+        setupCommand: setup.value.trim() || null,
+        checks: checkList,
+        devServer: dc ? { command: dc, url: du } : null,
+        desktopApp: appCmd.value.trim() ? { command: appCmd.value.trim() } : null,
+        completion: completion.value,
+        branch: branch.read(),
+      };
       if (withRetries) out.maxImplRetries = Number(retries.value);
       return out;
     },
@@ -336,20 +506,26 @@ function advancedForm() {
   };
 }
 
+/** 거래처 등록: 폴더를 고르면 저장소 파일만 보고 일하는 방식을 바로 채우고, 엘린 제안은 단추로 (2026-12-07 길드장 결정) */
 export function openAddProject(onAdded: (p: Project) => void, toast: Toast): void {
   let draft: ProjectDraft | null = null;
-  const form = projectForm();
+  const form = projectForm({ mode: 'add' });
   const pathText = h('div', { class: 'mono path' }, '아직 고르지 않았습니다');
   const pick = h('button', { class: 'btn', type: 'button' }, icon('folder'), '저장소 폴더 고르기') as HTMLButtonElement;
   const id = h('input', { class: 'input mono', placeholder: '영어 소문자, 숫자, -' }) as HTMLInputElement;
-  const suggest = h('button', { class: 'btn', type: 'button', disabled: true }, icon('compass'), '엘린에게 설정 제안 받기') as HTMLButtonElement;
-  const notes = h('div', { class: 'hint' });
+  const suggest = h(
+    'button',
+    { class: 'btn small', type: 'button', disabled: true, title: '엘린(Claude)이 README·CI 설정·코드를 읽고 더 정확히 채웁니다 (1~3분, 사용 한도를 조금 씀). 데스크톱 앱 실행 명령은 이 제안으로 받습니다' },
+    icon('compass'),
+    '엘린에게 설정 제안 받기',
+  ) as HTMLButtonElement;
+  form.actions.append(suggest);
   const add = h('button', { class: 'btn primary', type: 'button', disabled: true }, '등록') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
-  const fields = h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', null, '거래처 ID'), id), h('div', { class: 'suggest-row' }, suggest, notes), ...form.fields);
+  const fields = h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', null, '거래처 ID'), id), ...form.fields);
   const dlg = modal(
     '거래처(대상 저장소) 등록',
-    h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드가 일할 git 저장소를 고르세요. 의뢰마다 별도 worktree에서 일하고, 결재한 것만 기본 브랜치에 머지합니다.'), h('div', { class: 'pick-row' }, pick, pathText), fields),
+    h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드가 일할 git 저장소를 고르세요. 의뢰마다 따로 만든 작업 사본에서 일하고, 결재한 것만 기본 브랜치에 머지합니다.'), h('div', { class: 'pick-row' }, pick, pathText), fields),
     h('div', { class: 'buttons' }, add, close),
   );
   close.onclick = () => dlg.close();
@@ -361,40 +537,41 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
       pathText.textContent = `${draft.repoPath} (기본 브랜치 ${draft.defaultBranch})`;
       id.value = draft.id;
       if (draft.existing) {
-        notes.textContent = `이미 등록된 거래처입니다: ${draft.existing}`;
+        form.setStatus(`이미 등록된 거래처입니다: ${draft.existing}`, true);
         add.disabled = true;
         suggest.disabled = true;
-      } else {
-        notes.textContent = '';
-        add.disabled = false;
-        suggest.disabled = false;
+        return;
       }
+      form.setStatus('');
+      const d = draft.detected;
+      if (d) form.apply(d, detectedOrigin(d), d.notes.length ? h('ul', null, d.notes.map((x) => h('li', null, x))) : null);
+      add.disabled = false;
+      suggest.disabled = false;
     } catch (e) {
       toast('error', errorText(e));
     }
   };
   suggest.onclick = async () => {
     if (!draft) return;
+    const repoPath = draft.repoPath;
     suggest.disabled = true;
     suggest.classList.add('busy');
-    notes.textContent = '엘린이 저장소를 읽는 중입니다 (1~3분)…';
+    form.setStatus('엘린이 저장소를 읽는 중입니다 (1~3분)… 기다리는 동안 그대로 등록해도 됩니다.');
     try {
-      const r = await api.call('projects.suggest', { repoPath: draft.repoPath });
+      const r = await api.call('projects.suggest', { repoPath });
+      // 기다리는 동안 다른 폴더를 골랐으면 버린다
+      if (draft?.repoPath !== repoPath) return;
       if (!r.ok) {
-        notes.textContent = `제안을 받지 못했습니다: ${r.error}`;
+        form.setStatus(`제안을 받지 못했습니다: ${r.error} (채워 둔 값은 그대로입니다)`, true);
         return;
       }
       const sg = r.suggestion;
-      form.setup.value = sg.setupCommand ?? '';
-      form.checks.value = sg.checks.map((c) => `${c.name}=${c.command}`).join('\n');
-      form.devCmd.value = sg.devServer?.command ?? '';
-      form.devUrl.value = sg.devServer?.url ?? '';
-      form.appCmd.value = sg.desktopApp?.command ?? '';
-      replace(notes, h('div', null, sg.notes), sg.checks.length ? h('ul', null, sg.checks.map((c) => h('li', null, h('b', null, c.name), ` — ${c.why}`))) : null, sg.dropped.length ? h('div', null, `뺀 항목: ${sg.dropped.join('; ')}`) : null);
+      form.apply(sg, `엘린이 저장소를 읽고 제안${sg.model ? ` (${sg.model})` : ''}`, [sg.notes ? h('p', null, sg.notes) : null, sg.dropped.length ? h('p', { class: 'hint' }, `뺀 항목: ${sg.dropped.join('; ')}`) : null]);
+      form.setStatus('');
     } catch (e) {
-      notes.textContent = errorText(e);
+      form.setStatus(errorText(e), true);
     } finally {
-      suggest.disabled = false;
+      suggest.disabled = draft?.existing !== null;
       suggest.classList.remove('busy');
     }
   };
@@ -415,7 +592,7 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
 
 /** 등록한 거래처의 설정 고치기와 지우기. 역할 배정·모델·시간 제한은 접힌 "고급" 칸에 */
 export function openEditProject(project: Project, onSaved: (p: Project) => void, toast: Toast, onRemoved?: (id: string) => void): void {
-  const form = projectForm({ branch: project.config.branch, repoPath: project.repoPath });
+  const form = projectForm({ mode: 'edit', branch: project.config.branch, repoPath: project.repoPath });
   form.fill(project.config);
   const adv = advancedForm();
   adv.fill(project.config);

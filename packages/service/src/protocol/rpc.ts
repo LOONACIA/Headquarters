@@ -73,7 +73,7 @@ export type { TryOutState };
 
 export type Decision = { gate: 'design'; decision: DesignDecision } | { gate: 'final'; decision: FinalDecision } | { gate: 'escalation'; decision: EscalationDecision };
 
-/** 저장소 폴더를 보고 정한 등록 값 (엔진의 것 그대로) */
+/** 저장소 폴더를 보고 정한 등록 값과, 아직 등록하지 않은 저장소면 파일만 보고 추정한 설정 (엔진의 것 그대로) */
 export type { ProjectDraft };
 
 export interface AgentStatus {

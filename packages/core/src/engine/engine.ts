@@ -13,9 +13,12 @@ import { STAGE_LABEL, type GateKind, type HqEvent, type RunStatus, type StageKin
 import {
   addWorktreeDetached,
   commitAll,
+  commitAllVerified,
   commitCount,
+  commitHooks,
   commitMerge,
   commitPaths,
+  commitTree,
   currentBranch,
   diffForReview,
   filesWithConflictMarkers,
@@ -31,9 +34,11 @@ import {
   removeWorktree,
   showFileAt,
   statusLines,
+  treeOf,
+  treeWithEntry,
   unmergedPaths,
 } from '../git.js';
-import { checksConfigHash, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
+import { checksConfigHash, COMMIT_HOOK_CHECK, extractFailures, judgeCheck, type CheckOutcome, type CheckVerdict } from '../checks.js';
 import { branchProblem, repoBranchPrefixes, uniqueBranch } from '../branch-git.js';
 import { BRANCH_NAMING_SETTING_KEY, composeBranch, DEFAULT_BRANCH_NAMING, LEGACY_BRANCH_NAMING, slugFromBranch, type BranchNaming } from '../branch-name.js';
 import { acquireDevServerPort, startDevServer, type DevServerHandle } from '../e2e/devserver.js';
@@ -191,11 +196,27 @@ export interface EscalationGateInfo {
   maxDesignReturns: number;
 }
 
+/** 구현 커밋을 커밋 훅이 막았을 때 구현 단계 출력에 남기는 것. 검사 단계가 검사 실패로 바꿔 구현 담당에게 돌린다 */
+interface CommitHookFailure {
+  hooks: string[];
+  exitCode: number | null;
+  timedOut: boolean;
+  /** 훅 출력 끝부분 (전체는 logFile) */
+  output: string;
+  durationMs: number;
+  logFile: string;
+}
+
 /** 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝) */
-export const ESCALATION_ACTIONS = ['retry_implement', 'reverify', 'redesign', 'final', 'retry_stage', 'cancel'] as const;
+export const ESCALATION_ACTIONS = ['retry_implement', 'restart_step', 'reverify', 'redesign', 'final', 'retry_stage', 'cancel'] as const;
 export type EscalationAction = (typeof ESCALATION_ACTIONS)[number];
 export type EscalationDecision =
   | { action: 'retry_implement' }
+  /**
+   * 지금 단계(나누지 않은 의뢰는 구현 전체)를 처음부터: 앱이 그 단계의 구현을 되돌리는 커밋을 남기고 새 세션에 맡긴다.
+   * 메모는 앞선 시도가 막힌 곳과 함께 구현 담당에게 간다 (2026-12-07 길드장 결정)
+   */
+  | { action: 'restart_step'; feedback?: string }
   | { action: 'reverify' }
   /** 메모는 설계자에게 수정 요청으로 간다 (구현 재시도에는 메모를 두지 않음) */
   | { action: 'redesign'; feedback?: string }
@@ -355,6 +376,8 @@ function readTail(file: string, bytes: number): string {
 const trimTail = (s: string, n: number) => (s.length > n ? s.slice(-n) : s);
 /** 검사 결과에 남기는 출력 끝부분 (구현 재시도 프롬프트에 넣음) */
 const RETRY_TAIL_CHARS = 4_000;
+/** 앱 기록 폴더. 단계 커밋을 정리하거나 되감을 때 코드와 나눈다 */
+const RECORD_DIR = '.headquarters';
 
 /** 승인된 의뢰서 (단계는 나눈 의뢰에만 있다, 설계 3.3절) */
 export interface ApprovedSpec {
@@ -1127,7 +1150,8 @@ export class Engine {
       stageInput,
       step,
       stepCount,
-      steps,
+      // 이 단계의 구현 시작점: 처음이면 의뢰서 커밋. 설계 복귀면 그 단계의 원래 시작점을 그대로 둔다 (의뢰서 수정은 단계를 정리할 때 기록 커밋에 묶임)
+      steps: steps.map((p, i) => (i === step - 1 && !p.start ? { ...p, start: commit } : p)),
       ...(respec ? { implRetries: 0, implSessionId: null } : {}),
     });
     this.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', ref: `${runDir}/spec.md` });
@@ -1159,8 +1183,8 @@ export class Engine {
       const wt = this.#worktree(run);
       if (!mergeInProgress(wt) && !isAncestor(wt, sync.target, 'HEAD')) gitRaw(wt, ['merge', '--no-ff', '--no-edit', sync.target]);
     }
-    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: Codex 자기 스레드(설계 6절). 설계 복귀 뒤: 새 스레드
-    const mode = !newAttempt && run.implSessionId ? 'continue' : sync ? 'sync' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
+    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: Codex 자기 스레드(설계 6절). 설계 복귀·처음부터 다시: 새 스레드
+    const mode = !newAttempt && run.implSessionId ? 'continue' : sync ? 'sync' : input?.kind === 'restart' ? 'restart' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
     const resumeSessionId = (mode === 'continue' || mode === 'retry' || mode === 'sync') && run.implSessionId ? run.implSessionId : undefined;
     const stage = this.#startStage(run, 'implement', attempt, 'implement');
     const spec = this.#approvedSpec(run);
@@ -1176,6 +1200,7 @@ export class Engine {
       baselineFailures: this.#baselineFailures(run),
       ...(run.config.devServer && this.#stepCriteria(run, spec).some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
       commitGuide: this.#commitStyle(run).guide,
+      commitHooks: commitHooks(this.#worktree(run)),
       // 단계로 나눈 의뢰: 의뢰서 전체와 "이번에는 단계 k만" (설계 3.3절)
       ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
     });
@@ -1184,22 +1209,26 @@ export class Engine {
     if (r.kind === 'limit') return this.#paused(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
 
-    const err = this.#afterImplement(run.id, stage, r.data, r.result.sessionId, sync?.conflicts.length ? sync : undefined);
+    const err = await this.#afterImplement(run.id, stage, r.data, r.result.sessionId, sync?.conflicts.length ? sync : undefined, signal);
+    if (err === 'cancelled') return this.#interrupted(this.#mustRun(run.id), stage);
     if (err) return this.#stageFailed(run, stage, err, 'merge');
     return undefined;
   }
 
   /**
    * 구현이 끝난 뒤: 보호 파일 복구, 앱 커밋, 검사로.
-   * sync: 기본 브랜치를 합치다 충돌한 것을 구현 담당이 해결함. 두 부모를 둔 커밋으로 합치기를 마무리한다. 마무리할 수 없으면 오류 문구
+   * sync: 기본 브랜치를 합치다 충돌한 것을 구현 담당이 해결함. 두 부모를 둔 커밋으로 합치기를 마무리한다. 마무리할 수 없으면 오류 문구.
+   * 구현 커밋은 저장소의 커밋 훅을 거친다. 훅이 막으면 커밋하지 않고 검사로 넘겨, 검사 단계가 훅 실패를 검사 실패로 다룬다.
+   * 충돌을 푼 합치기 커밋은 commit-tree로 만들어 훅을 거치지 않는다
    */
-  #afterImplement(
+  async #afterImplement(
     runId: string,
     stage: Stage,
     data: Record<string, unknown> & { commitTitle: string; commitBody: string },
     sessionId: string | undefined,
-    sync?: { target: string; conflicts: string[] },
-  ): string | undefined {
+    sync: { target: string; conflicts: string[] } | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<string | undefined> {
     const run = this.#mustRun(runId);
     const wt = this.#worktree(run);
     // 구현 담당이 쓴 제목과 본문 (비었으면 의뢰 제목), 끝 표기는 앱이 붙인다
@@ -1210,6 +1239,7 @@ export class Engine {
     });
     let integrity: { protectedFilesModified: boolean; agentCommitted: boolean };
     let commit: string | null;
+    let hook: CommitHookFailure | undefined;
     if (sync) {
       const agentMerged = headCommit(wt) !== run.lastAppCommit && isAncestor(wt, sync.target, 'HEAD');
       if (!mergeInProgress(wt) && !agentMerged) return '합치기가 취소되어 기본 브랜치의 변경이 빠졌습니다 (git merge --abort 등). 다시 합쳐서 맡깁니다';
@@ -1220,22 +1250,39 @@ export class Engine {
       commit = commitMerge(wt, message, sync.target, { exclude: run.setupExcludes });
     } else {
       integrity = this.#protectAfterImplement(run);
-      commit = commitAll(wt, message, { exclude: run.setupExcludes });
+      const c = await commitAllVerified(wt, message, { exclude: run.setupExcludes, timeoutMs: run.config.timeouts.checkSec * 1000, ...(signal ? { signal } : {}) });
+      if ('cancelled' in c) return 'cancelled';
+      if ('hookFailed' in c) {
+        commit = null;
+        const logFile = path.join(this.paths.run(run.id).checks, `a${stage.round}-commit-hook.log`);
+        mkdirSync(path.dirname(logFile), { recursive: true });
+        writeFileSync(logFile, `${c.hookFailed.output}\n`);
+        hook = { ...c.hookFailed, output: trimTail(c.hookFailed.output, RETRY_TAIL_CHARS), logFile };
+        this.#log(run.id, 'warn', `커밋 훅(${c.hookFailed.hooks.join(', ')})이 구현 ${stage.round}회차의 커밋을 막았습니다${c.hookFailed.timedOut ? ' (시간 초과)' : ''}. 정해진 검사 실패처럼 구현 담당에게 돌려 고치게 합니다`);
+      } else commit = c.commit;
     }
-    if (!commit) this.#log(run.id, 'warn', `구현 ${stage.round}회차에서 바뀐 파일이 없습니다`);
+    if (!commit && !hook) this.#log(run.id, 'warn', `구현 ${stage.round}회차에서 바뀐 파일이 없습니다`);
     this.store.tx(() => {
       const { implement: _done, ...rest } = run.stageInput;
       const next = this.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(sessionId ? { implSessionId: sessionId } : {}) });
-      this.#endStage(run, stage, 'ok', { ...data, integrity, commit });
+      this.#endStage(run, stage, 'ok', { ...data, integrity, commit, ...(hook ? { hook } : {}) });
       this.emit(run.id, { type: 'artifact.handoff', from: this.#agentFor(run, 'implement'), to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
       this.#move(next, 'checking');
     });
     return undefined;
   }
 
+  /** 이 회차 구현의 커밋을 커밋 훅이 막았으면 그 내용 */
+  #hookFailureOf(run: Run, round: number): CommitHookFailure | undefined {
+    const last = this.store.lastStage(run.id, 'implement');
+    if (!last || last.round !== round || last.status !== 'succeeded') return undefined;
+    return (last.output as { hook?: CommitHookFailure } | null)?.hook;
+  }
+
   #retryInput(input: Exclude<ImplementInput, { kind: 'respec' }>, run: Run): RetryInput {
     if (input.kind === 'sync') return { kind: 'sync', defaultBranch: this.#mustProject(run.projectId).defaultBranch, commits: input.commits, conflicts: input.conflicts, checks: input.checks };
     if (input.kind === 'feedback') return { kind: 'feedback', feedback: input.feedback };
+    if (input.kind === 'restart') return { kind: 'restart', feedback: input.feedback, checks: input.checks, failures: input.failures };
     return input.kind === 'checks' ? { kind: 'checks', checks: input.checks } : { kind: 'verify', failures: input.failures };
   }
 
@@ -1356,6 +1403,26 @@ export class Engine {
     const baseline = this.store.getBaseline(...this.#baselineKey(run));
     if (!baseline && run.config.checks.length) this.#log(run.id, 'warn', '기준선이 없어 종료 코드로만 판정합니다');
     const results: CheckVerdict[] = [];
+    // 커밋 훅이 이번 구현의 커밋을 막았으면 첫 검사 실패로 (나머지 검사도 돌려 한 번에 돌려준다).
+    // 머지 직전에 기본 브랜치를 합친 코드의 검사는 구현 회차가 같아도 따로다 (그 전에 최종 결재로 보내며 훅 없이 커밋했다)
+    const hook = run.stageInput.sync?.direct ? undefined : this.#hookFailureOf(run, round);
+    if (hook) {
+      results.push({
+        name: COMMIT_HOOK_CHECK,
+        command: `git commit (${hook.hooks.join(', ')})`,
+        exitCode: hook.exitCode,
+        timedOut: hook.timedOut,
+        failures: [],
+        parsed: false,
+        tail: hook.output,
+        durationMs: hook.durationMs,
+        logFile: hook.logFile,
+        passed: false,
+        newFailures: [hook.timedOut ? '커밋 훅이 시간 안에 끝나지 않아 커밋하지 못함' : `커밋 훅이 커밋을 막음 (종료 코드 ${hook.exitCode ?? '?'})`],
+        baselineFailed: false,
+      });
+      this.emit(run.id, { type: 'check.result', name: COMMIT_HOOK_CHECK, passed: false, exitCode: hook.exitCode, durationMs: hook.durationMs, newFailures: 1 });
+    }
     for (const c of run.config.checks) {
       const o = await this.#runCheck(run, c.name, c.command, `a${round}-${c.name}.log`, signal);
       if (o === 'cancelled') return this.#interrupted(run, stage);
@@ -1515,21 +1582,25 @@ export class Engine {
     switch (decision.action) {
       case 'final': {
         const ref = source.kind === 'verify' ? { ref: source.reportPath } : {};
+        // 합격한 단계는 구현 커밋 하나와 기록 커밋 하나로 정리한다 (재시도로 쌓인 커밋을 되감음)
+        const tidy = this.#squashStep(run);
+        const cur: Run = { ...run, ...tidy };
         // 단계로 나눈 의뢰: 이 단계를 잠그고(합격 회차를 남김) 다음 단계는 새 세션으로. 마지막 단계면 최종 결재로 (설계 3.3절)
-        const steps = run.stepCount > 1 ? this.#stepProgress(run).map((p, i) => (i === run.step - 1 ? { ...p, passedRound: run.verifyRound } : p)) : undefined;
-        if (steps && run.step < run.stepCount) {
-          const next = run.step + 1;
+        const steps = cur.stepCount > 1 ? this.#stepProgress(cur).map((p, i) => (i === cur.step - 1 ? { ...p, passedRound: cur.verifyRound } : p)) : tidy.steps;
+        if (steps && cur.step < cur.stepCount) {
+          const next = cur.step + 1;
+          const head = cur.lastAppCommit as string;
           this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', ...ref });
           this.#move(
             run,
             'implementing',
-            { step: next, steps: [...steps, { base: run.lastAppCommit as string, passedRound: null }], implRetries: 0, implSessionId: null, stageInput: rest },
-            `단계 ${run.step}/${run.stepCount} 합격. 다음 단계(${next}/${run.stepCount})를 구현합니다`,
+            { ...tidy, step: next, steps: [...steps, { base: head, start: head, passedRound: null }], implRetries: 0, implSessionId: null, stageInput: rest },
+            `단계 ${cur.step}/${cur.stepCount} 합격. 다음 단계(${next}/${cur.stepCount})를 구현합니다`,
           );
           return undefined;
         }
         this.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', ...ref });
-        this.#move(run, 'awaiting_final_approval', { stageInput: rest, ...(steps ? { steps } : {}) });
+        this.#move(run, 'awaiting_final_approval', { ...tidy, stageInput: rest, ...(steps ? { steps } : {}) });
         return undefined;
       }
       case 'reverify': {
@@ -1964,7 +2035,7 @@ export class Engine {
 
   /** 제목과 본문에 끝 표기(의뢰 번호, 그 일을 한 에이전트)를 붙이고 이 컴퓨터의 경로를 가린다. 회차는 넣지 않는다 */
   #commitMessage(run: Run, m: { title: string; body?: string; roles: readonly EngineRole[] }): string {
-    const coAuthors = run.config.commitCoAuthors ? coAuthorTrailers(m.roles.map((r) => this.#agentFor(run, r))) : [];
+    const coAuthors = coAuthorTrailers(m.roles.map((r) => this.#agentFor(run, r)));
     const message = formatCommitMessage({ title: m.title, ...(m.body ? { body: m.body } : {}), trailers: [`${RUN_TRAILER}: ${run.id}`, ...coAuthors] });
     return this.#repoMask(this.#worktree(run)).text(message);
   }
@@ -1974,14 +2045,29 @@ export class Engine {
     return this.#commitMessage(run, { title: recordTitle(this.#commitStyle(run), r), roles });
   }
 
-  /** 이 의뢰의 구현 커밋 제목 (차례대로, 충돌을 푼 합치기 포함). 머지 본문에 "바뀐 것"으로 적는다 */
+  /**
+   * 이 의뢰의 구현 커밋 제목 (브랜치 차례대로, 충돌을 푼 합치기 포함). 머지 본문에 "바뀐 것"으로 적는다.
+   * 정리한 단계는 그 구현 커밋 하나, 정리하지 못한 단계(기본 브랜치를 합침)는 구현 단계가 남긴 커밋. 되감아 브랜치에서 빠진 커밋은 적지 않는다
+   */
   #implementSubjects(run: Run, repo: string): string[] {
-    return this.store.listStages(run.id).flatMap((s) => {
-      const commit = s.kind === 'implement' && s.status === 'succeeded' ? (s.output as { commit?: unknown } | null)?.commit : undefined;
-      if (typeof commit !== 'string') return [];
-      const r = gitRaw(repo, ['log', '-1', '--format=%s', commit]);
-      return r.code === 0 && r.stdout.trim() ? [r.stdout.trim()] : [];
-    });
+    const wanted = new Set([
+      ...run.steps.flatMap((p) => (p.commit ? [p.commit] : [])),
+      ...this.store.listStages(run.id).flatMap((s) => {
+        const c = s.kind === 'implement' && s.status === 'succeeded' ? (s.output as { commit?: unknown } | null)?.commit : undefined;
+        return typeof c === 'string' ? [c] : [];
+      }),
+    ]);
+    const tip = run.lastAppCommit ?? run.branch;
+    if (!tip || !run.baseCommit) return [];
+    const onBranch = gitRaw(repo, ['rev-list', '--reverse', '--first-parent', `${run.baseCommit}..${tip}`]);
+    if (onBranch.code !== 0) return [];
+    return onBranch.stdout
+      .split('\n')
+      .filter((c) => wanted.has(c))
+      .flatMap((c) => {
+        const r = gitRaw(repo, ['log', '-1', '--format=%s', c]);
+        return r.code === 0 && r.stdout.trim() ? [r.stdout.trim()] : [];
+      });
   }
 
   /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
@@ -2134,6 +2220,25 @@ export class Engine {
         this.#move(run, 'implementing', { implRetries: run.implRetries + 1, stageFloor: floor, stageInput: { ...rest, implement } }, '사람이 구현 재시도를 시킴');
         return undefined;
       }
+      case 'restart_step': {
+        const failedChecks = lastChecks?.round === run.implAttempt && lastChecks.status === 'failed' ? (lastChecks.output as CheckVerdict[]).filter((c) => !c.passed) : [];
+        const failures = failedChecks.length ? [] : (report?.results ?? []).filter((x) => x.verdict === 'fail');
+        const restarted = this.#restartStep(run);
+        const stepped = run.stepCount > 1;
+        this.#move(
+          run,
+          'implementing',
+          {
+            implRetries: 0,
+            implSessionId: null,
+            stageFloor: floor,
+            ...restarted,
+            stageInput: { ...rest, implement: { kind: 'restart', feedback: d.feedback?.trim() ?? '', checks: failedChecks, failures } },
+          },
+          stepped ? `사람이 단계 ${run.step}을 처음부터 다시 시킴` : '사람이 구현을 처음부터 다시 시킴',
+        );
+        return undefined;
+      }
       case 'reverify': {
         const blocked = (report?.results ?? []).filter((x) => x.verdict === 'blocked').map((x) => ({ id: x.id, reason: x.reason }));
         this.#move(run, 'verifying', { verifyRound: run.verifyRound + 1, reverifiedAttempt: run.implAttempt, stageFloor: floor, stageInput: { ...rest, ...(blocked.length ? { verify: { blocked } } : {}) } }, '사람이 재검증을 시킴');
@@ -2151,13 +2256,151 @@ export class Engine {
       }
       case 'final': {
         this.#abortSync(run);
+        this.#commitHookRejected(run);
+        // 통과하지 못한 채 보내도 이 단계의 커밋은 정리한다 (합격한 단계와 같은 모양)
+        const tidy = this.#squashStep(this.#mustRun(run.id));
         const { sync: _s, ...kept } = rest;
         // 단계로 나눈 의뢰를 중간 단계에서 보내면 뒤 단계는 구현하지 않은 상태다 (일부 납품 기능은 두지 않음, 설계 3.3절)
         const left = run.step < run.stepCount ? `, 단계 ${run.step}/${run.stepCount}에서 멈춰 뒤 단계는 구현하지 않음` : '';
-        this.#move(run, 'awaiting_final_approval', { stageInput: kept }, `사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태${left})`);
+        this.#move(run, 'awaiting_final_approval', { ...tidy, stageInput: kept }, `사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태${left})`);
         return undefined;
       }
     }
+  }
+
+  /**
+   * 이 단계의 구현을 시작한 커밋. 단계 1은 의뢰서 커밋, 그 뒤 단계는 앞 단계를 마친 커밋.
+   * 이 칸이 생기기 전에 시작한 의뢰의 단계 1은 브랜치의 첫 커밋(의뢰서 커밋)으로 본다
+   */
+  #stepStart(run: Run, wt: string): string | undefined {
+    const p = this.#stepProgress(run)[run.step - 1];
+    if (!p) return undefined;
+    if (p.start) return p.start;
+    if (run.step > 1) return p.base;
+    const first = gitRaw(wt, ['rev-list', '--reverse', '--first-parent', `${p.base}..HEAD`]);
+    return first.code === 0 ? first.stdout.split('\n')[0]?.trim() || undefined : undefined;
+  }
+
+  /**
+   * 이 단계의 커밋을 되감거나 다시 묶을 수 있으면 그 시작점. 작업 사본이 있고, 이 단계를 시작한 뒤 기본 브랜치를 합치지 않았어야 한다.
+   * 합쳤으면 되감을 때 합친 다른 작업의 변경까지 빠진다 (머지 직전에만 생기는 드문 경우라 그때는 커밋을 그대로 쌓는다)
+   */
+  #rewindableStart(run: Run): { wt: string; start: string } | undefined {
+    const wt = run.worktreePath;
+    if (!run.branch || !wt || !existsSync(wt)) return undefined;
+    const start = this.#stepStart(run, wt);
+    if (!start || !isAncestor(wt, start, 'HEAD')) return undefined;
+    const merges = gitRaw(wt, ['rev-list', '--merges', '-n', '1', `${start}..HEAD`]);
+    return merges.code === 0 && merges.stdout.trim() === '' ? { wt, start } : undefined;
+  }
+
+  #canRestartStep(run: Run): boolean {
+    return this.#rewindableStart(run) !== undefined;
+  }
+
+  /** 단계의 기록 커밋 메시지: 그 사이 기록 폴더에서 바뀐 것(감정 보고서, 의뢰서 수정)을 적는다 */
+  #stepRecordMessage(run: Run, wt: string, from: string, to: string): string {
+    const changed = gitRaw(wt, ['diff', '--name-only', from, to, '--', RECORD_DIR]).stdout.split('\n').filter(Boolean);
+    const report = changed.some((f) => /\/report-\d+\.json$/.test(f));
+    const spec = changed.some((f) => /\/(spec\.md|acceptance\.json)$/.test(f));
+    if (!report) return this.#recordMessage(run, { kind: 'spec', revised: true }, ['design']);
+    return this.#recordMessage(run, { kind: 'verify', withSpec: spec }, spec ? ['design'] : []);
+  }
+
+  /** 마지막 구현이 쓴 커밋 제목과 본문으로 만든 구현 커밋 메시지 */
+  #lastImplementMessage(run: Run): string {
+    const last = this.store
+      .listStages(run.id)
+      .filter((s) => s.kind === 'implement' && s.status === 'succeeded')
+      .at(-1);
+    const out = (last?.output ?? null) as Partial<ImplementOutput> | null;
+    return this.#commitMessage(run, { title: commitTitle(out?.commitTitle ?? '') || this.#commitStyle(run).title, body: commitBody(out?.commitBody ?? ''), roles: ['implement'] });
+  }
+
+  /**
+   * 단계를 마칠 때(감정 합격, 길드장이 최종 결재로 보냄) 이 단계의 커밋을 구현 커밋 하나와 기록 커밋 하나로 정리한다 (2026-12-07 길드장 결정).
+   * 재시도로 쌓인 구현 커밋과 불합격 감정 보고서 커밋은 브랜치에 남지 않는다. 불합격 보고서 파일은 기록 커밋에 함께 담긴다.
+   * 구현 커밋은 기록 폴더(.headquarters)를 뺀 지금 코드와 마지막 구현이 쓴 제목·본문, 기록 커밋은 이 단계의 감정 보고서와 의뢰서 수정.
+   * 트리는 그대로라 작업 폴더는 건드리지 않는다. 이미 그 모양이면 커밋을 다시 만들지 않는다.
+   * 되감을 수 없으면(기본 브랜치를 합침) 그대로 두고, 정리하다 실패해도 의뢰는 멈추지 않는다
+   */
+  #squashStep(run: Run): { lastAppCommit?: string; steps?: StepProgress[] } {
+    const at = this.#rewindableStart(run);
+    if (!at) return {};
+    const { wt, start } = at;
+    try {
+      const head = headCommit(wt);
+      const list = git(wt, 'rev-list', '--reverse', `${start}..HEAD`).split('\n').filter(Boolean);
+      if (!list.length) return {};
+      const startTree = treeOf(wt, start);
+      const headTree = treeOf(wt, head);
+      const codeTree = treeWithEntry(wt, head, RECORD_DIR, start);
+      const plan: { tree: string; message: string; code: boolean }[] = [];
+      if (codeTree !== startTree) plan.push({ tree: codeTree, message: this.#lastImplementMessage(run), code: true });
+      if (headTree !== codeTree) plan.push({ tree: headTree, message: this.#stepRecordMessage(run, wt, start, head), code: false });
+      const messageOf = (c: string) => git(wt, 'log', '-1', '--format=%B', c).trim();
+      const same = plan.length === list.length && plan.every((c, i) => treeOf(wt, list[i] as string) === c.tree && messageOf(list[i] as string) === c.message.trim());
+      let commits: string[];
+      if (same) commits = list;
+      else {
+        let parent = start;
+        commits = plan.map((c) => (parent = commitTree(wt, c.tree, parent, c.message)));
+        git(wt, 'reset', '-q', '--soft', parent);
+      }
+      const code = plan.findIndex((c) => c.code);
+      const steps = this.#stepProgress(run);
+      const { commit: _old, ...current } = steps[run.step - 1] as StepProgress;
+      steps[run.step - 1] = { ...current, start, ...(code >= 0 ? { commit: commits[code] as string } : {}) };
+      if (!same) {
+        const what = run.stepCount > 1 ? `단계 ${run.step}` : '구현';
+        this.#log(run.id, 'info', `${what}의 커밋 ${list.length}개를 ${commits.length ? commits.map((c, i) => `${plan[i]?.code ? '구현' : '기록'} 커밋 ${c.slice(0, 7)}`).join('와 ') : '없음'}으로 정리했습니다`);
+      }
+      return { lastAppCommit: commits.at(-1) ?? start, steps };
+    } catch (e) {
+      this.#log(run.id, 'warn', `커밋을 정리하지 못해 그대로 둡니다: ${oneLine(e instanceof Error ? e.message : String(e), 300)}`);
+      return {};
+    }
+  }
+
+  /**
+   * 단계를 처음부터: 브랜치를 이 단계의 구현 시작점으로 되감는다 (2026-12-07 길드장 결정). 구현 커밋은 브랜치에서 빠진다.
+   * 그사이 생긴 기록(감정 보고서, 의뢰서 수정)은 기록 커밋 하나로 다시 남긴다. 설치가 만든 경로(node_modules 등)는 그대로 둔다
+   */
+  #restartStep(run: Run): { lastAppCommit: string; steps: StepProgress[] } {
+    const { wt, start } = this.#rewindableStart(run) as { wt: string; start: string };
+    const head = headCommit(wt);
+    const dropped = git(wt, 'rev-list', '--count', `${start}..HEAD`);
+    const pathspec = ['.', ...[RECORD_DIR, ...run.setupExcludes].map((p) => `:(exclude)${p}`)];
+    git(wt, 'restore', `--source=${start}`, '--staged', '--worktree', '--', ...pathspec);
+    removeUntracked(wt, pathspec);
+    const recordTree = treeWithEntry(wt, start, RECORD_DIR, head);
+    const target = recordTree === treeOf(wt, start) ? start : commitTree(wt, recordTree, start, this.#stepRecordMessage(run, wt, start, head));
+    git(wt, 'reset', '-q', '--soft', target);
+    const what = run.stepCount > 1 ? `단계 ${run.step}의 구현` : '구현';
+    this.#log(
+      run.id,
+      'info',
+      `${what}을 되돌렸습니다: 커밋 ${dropped}개를 구현 시작점(${start.slice(0, 7)})으로 되감고${target === start ? '' : `, 검증 보고서 같은 기록은 기록 커밋 ${target.slice(0, 7)}으로 다시 남겼습니다`}. 새 대화로 처음부터 다시 맡깁니다`,
+    );
+    const steps = this.#stepProgress(run);
+    const { commit: _old, ...current } = steps[run.step - 1] as StepProgress;
+    steps[run.step - 1] = { ...current, start, passedRound: null };
+    return { lastAppCommit: target, steps };
+  }
+
+  /**
+   * 커밋 훅이 막아 커밋하지 못한 구현을, 길드장이 통과하지 못한 채 최종 결재로 보내면 훅 없이 커밋한다.
+   * 그대로 두면 머지·PR에서 마지막 구현이 빠진다
+   */
+  #commitHookRejected(run: Run): void {
+    const last = this.store.lastStage(run.id, 'implement');
+    const out = last?.status === 'succeeded' && last.round === run.implAttempt ? (last.output as ({ hook?: unknown } & Partial<ImplementOutput>) | null) : null;
+    if (!out?.hook || !run.worktreePath || !existsSync(run.worktreePath)) return;
+    const message = this.#commitMessage(run, { title: commitTitle(out.commitTitle ?? '') || this.#commitStyle(run).title, body: commitBody(out.commitBody ?? ''), roles: ['implement'] });
+    const commit = commitAll(run.worktreePath, message, { exclude: run.setupExcludes });
+    if (!commit) return;
+    this.store.updateRun(run.id, { lastAppCommit: commit });
+    this.#log(run.id, 'warn', `커밋 훅을 통과하지 못한 마지막 구현을 훅 없이 커밋했습니다 (${commit.slice(0, 7)}). 사람이 최종 결재로 보냈습니다`);
   }
 
   #lastReport(run: Run): { results: VerifyResult[]; round: number } | undefined {
@@ -2196,6 +2439,7 @@ export class Engine {
     const routed = kind === 'checks' || kind === 'verify';
     if (kind === 'stage_error' || kind === 'merge') out.push('retry_stage');
     if (routed) out.push('retry_implement');
+    if (routed && this.#canRestartStep(run)) out.push('restart_step');
     if (kind === 'verify') out.push('reverify');
     if (run.branch && kind !== 'merge') out.push('redesign');
     if (routed || kind === 'merge') out.push('final');

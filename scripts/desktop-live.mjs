@@ -118,12 +118,16 @@ try {
   await page.click('dialog >> text=저장소 폴더 고르기');
   await page.waitForFunction(() => document.querySelector('dialog .path')?.textContent?.includes('기본 브랜치'));
   await page.click('dialog >> text=설정 제안 받기');
-  await page.waitForFunction(() => !document.querySelector('dialog .suggest-row .hint')?.textContent?.includes('읽는 중'), null, { timeout: 6 * 60_000 });
-  const fields = await page.evaluate(() => [...document.querySelectorAll('dialog .field .input')].map((e) => /** @type {HTMLInputElement} */ (e).value));
+  await page.waitForFunction(() => !document.querySelector('dialog [data-work-status]')?.textContent?.includes('읽는 중'), null, { timeout: 6 * 60_000 });
+  const fields = await page.evaluate(() => {
+    const v = (/** @type {string} */ k) => /** @type {HTMLInputElement} */ (document.querySelector(`dialog [data-field="${k}"]`)).value;
+    const checks = [...document.querySelectorAll('dialog .check-row')].map((r) => `${/** @type {HTMLInputElement} */ (r.querySelector('[data-check-name]')).value}=${/** @type {HTMLInputElement} */ (r.querySelector('[data-check-command]')).value}`);
+    return { source: document.querySelector('dialog [data-work-source]')?.textContent ?? '', setup: v('setup'), checks: checks.join('\n'), devCmd: v('devCmd'), devUrl: v('devUrl'), appCmd: v('appCmd') };
+  });
   log(`제안: ${JSON.stringify(fields)}`);
   await shot(page, 'add-project');
-  check('엘린이 검사 명령을 제안', /npm test|node --test/.test(fields[2] ?? ''), fields[2]);
-  check('엘린이 개발 서버를 제안', /serve\.mjs/.test(fields[3] ?? ''), `${fields[3]} ${fields[4]}`);
+  check('엘린이 검사 명령을 제안', /엘린이/.test(fields.source) && /npm test|node --test/.test(fields.checks), `${fields.source} · ${fields.checks}`);
+  check('엘린이 개발 서버를 제안', /serve\.mjs/.test(fields.devCmd), `${fields.devCmd} ${fields.devUrl}`);
   await page.click('dialog >> button:has-text("등록")');
   await page.waitForSelector('dialog', { state: 'detached' });
   // 역할 바꾸기: 거래처 설정의 접힌 고급 칸에서

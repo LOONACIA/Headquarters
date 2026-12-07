@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { rolesProblem } from './agent.js';
 import { defaultBranch, isGitRepo, repoRoot } from './git.js';
+import { detectProjectConfig, type ProjectDetection } from './project-detect.js';
 import { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
 import { formatZodError, ProjectConfigSchema, type ProjectConfig } from './schemas.js';
 import type { Project, Store } from './store.js';
@@ -25,19 +26,26 @@ export interface ProjectDraft {
   defaultBranch: string;
   /** 이미 등록된 프로젝트 ID */
   existing: string | null;
+  /** 저장소 파일만 보고 바로 추정한 설치 명령·검사·개발 서버 (detect를 주었고 아직 등록하지 않은 저장소만) */
+  detected?: ProjectDetection;
 }
 
-/** 폴더가 git 저장소면 등록할 값을 정한다 (저장소 안의 하위 폴더를 주어도 저장소 맨 위로) */
-export function inspectRepo(store: Store, dir: string): ProjectDraft {
+/**
+ * 폴더가 git 저장소면 등록할 값을 정한다 (저장소 안의 하위 폴더를 주어도 저장소 맨 위로).
+ * detect: 아직 등록하지 않은 저장소면 파일만 보고 설정을 추정해 함께 준다 (에이전트를 부르지 않음)
+ */
+export function inspectRepo(store: Store, dir: string, o: { detect?: boolean } = {}): ProjectDraft {
   const abs = path.resolve(dir);
   if (!existsSync(abs) || !isGitRepo(abs)) throw new ProjectInputError(`git 저장소가 아닙니다: ${abs}`);
   const repoPath = path.resolve(repoRoot(abs));
+  const existing = store.findProjectByRepo(repoPath)?.id ?? null;
   return {
     repoPath,
     id: projectIdFrom(repoPath, (x) => store.getProject(x) !== undefined),
     name: path.basename(repoPath),
     defaultBranch: defaultBranch(repoPath),
-    existing: store.findProjectByRepo(repoPath)?.id ?? null,
+    existing,
+    ...(o.detect && !existing ? { detected: detectProjectConfig(repoPath) } : {}),
   };
 }
 
@@ -47,6 +55,9 @@ export function checkProjectConfig(input: unknown): ProjectConfig {
   if (!parsed.success) throw new ProjectInputError(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
   const roles = rolesProblem(parsed.data.roles);
   if (roles) throw new ProjectInputError(`역할 배정: ${roles}`);
+  const names = parsed.data.checks.map((c) => c.name);
+  const dup = names.find((n, i) => names.indexOf(n) !== i);
+  if (dup) throw new ProjectInputError(`검사 이름이 겹칩니다: ${dup}`);
   return parsed.data;
 }
 

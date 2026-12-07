@@ -176,14 +176,24 @@ export type ImplementInput =
   /** 머지하려고 기본 브랜치를 합치다 충돌했거나, 합친 코드가 검사에 실패함. 구현 재시도 수에는 넣지 않는다 */
   | { kind: 'sync'; target: string; commits: string[]; conflicts: string[]; checks: CheckVerdict[] }
   /** 검사와 감정은 통과했지만 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
-  | { kind: 'feedback'; feedback: string };
+  | { kind: 'feedback'; feedback: string }
+  /** 길드장이 단계를 처음부터 다시 시킴: 앱이 그 단계의 구현을 되돌렸고, 새 세션에 앞선 시도가 막힌 곳과 메모를 준다 */
+  | { kind: 'restart'; feedback: string; checks: CheckVerdict[]; failures: VerifyResult[] };
 
-/** 단계로 나눈 의뢰에서 단계 하나의 진행 (설계 3.3절) */
+/** 단계로 나눈 의뢰에서 단계 하나의 진행 (설계 3.3절). 나누지 않은 의뢰도 한 칸을 쓴다 */
 export interface StepProgress {
   /** 이 단계를 시작한 커밋 (앞 단계가 합격한 커밋). 감정은 여기부터의 변경만 본다 */
   base: string;
   /** 합격한 감정 회차 (아직이면 null) */
   passedRound: number | null;
+  /**
+   * 이 단계의 구현을 시작한 커밋 (단계 1은 의뢰서 커밋, 그 뒤 단계는 base와 같음).
+   * 단계가 끝나면 여기부터를 구현 커밋 하나와 기록 커밋 하나로 정리하고, 처음부터 다시 하면 여기로 되감는다 (2026-12-07 길드장 결정).
+   * 이 칸이 생기기 전에 시작한 의뢰는 없을 수 있다
+   */
+  start?: string;
+  /** 정리한 이 단계의 구현 커밋 (머지 본문의 "바뀐 것") */
+  commit?: string;
 }
 
 /** 다음 단계에 넘길 입력. 단계가 성공하면 지운다 */

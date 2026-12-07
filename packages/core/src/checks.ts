@@ -18,6 +18,12 @@ export interface CheckOutcome {
   logFile: string;
 }
 
+/**
+ * 앱이 구현을 커밋할 때 저장소의 커밋 훅이 막으면, 그 결과를 이 이름의 검사 실패로 다룬다 (2026-12-07 길드장 결정).
+ * 사용자 검사 이름은 영문·숫자·-·_만 쓰므로 겹치지 않는다
+ */
+export const COMMIT_HOOK_CHECK = '커밋 훅';
+
 export interface CheckVerdict extends CheckOutcome {
   /** 새 실패가 없으면 true */
   passed: boolean;

@@ -16,7 +16,14 @@ import { makeTempRepo } from '@hq/core/testing';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, keep: { type: 'boolean', default: false }, delay: { type: 'string', default: '900' } } });
 const desktop = fileURLToPath(new URL('../packages/desktop', import.meta.url));
-const t = makeTempRepo({ 'README.md': '# 샘플 앱\n\n데스크톱 점검용 저장소입니다.\n' }, { prefix: 'hq-desktop-' });
+// package.json: 거래처 등록에서 파일만 보고 바로 채우는 것(설치 명령·검사·개발 서버)을 보려고 둔다. 의존성이 없어 설치하지 않는다
+const t = makeTempRepo(
+  {
+    'README.md': '# 샘플 앱\n\n데스크톱 점검용 저장소입니다.\n',
+    'package.json': `${JSON.stringify({ name: 'sample', private: true, scripts: { test: 'node --test', dev: 'vite' } }, null, 2)}\n`,
+  },
+  { prefix: 'hq-desktop-' },
+);
 const out = values.out ? path.resolve(values.out) : path.join(t.root, 'shots');
 mkdirSync(out, { recursive: true });
 // 사용자 이름 찾기가 이 컴퓨터의 gh 로그인·git 이름을 읽지 않게: 빈 gh 설정 폴더와 가짜 git 사용자 이름
@@ -111,11 +118,41 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, t.repo);
   await page.click('#add-project');
+  await page.waitForSelector('dialog [data-work-source]');
+  check('거래처 등록: 폴더를 고르기 전에는 요약 없이 안내만', !(await page.locator('dialog [data-work-summary]').isVisible()) && /폴더를 고르면/.test(await page.locator('dialog [data-work-source]').innerText()));
   await page.click('dialog >> text=저장소 폴더 고르기');
   await page.waitForFunction(() => document.querySelector('dialog .path')?.textContent?.includes('기본 브랜치'));
+  // 폴더를 고르면 엘린을 부르지 않고 파일만 보고 바로 채운다. 칸은 접혀 있고 요약으로 보인다 (2026-12-07 길드장 결정)
+  const summaryOf = async (key) => (await page.locator(`dialog [data-summary="${key}"]`).innerText()).replace(/\s+/g, ' ').trim();
+  const detected = {
+    source: await page.locator('dialog [data-work-source]').innerText(),
+    setup: await summaryOf('setup'),
+    checks: await summaryOf('checks'),
+    dev: await summaryOf('devServer'),
+    folded: !(await page.locator('dialog [data-field="setup"]').isVisible()) && !(await page.locator('dialog [data-branch-follow="guild"]').isVisible()),
+  };
+  await shot(page, 'add-project-detected');
+  check(
+    '거래처 등록: 폴더를 고르면 파일만 보고 바로 채움 (설치 없음, npm test, Vite 개발 서버 5199), 칸은 접혀 있음',
+    /파일을 보고 추정 · Node \(npm\) · package\.json/.test(detected.source) &&
+      /없음 ?package\.json에 의존성이 없어/.test(detected.setup) &&
+      /test npm test ?package\.json의 "test" 스크립트: node --test/.test(detected.checks) &&
+      detected.dev.includes('npm run dev -- --port 5199 --strictPort → http://localhost:5199/') &&
+      detected.folded,
+    JSON.stringify(detected),
+  );
+  // 직접 고치기: 개발 서버 명령의 포트를 바꾸면 주소가 따라간다
+  await page.click('dialog [data-work-edit] > summary');
+  await page.fill('dialog [data-field="devCmd"]', 'npm run dev -- --port 5300 --strictPort');
+  const followed = [await page.inputValue('dialog [data-field="devUrl"]'), await page.locator('dialog [data-work-source]').innerText()];
+  check('거래처 등록: 개발 서버 포트를 고치면 주소가 따라가고, 고친 것이 보임', followed[0] === 'http://localhost:5300/' && followed[1].endsWith('· 직접 고침'), followed.join(' / '));
   await page.click('dialog >> text=설정 제안 받기');
   await page.waitForSelector('dialog >> text=가짜 에이전트의 제안', { timeout: 30_000 });
-  await page.fill('dialog textarea.mono', 'check=node -e "process.exit(0)"');
+  check('거래처 등록: 엘린 제안이 오면 그 값으로 바뀜', /엘린이 저장소를 읽고 제안/.test(await page.locator('dialog [data-work-source]').innerText()) && (await page.inputValue('dialog [data-field="devCmd"]')) === '');
+  // 검사 이름을 비우면 명령에서 짓는다
+  await page.fill('dialog [data-check-command] >> nth=0', 'node -e "process.exit(0)"');
+  const autoName = await summaryOf('checks');
+  check('거래처 등록: 검사 이름을 비우면 저절로 지음 (check)', autoName.startsWith('check node -e'), autoName);
   await shot(page, 'add-project');
   await page.click('dialog >> button:has-text("등록")');
   await page.waitForSelector('dialog', { state: 'detached' });
@@ -302,13 +339,14 @@ try {
   }, pid);
   await page.click('#edit-project');
   await page.waitForSelector('dialog >> text=거래처 설정');
-  const checksBox = page.locator('dialog textarea.mono');
-  const before = await checksBox.inputValue();
-  check('설정 창에 지금 설정이 채워져 있음', before.includes('check='), before);
+  const checkRows = () => page.$$eval('dialog .check-row', (rows) => rows.map((r) => `${r.querySelector('[data-check-name]').value}=${r.querySelector('[data-check-command]').value}`));
+  const before = await checkRows();
+  check('설정 창에 지금 설정이 채워져 있음 (검사는 줄마다 이름·명령 칸)', before.length === 1 && before[0] === 'check=node -e "process.exit(0)"', before.join(' | '));
+  await shot(page, 'project-settings');
   await page.waitForFunction(() => /AI 추천/.test(document.querySelector('dialog label[data-branch-follow="guild"]')?.textContent ?? ''), null, { timeout: 5_000 }).catch(() => {});
   const follow = await page.locator('dialog label[data-branch-follow="guild"]').innerText();
   check('거래처 설정: 브랜치 이름은 길드 설정 따르기 (AI 추천)', (await page.locator('dialog label[data-branch-follow="guild"] input').isChecked()) && /AI 추천 \(예: fix\/cart-total\)/.test(follow), follow);
-  check('거래처 설정: 커밋 공동 작성자 붙이기는 처음에 켜져 있음', await page.locator('dialog input[data-co-authors]').isChecked());
+  check('거래처 설정: 커밋 공동 작성자 칸이 없음 (늘 붙임)', (await page.locator('dialog [data-co-authors]').count()) === 0 && !(await page.locator('dialog').innerText()).includes('공동 작성자'));
   const appDataWarning = page.locator('dialog [data-app-data-warning]');
   check('거래처 설정: 앱 실행 명령 아래에 실제 데이터 폴더 경고가 보임 (P40)', (await appDataWarning.isVisible()) && /실제 데이터 폴더/.test(await appDataWarning.innerText()));
   // 고급 칸: 처음엔 접혀 있고, 펼치면 지금 역할 배정·시간 제한이 채워져 있다. 미라는 구현 후보에 없다
@@ -356,8 +394,9 @@ try {
   );
   await advanced.scrollIntoViewIfNeeded();
   await shot(page, 'project-advanced');
-  await checksBox.fill(`${before}
-lint=node -e "process.exit(0)"`);
+  await page.click('dialog [data-add-check]');
+  await page.fill('dialog [data-check-name] >> nth=1', 'lint');
+  await page.fill('dialog [data-check-command] >> nth=1', 'node -e "process.exit(0)"');
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)
   const appCmd = page.locator('dialog input[placeholder^="예: dotnet run"]');
   const windowsApp = process.platform === 'win32';

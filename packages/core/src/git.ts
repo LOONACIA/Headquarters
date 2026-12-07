@@ -127,13 +127,59 @@ export function removeUntracked(cwd: string, paths: readonly string[]): string[]
   return entries;
 }
 
-/** 변경이 있으면 모두 스테이징하고 커밋해 새 HEAD를 돌려준다. 변경이 없으면 null. */
+/**
+ * 변경이 있으면 모두 스테이징하고 커밋해 새 HEAD를 돌려준다. 변경이 없으면 null.
+ * 커밋 훅은 거치지 않는다: 앱의 기록 커밋, 길드장이 통과하지 못한 채 넘긴 변경을 담을 때 쓴다
+ */
 export function commitAll(cwd: string, message: string, options: { exclude?: readonly string[] } = {}): string | null {
   const pathspec = ['.', ...(options.exclude ?? []).map((p) => `:(exclude)${p}`)];
   git(cwd, 'add', '-A', '--', ...pathspec);
   if (gitRaw(cwd, ['diff', '--cached', '--quiet']).code === 0) return null;
   git(cwd, 'commit', '-q', '--no-verify', '-m', message);
   return headCommit(cwd);
+}
+
+/** 커밋할 때 git이 부르는 훅 가운데 실패하면 커밋을 막는 것 */
+export const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg'] as const;
+
+/** 이 작업 사본에서 커밋할 때 돌아갈 훅 (core.hooksPath를 따른다. 상대 경로는 작업 사본 최상위 기준) */
+export function commitHooks(cwd: string): string[] {
+  const r = gitRaw(cwd, ['rev-parse', '--git-path', 'hooks']);
+  if (r.code !== 0) return [];
+  const dir = path.resolve(cwd, r.stdout.trim());
+  return COMMIT_HOOKS.filter((h) => existsSync(path.join(dir, h)));
+}
+
+export type VerifiedCommit =
+  /** 커밋함 (변경이 없으면 null) */
+  | { commit: string | null }
+  /** 커밋 훅이 막음. 변경은 작업 폴더에 그대로 */
+  | { hookFailed: { hooks: string[]; exitCode: number | null; timedOut: boolean; output: string; durationMs: number } }
+  | { cancelled: true };
+
+/**
+ * 변경을 모두 스테이징하고 저장소의 커밋 훅(pre-commit, commit-msg 등)을 거쳐 커밋한다 (2026-12-07 길드장 결정, 결정 47 고침).
+ * 훅이 오래 걸릴 수 있어 이벤트 루프를 막지 않고 시간 제한과 취소를 둔다.
+ * 훅이 없는데 실패하면(서명 실패 등) GitError
+ */
+export async function commitAllVerified(
+  cwd: string,
+  message: string,
+  o: { exclude?: readonly string[]; timeoutMs: number; signal?: AbortSignal },
+): Promise<VerifiedCommit> {
+  const pathspec = ['.', ...(o.exclude ?? []).map((p) => `:(exclude)${p}`)];
+  git(cwd, 'add', '-A', '--', ...pathspec);
+  if (gitRaw(cwd, ['diff', '--cached', '--quiet']).code === 0) return { commit: null };
+  const before = headCommit(cwd);
+  const started = Date.now();
+  const r = await gitAsync(cwd, ['commit', '-q', '-m', message], { timeoutMs: o.timeoutMs, ...(o.signal ? { signal: o.signal } : {}) });
+  if (r.cancelled) return { cancelled: true };
+  const head = headCommit(cwd);
+  if (r.code === 0 && head !== before) return { commit: head };
+  const hooks = commitHooks(cwd);
+  const output = [r.stdout, r.stderr].map((s) => s.trim()).filter(Boolean).join('\n');
+  if (!hooks.length) throw new GitError(['commit'], { code: r.code, stdout: r.stdout, stderr: r.stderr });
+  return { hookFailed: { hooks, exitCode: r.code, timedOut: r.timedOut, output, durationMs: Date.now() - started } };
 }
 
 export function isAncestor(cwd: string, ancestor: string, of: string): boolean {
@@ -177,6 +223,35 @@ export function commitMerge(cwd: string, message: string, other: string, options
   gitRaw(cwd, ['merge', '--quit']);
   git(cwd, 'reset', '-q', '--soft', commit);
   return commit;
+}
+
+/** 커밋의 트리 */
+export function treeOf(cwd: string, rev: string): string {
+  return git(cwd, 'rev-parse', `${rev}^{tree}`);
+}
+
+/**
+ * base의 최상위 트리에서 dir 항목만 from의 것으로 바꾼 트리 (from에 없으면 뺀다).
+ * 작업 트리와 인덱스는 건드리지 않는다. 앱 기록 폴더(.headquarters)와 코드를 나눠 커밋을 다시 만들 때 쓴다
+ */
+export function treeWithEntry(cwd: string, base: string, dir: string, from: string): string {
+  const entries = (rev: string) => {
+    const r = gitRaw(cwd, ['ls-tree', '-z', rev]);
+    if (r.code !== 0) throw new GitError(['ls-tree', rev], r);
+    return r.stdout.split('\0').filter(Boolean);
+  };
+  const name = (e: string) => e.slice(e.indexOf('\t') + 1);
+  const out = entries(base).filter((e) => name(e) !== dir);
+  const replacement = entries(from).find((e) => name(e) === dir);
+  if (replacement) out.push(replacement);
+  const r = gitRaw(cwd, ['mktree', '-z'], { input: out.map((e) => `${e}\0`).join('') });
+  if (r.code !== 0) throw new GitError(['mktree'], r);
+  return r.stdout.trim();
+}
+
+/** 트리로 커밋을 만든다 (훅 없음, 작성자는 사용자의 git 설정). 브랜치는 움직이지 않는다 */
+export function commitTree(cwd: string, tree: string, parent: string, message: string): string {
+  return git(cwd, 'commit-tree', tree, '-p', parent, '-m', message);
 }
 
 /** 지정한 경로만 커밋 */

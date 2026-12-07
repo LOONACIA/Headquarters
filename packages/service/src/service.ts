@@ -151,7 +151,7 @@ export class HqService {
         return sandboxView(await o.codexSandbox.status());
       },
       'projects.list': () => o.store.listProjects(),
-      'projects.inspect': ({ path: dir }) => inspectRepo(o.store, dir),
+      'projects.inspect': ({ path: dir }) => inspectRepo(o.store, dir, { detect: true }),
       'projects.suggest': async ({ repoPath }) => {
         const adapter = o.adapters['claude-code'];
         if (!adapter) return { ok: false, error: 'Claude Code 어댑터가 없습니다' };

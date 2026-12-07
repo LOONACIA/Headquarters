@@ -29,6 +29,7 @@ export { AppWindowError, captureAppWindow, windowsAppCapture, type AppWindowDriv
 export { acquireDevServerPort, DevServerError, portInUse, startDevServer, type DevServerHandle, type StartDevServerOptions } from './e2e/devserver.js';
 export { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
 export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions, type SuggestOutcome } from './project-suggest.js';
+export { DETECT_DEV_PORT, detectProjectConfig, type ProjectDetection } from './project-detect.js';
 export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver } from './engine/pr.js';
 export {
   Engine,
@@ -59,7 +60,7 @@ export {
 } from './engine/engine.js';
 export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
 export { TRY_OUT_MAX_MS, tryOutKind, TryOuts, type TryOutReason, type TryOutsOptions, type TryOutState } from './tryout.js';
-export { checksConfigHash, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
+export { checksConfigHash, COMMIT_HOOK_CHECK, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
 export { checkProjectConfig, inspectRepo, ProjectInputError, projectIdProblem, registerProject, updateProjectSettings, type ProjectDraft, type ProjectInput } from './project-register.js';

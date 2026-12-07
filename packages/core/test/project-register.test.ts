@@ -25,9 +25,13 @@ describe('프로젝트 등록', () => {
     const { t, store } = setup();
     const draft = inspectRepo(store, path.join(t.repo, 'src'));
     expect(draft).toMatchObject({ repoPath: path.resolve(t.repo), defaultBranch: 'main', existing: null });
+    // detect를 주면 파일만 보고 추정한 설정도 함께 (등록한 저장소는 추정하지 않음)
+    expect(draft.detected).toBeUndefined();
+    expect(inspectRepo(store, t.repo, { detect: true }).detected).toBeDefined();
     const p = registerProject(store, { repoPath: path.join(t.repo, 'src'), config: {} });
     expect(p).toMatchObject({ id: draft.id, repoPath: path.resolve(t.repo) });
     expect(inspectRepo(store, t.repo).existing).toBe(p.id);
+    expect(inspectRepo(store, t.repo, { detect: true }).detected).toBeUndefined();
     expect(() => registerProject(store, { repoPath: t.repo, id: 'other', config: {} })).toThrow(/이미 등록된 저장소/);
   });
 
@@ -39,6 +43,7 @@ describe('프로젝트 등록', () => {
     expect(() => registerProject(store, { repoPath: t.repo, id: 'Bad ID', config: {} })).toThrow(/영어 소문자/);
     expect(() => registerProject(store, { repoPath: t.repo, config: { checks: 'npm test' } })).toThrow(/설정이 올바르지 않습니다/);
     expect(() => registerProject(store, { repoPath: t.repo, config: { roles: { design: 'claude-code', implement: 'antigravity', verify: 'codex' } } })).toThrow(/역할 배정/);
+    expect(() => registerProject(store, { repoPath: t.repo, config: { checks: [{ name: 'test', command: 'npm test' }, { name: 'test', command: 'npm run lint' }] } })).toThrow(/검사 이름이 겹칩니다: test/);
     expect(store.listProjects()).toHaveLength(0);
     registerProject(store, { repoPath: t.repo, id: 'taken', config: {} });
     expect(projectIdProblem(store, 'taken')).toMatch(/이미 있는 프로젝트 ID/);
