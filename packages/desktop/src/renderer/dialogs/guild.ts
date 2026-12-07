@@ -1,0 +1,245 @@
+// 길드 설정(동시 진행, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, Claude Code 스킬)과 길드원 상태 창.
+import type { HqSkillStatus } from '@hq/core';
+import { describeNaming } from '@hq/core/branch';
+import type { CodexSandboxSetting, CodexSandboxView } from '@hq/service/protocol';
+import { api } from '../api.js';
+import { branchNamingForm } from '../branch-form.js';
+import { errorText, h, replace } from '../dom.js';
+import { icon } from '../pixel/view.js';
+import { agentName } from '../skin.js';
+import { AGENTS } from '../../shared/agents.js';
+import { setUsage, usageTable } from '../usage-view.js';
+import { type Toast, modal } from './modal.js';
+
+const concurrencyText = (n: number | null): string => (n === null ? '제한 없음' : `${n}건까지`);
+
+const SANDBOX_OPTIONS: [CodexSandboxSetting, string][] = [
+  ['auto', '자동 (권장): MXC, 안 되면 elevated'],
+  ['mxc', 'MXC만'],
+  ['elevated', 'elevated만'],
+  ['unelevated', 'unelevated (격리 약함, 비밀 경로 막기 안 됨)'],
+];
+
+/** 길드 설정에 보여 줄 Codex 샌드박스 상태 */
+export function sandboxSummary(v: CodexSandboxView): { text: string; bad: boolean } {
+  if (!v.windows) return { text: 'Windows가 아니라 Codex 기본 샌드박스를 씁니다. 비밀 경로를 막습니다.', bad: false };
+  const tried = v.checks.map((c) => `${c.mode} ${c.ok ? '됨' : `안 됨 (${c.detail ?? '?'})`}`).join(' · ');
+  if (!v.mode) return { text: `쓸 수 있는 샌드박스가 없어 대장장이가 일하지 못합니다. ${tried ? `점검: ${tried}. ` : ''}${v.advice ?? ''}`, bad: true };
+  const deny = v.denyRead ? `비밀 경로 ${v.secretPaths.length}곳을 막습니다.` : '비밀 경로를 막지 못합니다 (unelevated).';
+  return { text: `지금 쓰는 샌드박스: ${v.mode}. ${deny}${tried ? ` 점검: ${tried}` : ''}`, bad: v.mode === 'unelevated' };
+}
+
+/** 길드 설정에 보여 줄 Claude Code 스킬 상태와 쓸 수 있는 버튼 */
+export function skillSummary(s: HqSkillStatus): { text: string; bad: boolean; install: string | null; uninstall: boolean } {
+  if (s.state === 'missing') return { text: '설치하지 않았습니다.', bad: false, install: '설치', uninstall: false };
+  if (s.state === 'current') return { text: `설치됨: ${s.file}`, bad: false, install: null, uninstall: true };
+  if (s.state === 'outdated') return { text: `설치됨 · 앱의 스킬 글과 달라 업데이트가 필요합니다: ${s.file}`, bad: true, install: '업데이트', uninstall: true };
+  return { text: `같은 이름의 다른 스킬이 있어 건드리지 않습니다: ${s.file}`, bad: true, install: null, uninstall: false };
+}
+
+/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, Claude Code 스킬 */
+export async function openGuildSettings(toast: Toast): Promise<void> {
+  let info;
+  try {
+    info = await api.call('app.info', {});
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
+  const limit = h(
+    'select',
+    { class: 'input', id: 'concurrency' },
+    h('option', { value: '' }, '제한 없음'),
+    ...Array.from({ length: 10 }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}건까지`)),
+  ) as HTMLSelectElement;
+  limit.value = info.concurrency === null ? '' : String(info.concurrency);
+  let naming;
+  try {
+    naming = await api.call('app.branchNaming', {});
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
+  const branch = branchNamingForm({ initial: naming });
+  let handover;
+  try {
+    handover = await api.call('app.limitHandover', {});
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
+  const handoverOn = h('input', { type: 'checkbox', id: 'limit-handover', checked: handover.enabled }) as HTMLInputElement;
+  const owners = AGENTS.map((a) => ({ agent: a, box: h('input', { type: 'checkbox', checked: handover.ownerAgents.includes(a), dataset: { ownerAgent: a } }) as HTMLInputElement }));
+  const syncOwners = () => owners.forEach((o) => (o.box.disabled = !handoverOn.checked));
+  handoverOn.onchange = syncOwners;
+  syncOwners();
+  const sandbox = h('select', { class: 'input', id: 'codex-sandbox', disabled: true }, ...SANDBOX_OPTIONS.map(([v, label]) => h('option', { value: v }, label))) as HTMLSelectElement;
+  const sandboxState = h('p', { class: 'hint', id: 'codex-sandbox-state' }, 'Codex 샌드박스를 확인하는 중…');
+  const recheck = h('button', { class: 'btn', type: 'button', disabled: true }, '다시 점검') as HTMLButtonElement;
+  let sandboxView: CodexSandboxView | null = null;
+  const showSandbox = (v: CodexSandboxView | null) => {
+    sandboxView = v;
+    if (!v) {
+      replace(sandboxState, '가짜 길드원 모드에서는 Codex 샌드박스를 쓰지 않습니다.');
+      return;
+    }
+    sandbox.value = v.setting;
+    sandbox.disabled = false;
+    recheck.disabled = false;
+    const sum = sandboxSummary(v);
+    sandboxState.className = sum.bad ? 'hint bad' : 'hint';
+    replace(sandboxState, sum.text);
+  };
+  const loadSandbox = (refresh: boolean) => {
+    recheck.disabled = true;
+    replace(sandboxState, 'Codex 샌드박스를 점검하는 중… (몇 초 걸립니다)');
+    api.call('codex.sandbox', refresh ? { refresh: true } : {}).then(showSandbox, (e: unknown) => {
+      recheck.disabled = false;
+      sandboxState.className = 'hint bad';
+      replace(sandboxState, errorText(e));
+    });
+  };
+  recheck.onclick = () => loadSandbox(true);
+  loadSandbox(false);
+  // Claude Code 스킬: 버튼은 바로 적용 (저장과 따로)
+  const skillState = h('p', { class: 'hint', id: 'hq-skill-state' }, 'Claude Code 스킬을 확인하는 중…');
+  const skillInstall = h('button', { class: 'btn', type: 'button', id: 'hq-skill-install' }, '설치') as HTMLButtonElement;
+  const skillRemove = h('button', { class: 'btn', type: 'button', id: 'hq-skill-uninstall' }, '제거') as HTMLButtonElement;
+  skillInstall.hidden = skillRemove.hidden = true;
+  const showSkill = (s: HqSkillStatus) => {
+    const sum = skillSummary(s);
+    skillState.className = sum.bad ? 'hint bad' : 'hint';
+    skillState.dataset.state = s.state;
+    replace(skillState, sum.text);
+    skillInstall.hidden = !sum.install;
+    if (sum.install) replace(skillInstall, sum.install);
+    skillRemove.hidden = !sum.uninstall;
+    skillInstall.disabled = skillRemove.disabled = false;
+  };
+  const skillCall = (method: 'skill.status' | 'skill.install' | 'skill.uninstall', done?: string) => {
+    skillInstall.disabled = skillRemove.disabled = true;
+    api.call(method, {}).then(
+      (s) => {
+        showSkill(s);
+        if (done) toast('info', done);
+      },
+      (e: unknown) => {
+        skillInstall.disabled = skillRemove.disabled = false;
+        skillState.className = 'hint bad';
+        replace(skillState, errorText(e));
+      },
+    );
+  };
+  skillInstall.onclick = () => skillCall('skill.install', 'Claude Code 스킬 "hq"를 설치했습니다. 새 세션부터 씁니다');
+  skillRemove.onclick = () => skillCall('skill.uninstall', 'Claude Code 스킬 "hq"를 제거했습니다');
+  skillCall('skill.status');
+  const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;
+  const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
+  const dlg = modal(
+    '길드 설정',
+    h(
+      'div',
+      { class: 'dialog-body' },
+      h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, '동시에 진행할 의뢰'), limit)),
+      h(
+        'p',
+        { class: 'hint' },
+        '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
+      ),
+      h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field' }, h('span', null, '사용 한도에 걸리면'), h('label', null, handoverOn, ' 다른 길드원이 이어받음'))),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field', id: 'owner-agents' }, h('span', null, '길드장이 직접 쓰는 길드원'), ...owners.map((o) => h('label', null, o.box, ` ${agentName(o.agent)}`)))),
+      h(
+        'p',
+        { class: 'hint' },
+        '담당이 사용 한도에 걸리면 한도가 풀리기를 기다리지 않고 다른 길드원이 같은 일을 새로 이어받습니다. 넘겨받은 길드원은 그 의뢰가 끝날 때까지 그 직무를 맡습니다. 구현한 길드원은 감정을 넘겨받지 않고, 감정사는 구현을 넘겨받지 않습니다. 넘겨받을 길드원이 없으면 지금처럼 여관에서 쉽니다. 길드장이 직접 쓰는 길드원은 사용률이 80% 아래일 때만 넘겨받아, 길드장이 쓸 몫을 남깁니다.',
+      ),
+      h('div', { class: 'fields', id: 'guild-branch' }, branch.el),
+      h('p', { class: 'hint' }, '거래처 설정에서 따로 정하지 않은 거래처는 이 규칙을 씁니다. 새로 붙이는 의뢰부터 적용되고, 설계 결재에서 이름을 고칠 수 있습니다.'),
+      h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, 'Codex 샌드박스'), sandbox, recheck)),
+      sandboxState,
+      h(
+        'p',
+        { class: 'hint' },
+        '대장장이(Codex)가 실행하는 명령을 가두는 방식입니다. MXC는 관리자 승인 없이 되고 Windows 11 24H2 이상이 필요합니다. elevated는 관리자 승인을 받아 한 번 설치해야 합니다. 둘 다 작업 폴더 밖에 쓰지 못하게 하고, 로그인 정보 같은 비밀 경로를 읽지 못하게 막습니다.',
+      ),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline', id: 'hq-skill' }, h('span', null, 'Claude Code 스킬'), skillInstall, skillRemove)),
+      skillState,
+      h(
+        'p',
+        { class: 'hint' },
+        'Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고, 결재를 기다리게 되면 알려 줍니다. 진행은 이 앱이 하고 결재는 언제나 이 앱에서 합니다. 새 세션부터 적용되고, HQ의 길드원은 쓰지 못하게 막혀 있습니다.',
+      ),
+    ),
+    h('div', { class: 'buttons' }, save, close),
+  );
+  close.onclick = () => dlg.close();
+  save.onclick = async () => {
+    const bad = branch.problem();
+    if (bad) {
+      toast('error', `브랜치 이름: ${bad}`);
+      return;
+    }
+    save.disabled = true;
+    try {
+      const r = await api.call('app.setConcurrency', { concurrency: limit.value ? Number(limit.value) : null });
+      const naming = branch.changed() ? await api.call('app.setBranchNaming', { naming: branch.read() ?? { prefix: 'ai', value: '', date: false } }) : null;
+      const handed = await api.call('app.setLimitHandover', { settings: { enabled: handoverOn.checked, ownerAgents: owners.filter((o) => o.box.checked).map((o) => o.agent) } });
+      let sandboxText = '';
+      if (sandboxView && sandbox.value !== sandboxView.setting) {
+        replace(save, '샌드박스 점검 중…');
+        const v = await api.call('codex.setSandbox', { setting: sandbox.value as CodexSandboxSetting });
+        if (v) {
+          sandboxText = ` · Codex 샌드박스: ${v.mode ?? '쓸 수 없음'}`;
+          if (!v.mode || v.mode === 'unelevated') toast('error', sandboxSummary(v).text);
+        }
+      }
+      dlg.close();
+      toast('info', `동시 진행: ${concurrencyText(r.concurrency)} · 한도 넘기기: ${handed.enabled ? '켬' : '끔'}${naming ? ` · 브랜치 이름: ${describeNaming(naming)}` : ''}${sandboxText}`);
+    } catch (e) {
+      toast('error', errorText(e));
+      replace(save, '저장');
+      save.disabled = false;
+    }
+  };
+}
+
+export async function openAgentsCheck(toast: Toast): Promise<void> {
+  const body = h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드원(에이전트 CLI) 상태를 확인하는 중…'));
+  const usageBox = h('div', { id: 'usage-box' }, h('p', { class: 'hint' }, '구독 사용량을 읽는 중…'));
+  const refresh = h('button', { class: 'btn small', type: 'button', id: 'usage-refresh', title: '세 길드원의 구독 사용량을 지금 다시 읽습니다 (토큰을 쓰지 않음)' }, '다시 확인') as HTMLButtonElement;
+  const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
+  const dlg = modal('길드원 상태', body, h('div', { class: 'buttons' }, close));
+  close.onclick = () => dlg.close();
+  const loadUsage = async (force: boolean) => {
+    refresh.disabled = true;
+    try {
+      const list = await api.call('agents.usage', force ? { refresh: true } : {});
+      setUsage(list);
+      replace(usageBox, usageTable(list));
+    } catch (e) {
+      replace(usageBox, h('p', { class: 'hint' }, `구독 사용량을 읽지 못했습니다: ${errorText(e)}`));
+    } finally {
+      refresh.disabled = false;
+    }
+  };
+  refresh.onclick = () => void loadUsage(true);
+  try {
+    const [list, info] = await Promise.all([api.call('agents.check', {}), api.call('app.info', {})]);
+    replace(
+      body,
+      h(
+        'table',
+        { class: 'grid' },
+        h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentName(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, icon(a.ok ? 'ok' : 'fail')), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
+      ),
+      h('div', { class: 'usage-head' }, h('h4', null, '구독 사용량'), refresh),
+      usageBox,
+      h('p', { class: 'hint' }, '직접 쓰는 Claude Code·Codex와 함께 쓰는 구독의 사용량입니다. 보여 주기만 하고 진행을 막지는 않습니다. 한도에 걸리면 길드원은 여관에서 쉬었다가 이어 갑니다.'),
+      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 길드원 모드' : ''}`),
+    );
+  } catch (e) {
+    toast('error', errorText(e));
+  }
+  await loadUsage(false);
+}
