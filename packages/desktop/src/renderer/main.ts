@@ -757,8 +757,16 @@ function loadTypical(projectId: string): void {
   );
 }
 
-/** 거래처의 의뢰가 끝나 보통 시간이 바뀌었을 수 있다: 다시 읽을 때까지 지금 값을 보이고, 그 거래처를 보고 있으면 바로 읽는다 */
+/**
+ * 거래처의 의뢰가 끝나 보통 시간이 바뀌었을 수 있다: 다시 읽을 때까지 지금 값을 보이고, 그 거래처를 보고 있으면 바로 읽는다.
+ * 제 의뢰가 모자라 모든 거래처로 센 거래처(scope all)도 이 의뢰를 셈에 넣으므로 함께
+ */
 function staleTypical(projectId: string): void {
+  for (const [id, had] of state.typical) if (id !== projectId && had.times.scope === 'all') staleOne(id);
+  staleOne(projectId);
+}
+
+function staleOne(projectId: string): void {
   state.typicalRev.set(projectId, (state.typicalRev.get(projectId) ?? 0) + 1);
   const had = state.typical.get(projectId);
   if (had) had.at = 0;
