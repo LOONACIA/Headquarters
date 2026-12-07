@@ -1,6 +1,6 @@
 // 기록 한 줄: 엔진의 영어 값(결과, 결재, 개발 서버 상태)을 한국어로 보여 준다
 import { describe as group, expect, it } from 'vitest';
-import { describe, describeStored, josa, particle, waitedText } from '../src/shared/labels.js';
+import { describe, describeStored, josa, particle, stepOfRound, waitedText } from '../src/shared/labels.js';
 import type { HqEvent } from '@hq/core';
 
 group('기록 문구', () => {
@@ -46,5 +46,16 @@ group('결재 기다린 시간', () => {
     expect(waitedText(60 * min)).toBe('1시간째');
     expect(waitedText(7 * 60 * min + 30 * min)).toBe('7시간째');
     expect(waitedText(49 * 60 * min)).toBe('2일째');
+  });
+});
+
+group('나눈 의뢰의 회차가 몇째 단계인지', () => {
+  it('앞 단계가 합격한 회차 다음부터 그 단계가 합격한 회차까지', () => {
+    // 1단계는 2회차에 합격(1회차 불합격), 2단계는 3회차, 3단계는 아직
+    const steps = [{ passedRound: 2 }, { passedRound: 3 }, { passedRound: null }];
+    expect([1, 2, 3, 4, 5].map((r) => stepOfRound(steps, r))).toEqual([1, 1, 2, 3, 3]);
+  });
+  it('모든 단계가 합격한 뒤의 회차는 null', () => {
+    expect(stepOfRound([{ passedRound: 1 }, { passedRound: 2 }], 3)).toBeNull();
   });
 });

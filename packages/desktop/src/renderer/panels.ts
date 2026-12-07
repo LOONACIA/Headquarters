@@ -1,7 +1,7 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone, stepOfRound } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
@@ -842,8 +842,18 @@ function span(start: string, end: string | null): string {
   return duration(Date.parse(end) - Date.parse(start));
 }
 
+/** 나눈 의뢰에서 단계마다 되풀이하는 일 */
+const PER_STEP = new Set(['implement', 'checks', 'verify']);
+
 export function stagesTab(d: RunDetail): HTMLElement {
   const tokens = (n: number | null) => (n === null ? '-' : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  // 나눈 의뢰: 구현·시험·감정의 회차는 단계마다 이어 세므로 몇째 단계의 것인지 함께 (회차 2가 다시 한 것이 아니라 둘째 단계일 수 있다)
+  const stepped = d.run.stepCount > 1;
+  const stepCell = (kind: string, round: number) => {
+    if (!PER_STEP.has(kind)) return h('td', null, '');
+    const k = stepOfRound(d.run.steps, round);
+    return h('td', { title: k === null ? '모든 단계가 합격한 뒤 (최종 결재에서 고쳐 오게 함)' : '' }, k === null ? '뒤' : `${k}/${d.run.stepCount}`);
+  };
   return h(
     'div',
     null,
@@ -851,7 +861,7 @@ export function stagesTab(d: RunDetail): HTMLElement {
     h(
       'table',
       { class: 'grid' },
-      h('thead', null, h('tr', null, ['단계', '회차', '상태', '결과', '시간', '시작'].map((x) => h('th', null, x)))),
+      h('thead', null, h('tr', null, ['단계', ...(stepped ? ['나눈 단계'] : []), '회차', '상태', '결과', '시간', '시작'].map((x) => h('th', null, x)))),
       h(
         'tbody',
         null,
@@ -860,6 +870,7 @@ export function stagesTab(d: RunDetail): HTMLElement {
             'tr',
             { class: `st-${s.status}`, title: s.detail ?? '' },
             h('td', null, STAGE_TEXT[s.kind]),
+            stepped ? stepCell(s.kind, s.round) : null,
             h('td', null, String(s.round)),
             h('td', null, resultText(s.status)),
             h('td', { title: s.outcome ?? '' }, resultText(s.outcome)),

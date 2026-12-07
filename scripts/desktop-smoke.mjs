@@ -666,6 +666,21 @@ lint=node -e "process.exit(0)"`);
   await page.waitForSelector('dialog', { state: 'detached' });
   await page.waitForFunction(() => document.querySelector('.run-card.selected')?.textContent?.includes('내용을 빠뜨리는'));
   check('장부: 줄을 누르면 그 의뢰로 감', true);
+  // 나눈 의뢰의 단계 탭: 구현·시험·감정 회차가 몇째 단계의 것인지 (회차 2는 다시 한 것이 아니라 둘째 단계)
+  await page.fill('.run-search', '둘로 나눌');
+  await page.locator('.run-list .run-card', { hasText: '둘로 나눌' }).click();
+  await page.waitForFunction(() => document.querySelector('.detail-head .goal')?.textContent?.includes('둘로 나눌'), null, { timeout: 5_000 });
+  await page.click('.tab[data-tab="stages"]');
+  await page.waitForSelector('.tab-body table.grid th');
+  const stepCol = await page.evaluate(() => {
+    const table = document.querySelector('.tab-body table.grid');
+    const heads = [...table.querySelectorAll('th')].map((th) => th.textContent);
+    const at = heads.indexOf('나눈 단계');
+    return [...table.querySelectorAll('tbody tr')].map((tr) => `${tr.children[0]?.textContent}:${at < 0 ? '?' : tr.children[at]?.textContent}`);
+  });
+  check('단계 탭: 나눈 의뢰는 구현·시험·감정이 몇째 단계의 것인지', stepCol.includes('구현:1/2') && stepCol.includes('구현:2/2') && stepCol.some((x) => x.startsWith('설계:') && x.endsWith(':')), stepCol.join(' '));
+  await page.focus('.run-search');
+  await page.keyboard.press('Escape');
   // 모든 거래처로 바꿔 열면 줄마다 거래처 이름 (한 거래처만 볼 때는 제목에 있으니 칸을 빼 둠)
   await page.selectOption('.side-filter select', '');
   await page.click('#ledger');

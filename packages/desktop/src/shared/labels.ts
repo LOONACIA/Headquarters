@@ -54,6 +54,18 @@ export const resultText = (v: string | null | undefined): string => (v ? (RESULT
 
 export const GATE_TEXT: Record<GateKind, string> = { design: '설계 결재', final: '최종 결재', escalation: '길드장 호출' };
 
+/**
+ * 나눈 의뢰에서 구현·시험·감정 회차가 몇째 단계의 것인지 (1부터). 단계 k는 앞 단계가 합격한 회차 다음부터 그 단계가 합격한 회차까지.
+ * 아직 합격하지 않은 단계는 그 뒤 회차를 모두 맡는다. 모든 단계가 합격한 뒤의 회차(최종 결재에서 고쳐 오게 함)는 null
+ */
+export function stepOfRound(steps: readonly { passedRound: number | null }[], round: number): number | null {
+  for (let i = 0; i < steps.length; i++) {
+    const passed = steps[i]!.passedRound;
+    if (passed === null || round <= passed) return i + 1;
+  }
+  return null;
+}
+
 export const STAGE_TEXT: Record<StageKind, string> = {
   prepare: '준비',
   design: '설계',
