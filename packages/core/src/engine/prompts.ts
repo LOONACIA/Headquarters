@@ -2,6 +2,7 @@
 import { COMMIT_HOOK_CHECK } from '../checks.js';
 import type { CheckConfig, Criterion, DesignOutput, StepPlan, VerifyResult } from '../schemas.js';
 import { criteriaOfStep, stepOf } from '../steps.js';
+import { ARTIFACTS_ENV, type CollectedArtifacts } from './artifacts.js';
 
 export interface Guideline {
   file: string;
@@ -25,6 +26,7 @@ function guidelinesSection(guidelines: readonly Guideline[]): string {
 function checksSection(checks: readonly CheckConfig[], baselineFailures: readonly BaselineFailure[] = []): string {
   if (checks.length === 0) return '## 정해진 검사\n\n(등록된 검사 없음)\n\n';
   let s = `## 정해진 검사\n\n앱이 구현 뒤에 아래 명령을 실행해 통과 여부를 확인합니다.\n\n${checks.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}\n\n`;
+  s += `${ARTIFACT_NOTE}\n\n`;
   const known = baselineFailures.filter((b) => b.failures.length || b.unparsed);
   if (known.length) {
     s += `### 작업 전부터 실패하던 항목 (기준선)\n\n아래는 구현 전 base 커밋에서 이미 실패하던 항목입니다. 앱은 새로 생긴 실패만 결함으로 봅니다. 명세에 없으면 고치지 마세요.\n\n`;
@@ -33,6 +35,9 @@ function checksSection(checks: readonly CheckConfig[], baselineFailures: readonl
   }
   return s;
 }
+
+/** 검사 산출물 폴더 (설계 7.3절): 설계·구현 담당에게 사실만 알린다. 쓸지는 명세가 정한다 */
+const ARTIFACT_NOTE = `앱은 이 검사를 돌릴 때만 환경 변수 \`${ARTIFACTS_ENV}\`로 빈 폴더를 줍니다. 검사가 거기 남긴 그림(PNG·JPEG)은 검증 담당과 의뢰한 사람이 열어 봅니다. 구현 담당이 샌드박스에서 직접 돌릴 때는 이 변수가 없으니, 테스트는 변수가 있을 때만 파일을 남기세요. 저장소 안에 산출물을 쓰지 마세요.`;
 
 /** 화면 말풍선에 그대로 보이므로, 진행 중에 남기는 말도 한국어로 */
 export const PROGRESS_LANGUAGE = '작업하면서 남기는 짧은 진행 설명과 마지막 요약은 한국어로 쓰세요.';
@@ -189,6 +194,7 @@ ${SPLIT_GUIDE}
 - criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나. step은 그 기준을 확인할 단계 번호(1부터, 나누지 않으면 모두 1). 나누면 단계마다 기준이 하나 이상 있어야 합니다.
 ${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
 ` : ''}${i.appWindow ? `- 검증 담당은 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
+` : ''}${i.checks.length ? `- 결과가 그림(렌더, 차트, 이미지 처리 등)이라 숫자만으로는 맞는지 알기 어려우면, 정해진 검사의 테스트가 \`${ARTIFACTS_ENV}\` 폴더에 그림을 남기게 명세하세요(파일 이름까지). 그 그림으로 확인할 기준은 review로 쓰고, 기준에 파일 이름과 그림에서 볼 것을 적으세요(예: "\`sphere-front.png\`에서 구가 원으로 보이고 극점이 위아래에 있다"). 숫자로 확인할 수 있는 것은 그대로 test 기준으로 쓰세요.
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
 - commit: 이 의뢰가 저장소에 남길 커밋의 형식. ${i.recentCommits?.subjects.length ? '위 최근 커밋 제목의 관례(형식, 언어, type·scope 쓰는 법)를 따르세요. 관례가 뚜렷하지 않으면' : '관례를 알 수 없으니'} \`type(scope): 한국어 메시지\` 형식을 쓰세요(type은 feat, fix, docs, refactor, test, chore 가운데 하나). 몇 번째 구현·검증인지(회차)나 의뢰 번호는 넣지 마세요.
   - title: 이 의뢰 전체를 나타내는 커밋 제목 한 줄. 머지 커밋과 PR 제목으로 씁니다.
@@ -502,6 +508,8 @@ export interface VerifyPromptInput {
   guildRequests?: readonly string[];
   /** 데스크톱 앱 첫 화면 (앱이 띄워 찍음). 찍지 못했으면 error */
   appWindow?: AppWindowContext;
+  /** 이번 회차의 정해진 검사가 산출물 폴더에 남긴 파일 (설계 7.3절) */
+  artifacts?: CollectedArtifacts;
   /** 단계로 나눈 의뢰: 이번에 판정할 단계 (설계 3.3절). criteria는 이번 단계의 기준이고 diff는 이번 단계의 변경이다 */
   step?: StepContext;
   /** 앞 단계에서 합격한 E2E를 앱이 다시 돌렸더니 실패한 기준 (criteria에 더해져 있음) */
@@ -509,6 +517,26 @@ export interface VerifyPromptInput {
 }
 
 export type AppWindowContext = { command: string } & ({ file: string; title: string; width: number; height: number; blank: boolean } | { error: string });
+
+const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))}KB`;
+
+/**
+ * 검사 산출물 (설계 7.3절). 명세가 산출물을 말하는데(expected) 아무것도 없으면 그것도 알린다:
+ * 그림 기준을 코드만 보고 합격시키지 않게
+ */
+function artifactsSection(a: CollectedArtifacts | undefined, expected: boolean): string {
+  if (!a) {
+    return expected ? `## 검사가 남긴 산출물\n\n앱이 정해진 검사를 돌릴 때 \`${ARTIFACTS_ENV}\`로 준 폴더에 검사가 아무 파일도 남기지 않았습니다. 산출물(그림)로 확인하는 기준은 확인할 그림이 없으니 fail(implementation)로 판정하세요.\n\n` : '';
+  }
+  const list = (fs: readonly { file: string; name: string; bytes: number }[]) => fs.map((f) => `- ${f.file} (${f.name}, ${kb(f.bytes)})`).join('\n');
+  const parts = [`앱이 정해진 검사를 돌릴 때 \`${ARTIFACTS_ENV}\`로 준 폴더(${a.dir})에 검사가 남긴 파일입니다.`];
+  if (a.images.length) parts.push(`그림:\n${list(a.images)}`);
+  if (a.moreImages) parts.push(`(그림이 많아 ${a.moreImages}개는 목록에서 뺐습니다. 필요하면 폴더에서 직접 여세요.)`);
+  if (a.tooLarge.length) parts.push(`너무 커서 뺀 그림: ${a.tooLarge.map((f) => `${f.name} (${kb(f.bytes)})`).join(', ')}`);
+  if (a.others.length) parts.push(`그 밖의 파일 (필요하면 읽으세요):\n${list(a.others)}${a.moreOthers ? `\n(외 ${a.moreOthers}개)` : ''}`);
+  parts.push('산출물(그림)로 확인하는 기준은 코드만 보지 말고 그 그림을 열어 보고 판정하세요. 근거로 쓰면 evidence에 그림 경로를 넣으세요. 기준이 말하는 그림이 없으면 구현이 명세대로 남기지 않은 것이니 fail(implementation)로 판정하세요.');
+  return `## 검사가 남긴 산출물\n\n${parts.join('\n\n')}\n\n`;
+}
 
 function appWindowSection(w: AppWindowContext | undefined): string {
   if (!w) return '';
@@ -597,7 +625,7 @@ ${prior}${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
-${blocked}${appWindowSection(i.appWindow)}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, \`.headquarters/\`와 lockfile 제외)
+${blocked}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, \`.headquarters/\`와 lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}
@@ -619,7 +647,7 @@ const VERDICT_RULES = `- 완료 기준마다 결과를 하나씩 내세요. 모�
 - verdict: pass(만족) | fail(만족하지 않음) | blocked(판단할 수 없음. 이유를 reason에 적음)
 - defect: fail일 때 implementation(구현이 명세와 다름) 또는 spec(명세 자체가 잘못되었거나 모순되어 구현으로는 고칠 수 없음). pass와 blocked는 none.
 - test 기준: 기준을 실제로 검증하는 테스트가 있는지, 정해진 검사가 통과했는지 확인하세요.
-- review 기준: 코드를 읽고 판단하세요.`;
+- review 기준: 코드를 읽고 판단하세요. 기준이 검사 산출물(그림)을 말하면 그 그림을 열어 보고 판단하세요.`;
 
 /**
  * 검증 담당의 손: 쓰기는 어느 에이전트든 막혀 있지만 명령은 다르다.

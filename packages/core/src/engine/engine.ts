@@ -62,7 +62,8 @@ import {
   type VerifyOutput,
   type VerifyResult,
 } from '../schemas.js';
-import { runShellCommand } from '../shell.js';
+import { runShellCommand, shellEnv } from '../shell.js';
+import { ARTIFACTS_ENV, collectArtifacts } from './artifacts.js';
 import { riskyFiles } from '../risky.js';
 import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, StepProgress, Store } from '../store.js';
 import { criteriaOfStep, firstChangedStep, stepCountOf, stepOf, stepProblem } from '../steps.js';
@@ -1325,7 +1326,7 @@ export class Engine {
     return baseline.filter((b) => b.exitCode !== 0 || b.timedOut).map((b) => ({ name: b.name, failures: b.failures, unparsed: !b.parsed }));
   }
 
-  async #runCheck(run: Run, name: string, command: string, logName: string, signal: AbortSignal | undefined): Promise<CheckOutcome | 'cancelled'> {
+  async #runCheck(run: Run, name: string, command: string, logName: string, signal: AbortSignal | undefined, env?: Record<string, string>): Promise<CheckOutcome | 'cancelled'> {
     const wt = this.#worktree(run);
     const r = await runShellCommand({
       command,
@@ -1333,6 +1334,7 @@ export class Engine {
       logFile: path.join(this.paths.run(run.id).checks, logName),
       timeoutMs: run.config.timeouts.checkSec * 1000,
       ...(signal ? { signal } : {}),
+      ...(env ? { env } : {}),
     });
     if (r.cancelled) return 'cancelled';
     const full = existsSync(r.logFile) ? readTail(r.logFile, CHECK_LOG_SCAN_BYTES) : r.tail;
@@ -1426,8 +1428,12 @@ export class Engine {
       });
       this.emit(run.id, { type: 'check.result', name: COMMIT_HOOK_CHECK, passed: false, exitCode: hook.exitCode, durationMs: hook.durationMs, newFailures: 1 });
     }
+    // 검사 산출물 (설계 7.3절): 검사 단계마다 빈 폴더. 감정 담당과 길드장이 거기 남은 그림을 본다
+    const artifactsDir = this.paths.run(run.id).artifacts(stage.id);
+    mkdirSync(artifactsDir, { recursive: true });
+    const checkEnv = { ...shellEnv(), [ARTIFACTS_ENV]: artifactsDir };
     for (const c of run.config.checks) {
-      const o = await this.#runCheck(run, c.name, c.command, `a${round}-${c.name}.log`, signal);
+      const o = await this.#runCheck(run, c.name, c.command, `a${round}-${c.name}.log`, signal, checkEnv);
       if (o === 'cancelled') return this.#interrupted(run, stage);
       const v = judgeCheck(o, baseline?.find((b) => b.name === c.name));
       results.push({ ...v, tail: trimTail(v.tail, RETRY_TAIL_CHARS) });
@@ -1481,7 +1487,9 @@ export class Engine {
     const stage = this.#startStage(run, 'verify', round, 'verify');
     const wt = this.#worktree(run);
     const spec = this.#approvedSpec(run);
-    const checks = (this.store.lastSucceededStage(run.id, 'checks', run.implAttempt)?.output as CheckVerdict[] | undefined) ?? [];
+    const checksStage = this.store.lastSucceededStage(run.id, 'checks', run.implAttempt);
+    const checks = (checksStage?.output as CheckVerdict[] | undefined) ?? [];
+    const artifacts = checksStage ? collectArtifacts(this.paths.run(run.id).artifacts(checksStage.id)) : null;
     const previouslyBlocked = run.stageInput.verify?.blocked ?? [];
     // 최종 결재에서 고쳐 오게 한 요청: 감정사가 명세 밖 변경으로 오해하지 않게, 요청대로 고쳐졌는지도 보게
     const guildRequests = this.store.decisionsOf(run.id, 'final').flatMap((d) => {
@@ -1503,6 +1511,7 @@ export class Engine {
       ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
       ...(guildRequests.length ? { guildRequests } : {}),
       ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
+      ...(artifacts ? { artifacts } : {}),
     };
     // 데스크톱 앱: 감정 전에 첫 창을 찍어 감정사에게 준다
     const shot = await this.#captureWindow(run, stage, signal);
@@ -1550,6 +1559,7 @@ export class Engine {
       results,
       ...(v.e2e ? { e2e: v.e2e } : {}),
       ...(shot ? { window: shot.report } : {}),
+      ...(artifacts ? { artifacts: this.#artifactsReport(run, artifacts) } : {}),
       notes: v.data.notes,
       integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles: v.verifierModifiedFiles },
       verifier: { agent: run.config.roles.verify, model: v.model },
@@ -1695,6 +1705,19 @@ export class Engine {
       this.emit(run.id, { type: 'app.window', state: 'failed', command: app.command, detail: oneLine(error, 300) });
       return { context: { command: app.command, error }, report: { command: app.command, log: rel(logFile), error } };
     }
+  }
+
+  /** 감정서의 산출물 (결재 화면이 그림을 연다). 경로는 의뢰 폴더 기준 */
+  #artifactsReport(run: Run, a: NonNullable<ReturnType<typeof collectArtifacts>>) {
+    const root = this.paths.run(run.id).root;
+    const rel = (f: string) => path.relative(root, f).replaceAll('\\', '/');
+    return {
+      dir: rel(a.dir),
+      images: a.images.map((f) => ({ file: rel(f.file), name: f.name, bytes: f.bytes })),
+      ...(a.moreImages ? { moreImages: a.moreImages } : {}),
+      ...(a.tooLarge.length ? { tooLarge: a.tooLarge.map((f) => f.name) } : {}),
+      ...(a.others.length ? { others: a.others.map((f) => f.name) } : {}),
+    };
   }
 
   /** 리뷰만: 한 번 호출로 판정 */

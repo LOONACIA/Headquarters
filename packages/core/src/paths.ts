@@ -26,6 +26,8 @@ export interface RunPaths {
   e2e: (round: number) => string;
   /** 검증자가 worktree에 남긴 추적되지 않는 파일을 옮겨 두는 곳 */
   evidence: (round: number) => string;
+  /** 정해진 검사(단계 하나)가 남긴 산출물 (설계 7.3절) */
+  artifacts: (stageId: number) => string;
 }
 
 export interface AppPaths {
@@ -62,6 +64,7 @@ export function appPaths(root: string = appDataRoot(), options: { worktreeRoot?:
         checks: path.join(r, 'checks'),
         e2e: (round) => path.join(r, 'e2e', `round-${round}`),
         evidence: (round) => path.join(r, 'evidence', `round-${round}`),
+        artifacts: (stageId) => path.join(r, 'artifacts', `checks-s${stageId}`),
       };
     },
   };

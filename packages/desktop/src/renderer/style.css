@@ -1877,6 +1877,9 @@ pre.error {
   padding-bottom: 8px;
   border-bottom: 2px dotted var(--line);
 }
+.artifact {
+  margin: 8px 0;
+}
 .console-errors {
   margin-top: 4px;
   font-size: 12px;

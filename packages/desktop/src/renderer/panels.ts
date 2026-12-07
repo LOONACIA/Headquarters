@@ -593,6 +593,8 @@ interface ReportLike {
   results?: VerifyResult[];
   /** 데스크톱 앱 첫 화면 (감정 전에 앱이 띄워 찍음) */
   window?: { command: string; screenshot?: string; title?: string; width?: number; height?: number; blank?: boolean; error?: string };
+  /** 정해진 검사가 산출물 폴더에 남긴 파일 (감정사도 같은 그림을 봄) */
+  artifacts?: { dir: string; images: { file: string; name: string; bytes: number }[]; moreImages?: number; tooLarge?: string[]; others?: string[] };
   e2e?: {
     url?: string;
     tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number; consoleErrorTexts?: string[] }[];
@@ -707,6 +709,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       ? h('details', { class: 'results-fold' }, h('summary', null, `기준별 결과 ${results.length}개 (모두 합격)`), resultsList(results, false))
       : resultsList(results, false),
     appWindowBox(r.window, runId),
+    artifactsBox(r.artifacts, runId, o.compact),
     r.e2e?.tests.length
       ? h(
           'details',
@@ -780,6 +783,27 @@ function appWindowBox(w: ReportLike['window'], runId: string): HTMLElement | nul
     h('summary', null, `앱 첫 화면 · ${w.title ? `"${w.title}" ` : ''}${w.width}×${w.height}${w.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : ''}`),
     screenshot(runId, w.screenshot),
     h('p', { class: 'hint', title: w.command }, '감정 전에 앱을 띄운 직후의 화면입니다 (조작 없음). 감정사도 같은 그림을 봤습니다. 눌러서 크게 보기'),
+  );
+}
+
+/**
+ * 검사 산출물: 정해진 검사가 남긴 그림 (감정사가 본 것과 같은 그림).
+ * 결재 패널에서는 그림이 적을 때만 펼쳐 둔다 (많으면 결재 버튼이 멀리 밀림)
+ */
+function artifactsBox(a: ReportLike['artifacts'], runId: string, compact = false): HTMLElement | null {
+  if (!a || (!a.images.length && !a.others?.length && !a.tooLarge?.length)) return null;
+  const more = [
+    a.moreImages ? `그림 ${a.moreImages}개 더` : '',
+    a.tooLarge?.length ? `너무 커서 뺀 그림 ${a.tooLarge.join(', ')}` : '',
+    a.others?.length ? `그 밖의 파일 ${a.others.join(', ')}` : '',
+  ].filter(Boolean);
+  return h(
+    'details',
+    { class: 'artifacts', open: !compact || a.images.length <= 4 },
+    h('summary', null, `검사 산출물 · 그림 ${a.images.length}개`),
+    a.images.map((f) => h('div', { class: 'artifact' }, h('div', { class: 'mono hint' }, f.name), screenshot(runId, f.file))),
+    more.length ? h('p', { class: 'hint', title: a.dir }, `${more.join(' · ')} (의뢰 폴더의 ${a.dir})`) : null,
+    h('p', { class: 'hint' }, '정해진 검사가 남긴 파일입니다. 감정사도 같은 그림을 봤습니다. 눌러서 크게 보기'),
   );
 }
 
