@@ -31,7 +31,7 @@ describe('데스크톱 백엔드의 거래처 지우기', { timeout: 60_000 }, (
     await service.driver.whenIdle();
     expect((await service.call('runs.get', { runId: run.id })).gateView?.gate).toBe('design');
 
-    await expect(service.call('projects.remove', { id: project.id })).rejects.toThrow(/끝나지 않은 의뢰 1건/);
+    await expect(service.call('projects.remove', { id: project.id })).rejects.toThrow(/끝나지 않은 실행 1건/);
     expect(await service.call('projects.list', {})).toHaveLength(1);
 
     await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'cancel' } });

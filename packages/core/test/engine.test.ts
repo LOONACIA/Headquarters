@@ -18,7 +18,7 @@ describe('엔진 정상 경로', () => {
 
     expect(h.codex.requests).toHaveLength(2);
     expect(h.codex.requests[1]?.resumeSessionId).toBe('codex-session-1');
-    expect(h.codex.requests[1]?.prompt).toContain('## 고쳐야 할 문제: 길드장의 수정 요청');
+    expect(h.codex.requests[1]?.prompt).toContain('## 고쳐야 할 문제: 사람의 수정 요청');
     expect(h.codex.requests[1]?.prompt).toContain('> 목록 마지막 열이 잘립니다.\n> 열 너비를 줄여 주세요');
     expect(h.agy.requests).toHaveLength(2);
     // 감정사가 명세 밖 변경으로 오해하지 않게 요청을 알려 준다 (첫 감정에는 없음)
@@ -137,7 +137,7 @@ describe('엔진 정상 경로', () => {
     expect(done?.runDir).toMatch(/^\.headquarters\/runs\/\d{8}-item-count$/);
     const log = git(repo, 'log', '--topo-order', '--format=%s', 'main');
     // 커밋 형식은 설계 담당이 정한 것 (결정 47): 머지는 의뢰 제목, 구현은 구현 담당이 쓴 제목, 기록은 앞머리 + 의뢰 이름 + 담긴 것
-    expect(log.split('\n')).toEqual(['feat(cart): 장바구니 상품 개수', 'chore(hq): 장바구니 상품 개수 감정 보고서', 'feat(cart): itemCount 추가', 'chore(hq): 장바구니 상품 개수 의뢰서와 완료 기준', 'initial']);
+    expect(log.split('\n')).toEqual(['feat(cart): 장바구니 상품 개수', 'chore(hq): 장바구니 상품 개수 검증 보고서', 'feat(cart): itemCount 추가', 'chore(hq): 장바구니 상품 개수 명세와 완료 기준', 'initial']);
     expect(git(repo, 'rev-list', '--parents', '-n', '1', 'main').split(' ')).toHaveLength(3);
     // 회차는 넣지 않는다. 끝 표기는 의뢰 번호와 그 일을 한 에이전트 (감정 담당 Antigravity는 공식 표기가 없어 붙지 않음)
     const message = (ref: string) => git(repo, 'log', '-1', '--format=%B', ref);
@@ -147,9 +147,9 @@ describe('엔진 정상 경로', () => {
       `feat(cart): 장바구니 상품 개수\n\n목표: 장바구니에 전체 수량을 세는 itemCount를 추가해 줘\n\n- feat(cart): itemCount 추가\n\n기록: ${done?.runDir}/\n\nHeadquarters-Run: ${run.id}\n${claude}\n${codex}`,
     );
     // 기록 커밋에는 담긴 것만 적고 승인·판정은 적지 않는다
-    expect(message('main^2')).toBe(`chore(hq): 장바구니 상품 개수 감정 보고서\n\nHeadquarters-Run: ${run.id}`);
+    expect(message('main^2')).toBe(`chore(hq): 장바구니 상품 개수 검증 보고서\n\nHeadquarters-Run: ${run.id}`);
     expect(message('main^2~1')).toBe(`feat(cart): itemCount 추가\n\n장바구니 전체 수량을 돌려주는 itemCount를 추가했습니다.\n\nHeadquarters-Run: ${run.id}\n${codex}`);
-    expect(message('main^2~2')).toBe(`chore(hq): 장바구니 상품 개수 의뢰서와 완료 기준\n\nHeadquarters-Run: ${run.id}\n${claude}`);
+    expect(message('main^2~2')).toBe(`chore(hq): 장바구니 상품 개수 명세와 완료 기준\n\nHeadquarters-Run: ${run.id}\n${claude}`);
     expect(git(repo, 'log', '--format=%(trailers:key=Headquarters-Run,valueonly)', 'main^1..main').split('\n').filter(Boolean)).toEqual(Array(4).fill(run.id));
     const runDir = path.join(repo, done?.runDir as string);
     expect(readFileSync(path.join(runDir, 'spec.md'), 'utf8')).toContain('itemCount');

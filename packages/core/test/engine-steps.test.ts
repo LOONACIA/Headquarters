@@ -181,7 +181,7 @@ describe('단계로 나눈 의뢰', { timeout: 30_000 }, () => {
     expect(await h.engine.advance(id)).toMatchObject({ status: 'awaiting_design_approval', gate: 'design' });
     // 설계 담당에게: 합격한 단계는 잠김
     expect(h.claude.requests[1]?.prompt).toContain('### 합격한 단계 (잠김)');
-    expect(h.claude.requests[1]?.prompt).toContain('이미 구현되어 감정에 합격한 단계: 단계 1.');
+    expect(h.claude.requests[1]?.prompt).toContain('이미 구현되어 검증에 합격한 단계: 단계 1.');
     // 설계 결재: 합격한 단계 1은 그대로, 단계 2부터
     expect(h.engine.designForGate(id)?.lock).toEqual({ passed: 1, restart: 2 });
 

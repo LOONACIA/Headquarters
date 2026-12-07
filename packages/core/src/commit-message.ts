@@ -51,7 +51,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 
 /** 설계 결과에 형식이 없을 때 (이 기능 전에 만든 의뢰, 설계 담당이 규칙에 맞지 않게 답함) */
 export function defaultCommitStyle(title: string): CommitStyle {
-  return { title: commitTitle(title) || '의뢰 결과', recordPrefix: DEFAULT_RECORD_PREFIX, language: 'ko', guide: DEFAULT_COMMIT_GUIDE };
+  return { title: commitTitle(title) || '작업 결과', recordPrefix: DEFAULT_RECORD_PREFIX, language: 'ko', guide: DEFAULT_COMMIT_GUIDE };
 }
 
 /** 한 줄 제목: 첫 줄만, 공백을 정리하고 길면 자른다 */
@@ -101,11 +101,11 @@ export function recordTitle(style: Pick<CommitStyle, 'title' | 'recordPrefix' | 
     r.kind === 'spec'
       ? en
         ? `${r.revised ? 'revised ' : ''}spec and acceptance criteria (${name})`
-        : `${name} 의뢰서와 완료 기준${r.revised ? ' 수정' : ''}`
+        : `${name} 명세와 완료 기준${r.revised ? ' 수정' : ''}`
       : r.kind === 'verify'
         ? en
           ? `verification report (${name})`
-          : `${name} 감정 보고서`
+          : `${name} 검증 보고서`
         : en
           ? `merge ${r.branch}`
           : `${r.branch} 합치기`;

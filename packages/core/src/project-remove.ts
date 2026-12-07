@@ -23,11 +23,11 @@ export function projectRemovalBlockers(store: Store, projectId: string): Run[] {
 
 export function removeProject(store: Store, paths: AppPaths, projectId: string): ProjectRemoval {
   const project = store.getProject(projectId);
-  if (!project) throw new Error(`없는 거래처입니다: ${projectId}`);
+  if (!project) throw new Error(`없는 프로젝트입니다: ${projectId}`);
   const blockers = projectRemovalBlockers(store, projectId);
   if (blockers.length) {
     const ids = blockers.slice(0, 5).map((r) => r.id).join(', ');
-    throw new Error(`끝나지 않은 의뢰 ${blockers.length}건이 있어 지울 수 없습니다 (${ids}${blockers.length > 5 ? ' …' : ''}). 철회하거나 끝낸 뒤에 지우세요`);
+    throw new Error(`끝나지 않은 실행 ${blockers.length}건이 있어 지울 수 없습니다 (${ids}${blockers.length > 5 ? ' …' : ''}). 취소하거나 끝낸 뒤에 지우세요`);
   }
   const runs = store.listRuns({ projectId, limit: 100_000 });
   const warnings: string[] = [];
@@ -46,7 +46,7 @@ export function removeProject(store: Store, paths: AppPaths, projectId: string):
       // 의뢰 폴더(프롬프트, 길드원 기록, 감정 증거)에는 링크가 없다. rmSync는 링크를 따라가지 않는다
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch (e) {
-      warnings.push(`의뢰 폴더를 지우지 못함 ${dir}: ${e instanceof Error ? e.message : String(e)}`);
+      warnings.push(`실행 폴더를 지우지 못함 ${dir}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   // 비어 있는 거래처 작업 사본 폴더

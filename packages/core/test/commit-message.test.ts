@@ -25,16 +25,16 @@ const EN = { title: 'feat(cart): add item count', recordPrefix: 'chore(hq): ', l
 
 describe('커밋 메시지 조립', () => {
   it('기록 커밋 제목: 앞머리 + 의뢰 이름 + 담긴 것. 승인·판정·회차는 없음', () => {
-    expect(recordTitle(KO, { kind: 'spec', revised: false })).toBe('chore(hq): 현황판 수업별 출석률 표시 의뢰서와 완료 기준');
-    expect(recordTitle(KO, { kind: 'spec', revised: true })).toBe('chore(hq): 현황판 수업별 출석률 표시 의뢰서와 완료 기준 수정');
-    expect(recordTitle(KO, { kind: 'verify' })).toBe('chore(hq): 현황판 수업별 출석률 표시 감정 보고서');
+    expect(recordTitle(KO, { kind: 'spec', revised: false })).toBe('chore(hq): 현황판 수업별 출석률 표시 명세와 완료 기준');
+    expect(recordTitle(KO, { kind: 'spec', revised: true })).toBe('chore(hq): 현황판 수업별 출석률 표시 명세와 완료 기준 수정');
+    expect(recordTitle(KO, { kind: 'verify' })).toBe('chore(hq): 현황판 수업별 출석률 표시 검증 보고서');
     expect(recordTitle(KO, { kind: 'sync', branch: 'main' })).toBe('chore(hq): main 합치기');
     expect(recordTitle(EN, { kind: 'spec', revised: false })).toBe('chore(hq): spec and acceptance criteria (add item count)');
     expect(recordTitle(EN, { kind: 'spec', revised: true })).toBe('chore(hq): revised spec and acceptance criteria (add item count)');
     expect(recordTitle(EN, { kind: 'verify' })).toBe('chore(hq): verification report (add item count)');
     expect(recordTitle(EN, { kind: 'sync', branch: 'develop' })).toBe('chore(hq): merge develop');
     // 다른 관례의 앞머리와 제목, 앞머리 없음, 여러 줄로 온 앞머리
-    expect(recordTitle({ title: '공개 페이지: 모바일 대응', recordPrefix: '의뢰 기록:', language: 'ko' }, { kind: 'verify' })).toBe('의뢰 기록: 공개 페이지: 모바일 대응 감정 보고서');
+    expect(recordTitle({ title: '공개 페이지: 모바일 대응', recordPrefix: '의뢰 기록:', language: 'ko' }, { kind: 'verify' })).toBe('의뢰 기록: 공개 페이지: 모바일 대응 검증 보고서');
     expect(recordTitle({ ...KO, recordPrefix: '  ' }, { kind: 'sync', branch: 'main' })).toBe('main 합치기');
     expect(recordTitle({ ...KO, recordPrefix: 'chore(hq):\n무시' }, { kind: 'sync', branch: 'main' })).toBe('chore(hq): main 합치기');
   });
@@ -74,7 +74,7 @@ describe('커밋 메시지 조립', () => {
   it('메시지: 제목, 본문, 끝 표기를 빈 줄로 나눈다', () => {
     expect(formatCommitMessage({ title: 't', body: ' b \n', trailers: ['A: 1', 'B: 2'] })).toBe('t\n\nb\n\nA: 1\nB: 2\n');
     expect(formatCommitMessage({ title: 't', trailers: ['A: 1'] })).toBe('t\n\nA: 1\n');
-    expect(defaultCommitStyle('')).toMatchObject({ title: '의뢰 결과', recordPrefix: 'chore(hq): ', language: 'ko', guide: DEFAULT_COMMIT_GUIDE });
+    expect(defaultCommitStyle('')).toMatchObject({ title: '작업 결과', recordPrefix: 'chore(hq): ', language: 'ko', guide: DEFAULT_COMMIT_GUIDE });
   });
 });
 
@@ -157,7 +157,7 @@ describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
     const wt = h.store.getRun(run.id)?.worktreePath as string;
     const codex = 'Co-authored-by: Codex <noreply@openai.com>';
     expect(git(wt, 'log', '-1', '--format=%B', 'HEAD~1')).toBe(`상품 개수\n\n${path.join('<작업 사본>', 'src', 'cart.js')}를 바꿨습니다\n\nHeadquarters-Run: ${run.id}\n${codex}`);
-    expect(git(wt, 'log', '-1', '--format=%s', 'HEAD~2')).toBe('chore(hq): 상품 개수 의뢰서와 완료 기준');
+    expect(git(wt, 'log', '-1', '--format=%s', 'HEAD~2')).toBe('chore(hq): 상품 개수 명세와 완료 기준');
   });
 
   it('영어 관례면 기록 커밋도 영어로. 감정 커밋에는 판정을 적지 않고, 머지 본문에는 바뀐 것을 적는다', async () => {

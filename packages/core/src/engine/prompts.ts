@@ -45,7 +45,7 @@ function stepsList(plan: readonly StepPlan[], mark?: (n: number) => string): str
   return plan.map((p, i) => `${i + 1}. ${p.name}: ${p.goal}${mark ? mark(i + 1) : ''}`).join('\n');
 }
 
-/** 단계로 나눈 의뢰에서 구현·감정에 넘기는 단계 정보 (설계 3.3절) */
+/** 단계로 나눈 의뢰에서 구현·검증에 넘기는 단계 정보 (설계 3.3절) */
 export interface StepContext {
   /** 지금 단계 (1부터) */
   n: number;
@@ -59,7 +59,7 @@ export interface StepContext {
  */
 export const SPLIT_GUIDE = `한 번의 구현으로 끝내기 어려울 만큼 클 때만 단계로 나누세요. 나누기는 범위를 줄이는 것이 아닙니다. 모든 단계를 합치면 목표 전체가 되어야 합니다.
 
-실측: 지금까지 가장 큰 의뢰(하위 기능 5개, 완료 기준 29개, +1,766줄)도 구현 한 번(11분)에 끝났고 감정도 정확했습니다. 다만 그 변경량은 감정 담당이 한 번에 읽을 수 있는 양의 거의 끝이었습니다.`;
+실측: 지금까지 가장 큰 의뢰(하위 기능 5개, 완료 기준 29개, +1,766줄)도 구현 한 번(11분)에 끝났고 검증도 정확했습니다. 다만 그 변경량은 검증 담당이 한 번에 읽을 수 있는 양의 거의 끝이었습니다.`;
 
 export interface BaselineFailure {
   name: string;
@@ -81,7 +81,7 @@ export interface DesignPromptInput {
   e2eAvailable: boolean;
   /** E2E 테스트 하나의 시간 제한(초). 설계자가 기다려야 하는 시나리오를 e2e로 쓰지 않게 알려 준다 */
   e2eTestSec?: number;
-  /** 데스크톱 앱 첫 화면을 찍어 감정에 쓰는 프로젝트 */
+  /** 데스크톱 앱 첫 화면을 찍어 검증에 쓰는 프로젝트 */
   appWindow?: boolean;
   /** 다시 설계할 때 직전 설계 */
   previous?: DesignOutput;
@@ -141,7 +141,7 @@ ${criteriaList(i.previous.criteria, i.previous.steps.length > 1)}
       const range = i.lockedSteps === 1 ? '단계 1' : `단계 1~${i.lockedSteps}`;
       p += `### 합격한 단계 (잠김)
 
-이미 구현되어 감정에 합격한 단계: ${range}. 이 단계들의 완료 기준(ID, 내용, 확인 방법, 단계 번호)은 그대로 두고, 단계 ${i.lockedSteps + 1}부터만 고치세요.
+이미 구현되어 검증에 합격한 단계: ${range}. 이 단계들의 완료 기준(ID, 내용, 확인 방법, 단계 번호)은 그대로 두고, 단계 ${i.lockedSteps + 1}부터만 고치세요.
 잠긴 기준을 바꾸지 않고는 고칠 수 없다고 판단하면 바꿔도 됩니다. 그때는 무엇을 왜 바꾸는지 openQuestions의 첫 항목에 적으세요(proposal에는 "바꾼 대로 진행"). 사람이 결재에서 판단하고, 승인하면 기준이 바뀐 가장 앞 단계부터 다시 구현합니다.
 
 `;
@@ -173,7 +173,7 @@ ${SPLIT_GUIDE}
 
 나누면 이렇게 진행합니다.
 - 단계마다 새 구현 담당이 의뢰서 전체를 받고 그 단계만 구현합니다. 앞 단계의 구현은 이미 작업 폴더에 있습니다.
-- 단계가 끝날 때마다 앱이 정해진 검사를 돌리고, 감정 담당이 그 단계의 변경과 그 단계의 완료 기준만 판정합니다. 합격하면 다음 단계로 갑니다. 사람의 결재는 처음 설계와 마지막 결과에서만 합니다.
+- 단계가 끝날 때마다 앱이 정해진 검사를 돌리고, 검증 담당이 그 단계의 변경과 그 단계의 완료 기준만 판정합니다. 합격하면 다음 단계로 갑니다. 사람의 결재는 처음 설계와 마지막 결과에서만 합니다.
 - 각 단계는 끝났을 때 정해진 검사가 통과하는 상태여야 합니다. 뒤 단계가 있어야 확인할 수 있는 기준을 앞 단계에 두지 마세요.
 
 ## 출력 규칙
@@ -187,11 +187,11 @@ ${SPLIT_GUIDE}
 - splitReason: 나눈 이유 한두 문장. 나누지 않으면 빈 문자열.
 - criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나. step은 그 기준을 확인할 단계 번호(1부터, 나누지 않으면 모두 1). 나누면 단계마다 기준이 하나 이상 있어야 합니다.
 ${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
-` : ''}${i.appWindow ? `- 감정사는 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
+` : ''}${i.appWindow ? `- 검증 담당은 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
-- commit: 이 의뢰가 저장소에 남길 커밋의 형식. ${i.recentCommits?.subjects.length ? '위 최근 커밋 제목의 관례(형식, 언어, type·scope 쓰는 법)를 따르세요. 관례가 뚜렷하지 않으면' : '관례를 알 수 없으니'} \`type(scope): 한국어 메시지\` 형식을 쓰세요(type은 feat, fix, docs, refactor, test, chore 가운데 하나). 몇 번째 구현·감정인지(회차)나 의뢰 번호는 넣지 마세요.
+- commit: 이 의뢰가 저장소에 남길 커밋의 형식. ${i.recentCommits?.subjects.length ? '위 최근 커밋 제목의 관례(형식, 언어, type·scope 쓰는 법)를 따르세요. 관례가 뚜렷하지 않으면' : '관례를 알 수 없으니'} \`type(scope): 한국어 메시지\` 형식을 쓰세요(type은 feat, fix, docs, refactor, test, chore 가운데 하나). 몇 번째 구현·검증인지(회차)나 의뢰 번호는 넣지 마세요.
   - title: 이 의뢰 전체를 나타내는 커밋 제목 한 줄. 머지 커밋과 PR 제목으로 씁니다.
-  - recordPrefix: 앱이 의뢰서와 감정 기록(\`.headquarters/\`)만 커밋할 때 제목 앞에 붙일 말. type(scope) 관례면 \`chore(hq):\`, 다른 관례면 그에 맞게(예: \`의뢰 기록:\`).
+  - recordPrefix: 앱이 명세와 검증 기록(\`.headquarters/\`)만 커밋할 때 제목 앞에 붙일 말. type(scope) 관례면 \`chore(hq):\`, 다른 관례면 그에 맞게(예: \`의뢰 기록:\`).
   - language: 커밋 메시지 언어. ko 또는 en.
   - guide: 구현 담당이 구현 커밋의 제목과 본문을 쓸 때 따를 안내. 형식, 언어, type·scope 고르는 법, 이 의뢰에 맞는 예시 1~2개. 구현 담당은 이 저장소의 커밋 기록을 보지 않으니 안내만 보고 쓸 수 있게 쓰세요.
 `;
@@ -213,7 +213,7 @@ export type RetryInput =
   | { kind: 'verify'; failures: readonly VerifyResult[] }
   /** 머지하려고 기본 브랜치를 합침: 충돌 파일이나, 합친 코드에서 실패한 검사 */
   | { kind: 'sync'; defaultBranch: string; commits: readonly string[]; conflicts: readonly string[]; checks: readonly RetryCheck[] }
-  /** 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
+  /** 사람이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
   | { kind: 'feedback'; feedback: string };
 
 export interface ImplementPromptInput {
@@ -259,7 +259,7 @@ const COMMIT_ANSWER = `- commitTitle: 이번에 바꾼 내용을 나타내는 �
 function implementStepSection(step: StepContext, mode: ImplementPromptInput['mode']): string {
   const { n, plan } = step;
   const mark = (k: number) => (k < n ? ' (합격, 작업 폴더에 있음)' : k === n ? ' ← 이번 단계' : ' (뒤 단계, 지금 하지 않음)');
-  const before = n > 1 ? `- 앞 단계(${n === 2 ? '단계 1' : `단계 1~${n - 1}`})는 이미 작업 폴더에 구현되어 감정에 합격했습니다. 그 동작과 테스트를 깨지 마세요.\n` : '';
+  const before = n > 1 ? `- 앞 단계(${n === 2 ? '단계 1' : `단계 1~${n - 1}`})는 이미 작업 폴더에 구현되어 검증에 합격했습니다. 그 동작과 테스트를 깨지 마세요.\n` : '';
   // 설계 복귀로 앞 단계부터 다시 하면 작업 폴더에 뒤 단계의 코드가 이미 있을 수 있다
   const leftover = mode === 'respec' ? ' 작업 폴더에 이전 명세로 만든 뒤 단계의 코드가 있으면 지우지 말고 두세요(뒤 단계에서 새 명세에 맞춥니다).' : '';
   const after = n < plan.length ? `- 뒤 단계는 다음 구현 담당이 합니다. 미리 구현하지 마세요.${leftover}\n` : '';
@@ -348,7 +348,7 @@ ${commits}${conflicts}${checks}끝내기 전에 정해진 검사를 실행해 �
 function retrySection(retry: RetryInput): string {
   if (retry.kind === 'sync') return syncSection(retry);
   if (retry.kind === 'feedback') {
-    return `## 고쳐야 할 문제: 길드장의 수정 요청
+    return `## 고쳐야 할 문제: 사람의 수정 요청
 
 정해진 검사와 검증은 통과했지만, 의뢰한 사람이 결과를 직접 보고 아래를 고쳐 달라고 했습니다. 요청을 그대로 반영하세요. 요청이 명세와 어긋나면 요청을 따르고 그 점을 concerns에 적으세요. 고친 동작에 맞게 테스트도 고치거나 더하세요.
 
@@ -461,7 +461,7 @@ export interface VerifyPromptInput {
   guidelines: readonly Guideline[];
   /** blocked 재검증: 직전 회차에서 판단하지 못한 기준과 이유 */
   previouslyBlocked?: readonly { id: string; reason: string }[];
-  /** 길드장이 최종 결재에서 고쳐 오게 한 요청 (오래된 것부터) */
+  /** 사람이 최종 결재에서 고쳐 오게 한 요청 (오래된 것부터) */
   guildRequests?: readonly string[];
   /** 데스크톱 앱 첫 화면 (앱이 띄워 찍음). 찍지 못했으면 error */
   appWindow?: AppWindowContext;
@@ -532,7 +532,7 @@ ${i.guildRequests.map((r) => `- ${r.trim().replace(/\s*\r?\n\s*/g, ' / ')}`).joi
 
 이 의뢰는 ${step.plan.length}단계로 나뉘어 있고, 지금 단계 ${step.n}까지 구현했습니다.
 
-${stepsList(step.plan, (k) => (k < step.n ? ' (합격)' : k === step.n ? ' ← 이번 감정' : ' (아직 구현하지 않음)'))}
+${stepsList(step.plan, (k) => (k < step.n ? ' (합격)' : k === step.n ? ' ← 이번 검증' : ' (아직 구현하지 않음)'))}
 
 - 아래 완료 기준(이번 단계의 기준)만 판정하세요. 명세는 의뢰 전체라서 뒤 단계의 일이 아직 없는 것은 정상입니다.
 - 아래 변경 사항은 이번 단계의 변경입니다(${step.n > 1 ? '앞 단계가 합격한 뒤부터' : '작업을 시작한 뒤부터'}). 앞 단계의 코드는 필요하면 파일을 직접 읽으세요.
@@ -736,10 +736,10 @@ package.json의 scripts와 lockfile, README, CI 설정(.github/workflows 등), �
   - 사용자가 평소 띄우는 개발 서버와 겹치지 않게 흔하지 않은 포트(예: 5199)를 씁니다.
   - 브라우저를 자동으로 열지 않게 합니다. url은 그 포트의 첫 화면 주소입니다(예: http://localhost:5199/).
 - **desktopApp**: 창을 띄우는 데스크톱 앱(WPF, WinForms, WinUI, Avalonia, Electron 등)이면 앱을 띄우는 명령. 아니면 null.
-  - Headquarters가 감정할 때마다 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다(조작은 하지 않음). 감정사와 사람이 그 화면을 봅니다.
+  - Headquarters가 검증할 때마다 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다(조작은 하지 않음). 검증 담당과 사람이 그 화면을 봅니다.
   - 정해진 검사(빌드)가 끝난 작업 사본에서 실행하므로 빌드를 건너뛰는 명령이 좋습니다(예: dotnet run --project src/App --no-build).
   - 실행 파일이 여럿이면 사용자가 처음 보는 주 창을 띄우는 것 하나만.
-  - 앱 데이터: Headquarters는 APPDATA, LOCALAPPDATA 환경 변수를 빈 폴더로 바꿔 띄웁니다. 앱이 이 환경 변수를 직접 읽으면 처음 실행한 화면이 찍히지만, .NET의 Environment.GetFolderPath, Electron의 app.getPath, Win32의 SHGetKnownFolderPath처럼 Windows 폴더 API로 위치를 찾으면 사용자의 실제 데이터 폴더를 그대로 씁니다(감정 전의 코드가 그 데이터를 읽고, 시작할 때 쓰는 앱이면 고칠 수도 있습니다). 코드에서 데이터 위치를 어떻게 찾는지 확인해서, 위치를 바꾸는 옵션(명령줄 인자나 환경 변수)이 있으면 명령에 넣고, 없으면 notes에 실제 데이터 경로와 이 점을 적습니다. 문서 폴더나 레지스트리에 쓰는 앱도 notes에 적습니다.
+  - 앱 데이터: Headquarters는 APPDATA, LOCALAPPDATA 환경 변수를 빈 폴더로 바꿔 띄웁니다. 앱이 이 환경 변수를 직접 읽으면 처음 실행한 화면이 찍히지만, .NET의 Environment.GetFolderPath, Electron의 app.getPath, Win32의 SHGetKnownFolderPath처럼 Windows 폴더 API로 위치를 찾으면 사용자의 실제 데이터 폴더를 그대로 씁니다(검증 전의 코드가 그 데이터를 읽고, 시작할 때 쓰는 앱이면 고칠 수도 있습니다). 코드에서 데이터 위치를 어떻게 찾는지 확인해서, 위치를 바꾸는 옵션(명령줄 인자나 환경 변수)이 있으면 명령에 넣고, 없으면 notes에 실제 데이터 경로와 이 점을 적습니다. 문서 폴더나 레지스트리에 쓰는 앱도 notes에 적습니다.
 - **notes**: 사람이 등록 전에 확인할 점(한국어, 짧게). 없으면 빈 문자열.
 
 ## 출력

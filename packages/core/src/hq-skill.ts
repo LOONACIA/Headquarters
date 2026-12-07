@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 /** 설치한 파일에 남기는 표시 (남의 hq 스킬을 덮어쓰거나 지우지 않게). 알아보는 데는 앞의 고정된 부분만 쓴다: 설명 글을 고쳐도 이전 설치를 알아보게 */
 export const HQ_SKILL_MANAGED = 'hq-skill:managed';
-export const HQ_SKILL_MARK = `<!-- ${HQ_SKILL_MANAGED} · hq skill install(또는 앱의 길드 설정)로 만든 파일. 고치려면 Headquarters의 packages/cli/skill/SKILL.md를 고치고 다시 설치 -->`;
+export const HQ_SKILL_MARK = `<!-- ${HQ_SKILL_MANAGED} · hq skill install(또는 앱 설정)로 만든 파일. 고치려면 Headquarters의 packages/cli/skill/SKILL.md를 고치고 다시 설치 -->`;
 
 export type HqSkillState = 'missing' | 'current' | 'outdated' | 'foreign';
 

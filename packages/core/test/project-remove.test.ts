@@ -24,7 +24,7 @@ describe('거래처 지우기', { timeout: 60_000 }, () => {
     const openRun = h.store.getRun(open.id);
     expect(openRun?.status).toBe('awaiting_final_approval');
     expect(projectRemovalBlockers(h.store, 'sample').map((r) => r.id)).toEqual([open.id]);
-    expect(() => removeProject(h.store, paths, 'sample')).toThrow(/끝나지 않은 의뢰 1건/);
+    expect(() => removeProject(h.store, paths, 'sample')).toThrow(/끝나지 않은 실행 1건/);
     expect(h.store.getProject('sample')).toBeDefined();
     expect(h.store.getRun(done.id)).toBeDefined();
 
@@ -55,7 +55,7 @@ describe('거래처 지우기', { timeout: 60_000 }, () => {
     expect(git(h.t.repo, 'log', '--merges', '--oneline').trim()).not.toBe('');
     expect(git(h.t.repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1);
     expect(h.store.getRun(keep.id)).toBeDefined();
-    expect(() => removeProject(h.store, paths, 'sample')).toThrow(/없는 거래처/);
+    expect(() => removeProject(h.store, paths, 'sample')).toThrow(/없는 프로젝트/);
     other.cleanup();
   });
 });

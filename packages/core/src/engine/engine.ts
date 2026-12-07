@@ -496,7 +496,7 @@ export class Engine {
       if (problem) throw new Error(`브랜치 이름: ${problem}`);
     }
     // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
-    if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 의뢰의 차례가 오면 그 결재대로 이어 갑니다');
+    if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 실행의 차례가 오면 그 결재대로 이어 갑니다');
     this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
   }
 
@@ -965,7 +965,7 @@ export class Engine {
     const message = this.#recordMessage(run, { kind: 'spec', revised: !first }, ['design']);
     const commit = commitPaths(wt, [runDir], message) ?? headCommit(wt);
     const stageInput: StageInput = respec ? { implement: { kind: 'respec' } } : {};
-    if (!respec && stepCount > 1) this.#log(run.id, 'info', `의뢰를 ${stepCount}단계로 나눴습니다: ${design.steps.map((p, i) => `${i + 1}. ${p.name}`).join(', ')}`);
+    if (!respec && stepCount > 1) this.#log(run.id, 'info', `작업을 ${stepCount}단계로 나눴습니다: ${design.steps.map((p, i) => `${i + 1}. ${p.name}`).join(', ')}`);
     this.#move(run, 'implementing', {
       slug,
       branch,
@@ -1512,7 +1512,7 @@ export class Engine {
     try {
       releasePort = await acquireDevServerPort(dev.url, {
         ...(signal ? { signal } : {}),
-        onWait: () => this.emit(run.id, { type: 'devserver', state: 'waiting', url: dev.url, detail: '같은 주소를 쓰는 다른 의뢰의 감정이 끝나기를 기다림' }),
+        onWait: () => this.emit(run.id, { type: 'devserver', state: 'waiting', url: dev.url, detail: '같은 주소를 쓰는 다른 실행의 검증이 끝나기를 기다림' }),
       });
     } catch (e) {
       if (isAbort(e)) return { stop: this.#interrupted(run, stage) };
@@ -1556,7 +1556,7 @@ export class Engine {
         this.#log(
           run.id,
           failed.length ? 'warn' : 'info',
-          `앞 단계에서 합격한 E2E ${rerun.length}개를 다시 돌렸습니다: ${failed.length ? `${failed.map((r) => r.id).join(', ')} 실패, 이번 감정에서 다시 판정합니다` : '모두 통과'}`,
+          `앞 단계에서 합격한 E2E ${rerun.length}개를 다시 돌렸습니다: ${failed.length ? `${failed.map((r) => r.id).join(', ')} 실패, 이번 검증에서 다시 판정합니다` : '모두 통과'}`,
         );
         if (failed.length) {
           const ids = new Set(failed.map((r) => r.id));
@@ -1732,7 +1732,7 @@ export class Engine {
         run,
         'implementing',
         { implRetries: run.implRetries + 1, stageFloor: this.store.lastStage(run.id)?.id ?? 0, stageInput: { ...rest, implement: { kind: 'feedback', feedback: d.feedback.trim() } } },
-        '길드장이 최종 결재에서 수정을 요청함',
+        '최종 결재에서 수정을 요청함',
       );
       return undefined;
     }

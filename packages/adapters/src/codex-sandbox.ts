@@ -46,7 +46,7 @@ export const SANDBOX_ADVICE =
   'Codex 샌드박스를 쓸 수 없습니다. 다음 가운데 하나를 하세요. ' +
   '① Windows 11 24H2 이상으로 업데이트하면 관리자 승인 없이 MXC를 씁니다. ' +
   '② 관리자 권한 PowerShell에서 `codex sandbox setup --elevated --current-user`를 실행해 elevated를 설치합니다. ' +
-  '③ 길드 설정에서 unelevated를 고릅니다 (같은 사용자 권한으로 돌아 격리가 약하고 비밀 경로 막기가 되지 않습니다).';
+  '③ Codex 샌드박스 설정을 unelevated로 바꿉니다 (같은 사용자 권한으로 돌아 격리가 약하고 비밀 경로 막기가 되지 않습니다).';
 
 export const CODEX_PROFILE = 'headquarters';
 
