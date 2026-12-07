@@ -189,7 +189,7 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
 
 async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Promise<GateAnswer> {
   const info = engine.finalGateInfo(run.id);
-  const report = info.report as { results?: VerifyResult[]; notes?: string; verifier?: { model?: string }; window?: { screenshot?: string; title?: string; width?: number; height?: number; error?: string } } | undefined;
+  const report = info.report as { results?: VerifyResult[]; notes?: string; verifier?: { model?: string }; window?: { screenshot?: string; title?: string; width?: number; height?: number; blank?: boolean; contentBlank?: boolean; hiddenWpf?: boolean; error?: string; environment?: boolean } } | undefined;
   say(rule(`최종 결재 · run ${run.id}`));
   if (run.statusReason) say(`! ${run.statusReason}\n`);
   say(`브랜치 ${info.branch} (커밋 ${info.commits}개, base ${info.base.slice(0, 7)} → ${info.head.slice(0, 7)})`);
@@ -212,8 +212,10 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     if (report.notes) say(`  메모: ${report.notes}`);
   }
   const win = report?.window;
-  if (win?.screenshot) say(`\n앱 첫 화면: ${path.join(engine.paths.run(run.id).root, win.screenshot)} ("${win.title ?? ''}" ${win.width}×${win.height})`);
-  else if (win?.error) say(`\n앱 첫 화면을 찍지 못함: ${win.error.split('\n')[0]}`);
+  // 결재 화면(report.ts)과 같은 알림: 그림만 보고 판단하지 않게
+  const shotNote = win?.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : win?.hiddenWpf ? ' · WPF를 숨은 화면에서 찍음 (내용이 그려지지 않았을 수 있음)' : win?.contentBlank ? ' · 내용 칸이 한 가지 색 (제대로 찍히지 않았을 수 있음)' : '';
+  if (win?.screenshot) say(`\n앱 첫 화면: ${path.join(engine.paths.run(run.id).root, win.screenshot)} ("${win.title ?? ''}" ${win.width}×${win.height})${shotNote}`);
+  else if (win?.error) say(`\n앱 첫 화면을 ${win.environment ? '띄우지 못함 (앱이 아니라 이 컴퓨터의 문제)' : '찍지 못함'}: ${win.error.split('\n')[0]}`);
   if (info.risky.length) say(`\n⚠ 위험할 수 있는 파일: ${info.risky.join(', ')}`);
   if (info.synced) {
     const s = info.synced;

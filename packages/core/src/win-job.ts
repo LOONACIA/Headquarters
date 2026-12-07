@@ -29,6 +29,7 @@ const SOURCE = String.raw`// hq-job: 명령을 Windows 작업 개체 안에서 �
 //   명령이 띄운 앱도 그 데스크톱을 물려받는다. 만들지 못하면 지금 데스크톱에서 띄운다 (찍는 쪽이 두 데스크톱을 모두 찾는다).
 //   HQ_JOB_DESKTOP_ONLY=1이면 만들지 못했을 때 띄우지 않고 실패한다 (숨긴 실행: 길드장 화면에 창을 띄우지 않는다).
 //   데스크톱 핸들은 끝날 때까지 쥔다 (마지막 핸들이 닫히면 데스크톱이 사라진다).
+//   작업 개체가 비면 그 데스크톱에 창이 남은 프로세스(작업 개체를 빠져나간 앱)도 끈다. 이 프로세스가 강제로 죽으면 하지 못한다.
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -43,6 +44,7 @@ static class HqJob {
   const int JobObjectBasicAccountingInformation = 1, JobObjectAssociateCompletionPortInformation = 7, JobObjectExtendedLimitInformation = 9;
   const uint JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO = 4;
   const int ERROR_ALREADY_EXISTS = 183;
+  const uint PROCESS_TERMINATE = 0x1;
 
   [StructLayout(LayoutKind.Sequential)]
   struct BasicLimit {
@@ -115,6 +117,34 @@ static class HqJob {
   static extern bool CloseHandle(IntPtr handle);
   [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
   static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr devmode, uint flags, uint access, IntPtr attributes);
+  delegate bool WindowProc(IntPtr window, IntPtr param);
+  [DllImport("user32.dll")]
+  static extern bool EnumDesktopWindows(IntPtr desktop, WindowProc proc, IntPtr param);
+  [DllImport("user32.dll")]
+  static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")]
+  static extern uint GetCurrentProcessId();
+
+  // 숨은 데스크톱에 창이 남은 프로세스를 끈다: 작업 개체를 빠져나간 앱(Store판 Python 등)은 보이지 않는 곳에 남아 길드장이 닫을 수 없다.
+  // 이 데스크톱은 이 실행만의 것이라 창 주인은 명령이 띄운 앱뿐이다 (입력기 창도 그 앱의 프로세스에 있다. 2026-12-08 확인)
+  static void KillDesktopApps(IntPtr desktop) {
+    System.Collections.Generic.List<uint> pids = new System.Collections.Generic.List<uint>();
+    uint self = GetCurrentProcessId();
+    EnumDesktopWindows(desktop, delegate (IntPtr window, IntPtr param) {
+      uint pid;
+      GetWindowThreadProcessId(window, out pid);
+      if (pid != 0 && pid != self && !pids.Contains(pid)) pids.Add(pid);
+      return true;
+    }, IntPtr.Zero);
+    foreach (uint pid in pids) {
+      IntPtr p = OpenProcess(PROCESS_TERMINATE, false, pid);
+      if (p == IntPtr.Zero) continue;
+      TerminateProcess(p, 1);
+      CloseHandle(p);
+    }
+  }
 
   // 콘솔 코드 페이지를 바꾸지 않고 UTF-8 바이트로 쓴다 (콘솔은 명령과 같이 쓴다)
   static int Fail(string what) {
@@ -171,8 +201,10 @@ static class HqJob {
     si.hStdOutput = stdout;
     si.hStdError = stderr;
     // 숨은 데스크톱 (GENERIC_ALL, 물려주지 않는 핸들). 이 프로세스가 끝날 때 닫힌다. 못 만들면 앱 출력에 한 줄 남기고 보이는 화면에서 띄운다 (DESKTOP_ONLY면 실패)
+    IntPtr desk = IntPtr.Zero;
     if (!string.IsNullOrEmpty(desktop)) {
-      if (CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) != IntPtr.Zero) si.lpDesktop = desktop;
+      desk = CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
+      if (desk != IntPtr.Zero) si.lpDesktop = desktop;
       else if (desktopOnly) return Fail("숨은 데스크톱을 만들지 못했습니다. 숨긴 실행이라 보이는 화면에는 띄우지 않습니다");
       else Note("숨은 데스크톱을 만들지 못해 보이는 화면에서 띄웁니다");
     }
@@ -205,6 +237,7 @@ static class HqJob {
       Accounting acc;
       if (QueryInformationJobObject(job, JobObjectBasicAccountingInformation, out acc, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero) && acc.ActiveProcesses == 0) break;
     }
+    if (desk != IntPtr.Zero) KillDesktopApps(desk);
     uint code;
     if (!GetExitCodeProcess(pi.hProcess, out code)) code = 1;
     return unchecked((int)code);

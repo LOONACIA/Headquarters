@@ -214,6 +214,58 @@ describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크
     await expect(captureAppWindow(opts('exit', 'echo missing config & exit 3'))).rejects.toThrow(/창을 띄우기 전에 끝났습니다 \(종료 코드 3\)[\s\S]*missing config/);
   }, 60_000);
 
+  // Store판 Python처럼 작업 개체를 빠져나간 앱은 작업 개체를 끄는 것으로 끝나지 않는다. 숨은 데스크톱에 남으면 길드장이 보지도 닫지도 못한다.
+  // 흉내: 부모가 자식 PowerShell을 CREATE_BREAKAWAY_FROM_JOB으로 띄우고, 자식의 폼이 뜨면(PID를 적음) 부모는 끝난다
+  it('작업 개체를 빠져나간 앱도 숨은 데스크톱에 창이 있으면 끝날 때 끈다', async () => {
+    const pidFile = path.join(dir, 'escaped.txt');
+    const form = ['param([string]$PidFile)', 'Add-Type -AssemblyName System.Windows.Forms', '$f = New-Object System.Windows.Forms.Form', "$f.Text = 'HQ escaped'", '$f.Add_Shown({ Set-Content -Path $PidFile -Value $PID })', '[System.Windows.Forms.Application]::Run($f)'];
+    const escape = [
+      'param([string]$PidFile)',
+      "Add-Type -TypeDefinition @'",
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public static class Escape {',
+      '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+      '  struct StartupInfo { public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }',
+      '  [StructLayout(LayoutKind.Sequential)]',
+      '  struct ProcessInfo { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }',
+      '  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+      '  static extern bool CreateProcessW(string app, System.Text.StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref StartupInfo si, out ProcessInfo pi);',
+      '  public static int Start(string cmd) {',
+      '    StartupInfo si = new StartupInfo();',
+      '    si.cb = Marshal.SizeOf(typeof(StartupInfo));',
+      '    ProcessInfo pi;',
+      '    if (!CreateProcessW(null, new System.Text.StringBuilder(cmd), IntPtr.Zero, IntPtr.Zero, false, 0x01000000 | 0x08000000, IntPtr.Zero, null, ref si, out pi)) return 0;',
+      '    return pi.dwProcessId;',
+      '  }',
+      '}',
+      "'@",
+      `if (-not [Escape]::Start('powershell -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'form.ps1') + '" -PidFile "' + $PidFile + '"')) { exit 2 }`,
+      'for ($i = 0; $i -lt 150 -and -not (Test-Path $PidFile); $i++) { Start-Sleep -Milliseconds 100 }',
+    ];
+    writeFileSync(path.join(dir, 'form.ps1'), form.join('\r\n'));
+    writeFileSync(path.join(dir, 'escape.ps1'), escape.join('\r\n'));
+    const escaped = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0);
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      const command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'escape.ps1')}" -PidFile "${pidFile}"`;
+      await expect(captureAppWindow({ ...opts('escape', command), settleMs: 300, fallBack: false })).rejects.toThrow(/창을 띄우기 전에 끝났습니다 \(종료 코드 0\)/);
+      // 빠져나가서 폼을 띄웠다 (흉내가 됐는지)
+      expect(escaped()).toBeGreaterThan(0);
+      for (let i = 0; i < 30 && alive(escaped()); i++) await new Promise((r) => setTimeout(r, 100));
+      expect(alive(escaped())).toBe(false);
+    } finally {
+      if (escaped() && alive(escaped())) process.kill(escaped());
+    }
+  }, 60_000);
+
   it('시간 안에 창이 나타나지 않으면 끄고 알린다', async () => {
     await expect(captureAppWindow(opts('slow', 'ping -n 30 127.0.0.1 >nul', 3_000))).rejects.toThrow(/3초 안에 앱 창이 나타나지 않았습니다/);
   }, 60_000);

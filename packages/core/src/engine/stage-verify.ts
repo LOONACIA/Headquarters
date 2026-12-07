@@ -128,11 +128,15 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
   const rel = (f: string) => path.relative(runRoot, f).replaceAll('\\', '/');
   const outFile = path.join(dir, `window-s${stage.id}.png`);
   const logFile = path.join(dir, `app-s${stage.id}.log`);
-  // 앱 데이터 폴더 환경 변수는 회차마다 빈 폴더로. 이 환경 변수를 직접 읽는 앱(Node·Python 스크립트 등)만 따른다.
+  // 앱 데이터 폴더 환경 변수는 띄울 때마다 빈 폴더로 (WPF를 보이는 화면에서 다시 띄우면 첫 실행이 남긴 것을 보지 않게 새 폴더).
+  // 이 환경 변수를 직접 읽는 앱(Node·Python 스크립트 등)만 따른다.
   // .NET(GetFolderPath)·Electron(app.getPath)·Win32(SHGetKnownFolderPath)는 실제 폴더를 쓴다 (2026-12-06 확인, 프롬프트와 설정 안내에 적음)
-  const appData = path.join(dir, `appdata-s${stage.id}`);
-  mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
-  mkdirSync(path.join(appData, 'Local'), { recursive: true });
+  const envIn = (name: string) => {
+    const appData = path.join(dir, name);
+    mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
+    mkdirSync(path.join(appData, 'Local'), { recursive: true });
+    return appEnv(appData);
+  };
   core.emit(run.id, { type: 'app.window', state: 'starting', command: app.command });
   try {
     const s = await core.appWindow.capture({
@@ -141,7 +145,8 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
       outFile,
       logFile,
       timeoutMs: run.config.timeouts.appWindowSec * 1000,
-      env: appEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') }),
+      env: envIn(`appdata-s${stage.id}`),
+      retryEnv: () => envIn(`appdata-s${stage.id}-2`),
       ...(signal ? { signal } : {}),
     });
     core.emit(run.id, { type: 'app.window', state: 'captured', command: app.command, detail: `"${s.title}" ${s.width}×${s.height}, ${(s.readyMs / 1000).toFixed(1)}초${s.blank ? ', 한 가지 색뿐' : s.contentBlank ? ', 내용 칸이 한 가지 색' : ''}${s.fellBack ? ', WPF라 보이는 화면에서 다시 찍음' : s.desktop === 'hidden' ? (s.wpf ? ', 숨은 화면(WPF: 내용이 그려지지 않았을 수 있음)' : ', 숨은 화면') : s.desktop === 'visible' ? ', 보이는 화면' : ''}` });

@@ -7,7 +7,8 @@
 //   PrintWindow(PW_RENDERFULLCONTENT)는 다른 데스크톱의 창도 찍는다 (WinForms·Win32·Electron으로 확인).
 //   하드웨어로 그리는 WPF는 입력을 받는 데스크톱이 아니면 내용을 그리지 않는다. 흰색·검정만 나오고, 유리 틀(WindowChrome)이면
 //   DWM이 창 단추와 바탕(Mica, 어두운 모드)을 그려 화소로는 가릴 수 없다. 그래서 WPF 창(창 클래스 HwndWrapper[, 레이어 창 빼고)이면
-//   그림과 상관없이 보이는 화면에서 다시 띄워 찍는다(retryOnVisible). 소프트웨어 렌더링 WPF도 다시 찍게 되지만 이 기능 전과 같은 동작이다.
+//   그림과 상관없이 보이는 화면에서 다시 띄워 찍는다(retryOnVisible). 소프트웨어 렌더링 WPF도 다시 띄우게 된다. WPF 앱은 두 번 도는 셈이라
+//   두 번째는 새 앱 데이터 폴더로 띄운다(retryEnv). 첫 실행이 작업 폴더에 남긴 파일은 그대로다.
 //   숨긴 실행(점검, fallBack: false)은 숨은 데스크톱에서만 띄우고 다시 찍지 않는다. 그때는 감정 프롬프트가 WPF라고 알린다.
 //   다른 앱은 첫 화면이 정말 한 색일 수 있어(빈 폼, 로딩 화면) 다시 띄우지 않는다(기록에 "내용 칸이 한 가지 색").
 //   도우미가 없으면 처음부터 보이는 화면에서 띄운다 (숨긴 실행이면 띄우지 않는다).
@@ -75,6 +76,8 @@ export interface CaptureAppWindowOptions {
   settleMs?: number;
   signal?: AbortSignal;
   env?: Record<string, string>;
+  /** 보이는 화면에서 다시 띄울 때의 환경 변수 (앱 데이터 폴더를 새로: 첫 실행이 남긴 것을 보지 않게). 없으면 env */
+  retryEnv?: () => Record<string, string>;
   /** 처음부터 보이는 화면에서 띄운다 (기본은 숨은 데스크톱) */
   visible?: boolean;
   /**
@@ -331,7 +334,7 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   const first = await captureOnce(o, launcher, hiddenOnly ? 'only' : !o.visible && !!launcher.exe, false);
   if (!retryOnVisible(first, o.fallBack)) return first;
   if (o.signal?.aborted) throw abortError();
-  return { ...(await captureOnce(o, launcher, false, true)), fellBack: true };
+  return { ...(await captureOnce(o.retryEnv ? { ...o, env: o.retryEnv() } : o, launcher, false, true)), fellBack: true };
 }
 
 async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hidden: boolean | 'only', again: boolean): Promise<AppWindowShot> {
@@ -363,8 +366,8 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
   if (app.pid === undefined) {
     const x = await app.exited;
     await new Promise<void>((r) => log.end(`[띄우지 못함: ${x.error ?? `종료 코드 ${x.code}`}]\n`, () => r()));
-    // 없는 작업 폴더도 Windows에서는 띄울 파일의 ENOENT로 나온다
-    throw new AppWindowError(existsSync(o.cwd) ? `앱 명령을 띄우지 못했습니다${x.error ? `: ${x.error}` : ''}` : `작업 폴더가 없습니다: ${o.cwd}`);
+    // 없는 작업 폴더도 Windows에서는 띄울 파일의 ENOENT로 나온다. 띄운 것은 도우미나 cmd라 어느 쪽이든 앱이 아니라 이 컴퓨터의 문제다
+    throw new AppWindowError(existsSync(o.cwd) ? `Headquarters가 앱 명령을 띄우지 못했습니다 (앱과 무관한 이 컴퓨터의 문제)${x.error ? `: ${x.error}` : ''}` : `작업 폴더가 없습니다: ${o.cwd}`, { environment: true });
   }
 
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-RootPid', String(app.pid), '-TimeoutMs', String(o.timeoutMs), '-SettleMs', String(o.settleMs ?? 2_000), '-Out', o.outFile];
@@ -409,7 +412,7 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
     r = undefined;
   }
   const withTail = (m: string) => `${m}${tail.trim() ? `\n--- 앱 출력 끝부분 ---\n${tail.trim().slice(-1500)}` : ''}`;
-  if (!r) throw new AppWindowError(withTail(`창을 찍는 스크립트가 결과를 내지 못했습니다${err.trim() ? `: ${err.trim().slice(-500)}` : ''}`));
+  if (!r) throw new AppWindowError(withTail(`창을 찍는 스크립트가 결과를 내지 못했습니다 (앱과 무관한 이 컴퓨터의 문제)${err.trim() ? `: ${err.trim().slice(-500)}` : ''}`), { environment: true });
   if (!r.ok) {
     // 띄우지 못한 까닭(exited.error)은 도우미나 프로세스 만들기의 실패다: 앱이 아니라 이 컴퓨터의 문제
     if (r.reason === 'exited' && exited?.error) throw new AppWindowError(withTail(`Headquarters가 앱을 띄우지 못했습니다 (앱과 무관한 이 컴퓨터의 문제): ${exited.error}`), { environment: true });

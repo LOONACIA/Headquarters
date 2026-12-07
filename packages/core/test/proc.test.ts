@@ -22,10 +22,12 @@ describe('cleanEnv', () => {
     expect(env).toEqual({ Path: 'p', USERPROFILE: 'new' });
   });
 
-  // 거래처 앱(앱 창 찍기, 직접 써 보기)이 Headquarters 자신이면 HQ_HIDDEN·HQ_HOME을 물려받아 창을 숨기거나 단일 실행 잠금에 막힌다
-  it('appEnv: 거래처 앱에는 HQ_*도 넘기지 않는다 (덮어쓴 값은 남김)', () => {
-    const env = appEnv({ HQ_HIDDEN: '1', hq_home: 'h', HQ_QUIET: '1', ANTHROPIC_API_KEY: 'a', HQX: 'k', Path: 'p' }, { APPDATA: 'd', HQ_ARTIFACTS_DIR: 'o' });
-    expect(env).toEqual({ HQX: 'k', Path: 'p', APPDATA: 'd', HQ_ARTIFACTS_DIR: 'o' });
+  // 거래처 앱(앱 창 찍기, 직접 써 보기)이 Headquarters 자신이면: HQ_HIDDEN을 물려받으면 찍을 창을 숨기고,
+  // HQ_HOME이 없으면 Electron이 APPDATA를 따르지 않아 길드장 앱의 데이터와 단일 실행 잠금을 쓴다 (잠금에 막히면 길드장 앱 창을 앞으로)
+  it('appEnv: 거래처 앱의 앱 데이터 폴더와 HQ_HOME은 실행 전용 폴더로, 다른 HQ_*는 넘기지 않는다', () => {
+    const d = path.join(os.tmpdir(), 'run');
+    const env = appEnv(d, { HQ_HIDDEN: '1', hq_home: 'h', HQ_QUIET: '1', ANTHROPIC_API_KEY: 'a', HQX: 'k', Path: 'p', appdata: 'real' });
+    expect(env).toEqual({ HQX: 'k', Path: 'p', APPDATA: path.join(d, 'Roaming'), LOCALAPPDATA: path.join(d, 'Local'), HQ_HOME: path.join(d, 'hq-home') });
   });
 });
 

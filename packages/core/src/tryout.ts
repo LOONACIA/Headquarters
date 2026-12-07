@@ -266,17 +266,18 @@ export class TryOuts {
     const log = createWriteStream(path.join(dir, `app-${Date.now()}.log`));
     log.on('error', () => {});
     log.write(`$ ${command}\n`);
-    // 숨긴 점검은 작업 개체(숨은 데스크톱) 없이는 띄우지 않는다 (아래에서 실패를 적는다)
+    // 숨긴 점검은 작업 개체(숨은 데스크톱) 없이는 띄우지 않는다 (아래에서 까닭과 함께 실패를 적는다)
     if (launcher.problem && !this.#o.hidden) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
-    const env = appEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') });
+    const env = appEnv(appData);
     const since = Date.now();
     // 숨긴 점검이면 숨은 데스크톱에서만 띄운다 (못 하면 띄우지 않고 실패: 길드장 화면에 창을 띄우지 않는다)
     let app: ReturnType<typeof spawnAppCommand>;
     try {
       app = spawnAppCommand(command, { cwd: run.worktreePath!, env, launcher: launcher.exe, hidden: this.#o.hidden ? 'only' : false });
     } catch (err) {
-      log.end(`[${message(err)}]\n`);
-      return void this.#finish(e, { status: 'failed', reason: 'failed', note: message(err) });
+      const why = launcher.problem ? `${message(err)} (${launcher.problem})` : message(err);
+      log.end(`[${why}]\n`);
+      return void this.#finish(e, { status: 'failed', reason: 'failed', note: why });
     }
     app.child.stdout?.on('data', (d: Buffer) => log.writable && log.write(d));
     app.child.stderr?.on('data', (d: Buffer) => log.writable && log.write(d));
