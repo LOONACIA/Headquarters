@@ -76,7 +76,7 @@ describe('hq submit', () => {
 });
 
 type Waited = RunBrief & { reached: boolean };
-/** 앱이 진행해 결재에 닿은 것처럼: 상태를 옮기고 결재 대기 기록을 남긴다 (엔진의 #move처럼) */
+/** 앱이 진행해 결재에 닿은 것처럼: 상태를 옮기고 결재 대기 기록을 남긴다 (엔진의 core.move처럼) */
 const toGate = (id: string, status: 'awaiting_design_approval' | 'awaiting_final_approval', gate: 'design' | 'final') =>
   withStore((s) => {
     s.updateRun(id, { status });

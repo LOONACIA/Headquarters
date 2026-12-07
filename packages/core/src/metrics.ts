@@ -1,6 +1,7 @@
 // 의뢰 한 건의 지표 (설계 11절 기록, 장부). 원래 비교 실험(걷어냄, 설계 결정 49)에서 쓰던 잣대다.
 // 지표: 기준 통과율, 재시도 횟수, 소요 시간(대기 제외), 비용(에이전트별), 사람 개입 횟수.
-import { readSpec, type ApprovedSpec } from './engine/engine.js';
+import type { ApprovedSpec } from './engine/types.js';
+import { readSpec } from './engine/util.js';
 import { countVerdicts } from './engine/route.js';
 import type { RunStatus, StageKind } from './events.js';
 import type { VerifyResult } from './schemas.js';

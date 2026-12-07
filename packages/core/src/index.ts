@@ -31,22 +31,14 @@ export { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './
 export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions, type SuggestOutcome } from './project-suggest.js';
 export { DETECT_DEV_PORT, detectProjectConfig, type ProjectDetection } from './project-detect.js';
 export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver } from './engine/pr.js';
+export { Engine, CANCEL_REASON, LEASE_STALE_MS, LeaseError } from './engine/engine.js';
 export {
-  Engine,
-  readSpec,
   type ApprovedSpec,
   type DesignGateLock,
   type StepGateInfo,
-  CANCEL_REASON,
-  PR_REMOTE,
   type CancelResult,
   type ResumeWait,
   ESCALATION_ACTIONS,
-  LEASE_STALE_MS,
-  LeaseError,
-  MAX_DESIGN_RETURNS,
-  splitTrailingJson,
-  baseDrift,
   type EscalationAction,
   type AdvanceResult,
   type DesignDecision,
@@ -57,7 +49,9 @@ export {
   type DesignGateBranch,
   type FinalGateInfo,
   type GateDecision,
-} from './engine/engine.js';
+} from './engine/types.js';
+export { MAX_DESIGN_RETURNS, readSpec, splitTrailingJson } from './engine/util.js';
+export { baseDrift, PR_REMOTE } from './engine/stage-complete.js';
 export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
 export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';
 export { TRY_OUT_MAX_MS, tryOutKind, TryOuts, type TryOutReason, type TryOutsOptions, type TryOutState } from './tryout.js';
