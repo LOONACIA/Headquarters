@@ -5,8 +5,9 @@
 //   --real    길드장 앱 기록의 사본으로 연다. 원본은 읽기만 한다 (copyRealHome 주석)
 //   --size    창 안쪽 크기 (기본은 앱의 기본 창 1480x920. 앱의 가장 작은 창은 1100x700)
 //   --keep    임시 폴더(앱 데이터, 저장소 복제)를 지우지 않는다. --out을 주지 않으면 스크린샷이 그 안에 있어서 늘 남긴다
+// 종료 코드: 0 끝남, 1 조작 실패나 화면 오류, 2 준비 실패(오래된 빌드, 기록 사본, 앱 띄우기)
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +16,6 @@ import Database from 'better-sqlite3';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
 import { isTerminal } from '@hq/core';
-import { makeTempRepo } from '@hq/core/testing';
 
 const { values } = parseArgs({
   options: {
@@ -29,19 +29,40 @@ const { values } = parseArgs({
   },
 });
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const desktop = path.join(ROOT, 'packages', 'desktop');
+const pkg = (...p) => path.join(ROOT, 'packages', ...p);
+const TMP = os.tmpdir();
 
-// 고치기 전 빌드를 보고 "고쳐졌다"고 하지 않게: 소스가 빌드보다 새로우면 멈춘다
-function newestMtime(dir) {
+/** 가장 새 수정 시각. 폴더면 그 안의 모든 파일. 없거나 지워지는 중인 파일은 건너뛴다 (다른 빌드가 dist를 비우는 중일 수 있음) */
+function newest(...targets) {
   let t = 0;
-  if (!existsSync(dir)) return t;
-  for (const rel of readdirSync(dir, { recursive: true })) {
-    const s = statSync(path.join(dir, rel));
-    if (s.isFile()) t = Math.max(t, s.mtimeMs);
+  const see = (f) => {
+    try {
+      const s = statSync(f);
+      if (s.isFile()) t = Math.max(t, s.mtimeMs);
+      return s.isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  for (const target of targets) {
+    if (!see(target)) continue;
+    let rels = [];
+    try {
+      rels = readdirSync(target, { recursive: true });
+    } catch {
+      continue;
+    }
+    for (const rel of rels) see(path.join(target, rel));
   }
   return t;
 }
-const stale = ['core', 'adapters', 'service', 'desktop'].filter((p) => newestMtime(path.join(ROOT, 'packages', p, 'src')) > newestMtime(path.join(ROOT, 'packages', p, 'dist')));
+
+// 고치기 전 빌드를 보고 "고쳐졌다"고 하지 않게: 소스가 빌드보다 새로우면 멈춘다.
+// tsc 출력(패키지마다 dist)과 화면 묶음(vite, desktop/dist/renderer)은 따로 나온다. 화면 묶음은 desktop·service·core 소스를 가져다 쓴다
+const stale = ['core', 'adapters', 'service'].filter((p) => newest(pkg(p, 'src')) > newest(pkg(p, 'dist')));
+const DESKTOP_TSC = ['main', 'shared', 'preload'];
+if (newest(...DESKTOP_TSC.map((d) => pkg('desktop', 'src', d))) > newest(...DESKTOP_TSC.map((d) => pkg('desktop', 'dist', d)), pkg('desktop', 'dist', '.tsbuildinfo'))) stale.push('desktop');
+if (newest(pkg('desktop', 'src'), pkg('service', 'src'), pkg('core', 'src')) > newest(pkg('desktop', 'dist', 'renderer'))) stale.push('desktop 화면 묶음');
 if (stale.length) {
   console.error(`빌드가 소스보다 오래되었습니다 (${stale.join(', ')}). npm run look -- ... 으로 부르거나 npm run build를 먼저 하세요.`);
   process.exit(2);
@@ -52,14 +73,74 @@ if (size && (size.length !== 2 || size.some((x) => !Number.isFinite(x) || x <= 0
   process.exit(2);
 }
 
-const work = mkdtempSync(path.join(os.tmpdir(), 'hq-look-'));
-const home = path.join(work, 'home');
-const out = values.out ? path.resolve(values.out) : path.join(work, 'shots');
-mkdirSync(home, { recursive: true });
-mkdirSync(out, { recursive: true });
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === 'EPERM';
+  }
+}
+
+/**
+ * 강제로 끝난 look(도구 시간 초과 등)이 남긴 숨긴 앱과 임시 폴더(기록 사본 포함)를 치운다.
+ * look.json이 남아 있고 그 look 프로세스가 없는 폴더만 본다 (정상으로 끝나며 폴더를 남길 때는 look.json을 지운다).
+ * 숨긴 앱의 하위 프로세스(렌더러·GPU) 명령줄에는 --user-data-dir=<HQ_HOME>\electron이 있고, 그 부모가 Electron 주 프로세스다.
+ * 경로로 찾으므로 같은 electron.exe로 도는 길드장 앱은 건드리지 않는다
+ */
+function sweepLeftovers() {
+  const dead = [];
+  for (const name of readdirSync(TMP)) {
+    if (!name.startsWith('hq-look-')) continue;
+    try {
+      const rec = JSON.parse(readFileSync(path.join(TMP, name, 'look.json'), 'utf8'));
+      if (!alive(rec.look)) dead.push(path.join(TMP, name));
+    } catch {
+      // look.json이 없음: 지금 판이 아닌 look이 남긴 것이거나 --keep으로 남긴 것
+    }
+  }
+  if (!dead.length) return;
+  const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }"], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 });
+  const rows = (ps.stdout ?? '').split(/\r?\n/).flatMap((line) => {
+    const m = /^(\d+) (\d+) (\S+) ?(.*)$/.exec(line);
+    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), name: m[3].toLowerCase(), cmd: m[4].toLowerCase() }] : [];
+  });
+  const isElectron = (pid) => rows.some((p) => p.pid === pid && p.name === 'electron.exe');
+  const userDataDir = (cmd) => /--user-data-dir=(?:"([^"]*)"|(\S+))/.exec(cmd)?.slice(1).find(Boolean);
+  for (const dir of dead) {
+    // 그 경로를 검색하는 셸 같은 남의 프로세스를 잡지 않게: electron.exe의 --user-data-dir 값이 이 폴더이고 부모도 electron.exe인 것만
+    const target = path.join(dir, 'home', 'electron').toLowerCase();
+    const mains = [...new Set(rows.filter((p) => p.name === 'electron.exe' && userDataDir(p.cmd) === target && isElectron(p.ppid)).map((p) => p.ppid))];
+    for (const pid of mains) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+      console.log(`지난 look이 남긴 것을 치웠습니다: ${dir}${mains.length ? ` (숨긴 앱 프로세스 ${mains.join(', ')})` : ''}`);
+    } catch (e) {
+      console.warn(`지난 look이 남긴 폴더를 지우지 못했습니다: ${dir} (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+}
 
 function git(cwd, args) {
   return spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+}
+
+sweepLeftovers();
+const work = mkdtempSync(path.join(TMP, 'hq-look-'));
+const MARK = path.join(work, 'look.json');
+writeFileSync(MARK, JSON.stringify({ look: process.pid, started: Date.now() }));
+const home = path.join(work, 'home');
+const out = values.out ? path.resolve(values.out) : path.join(work, 'shots');
+const downloads = path.join(out, 'downloads');
+mkdirSync(home, { recursive: true });
+mkdirSync(downloads, { recursive: true });
+// 같은 결과 폴더를 다시 쓰면 지난 그림이 이번 것처럼 섞인다. 지난 실행이 만든 파일만 지운다
+const MANIFEST = path.join(out, 'look-files.txt');
+if (existsSync(MANIFEST)) {
+  for (const rel of readFileSync(MANIFEST, 'utf8').split('\n').filter(Boolean)) {
+    const f = path.resolve(out, rel);
+    if (f.startsWith(out + path.sep)) rmSync(f, { force: true });
+  }
 }
 
 /** 원본 객체를 빌려 쓰는 복제. 원본의 브랜치를 모두 로컬 브랜치로 옮기고, 원격은 지운다 (사본에서 밀어 넣어도 원본·GitHub에 닿지 않게) */
@@ -87,6 +168,8 @@ function cloneShared(repo, dst, defaultBranch) {
  * - 거래처 저장소: 기록에는 원본 저장소의 절대 경로가 있다. 그대로 두면 사본에서 붙인 의뢰·결재·머지가 원본 저장소에 브랜치를 만들고 머지한다.
  *   그래서 원본 객체를 빌려 쓰는 복제(git clone --shared, 원격 없음)로 바꾼다. 변경 탭은 커밋을 그대로 읽는다
  * - 작업 사본 경로: 임시 폴더 아래로 바꾼다 (원본 작업 사본은 건드리지 않는다)
+ * - 프로세스 기록: 지운다. 사본 앱은 써 보기 pid 파일(runs/<id>/try-out/pid.json)을 "남은 써 보기"로 보고 열자마자 끝내고,
+ *   lease를 넘겨받은 의뢰의 길드원 pid(attempts.pid)를 "남은 길드원"으로 보고 끝낸다. 그대로 두면 길드장 앱이 돌리는 진짜 프로세스가 죽는다
  */
 function copyRealHome(source) {
   const db = path.join(source, 'hq.db');
@@ -97,7 +180,8 @@ function copyRealHome(source) {
   } finally {
     src.close();
   }
-  if (existsSync(path.join(source, 'runs'))) cpSync(path.join(source, 'runs'), path.join(home, 'runs'), { recursive: true });
+  const isPidFile = (f) => path.basename(f) === 'pid.json' && path.basename(path.dirname(f)) === 'try-out';
+  if (existsSync(path.join(source, 'runs'))) cpSync(path.join(source, 'runs'), path.join(home, 'runs'), { recursive: true, filter: (f) => !isPidFile(f) });
   const copy = new Database(path.join(home, 'hq.db'));
   try {
     const projects = copy.prepare('SELECT id, repo_path, default_branch FROM projects').all();
@@ -111,6 +195,8 @@ function copyRealHome(source) {
       for (const r of repos) setRepo.run(r.repo, r.id);
       const setWorktree = copy.prepare('UPDATE runs SET worktree_path = ? WHERE id = ?');
       for (const r of runs) if (r.worktree_path) setWorktree.run(path.join(home, 'worktrees', path.basename(path.dirname(r.worktree_path)), path.basename(r.worktree_path)), r.id);
+      copy.prepare('UPDATE attempts SET pid = NULL').run();
+      copy.prepare('UPDATE runs SET owner_pid = NULL, heartbeat_at = NULL').run();
       copy.prepare("DELETE FROM settings WHERE key = 'desktop.alive'").run();
     })();
     const open = runs.filter((r) => !isTerminal(r.status));
@@ -122,39 +208,12 @@ function copyRealHome(source) {
   }
 }
 
-if (values.real) {
-  const source = path.resolve(values.source ?? path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Headquarters'));
-  try {
-    copyRealHome(source);
-  } catch (e) {
-    console.error(`기록 사본을 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
-    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
-    process.exit(2);
-  }
-}
-
-// 이 컴퓨터의 gh 로그인·git 이름·Claude Code 설정을 쓰지 않게 (사본에서 PR을 만들거나 스킬 설치 단추가 ~/.claude를 건드리지 않게)
-const ghDir = path.join(work, 'gh-config');
-mkdirSync(ghDir, { recursive: true });
-const gitGlobal = path.join(work, 'gitconfig');
-writeFileSync(gitGlobal, '[user]\n\tname = HQ Look\n\temail = hq-look@example.invalid\n');
-const env = {
-  ...process.env,
-  HQ_HOME: home,
-  HQ_HIDDEN: '1',
-  HQ_QUIET: '1',
-  HQ_FAKE_AGENTS: '1',
-  HQ_FAKE_DELAY_MS: values.delay,
-  GH_CONFIG_DIR: ghDir,
-  GIT_CONFIG_GLOBAL: gitGlobal,
-  CLAUDE_CONFIG_DIR: path.join(work, 'claude-config'),
-};
-delete env.ELECTRON_RUN_AS_NODE;
-
 const errors = [];
 const shots = [];
-const temps = [];
 let n = 0;
+let repoN = 0;
+let exitCode = 0;
+let app = null;
 
 async function ready(page) {
   await page.waitForSelector('.titlebar .brand', { timeout: 30_000 });
@@ -162,9 +221,40 @@ async function ready(page) {
   await page.waitForTimeout(500);
 }
 
-let exitCode = 0;
-const app = await electron.launch({ executablePath: electronPath, args: [desktop], env, timeout: 60_000 });
 try {
+  if (values.real) {
+    const source = path.resolve(values.source ?? path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Headquarters'));
+    try {
+      copyRealHome(source);
+    } catch (e) {
+      throw new Error(`기록 사본을 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // 이 컴퓨터의 gh 로그인·git 이름·Claude Code 설정을 쓰지 않게 (사본에서 PR을 만들거나 스킬 설치 단추가 ~/.claude를 건드리지 않게)
+  const ghDir = path.join(work, 'gh-config');
+  mkdirSync(ghDir, { recursive: true });
+  const gitGlobal = path.join(work, 'gitconfig');
+  writeFileSync(gitGlobal, '[user]\n\tname = HQ Look\n\temail = hq-look@example.invalid\n');
+  const env = {
+    ...process.env,
+    HQ_HOME: home,
+    HQ_HIDDEN: '1',
+    HQ_QUIET: '1',
+    HQ_FAKE_AGENTS: '1',
+    HQ_FAKE_DELAY_MS: values.delay,
+    GH_CONFIG_DIR: ghDir,
+    GIT_CONFIG_GLOBAL: gitGlobal,
+    CLAUDE_CONFIG_DIR: path.join(work, 'claude-config'),
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  app = await electron.launch({ executablePath: electronPath, args: [pkg('desktop')], env, timeout: 60_000 });
+  // 숨긴 앱에서도 진짜 창으로 뜨는 것: 폴더 선택 창은 취소로(ctx.pickFolder가 바꿔 끼움), 다운로드(장부 CSV)는 묻지 않고 결과 폴더의 downloads로
+  await app.evaluate(({ dialog, session }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+    session.defaultSession.on('will-download', (_e, item) => item.setSavePath(`${dir}/${item.getFilename()}`));
+  }, downloads);
   const page = await app.firstWindow();
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -176,6 +266,7 @@ try {
     page,
     home,
     out,
+    downloads,
     log: (m) => console.log(m),
     wait: (ms) => page.waitForTimeout(ms),
     /** 스크린샷: 결과 폴더에 번호를 붙여 저장하고 경로를 돌려준다. { selector }를 주면 그 요소만 */
@@ -190,16 +281,24 @@ try {
     },
     /** 백엔드 메서드 호출 (packages/service/src/protocol/rpc.ts의 이름과 인자) */
     call: (method, params = {}) => page.evaluate(([m, p]) => window.hq.call(m, p), [method, params]),
-    /** 다음 폴더 선택 창이 이 폴더를 고른 것으로 (진짜 창은 숨긴 앱에서도 뜬다) */
+    /** 다음 폴더 선택 창이 이 폴더를 고른 것으로 (그 전에는 늘 취소) */
     pickFolder: (dir) =>
       app.evaluate(({ dialog }, d) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] });
       }, dir),
-    /** 임시 git 저장소 (main에 첫 커밋). 끝나면 지운다 */
+    /** 임시 git 저장소 (main에 첫 커밋, 한글 경로). 임시 폴더 안에 두어 함께 지운다 */
     makeRepo(files = { 'README.md': '# 샘플 앱\n', 'package.json': `${JSON.stringify({ name: 'sample', private: true, scripts: { test: 'node --test', dev: 'vite' } }, null, 2)}\n` }) {
-      const t = makeTempRepo(files, { prefix: 'hq-look-repo-' });
-      temps.push(t);
-      return t.repo;
+      const repo = path.join(work, 'samples', String(++repoN), '샘플 저장소');
+      mkdirSync(repo, { recursive: true });
+      for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.name', 'HQ Look'], ['config', 'user.email', 'hq-look@example.invalid'], ['config', 'commit.gpgsign', 'false']]) git(repo, args);
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        writeFileSync(path.join(repo, file), content);
+      }
+      git(repo, ['add', '-A']);
+      const r = git(repo, ['commit', '-q', '-m', 'initial']);
+      if (r.status !== 0) throw new Error(`임시 저장소 첫 커밋 실패: ${r.stderr.trim()}`);
+      return repo;
     },
     /** 거래처 등록을 백엔드로 바로 하고 화면을 다시 읽는다 (등록 창을 볼 게 아니면 이쪽이 빠름) */
     async addProject(repo, config = { checks: [{ name: 'test', command: 'node --test' }] }) {
@@ -233,21 +332,29 @@ try {
     console.error(`조작 실패: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
     await ctx.shot('failed').catch(() => {});
   }
+} catch (e) {
+  exitCode = 2;
+  console.error(`준비 실패: ${e instanceof Error ? e.message : String(e)}`);
 } finally {
-  await app.close().catch(() => {});
+  if (app) await app.close().catch(() => {});
 }
 
+const got = readdirSync(downloads);
+if (got.length) console.log(`받은 파일 ${got.length}개: ${downloads}`);
+else rmSync(downloads, { recursive: true, force: true });
+writeFileSync(MANIFEST, [...shots.map((f) => path.basename(f)), ...got.map((f) => `downloads/${f}`)].join('\n'));
 console.log(`\n스크린샷 ${shots.length}장: ${out}`);
 if (errors.length) {
-  exitCode = 1;
+  exitCode ||= 1;
   console.log(`화면 오류 ${errors.length}건:`);
   for (const e of errors.slice(0, 20)) console.log(`  ${e}`);
 } else {
   console.log('화면 오류 없음');
 }
-for (const t of temps) if (!values.keep) t.cleanup();
-if (values.keep || !values.out) console.log(`임시 폴더(앱 데이터${values.real ? ', 저장소 복제' : ''}): ${work}`);
-else {
+if (values.keep || !values.out) {
+  rmSync(MARK, { force: true });
+  console.log(`임시 폴더(앱 데이터${values.real ? ', 저장소 복제' : ''}): ${work}`);
+} else {
   try {
     rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   } catch (e) {

@@ -12,10 +12,13 @@ npm run look -- --out <스크래치 폴더>\look-<이름> [--steps <스크래치
 `npm run look`은 빌드한 뒤 `scripts/look.mjs`를 돌린다. 창을 띄우지 않고 포커스도 가져가지 않는다 (AGENTS.md "앱 실행과 화면 확인").
 앱 데이터는 임시 폴더(`HQ_HOME`)에 두고, 길드원은 가짜(`HQ_FAKE_AGENTS=1`), gh 로그인·git 이름·`~/.claude`는 빈 것을 쓴다.
 
-- 결과 폴더는 스크래치 폴더의 절대 경로로 준다. 저장소 폴더에 찍지 않는다.
-- 찍은 그림은 Read 도구로 연다. 출력 끝에 화면 오류(콘솔 오류, 페이지 예외)가 있으면 종료 코드 1이다.
-- `node scripts/look.mjs`로 바로 부르면 빌드를 하지 않는다. 소스가 빌드보다 새로우면 멈춘다(종료 코드 2).
+- 결과 폴더는 스크래치 폴더의 절대 경로로 준다. 저장소 폴더에 찍지 않는다. 같은 폴더로 다시 돌리면 지난 실행이 만든 파일(`look-files.txt`에 적힌 것)을 먼저 지운다.
+- 찍은 그림은 Read 도구로 연다.
+- 종료 코드: 0 끝남, 1 조작 실패나 화면 오류(콘솔 오류, 페이지 예외), 2 준비 실패(오래된 빌드, 기록 사본, 앱 띄우기).
+- `node scripts/look.mjs`로 바로 부르면 빌드를 하지 않는다. 소스(화면 묶음 포함)가 빌드보다 새로우면 멈춘다.
 - 조작 모듈 없이 부르면 첫 화면 한 장만 찍는다.
+- 숨긴 앱에서도 진짜 창으로 뜨는 것은 바꿔 끼워 둔다: 폴더 선택 창은 취소로 돌아오고(`ctx.pickFolder`로 고를 폴더를 정함), 다운로드(장부 CSV)는 묻지 않고 결과 폴더의 `downloads`에 저장한다.
+- 도구 시간 제한 등으로 look이 강제로 끝나면 숨긴 앱과 임시 폴더가 남는다. 다음 look이 시작할 때 치운다. 오래 기다리는 조작은 도구 시간 제한을 넉넉히 준다.
 
 ## 조작 모듈 (`--steps`)
 
@@ -39,11 +42,12 @@ export default async function (ctx) {
 | `page`, `app` | Playwright 페이지와 Electron 앱 |
 | `shot(name, { selector })` | 결과 폴더에 번호를 붙여 저장하고 경로를 돌려준다. `selector`를 주면 그 요소만 찍는다 |
 | `call(method, params)` | 백엔드 메서드. 이름과 인자는 `packages/service/src/protocol/rpc.ts`에 있다. 예: `runs.list`(항목은 `{ run, gate, ... }`), `runs.create`, `runs.decide`(`{ runId, gate: 'design', decision: { action: 'approve' } }`), `runs.attention`, `projects.update` |
-| `makeRepo(files?)` | 임시 git 저장소(main에 첫 커밋). 끝나면 지운다 |
+| `makeRepo(files?)` | 임시 git 저장소(한글 경로, main에 첫 커밋). 임시 폴더 안에 있어 함께 지워진다 |
 | `addProject(repo, config?)` | 백엔드로 거래처를 등록하고 화면을 다시 읽는다. 등록 창을 볼 때는 `pickFolder` 뒤에 `#add-project`를 누른다 |
-| `pickFolder(dir)` | 다음 폴더 선택 창이 이 폴더를 고른 것으로 한다 (진짜 창은 숨긴 앱에서도 뜬다) |
+| `pickFolder(dir)` | 그 뒤의 폴더 선택 창이 이 폴더를 고른 것으로 한다 |
 | `size(w, h)` | 창 안쪽 크기. 기본 창은 1480×920이고, 1100×700보다 작게는 줄지 않는다 |
-| `reload()`, `wait(ms)`, `log(m)`, `home`, `out` | 화면 다시 읽기, 기다리기, 출력, 앱 데이터 폴더, 결과 폴더 |
+| `reload()`, `wait(ms)`, `log(m)` | 화면 다시 읽기, 기다리기, 출력 |
+| `home`, `out`, `downloads` | 앱 데이터 폴더, 결과 폴더, 받은 파일 폴더 |
 
 자주 쓰는 선택자: 게시판 카드 `.run-card[data-run="<id>"]`(결재 대기면 `.needs-gate`, 고르면 `.selected`), 아래 탭 `.tab[data-tab="log|spec|report|diff|stages"]`, 탭 내용 `.tab-body`, 결재 패널 `.gate-design`·`.gate-final`, 새 의뢰 `#new-run`, 거래처 등록 `#add-project`.
 더 많은 흐름은 `scripts/desktop-smoke.mjs`에 있다.
@@ -56,6 +60,7 @@ export default async function (ctx) {
 
 - 기록(`hq.db`)은 `VACUUM INTO`로 복사하고, `runs/`(감정서 그림, 검사 기록)도 복사한다. 길드장 앱이 열려 있어도 된다.
 - 거래처 저장소는 원본 객체를 빌려 쓰는 복제(`git clone --shared`, 원격 없음)로 바꾸고, 작업 사본 경로는 임시 폴더로 바꾼다. 그래서 사본 안에서 새 의뢰를 붙이거나 결재·머지해도 원본 저장소와 GitHub에 닿지 않는다. 변경 탭은 원본 커밋을 그대로 읽는다.
+- 프로세스 기록(써 보기 `pid.json`, 길드원 pid, 진행 중 표시)은 빼고 복사한다. 그대로 두면 사본 앱이 그것을 "남은 프로세스"로 보고 길드장 앱이 돌리는 써 보기와 길드원을 끝낸다.
 - 끝나지 않은 의뢰가 있으면 출력에 목록이 나온다. 사본의 앱이 그 의뢰를 가짜 길드원으로 이어 가려 하므로 상태가 바뀌거나 작업 사본이 없어 실패할 수 있다. 원본에는 닿지 않는다.
 - 사본에서 결재를 시험하려면 `projects.update`로 사본의 거래처 설정을 가볍게 바꾼다 (예: `{ setupCommand: null, checks: [{ name: 'ok', command: 'node -e 0' }], devServer: null }`). 그대로 두면 검사와 개발 서버가 의존성 없는 작업 사본에서 실패한다.
 
