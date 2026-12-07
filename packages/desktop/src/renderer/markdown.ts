@@ -30,14 +30,19 @@ export function inline(text: string): Child[] {
   return out;
 }
 
+/** 이보다 긴, 줄을 바꿀 자리가 없는 토막이 있으면 긴 코드(long): 좁은 결재 칸의 표에서만 아무 데서나 끊는다 */
+const LONG_RUN = 12;
+
 /**
- * 인라인 코드: 긴 경로(/admin/pass-products/:id/sale)는 "/" 뒤에서도 줄을 바꿀 수 있게 한다.
+ * 인라인 코드: 긴 경로(/admin/pass-products/:id/sale, C:\work\app)는 "/"·"\" 뒤에서도 줄을 바꿀 수 있게 한다.
  * 아무 글자 사이에서나 끊던 overflow-wrap: anywhere 대신이다. 브라우저 기본 자리(하이픈·"?" 뒤 등)는 그대로 남는다.
- * 좁은 설계 결재 칸의 표만 어디서든 끊는다 (detail.css .spec .md td code)
+ * 좁은 설계 결재 칸의 표는 긴 코드만 어디서든 끊는다 (detail.css .spec .md td code.long).
+ * 모든 코드를 끊게 하면 표가 칸 너비를 나눌 때 짧은 코드 열까지 줄어 itemCo|unt처럼 끊긴다 (2026-12-08 검토)
  */
 function code(text: string): HTMLElement {
-  const parts = text.split(/(?<=[^\s/]\/)(?=[^/])/);
-  return h('code', null, ...parts.flatMap((p, i) => (i ? [h('wbr'), p] : [p])));
+  const parts = text.split(/(?<=[^\s/\\][/\\])(?=[^/\\])/);
+  const long = text.split(/[\s/\\-]+/).some((run) => run.length > LONG_RUN);
+  return h('code', long ? { class: 'long' } : null, ...parts.flatMap((p, i) => (i ? [h('wbr'), p] : [p])));
 }
 
 function cells(line: string): string[] {

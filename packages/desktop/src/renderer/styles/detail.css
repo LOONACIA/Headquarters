@@ -411,10 +411,10 @@
   border: 2px solid #6b4a2f;
   margin-top: 6px;
 }
-/* 좁은 결재 칸(표 자리 250~330px): 표의 긴 코드(역슬래시 경로, 긴 식별자)가 표를 옆으로 밀지 않게 어디서든 줄을 바꾼다.
-   넓은 의뢰서 탭은 낱말 가운데서 끊지 않는다 (markdown.ts code) */
-.spec .md td code,
-.spec .md th code {
+/* 좁은 결재 칸(표 자리 250~330px): 표의 긴 코드(줄 바꿀 자리 없이 12자가 넘는 식별자, 역슬래시 경로 등)가 표를 옆으로 밀지 않게 어디서든 줄을 바꾼다.
+   긴 코드만이다: 모든 코드에 주면 표가 열 너비를 나눌 때 짧은 코드 열도 줄어 낱말 가운데서 끊긴다. 넓은 의뢰서 탭은 그대로 (markdown.ts code) */
+.spec .md td code.long,
+.spec .md th code.long {
   overflow-wrap: anywhere;
 }
 .question {
