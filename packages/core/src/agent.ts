@@ -8,15 +8,18 @@ export type AgentId = (typeof AGENT_IDS)[number];
 /** CLI 기본 모델을 쓰지 않는 에이전트의 기본 모델. agy는 모델 다양성 때문에 Gemini를 항상 지정한다 (설계 4.2절). */
 export const DEFAULT_AGENT_MODELS: Readonly<Partial<Record<AgentId, string>>> = Object.freeze({ antigravity: 'gemini-4-neon-medium' });
 
-/** 작업 사본에 쓸 수 있는 에이전트. agy 어댑터는 읽기 전용만 지원해서 구현을 맡지 못한다 */
-export const WRITE_AGENTS: readonly AgentId[] = Object.freeze(['claude-code', 'codex'] as const);
+/**
+ * 작업 사본에 쓸 수 있는 에이전트 (구현을 맡을 수 있음). 어댑터가 쓰기 모드를 지원해야 넣는다.
+ * agy는 2026-12-07에 넣었다 (S11: 파일 편집은 작업 폴더 안만, 명령은 터미널 샌드박스 안에서만, 네트워크 없음)
+ */
+export const WRITE_AGENTS: readonly AgentId[] = Object.freeze(['claude-code', 'codex', 'antigravity'] as const);
 
 /** 프로젝트 설정에서 역할을 정하지 않았을 때 */
 export const DEFAULT_AGENT_ROLES: Readonly<{ design: AgentId; implement: AgentId; verify: AgentId }> = Object.freeze({ design: 'claude-code', implement: 'codex', verify: 'antigravity' });
 
 /** 저장할 수 없는 역할 배정이면 그 까닭 (프로젝트 등록·설정 바꾸기가 본다. 화면은 저장 전에 미리 보여 줄 때 쓴다) */
 export function rolesProblem(roles: { implement: string }): string | null {
-  return (WRITE_AGENTS as readonly string[]).includes(roles.implement) ? null : `${roles.implement}는 읽기 전용으로만 일해서 구현을 맡지 못합니다`;
+  return (WRITE_AGENTS as readonly string[]).includes(roles.implement) ? null : `${roles.implement}는 작업 사본에 쓰지 못해 구현을 맡지 못합니다`;
 }
 
 export type AgentRole = 'design' | 'implement' | 'verify' | 'suggest';

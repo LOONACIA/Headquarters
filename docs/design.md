@@ -255,11 +255,13 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 | 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
+| 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)"],"deny":["write_file(<worktree>/.headquarters)"]}}'` (결정 50, S11). 이어 가기는 `--conversation`에 같은 옵션 |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
 - agy는 **`--model`로 Gemini 모델을 반드시 지정한다.** 지정하지 않으면 어떤 모델이 쓰이는지 알 수 없고, agy에서는 Claude 모델도 고를 수 있어서 모델 다양성이 깨질 수 있다.
 - agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다.
+- agy에게 구현을 맡기면(결정 50, S11) 파일 도구는 `accept-edits`라 작업 폴더 안 편집만 자동 승인되고, 명령은 터미널 샌드박스 안에서만 돈다(작업 폴더와 TEMP에만 쓰고 **네트워크 없음**). 작업 폴더 밖을 읽거나 쓰려 하면 headless라 승인이 거부되고 **실행이 그 자리에서 끝난다**(구조화 출력 없음 → 단계 오류). 거래처 저장소의 `.git`은 작업 사본의 git 명령이 쓰도록 읽기만 연다. 어댑터는 init의 `permission_mode`가 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 처리한다. 옵션 없이 띄우면(`request-review`) 파일 도구가 작업 폴더 밖과 거래처 저장소 원본까지 고쳤다.
 - `--setting-sources project,local`은 사용자 개인 hook과 플러그인을 빼면서 구독 인증은 유지한다. `--bare`는 OAuth를 읽지 않아서 쓸 수 없다.
 - Codex `<격리>`와 agy 앱 전용 홈은 4.4절을 따른다.
 - **Codex에 `-c windows.sandbox="elevated"`를 반드시 넘긴다.** 이 값은 원래 사용자 `config.toml`에 있어서, `--ignore-user-config`로 빼면 `-s workspace-write`를 줘도 read-only로 떨어지고 모든 명령이 "blocked by policy"로 막힌다. 그런데도 종료 코드는 0이다(S9-B).
@@ -688,6 +690,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 47 | 앱 커밋 메시지 (2026-12-06) | 저장소 관례를 따른다: 의뢰마다 설계 담당이 최근 커밋 제목을 보고 머지 제목·기록 커밋 앞머리·언어·구현 담당용 안내를 정하고, 관례가 없으면 `type(scope): 한국어 메시지`. 구현 커밋은 구현 담당이 제목과 본문을 쓰고, 본문에는 짧은 요약. 회차는 넣지 않고 의뢰 번호는 끝 표기(`Headquarters-Run`). 공동 작성자는 그 일을 한 에이전트만 공식 표기로 늘 붙인다(Claude·Codex, Antigravity는 없음. 끄는 설정은 2026-12-07에 뺌). PR 제목은 머지 제목과 같다. 의뢰서·감정 기록 커밋에는 담긴 것과 의뢰 이름만 적고 승인·판정은 적지 않으며, 머지 본문에는 판정 대신 구현 커밋 제목을 적는다. 구현 커밋은 저장소의 커밋 훅을 거치고, 훅이 막으면 검사 실패로 구현 담당에게 돌린다(2026-12-07, 기록 커밋은 훅 없음). 단계를 마칠 때 그 단계의 커밋을 구현 커밋 하나와 감정 보고서 커밋 하나로 정리한다(2026-12-07). 자세한 것은 5.1절 |
 | 48 | 큰 작업 쪼개기 (2026-12-06, 구현함) | 한 의뢰 안의 단계로 나눈다. 의뢰서·브랜치·머지는 1개이고, 단계마다 새 구현 세션·검사·감정을 거친다. 설계 담당이 나눌지 판단한다(기본은 나누지 않음, 한도 숫자는 알리지 않음). 결재는 설계·최종 1번씩. 감정은 이번 단계의 diff·기준에 앞 단계 E2E를 다시 실행해 더한다. 재시도는 단계마다, 설계 복귀는 의뢰에 1번, 합격한 단계는 잠그고, 일부만 납품하지 않는다. 큰 의뢰 시험(trial-large.md) 뒤에 구현했다. 자세한 것은 3.3절, 세부는 [review-decisions.md](review-decisions.md) S3 |
 | 49 | 비교 실험 걷어냄 (2026-12-06) | 단독 실행과 `hq experiment`를 앱에서 뺐다. 가설 검증 결과는 13절에 요약으로 남긴다. 쪼개기 구현 전에 했다. DB의 단독 실행 열과 기록은 남기고, 끝나지 않은 단독 실행은 앱이 취소한다. 의뢰 지표(`runMetrics`)는 장부가 쓰므로 남긴다 |
+| 50 | Antigravity도 구현을 맡음 (2026-12-07, S11) | 길드장 요청. 파일 도구는 작업 폴더 안만(`accept-edits`), 명령은 터미널 샌드박스 안만(`proceed-in-sandbox`), 거래처 `.git` 읽기와 `.headquarters` 쓰기 막기는 권한 규칙으로. 샌드박스 안은 네트워크가 없어 새 패키지를 설치하지 못한다(설치 명령은 앱이 미리 돌림). 밖을 건드리려 하면 실행이 끝나 단계 오류가 된다. 모델은 감정과 같은 Gemini 지정. 자세한 것은 4.2절, [review-decisions.md](review-decisions.md) A1 |
 
 문서를 쓰면서 추가로 정한 기본값(검토 필요):
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도

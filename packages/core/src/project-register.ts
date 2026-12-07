@@ -49,7 +49,7 @@ export function inspectRepo(store: Store, dir: string, o: { detect?: boolean } =
   };
 }
 
-/** 프로젝트 설정을 검사한다: 형식, 역할 배정 (읽기 전용 에이전트는 구현을 맡지 못함) */
+/** 프로젝트 설정을 검사한다: 형식, 역할 배정 (작업 사본에 쓰지 못하는 에이전트는 구현을 맡지 못함) */
 export function checkProjectConfig(input: unknown): ProjectConfig {
   const parsed = ProjectConfigSchema.safeParse(input ?? {});
   if (!parsed.success) throw new ProjectInputError(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);

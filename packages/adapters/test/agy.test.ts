@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { agyArgs, agyEnv, agyState, agyStdin, decideAgy, parseAgy } from '@hq/adapters';
+import { agyArgs, agyEnv, agyState, agyStdin, decideAgy, parseAgy, worktreeGitDir } from '@hq/adapters';
 import type { ProcExit } from '@hq/core';
 import { replay, request } from './helpers.js';
 
@@ -26,8 +29,46 @@ describe('agyArgs', () => {
     expect(() => agyArgs(verify({ model: 'claude-sonnet' }))).toThrow(/Gemini/);
   });
 
-  it('쓰기 모드는 거부한다', () => {
-    expect(() => agyArgs(verify({ access: 'workspace-write' }))).toThrow(/읽기 전용/);
+  it('구현: accept-edits, 샌드박스, proceed-in-sandbox, 거래처 .git 읽기, .headquarters 쓰기 막기 (S11)', () => {
+    const impl = request({ role: 'implement', access: 'workspace-write', model: 'gemini-4-neon-medium', cwd: 'C:\\hq\\worktrees\\p\\r1', outputSchema: { type: 'object' } });
+    const args = agyArgs(impl, { gitDir: 'L:\\repo\\.git' });
+    expect(args.slice(0, 9)).toEqual([
+      '--output-format', 'stream-json', '--input-format', 'stream-json',
+      '--model', 'gemini-4-neon-medium',
+      '--mode', 'accept-edits', '--sandbox',
+    ]);
+    expect(JSON.parse(args[args.indexOf('--settings') + 1]!)).toEqual({
+      toolPermission: 'proceed-in-sandbox',
+      permissions: { allow: ['read_file(L:/repo/.git)'], deny: ['write_file(C:/hq/worktrees/p/r1/.headquarters)'] },
+    });
+    expect(args.slice(-2)).toEqual(['-p', '']);
+    // 이어 가기(재시도·충돌 풀기)도 같은 권한을 다시 넘긴다
+    const resumed = agyArgs({ ...impl, resumeSessionId: 'conv-9' }, {});
+    expect(resumed).toContain('--sandbox');
+    expect(resumed.slice(-4)).toEqual(['--conversation', 'conv-9', '-p', '']);
+    expect(JSON.parse(resumed[resumed.indexOf('--settings') + 1]!).permissions.allow).toEqual([]);
+  });
+
+  it('작업 사본(git worktree)이면 거래처 저장소의 .git을 찾는다', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'hq-agy-gitdir-'));
+    try {
+      const common = path.join(root, '거래처', '.git');
+      const own = path.join(common, 'worktrees', 'r1');
+      mkdirSync(own, { recursive: true });
+      writeFileSync(path.join(own, 'commondir'), '../..\n');
+      const wt = path.join(root, 'wt');
+      mkdirSync(wt);
+      writeFileSync(path.join(wt, '.git'), `gitdir: ${own}\n`);
+      expect(worktreeGitDir(wt)).toBe(common);
+      // commondir이 없으면 가리키는 폴더 그대로
+      rmSync(path.join(own, 'commondir'));
+      expect(worktreeGitDir(wt)).toBe(own);
+      // 일반 저장소(.git이 폴더)나 git이 아닌 폴더는 열 것이 없다
+      expect(worktreeGitDir(path.join(root, '거래처'))).toBeUndefined();
+      expect(worktreeGitDir(root)).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('stdin은 stream-json user 이벤트 한 줄', () => {
@@ -93,6 +134,45 @@ describe('parseAgy (녹화)', () => {
 
   it('결과 이벤트가 없으면 agent_error', () => {
     expect(decideAgy(agyState(), true, cleanExit).outcome).toBe('agent_error');
+  });
+});
+
+describe('구현(쓰기 모드) 녹화 (S11)', () => {
+  it('proceed-in-sandbox: 명령은 샌드박스 안에서 돌고 결과를 낸다, 파일 쓰기는 고치는 중', () => {
+    const s = agyState();
+    const events = replay('agy/s11-sandbox-cmds.jsonl', parseAgy, s);
+    expect(s.permissionMode).toBe('proceed-in-sandbox');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'tool', name: 'write_file', activity: 'editing', status: 'started' }));
+    expect(events.some((e) => e.type === 'tool' && e.name === 'run_command')).toBe(true);
+    expect(s.denials).toEqual([]);
+    expect(decideAgy(s, true, cleanExit, 'workspace-write')).toMatchObject({ outcome: 'ok', structured: { steps: expect.any(Array) } });
+  });
+
+  it('구현인데 권한 방식이 다르면 sandbox_mismatch (기본 모드는 파일 도구가 밖에도 씀)', () => {
+    const s = agyState();
+    replay('agy/s11-default.jsonl', parseAgy, s);
+    expect(s.permissionMode).toBe('request-review');
+    expect(decideAgy(s, true, cleanExit, 'workspace-write')).toMatchObject({ outcome: 'sandbox_mismatch', error: expect.stringMatching(/request-review/) });
+    // 읽기 전용(감정)에는 이 확인을 하지 않는다
+    expect(decideAgy(s, true, cleanExit).outcome).toBe('ok');
+  });
+
+  it('구현 중 한도에 걸리면 권한 방식을 알 수 없어도 한도 (휴식 뒤 이어 감)', () => {
+    const s = agyState();
+    parseAgy({ event: 'result', result: { status: 'ERROR', response: 'RESOURCE_EXHAUSTED: quota exceeded' } }, s);
+    expect(decideAgy(s, true, cleanExit, 'workspace-write').outcome).toBe('limit');
+  });
+
+  it('작업 폴더 밖에 쓰려다 거부되면 실행이 끝난다 → 까닭을 알리는 no_output', () => {
+    const s = agyState();
+    const events = replay('agy/s11-accept-repo.jsonl', parseAgy, s);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'permission_denied', tool: 'write_file' }));
+    // 이 녹화는 --mode accept-edits만 주고 찍었다 (파일 도구 거부는 구현 설정과 같음). 권한 방식만 구현 설정으로 맞춘다
+    s.permissionMode = 'proceed-in-sandbox';
+    const stderrTail = 'jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.';
+    const v = decideAgy(s, true, { ...cleanExit, stderrTail }, 'workspace-write');
+    expect(v.outcome).toBe('no_output');
+    expect(v.error).toMatch(/작업 폴더 밖 .* 거부되어 agy가 멈췄습니다: .*outside-repo-new\.txt/);
   });
 });
 

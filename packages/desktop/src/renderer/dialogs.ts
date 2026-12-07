@@ -440,13 +440,15 @@ function advancedForm() {
     let warn = false;
     if (isTestedRoles(r)) notes.push('기본 조합은 아니지만 실제 길드원으로 한 번 시험해 머지까지 지나간 조합입니다.');
     else if (!isDefaultRoles(r)) {
-      notes.push(`실제 길드원으로 시험하지 않은 조합입니다. 시험한 조합은 기본 조합(${rolesText(DEFAULT_ROLES)})${TESTED_ROLES.map((t) => `과 ${rolesText(t)}`).join('')}입니다.`);
+      notes.push(`실제 길드원으로 시험하지 않은 조합입니다. 시험한 조합은 기본 조합(${rolesText(DEFAULT_ROLES)})${TESTED_ROLES.map((t) => `, ${rolesText(t)}`).join('')}입니다.`);
       warn = true;
     }
     if (r.verify === r.implement) {
       notes.push(`${withSubject(agentName(r.verify))} 만든 것을 스스로 감정하게 됩니다.`);
       warn = true;
     }
+    // agy 쓰기 모드의 제약 (S11): 명령은 샌드박스 안에서만, 네트워크 없음. 밖을 건드리면 실행이 그 자리에서 끝난다
+    if (r.implement === 'antigravity') notes.push(`${withSubject(agentName('antigravity'))} 구현하면 명령이 샌드박스 안에서만 돌아 인터넷을 쓰지 못합니다(새 패키지 설치 불가, 설치 명령은 앱이 미리 돌림).`);
     roleNote.textContent = notes.join(' ');
     roleNote.classList.toggle('bad', warn);
   };
@@ -458,7 +460,7 @@ function advancedForm() {
     h('div', { class: 'adv-title' }, '역할 배정'),
     h('div', { class: 'adv-grid' }, ROLE_TEXT.map(([role, text]) => h('label', { class: 'field' }, h('span', null, text), roleSel[role]))),
     roleNote,
-    h('small', { class: 'hint' }, '미라(Antigravity)는 읽기 전용으로만 일해서 구현을 맡지 못합니다. 본부 화면에서는 맡은 역할의 일터로 갑니다.'),
+    h('small', { class: 'hint' }, '본부 화면에서는 맡은 역할의 일터로 갑니다.'),
     h('div', { class: 'adv-title' }, '모델'),
     h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentName(a)), models[a]))),
     h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 단계가 실패합니다.'),

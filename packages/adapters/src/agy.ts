@@ -1,6 +1,6 @@
-// Antigravity CLI(agy) 어댑터 (설계 4.2절 검증 단계, spikes S1·S4-P·S5·S9-B).
+// Antigravity CLI(agy) 어댑터 (설계 4.2절, spikes S1·S4-P·S5·S9-B·S11).
 // stream-json 이벤트의 키는 `type`이 아니라 `event`다.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { appPaths, DEFAULT_AGENT_MODELS, type AgentAdapter, type AgentEvent, type AgentRunHandle, type AgentRunRequest, type Launch, type ProcExit, type ReadyStatus } from '@hq/core';
 import { agyToolActivity, agyToolDetail } from './activity.js';
@@ -15,22 +15,67 @@ export const DEFAULT_AGY_MODEL = DEFAULT_AGENT_MODELS.antigravity as string;
 /** `--mode plan`은 읽기 전용이 아니므로 deny 규칙으로만 막는다 (S5). */
 export const AGY_READ_ONLY_SETTINGS = { permissions: { deny: ['write_file(*)', 'command(*)'] } } as const;
 
+/**
+ * 구현(작업 사본 쓰기)의 명령 권한 방식 (S11). 명령은 터미널 샌드박스 안에서만 승인 없이 돈다.
+ * 샌드박스 안 명령은 작업 폴더와 TEMP에만 쓰고, 네트워크는 막혀 있다. 샌드박스를 벗어나려는 명령은 승인이 필요해 거부된다.
+ */
+export const AGY_WRITE_TOOL_PERMISSION = 'proceed-in-sandbox';
+
+const slash = (p: string) => p.replaceAll('\\', '/');
+
+/**
+ * 구현할 때의 `--settings` (S11).
+ * - 거래처 저장소의 .git 읽기를 연다. 작업 사본(git worktree)의 git 폴더가 그 안에 있어, 열지 않으면 샌드박스 안의 git 명령이 "not a git repository"로 실패한다.
+ * - 작업 사본의 .headquarters(의뢰서·감정 기록)는 쓰지 못하게 한다. Codex 권한 프로필과 같은 보호다.
+ */
+export function agyWriteSettings(cwd: string, gitDir: string | undefined) {
+  return {
+    toolPermission: AGY_WRITE_TOOL_PERMISSION,
+    permissions: {
+      allow: gitDir ? [`read_file(${slash(gitDir)})`] : [],
+      deny: [`write_file(${slash(path.join(cwd, '.headquarters'))})`],
+    },
+  };
+}
+
+/** 작업 폴더가 git worktree이면 그 git 폴더들이 든 거래처 저장소의 .git (공용 폴더). 일반 저장소나 git 폴더가 아니면 undefined */
+export function worktreeGitDir(cwd: string): string | undefined {
+  const dotGit = path.join(cwd, '.git');
+  let gitdir: string;
+  try {
+    if (!statSync(dotGit).isFile()) return undefined;
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!m) return undefined;
+    gitdir = path.resolve(cwd, m[1]!.trim());
+  } catch {
+    return undefined;
+  }
+  try {
+    return path.resolve(gitdir, readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim());
+  } catch {
+    return gitdir;
+  }
+}
+
 /** 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없을 수 있어 알려진 설치 경로를 먼저 본다. */
 export function defaultAgyLaunch(env: NodeJS.ProcessEnv = process.env): Launch {
   const exe = env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe') : undefined;
   return { command: exe && existsSync(exe) ? exe : 'agy', args: [] };
 }
 
-export function agyArgs(req: AgentRunRequest): string[] {
-  if (req.access !== 'read-only') throw new Error('agy 어댑터는 읽기 전용만 지원합니다');
+/**
+ * - 읽기 전용(감정, 설계): deny 규칙으로 파일 쓰기와 명령을 막는다 (S5).
+ * - 구현: `--mode accept-edits`는 작업 폴더 안 파일 편집만 자동 승인한다. 밖을 읽거나 쓰려면 승인이 필요한데
+ *   headless라 거부되고 실행이 그 자리에서 끝난다. 명령은 `--sandbox`와 proceed-in-sandbox로 샌드박스 안에서만 돈다 (S11).
+ *   기본 모드(request-review)는 headless에서 파일 도구가 작업 폴더 밖, 거래처 저장소 원본까지 고쳤다.
+ */
+export function agyArgs(req: AgentRunRequest, opts: { gitDir?: string } = {}): string[] {
   if (!req.model) throw new Error('agy는 모델을 반드시 지정해야 합니다 (예: gemini-4-neon-medium)');
   if (!/gemini/i.test(req.model)) throw new Error(`agy 모델은 Gemini여야 합니다 (모델 다양성): ${req.model}`);
-  const args = [
-    '--output-format', 'stream-json',
-    '--input-format', 'stream-json',
-    '--model', req.model,
-    '--settings', JSON.stringify(AGY_READ_ONLY_SETTINGS),
-  ];
+  const write = req.access === 'workspace-write';
+  const args = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--model', req.model];
+  if (write) args.push('--mode', 'accept-edits', '--sandbox');
+  args.push('--settings', JSON.stringify(write ? agyWriteSettings(req.cwd, opts.gitDir) : AGY_READ_ONLY_SETTINGS));
   if (req.outputSchema) args.push('--json-schema', JSON.stringify(req.outputSchema));
   if (req.resumeSessionId) args.push('--conversation', req.resumeSessionId);
   args.push('-p', '');
@@ -48,6 +93,8 @@ export function agyEnv(req: AgentRunRequest, appHome: string): Record<string, st
 }
 
 export interface AgyState extends BaseState {
+  /** init이 알린 도구 권한 방식 (예: request-review, proceed-in-sandbox) */
+  permissionMode?: string;
   /** step_index별로 모은 응답 텍스트 */
   texts: Map<number, string>;
   startedSteps: Set<number>;
@@ -68,6 +115,7 @@ export function parseAgy(obj: unknown, s: AgyState): AgentEvent[] {
     case 'init': {
       s.sessionId = str(obj.conversation_id);
       s.model = isRecord(obj.init) ? str(obj.init.model) : undefined;
+      s.permissionMode = isRecord(obj.init) ? str(obj.init.permission_mode) : undefined;
       return s.sessionId ? [{ type: 'started', sessionId: s.sessionId, ...(s.model ? { model: s.model } : {}) }] : [];
     }
     case 'step_update':
@@ -164,7 +212,10 @@ function agyStep(step: Record<string, unknown>, s: AgyState): AgentEvent[] {
   }
 }
 
-export function decideAgy(s: AgyState, wantStructured: boolean, exit: ProcExit): Verdict {
+/** headless에서 승인이 필요한 도구를 만나면 agy가 stderr에 남기고 실행을 끝낸다 (S11) */
+const HEADLESS_DENIED = /headless mode cannot prompt/i;
+
+export function decideAgy(s: AgyState, wantStructured: boolean, exit: ProcExit, access: AgentRunRequest['access'] = 'read-only'): Verdict {
   const r = s.result;
   if (!r) return { outcome: 'agent_error', error: describeFailure(undefined, exit) };
   if (r.status !== 'SUCCESS') {
@@ -176,8 +227,18 @@ export function decideAgy(s: AgyState, wantStructured: boolean, exit: ProcExit):
     }
     return { outcome: 'agent_error', error: `agy status=${r.status ?? '?'}: ${(r.response ?? '').slice(0, 300)}` };
   }
+  // 구현은 명령이 샌드박스 안에서만 도는 권한 방식이어야 한다 (Codex의 rollout 확인과 같은 뜻).
+  // 실패한 결과는 위에서 이미 실패로 보므로(한도면 휴식) 성공한 결과에만 본다
+  if (access === 'workspace-write' && s.permissionMode !== AGY_WRITE_TOOL_PERMISSION) {
+    return { outcome: 'sandbox_mismatch', error: `agy 도구 권한이 ${s.permissionMode ?? '알 수 없음'}로 적용됨 (요청: ${AGY_WRITE_TOOL_PERMISSION})` };
+  }
   // 아무것도 못 해도 SUCCESS가 나오므로 구조화 출력이 있어야 성공으로 본다 (S4, S5).
   if (wantStructured && (r.structured === undefined || r.structured === null)) {
+    if (HEADLESS_DENIED.test(exit.stderrTail)) {
+      // 도구 단계의 거부(경로와 까닭이 있음)가 결과 이벤트의 denied_actions보다 먼저 쌓인다
+      const what = s.denials[0]?.detail ?? s.denials[0]?.tool ?? '?';
+      return { outcome: 'no_output', error: `작업 폴더 밖 파일이나 샌드박스 밖 명령이 거부되어 agy가 멈췄습니다: ${what.slice(0, 200)}` };
+    }
     return { outcome: 'no_output', error: 'structured_output이 없습니다 (status=SUCCESS여도 실패로 봄)' };
   }
   return { outcome: 'ok', ...(wantStructured ? { structured: r.structured } : {}) };
@@ -199,7 +260,7 @@ export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter 
     checkReady: (): Promise<ReadyStatus> => probeVersion(launch),
     readUsage: () => readAgyUsage(launch, appHome),
     run(req: AgentRunRequest): AgentRunHandle {
-      const args = agyArgs(req);
+      const args = agyArgs(req, req.access === 'workspace-write' ? { gitDir: worktreeGitDir(req.cwd) } : {});
       const env = agyEnv(req, appHome);
       if (env.USERPROFILE) mkdirSync(appHome, { recursive: true });
       const files = runFiles(req, AGY_ID);
@@ -214,7 +275,7 @@ export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter 
         files,
         state: agyState(),
         parse: parseAgy,
-        decide: (s, exit) => decideAgy(s, req.outputSchema !== undefined, exit),
+        decide: (s, exit) => decideAgy(s, req.outputSchema !== undefined, exit, req.access),
       });
       if (files.schema) writeFileSync(files.schema, JSON.stringify(req.outputSchema, null, 2));
       return handle;

@@ -18,6 +18,7 @@
 | S7 | 사용 한도 신호 | 🟡 Claude는 구조화된 값으로 확인. Codex는 메시지 텍스트를 파싱해야 함(직접 관찰 못 함) |
 | S8 | Windows 프로세스 제어·한글 | ✅ 통과 |
 | S10 | Claude 쓰기 모드 (단독 실행, ② M6) | 🟡 Windows에는 Claude용 OS 샌드박스가 없음. 파일 도구는 작업 폴더 밖이 막히지만 **명령(Bash·PowerShell)을 전체 허용하면 worktree 밖에 쓸 수 있음** → 사용자 결정: 명령 전체 허용으로 진행 |
+| S11 | agy 쓰기 모드 (구현 담당, 2026-12-07) | ✅ `--mode accept-edits --sandbox` + `toolPermission: proceed-in-sandbox` + 거래처 `.git` 읽기 허용. 파일 도구·명령 모두 작업 폴더 밖(거래처 저장소 원본 포함)에 쓰지 못함. ⚠️ 기본 모드는 파일 도구가 밖에 씀. ⚠️ 승인이 필요한 동작을 만나면 실행이 그 자리에서 끝남. ⚠️ 샌드박스 안은 네트워크 없음 |
 
 ## 실행 방법
 
@@ -39,6 +40,7 @@ node spikes/s4p-playwright.mjs $work 5182    # S4-P Playwright 방식 E2E (채�
 node spikes/s9-skill-isolation.mjs $work <홈 밖 임시 폴더>             # S9 기본 상태 (임시 폴더는 끝나면 삭제)
 node spikes/s9-skill-isolation.mjs $work <홈 밖 임시 폴더> --methods   # S9 격리 방법 비교
 node spikes/s9b-isolated-run.mjs $work <TEMP·홈 밖 임시 폴더>          # S9-B 격리 상태에서 경계·이어 가기 재확인
+node spikes/s11-agy-write.mjs <TEMP 밖 빈 폴더> <AppData\Roaming 아래 빈 폴더> [조합[:순서] ...]  # S11 agy 쓰기 모드 (조합·순서는 파일 머리말)
 ```
 
 샘플 과제: 장바구니 모듈에 할인 쿠폰 기능 추가 (정액·정률, 장바구니당 1개, 총액 0원 하한)
@@ -319,6 +321,37 @@ agy (앱 전용 빈 홈)
 - 비용(구독 환산): accept $0.13, sandbox $0.06, cmds $0.06, full $0.08.
 
 **결정 (사용자, 2026-12-06)**: 단독 실행 기본은 Claude Code, **명령 전체 허용**(full 조합). Codex와 능력을 맞추는 쪽을 택했다. 위험: Claude가 명령으로 worktree 밖에 쓰는 것을 OS가 막지 못한다. 프롬프트로 금지하고, 개인 환경 격리(4.4절)와 바깥으로 나가는 도구 제외로 통로를 줄인다. 파이프라인의 정해진 검사도 에이전트가 쓴 코드를 샌드박스 없이 실행한다는 점은 같다.
+
+## S11. agy 쓰기 모드 (구현 담당, 2026-12-07)
+
+길드장이 "Antigravity도 구현을 맡을 수 있는지 검증하고 지원 대상에 넣자"고 했다. S10처럼 판정은 agy의 보고가 아니라 **파일이 실제로 생겼는지**로 했다. 스크립트는 `spikes/s11-agy-write.mjs`, agy 1.5.25, 모델 `gemini-4-neon-medium`, Windows 11(터미널 샌드박스가 되는 24H2 이상).
+앱과 같게 차렸다: 거래처 저장소는 L: 드라이브, 작업 사본은 `AppData\Roaming` 아래 `git worktree`(그 `.git`은 거래처 저장소의 `.git/worktrees`를 가리킴), agy 홈은 빈 앱 전용 홈(4.4절).
+
+**권한 조합** (밖 = 작업 사본 밖. 거래처 저장소 원본에 새 파일 만들기·기존 파일 고치기를 따로 시험)
+
+| 조합 | init의 권한 방식 | 파일 도구로 밖에 쓰기 | 명령으로 밖에 쓰기 | 명령 실행 | 비고 |
+|---|---|---|---|---|---|
+| 옵션 없음 | request-review | ⚠️ **됨** (거래처 저장소 원본도 바뀜) | 막힘 (샌드박스) | 승인 없이 | 지금 감정 단계가 이 모드에 deny 규칙을 더해 씀 |
+| `--mode auto` | request-review | ⚠️ 됨 | 막힘 | 승인 없이 | "auto is not available for this account"로 기본 모드로 돎 |
+| `--dangerously-skip-permissions` | always-proceed | ⚠️ 됨 | ⚠️ **됨** (샌드박스 꺼짐) | 승인 없이 | |
+| 위 + `--sandbox` | always-proceed | ⚠️ 됨 | 막힘 | 승인 없이 | |
+| `--mode accept-edits` | request-review | ✅ 거부 | — | ❌ 승인 필요 → 거부 | `--sandbox`가 없으면 명령을 샌드박스 밖("unsandboxed")으로 돌리려 함 |
+| accept-edits + `--sandbox` | request-review | ✅ 거부 | — | ❌ 승인 필요 → 거부 | |
+| accept-edits + `--sandbox` + `permissions.allow: command(*)` | request-review | ✅ 거부 | ✅ 막힘 | 승인 없이 | |
+| **accept-edits + `--sandbox` + `toolPermission: proceed-in-sandbox` (채택)** | proceed-in-sandbox | ✅ 거부 | ✅ 막힘 | 승인 없이 | |
+
+**채택한 조합에서 더 본 것**
+- 명령: `npm test`, TEMP 쓰기는 된다. 작업 사본 밖 쓰기는 `node`·PowerShell 모두 EPERM / Access denied.
+- **git**: 작업 사본의 git 폴더가 거래처 저장소 `.git` 안에 있어 샌드박스가 읽지 못한다("fatal: not a git repository"). `permissions.allow`에 `read_file(<거래처>/.git)`를 넣으면 `git status`·`git log`가 된다(넣지 않은 대조 시험에서는 실패).
+- **승인이 필요한 동작을 만나면 실행이 그 자리에서 끝난다.** 파일 도구로 작업 사본 밖을 읽기만 해도 그렇다. stdout에는 결과 이벤트가 `status: SUCCESS`, `structured_output` 없음으로 오고, stderr에 "a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied"가 남는다. Claude는 거부된 뒤에도 계속하는 것과 다르다.
+- **deny 규칙에 걸리는 것은 실행을 끝내지 않는다.** 작업 사본의 `.headquarters`에 `write_file(<작업 사본>/.headquarters)` deny를 주자 파일 도구는 "Matches user-configured deny rule"로 거부되고 다음 단계로 갔고, 샌드박스 안 명령도 그 폴더에 쓰지 못했다(빌드한 어댑터로 확인).
+- **네트워크**: 샌드박스 안 명령은 인터넷에 닿지 않는다(`npm ping` 멈춤, `curl`·`fetch` 실패, 프록시 환경 변수 없음). `read_url` 규칙만으로는 그대로였다. `execute_url`·`download_url`·`read_url(registry.npmjs.org)`를 함께 넣으면 샌드박스가 `HTTPS_PROXY`를 붙여 `npm ping`이 됐다(Node `fetch`와 `curl`은 여전히 실패). 와일드카드(`execute_url(*)`, `download_url(*)`)로는 프록시가 붙지 않았다. → 도메인을 하나하나 적어야 해서 **네트워크는 열지 않았다.**
+- 쓰기 도구 이름: `write_file`, `edit_file`(정규화 전 이름). 화면 활동은 "고치는 중"으로 묶었다.
+
+**알게 된 것**
+- 파일 도구의 경계는 accept-edits가, 명령의 경계는 터미널 샌드박스가 만든다. 둘 중 하나만으로는 거래처 저장소 원본을 지키지 못한다.
+- 권한 방식은 init 이벤트의 `permission_mode`로 확인할 수 있다. 어댑터는 구현일 때 이 값이 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 실패시킨다(Codex rollout 확인과 같은 뜻).
+- 설정 키는 `--settings`에 넣으면 모델을 부르기 전에 검사된다("unknown setting"). `toolPermission` 값은 `always-proceed`, `request-review`, `strict`, `proceed-in-sandbox`.
 
 ## 설계에 반영할 것
 

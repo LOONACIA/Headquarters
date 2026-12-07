@@ -386,10 +386,10 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(adv.config.models).toEqual({ 'claude-code': 'opus' });
     expect(adv.config.timeouts).toEqual({ ...project.config.timeouts, implementSec: 3600 });
     expect(adv.config.completion).toBe('pr');
-    // agy는 읽기 전용이라 구현을 맡지 못한다
-    await expect(service.call('projects.update', { id: project.id, config: { roles: { design: 'claude-code', implement: 'antigravity', verify: 'codex' } } })).rejects.toThrow(/구현을 맡지 못합니다/);
+    // agy도 구현을 맡는다 (S11)
+    expect((await service.call('projects.update', { id: project.id, config: { roles: { design: 'claude-code', implement: 'antigravity', verify: 'codex' } } })).config.roles.implement).toBe('antigravity');
     await expect(service.call('projects.update', { id: project.id, config: { timeouts: { ...project.config.timeouts, verifySec: 0 } } })).rejects.toThrow(/올바르지 않습니다/);
-    expect((await service.call('projects.list', {}))[0]?.config.roles.implement).toBe('claude-code');
+    expect((await service.call('projects.list', {}))[0]?.config.roles.implement).toBe('antigravity');
   });
 
   it('스크린샷은 실행 폴더 안의 그림만 준다', async () => {

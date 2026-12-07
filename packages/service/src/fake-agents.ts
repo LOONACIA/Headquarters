@@ -137,6 +137,18 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     };
   };
 
+  // 구현을 Claude나 Antigravity에 맡긴 설정이면 Codex처럼 파일을 만든다
+  const implementReply = (): FakeResponse => ({
+    delayMs: delayMs() * 2,
+    events: [
+      { type: 'activity', activity: 'reading', detail: 'Read README.md' },
+      { type: 'message', text: '의뢰서대로 만듭니다.' },
+      { type: 'activity', activity: 'editing', detail: 'hq-fake.md' },
+    ],
+    structured: implemented,
+    act: (r) => write(r.cwd, goalOf(r.prompt)),
+  });
+
   const agents = {
     'claude-code': new FakeAdapter('claude-code', (req) =>
       req.logName === 'project-suggest'
@@ -144,17 +156,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
         : req.role === 'verify'
           ? verifyReply(req)
           : req.role === 'implement'
-            ? {
-                // 구현을 Claude에 맡긴 설정이면 Codex처럼 파일을 만든다
-                delayMs: delayMs() * 2,
-                events: [
-                  { type: 'activity', activity: 'reading', detail: 'Read README.md' },
-                  { type: 'message', text: '의뢰서대로 만듭니다.' },
-                  { type: 'activity', activity: 'editing', detail: 'hq-fake.md' },
-                ],
-                structured: implemented,
-                act: (r) => write(r.cwd, goalOf(r.prompt)),
-              }
+            ? implementReply()
             : designReply(req),
     ),
     codex: new FakeAdapter('codex', (req) => {
@@ -191,7 +193,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
         act: (r) => write(r.cwd, r.prompt.includes('[불합격]') && !r.resumeSessionId ? 'implemented' : goalOf(r.prompt)),
       };
     }),
-    antigravity: new FakeAdapter('antigravity', (req) => (req.role === 'design' ? designReply(req) : verifyReply(req))),
+    antigravity: new FakeAdapter('antigravity', (req) => (req.role === 'design' ? designReply(req) : req.role === 'implement' ? implementReply() : verifyReply(req))),
   };
   // 구독 사용량: 화면 점검이 보도록 정해 둔 값 (도른의 주간은 경고 색이 나오게 높게)
   const usage: Record<string, [number, number]> = { 'claude-code': [35, 62], codex: [12, 86], antigravity: [0, 8] };

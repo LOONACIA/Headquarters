@@ -349,7 +349,7 @@ try {
   check('거래처 설정: 커밋 공동 작성자 칸이 없음 (늘 붙임)', (await page.locator('dialog [data-co-authors]').count()) === 0 && !(await page.locator('dialog').innerText()).includes('공동 작성자'));
   const appDataWarning = page.locator('dialog [data-app-data-warning]');
   check('거래처 설정: 앱 실행 명령 아래에 실제 데이터 폴더 경고가 보임 (P40)', (await appDataWarning.isVisible()) && /실제 데이터 폴더/.test(await appDataWarning.innerText()));
-  // 고급 칸: 처음엔 접혀 있고, 펼치면 지금 역할 배정·시간 제한이 채워져 있다. 미라는 구현 후보에 없다
+  // 고급 칸: 처음엔 접혀 있고, 펼치면 지금 역할 배정·시간 제한이 채워져 있다. 구현 후보는 셋 다 (미라는 S11부터)
   const advanced = page.locator('dialog details[data-advanced]');
   const advFolded = !(await page.locator('dialog select[data-role="design"]').isVisible());
   await advanced.locator('summary').click();
@@ -362,8 +362,8 @@ try {
   ];
   const implementChoices = await page.locator('dialog select[data-role="implement"] option').allInnerTexts();
   check(
-    '거래처 설정: 고급 칸에 역할 배정·시간 제한이 채워져 있음, 미라는 구현 후보에 없음',
-    advFolded && advValues.join() === 'claude-code,codex,antigravity,45,30' && implementChoices.length === 2 && !implementChoices.some((x) => x.includes('미라')),
+    '거래처 설정: 고급 칸에 역할 배정·시간 제한이 채워져 있음, 미라도 구현 후보',
+    advFolded && advValues.join() === 'claude-code,codex,antigravity,45,30' && implementChoices.length === 3 && implementChoices.some((x) => x.includes('미라')),
     `${advValues.join()} / ${implementChoices.join(', ')}`,
   );
   // 역할 배정 안내: 기본 조합은 안내 없음, 시험해 지나간 조합(도른 설계 · 엘린 구현)은 알리기만, 시험하지 않은 조합과 스스로 감정은 경고
@@ -382,15 +382,18 @@ try {
   const untestedNote = await roleNote();
   await setRoles('codex', 'claude-code', 'claude-code');
   const selfNote = await roleNote();
+  await setRoles('claude-code', 'antigravity', 'codex');
+  const agyNote = await roleNote();
   await setRoles('claude-code', 'codex', 'antigravity');
   const defaultNote = await roleNote();
   check(
-    '거래처 설정: 역할 배정 안내 (시험한 조합은 알리기만, 시험하지 않은 조합·스스로 감정은 경고)',
+    '거래처 설정: 역할 배정 안내 (시험한 조합은 알리기만, 시험하지 않은 조합·스스로 감정은 경고, 미라 구현은 인터넷 제약)',
     /한 번 시험해 머지까지/.test(testedNote[0]) && !testedNote[1] &&
-      /시험하지 않은 조합/.test(untestedNote[0]) && /도른 설계 · 엘린 구현 · 미라 감정/.test(untestedNote[0]) && untestedNote[1] &&
+      /시험하지 않은 조합/.test(untestedNote[0]) && /도른 설계 · 엘린 구현 · 미라 감정, 엘린 설계 · 미라 구현 · 도른 감정입니다/.test(untestedNote[0]) && untestedNote[1] &&
       /엘린이 만든 것을 스스로 감정/.test(selfNote[0]) && selfNote[1] &&
+      /한 번 시험해 머지까지/.test(agyNote[0]) && /미라가 구현하면 .*인터넷을 쓰지 못합니다/.test(agyNote[0]) && !agyNote[1] &&
       defaultNote[0] === '' && !defaultNote[1],
-    [testedNote, untestedNote, selfNote, defaultNote].map((x) => `${x[1] ? '경고' : '알림'} "${x[0]}"`).join(' / '),
+    [testedNote, untestedNote, selfNote, agyNote, defaultNote].map((x) => `${x[1] ? '경고' : '알림'} "${x[0]}"`).join(' / '),
   );
   await advanced.scrollIntoViewIfNeeded();
   await shot(page, 'project-advanced');

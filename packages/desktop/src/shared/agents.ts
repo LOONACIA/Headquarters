@@ -6,7 +6,7 @@ export { rolesProblem };
 
 export const AGENTS = AGENT_IDS;
 
-/** 작업 사본에 쓸 수 있는 길드원. agy 어댑터는 읽기 전용만 지원해서 구현을 맡지 못한다 */
+/** 작업 사본에 쓸 수 있는 길드원 (구현 후보). 지금은 셋 다 (agy는 S11, 2026-12-07) */
 export const WRITERS: readonly string[] = WRITE_AGENTS;
 
 /** 모델을 비웠을 때 쓰는 모델 (없으면 각 CLI의 기본 모델) */
@@ -28,8 +28,15 @@ function sameRoles(a: Roles, b: Roles): boolean {
   return a.design === b.design && a.implement === b.implement && a.verify === b.verify;
 }
 
-/** 기본 조합 말고 실제 길드원으로 머지까지 지나간 역할 배정 (2026-12-07 시험, 문서 overnight-2026-12-07.md ⑦) */
-export const TESTED_ROLES: readonly Roles[] = [{ design: 'codex', implement: 'claude-code', verify: 'antigravity' }];
+/**
+ * 기본 조합 말고 실제 길드원으로 머지까지 지나간 역할 배정
+ * - 도른 설계 · 엘린 구현 · 미라 감정 (2026-12-07, 문서 overnight-2026-12-07.md ⑦)
+ * - 엘린 설계 · 미라 구현 · 도른 감정 (2026-12-07, 문서 review-decisions.md A1)
+ */
+export const TESTED_ROLES: readonly Roles[] = [
+  { design: 'codex', implement: 'claude-code', verify: 'antigravity' },
+  { design: 'claude-code', implement: 'antigravity', verify: 'codex' },
+];
 
 export function isTestedRoles(r: Roles): boolean {
   return TESTED_ROLES.some((t) => sameRoles(r, t));

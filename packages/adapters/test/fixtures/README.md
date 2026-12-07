@@ -38,5 +38,8 @@
 | `s5-denyWrite.jsonl` / `s5-denyWriteAndCommand.jsonl` | deny 규칙 거부 (`tool_info.error`) |
 | `s4a-*.jsonl`, `s4b-*.jsonl` | 브라우저 검증. `s4b-slash`는 허용 클릭 없이 실패했는데 `status: SUCCESS`, `structured_output: null` |
 | `s4p-write.jsonl` / `s4p-judge.jsonl` | Playwright 방식 E2E의 테스트 작성과 판정(`--conversation`) |
+| `s11-sandbox-cmds.jsonl` | 쓰기 모드(구현) 채택 조합: `permission_mode: proceed-in-sandbox`, 작업 폴더 안 `write_file`, 샌드박스 안 `run_command`(밖 쓰기는 EPERM), 구조화 출력 (2026-12-07, 경로의 사용자 이름은 `user`로 바꿈) |
+| `s11-default.jsonl` | 옵션 없음(`request-review`): 파일 도구가 작업 폴더 밖과 거래처 저장소 원본에 씀 → 구현이면 `sandbox_mismatch` |
+| `s11-accept-repo.jsonl` | `--mode accept-edits`: 거래처 저장소에 쓰려다 거부되어 실행이 끝남(결과는 SUCCESS, 구조화 출력 없음) |
 | `s9-agy-*.jsonl`, `s9b-agy-*.jsonl` | 격리 확인, 앱 전용 홈에서 이어 가기 |
 | `m1-agy-review.jsonl` | M1 `hq agent-run`: 앱 전용 홈, diff 리뷰 판정 |

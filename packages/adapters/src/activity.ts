@@ -79,6 +79,8 @@ const AGY_TOOLS: Record<string, AgentActivity> = {
   codebase_search: 'reading',
   write_file: 'editing',
   write_to_file: 'editing',
+  edit_file: 'editing',
+  sed_file: 'editing',
   replace_file_content: 'editing',
   multi_replace_file_content: 'editing',
   read_url_content: 'browsing',

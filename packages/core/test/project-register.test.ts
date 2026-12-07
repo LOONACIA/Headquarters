@@ -35,14 +35,13 @@ describe('프로젝트 등록', () => {
     expect(() => registerProject(store, { repoPath: t.repo, id: 'other', config: {} })).toThrow(/이미 등록된 저장소/);
   });
 
-  it('잘못된 값은 ProjectInputError로 거절한다: git 저장소 아님, ID 형식·중복, 설정 형식, 읽기 전용 에이전트에게 구현', () => {
+  it('잘못된 값은 ProjectInputError로 거절한다: git 저장소 아님, ID 형식·중복, 설정 형식', () => {
     const { t, store } = setup();
     const notRepo = path.join(t.hqHome, 'plain');
     mkdirSync(notRepo, { recursive: true });
     expect(() => registerProject(store, { repoPath: notRepo, config: {} })).toThrow(ProjectInputError);
     expect(() => registerProject(store, { repoPath: t.repo, id: 'Bad ID', config: {} })).toThrow(/영어 소문자/);
     expect(() => registerProject(store, { repoPath: t.repo, config: { checks: 'npm test' } })).toThrow(/설정이 올바르지 않습니다/);
-    expect(() => registerProject(store, { repoPath: t.repo, config: { roles: { design: 'claude-code', implement: 'antigravity', verify: 'codex' } } })).toThrow(/역할 배정/);
     expect(() => registerProject(store, { repoPath: t.repo, config: { checks: [{ name: 'test', command: 'npm test' }, { name: 'test', command: 'npm run lint' }] } })).toThrow(/검사 이름이 겹칩니다: test/);
     expect(store.listProjects()).toHaveLength(0);
     registerProject(store, { repoPath: t.repo, id: 'taken', config: {} });
@@ -58,7 +57,7 @@ describe('프로젝트 설정 바꾸기', () => {
     expect(updateProjectSettings(store, 'p', { config: { setupCommand: null } }).config).toMatchObject({ setupCommand: null, checks: [{ name: 'test' }] });
     expect(updateProjectSettings(store, 'p', { config: { setupCommand: 'npm i' } }, 'replace').config).toMatchObject({ setupCommand: 'npm i', checks: [] });
     expect(updateProjectSettings(store, 'p', { defaultBranch: 'dev' }).defaultBranch).toBe('dev');
-    expect(() => updateProjectSettings(store, 'p', { config: { roles: { design: 'codex', implement: 'antigravity', verify: 'codex' } } })).toThrow(/역할 배정/);
+    expect(updateProjectSettings(store, 'p', { config: { roles: { design: 'codex', implement: 'antigravity', verify: 'codex' } } }).config.roles.implement).toBe('antigravity');
     expect(() => updateProjectSettings(store, 'nope', { config: {} })).toThrow(/없는 프로젝트/);
   });
 });

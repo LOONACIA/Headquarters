@@ -9,16 +9,18 @@ describe('화면의 길드원 정보', () => {
     expect(ProjectConfigSchema.parse({}).roles).toEqual(DEFAULT_ROLES);
   });
 
-  it('구현은 쓸 수 있는 길드원만', () => {
+  it('구현은 쓸 수 있는 길드원만 (지금은 셋 다)', () => {
     expect(rolesProblem(DEFAULT_ROLES)).toBeNull();
     expect(rolesProblem({ design: 'codex', implement: 'claude-code', verify: 'claude-code' })).toBeNull();
-    expect(rolesProblem({ design: 'claude-code', implement: 'antigravity', verify: 'codex' })).toMatch(/구현을 맡지 못합니다/);
+    expect(rolesProblem({ design: 'claude-code', implement: 'antigravity', verify: 'codex' })).toBeNull();
+    expect(rolesProblem({ design: 'claude-code', implement: 'some-reader', verify: 'codex' })).toMatch(/구현을 맡지 못합니다/);
     expect(isDefaultRoles(DEFAULT_ROLES)).toBe(true);
     expect(isDefaultRoles({ ...DEFAULT_ROLES, verify: 'claude-code' })).toBe(false);
   });
 
   it('시험해 지나간 조합 (기본 조합 말고)', () => {
     expect(isTestedRoles({ design: 'codex', implement: 'claude-code', verify: 'antigravity' })).toBe(true);
+    expect(isTestedRoles({ design: 'claude-code', implement: 'antigravity', verify: 'codex' })).toBe(true);
     expect(isTestedRoles(DEFAULT_ROLES)).toBe(false);
     expect(isTestedRoles({ design: 'codex', implement: 'claude-code', verify: 'codex' })).toBe(false);
     // 시험한 조합은 모두 저장할 수 있는 배정이다
