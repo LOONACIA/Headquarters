@@ -1,8 +1,9 @@
 // 감정 단계 (설계 7.2절): 감정에 넘길 맥락을 모으고, 판정을 감정서로 커밋하고, 라우팅한다. 판정 받기는 verify-agent.ts.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { AppWindowError } from '../e2e/window.js';
 import { commitPaths, diffForReview, headCommit } from '../git.js';
-import { cleanEnv } from '../proc.js';
+import { appEnv } from '../proc.js';
 import type { Criterion } from '../schemas.js';
 import { collectArtifacts } from './artifacts.js';
 import type { Run, Stage } from '../store.js';
@@ -140,19 +141,23 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
       outFile,
       logFile,
       timeoutMs: run.config.timeouts.appWindowSec * 1000,
-      env: cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') }),
+      env: appEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') }),
       ...(signal ? { signal } : {}),
     });
-    core.emit(run.id, { type: 'app.window', state: 'captured', command: app.command, detail: `"${s.title}" ${s.width}×${s.height}, ${(s.readyMs / 1000).toFixed(1)}초${s.blank ? ', 한 가지 색뿐' : s.contentBlank ? ', 내용 칸이 그려지지 않음' : ''}${s.fellBack ? ', 숨은 화면에서 그려지지 않아 보이는 화면에서 다시 찍음' : s.desktop === 'hidden' ? ', 숨은 화면' : s.desktop === 'visible' ? ', 보이는 화면' : ''}` });
+    core.emit(run.id, { type: 'app.window', state: 'captured', command: app.command, detail: `"${s.title}" ${s.width}×${s.height}, ${(s.readyMs / 1000).toFixed(1)}초${s.blank ? ', 한 가지 색뿐' : s.contentBlank ? ', 내용 칸이 한 가지 색' : ''}${s.fellBack ? ', WPF라 보이는 화면에서 다시 찍음' : s.desktop === 'hidden' ? (s.wpf ? ', 숨은 화면(WPF: 내용이 그려지지 않았을 수 있음)' : ', 숨은 화면') : s.desktop === 'visible' ? ', 보이는 화면' : ''}` });
+    // 숨긴 실행이라 숨은 화면에서 찍은 WPF: 그려졌는지 화소로 가릴 수 없어 감정사에게 알린다
+    const hiddenWpf = s.desktop === 'hidden' && s.wpf === true;
     return {
-      context: { command: app.command, file: s.file, title: s.title, width: s.width, height: s.height, blank: s.blank, ...(s.contentBlank ? { contentBlank: true } : {}) },
-      report: { command: app.command, log: rel(logFile), screenshot: rel(s.file), title: s.title, width: s.width, height: s.height, readyMs: s.readyMs, blank: s.blank, ...(s.contentBlank ? { contentBlank: true } : {}) },
+      context: { command: app.command, file: s.file, title: s.title, width: s.width, height: s.height, blank: s.blank, ...(s.contentBlank ? { contentBlank: true } : {}), ...(hiddenWpf ? { hiddenWpf: true } : {}) },
+      report: { command: app.command, log: rel(logFile), screenshot: rel(s.file), title: s.title, width: s.width, height: s.height, readyMs: s.readyMs, blank: s.blank, ...(s.contentBlank ? { contentBlank: true } : {}), ...(hiddenWpf ? { hiddenWpf: true } : {}) },
     };
   } catch (e) {
     if (isAbort(e)) return 'aborted';
     const error = errMessage(e);
+    // 앱이 아니라 이 컴퓨터의 문제(도우미, 숨은 데스크톱): 감정사와 결재 화면이 앱 결함·실행 명령 문제로 보지 않게
+    const environment = e instanceof AppWindowError && e.environment;
     core.emit(run.id, { type: 'app.window', state: 'failed', command: app.command, detail: oneLine(error, 300) });
-    return { context: { command: app.command, error }, report: { command: app.command, log: rel(logFile), error } };
+    return { context: { command: app.command, error, ...(environment ? { environment: true } : {}) }, report: { command: app.command, log: rel(logFile), error, ...(environment ? { environment: true } : {}) } };
   }
 }
 

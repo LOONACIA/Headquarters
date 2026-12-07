@@ -173,15 +173,19 @@ function appWindowBox(w: ReportLike['window'], runId: string): HTMLElement | nul
     return h(
       'details',
       { class: 'app-window failed', open: true },
-      h('summary', null, '앱 첫 화면: 찍지 못함'),
+      h('summary', null, w.environment ? '앱 첫 화면: 띄우지 못함 (이 컴퓨터의 문제)' : '앱 첫 화면: 찍지 못함'),
       h('pre', { class: 'error' }, w.error ?? '이유를 모릅니다'),
-      h('p', { class: 'hint', title: w.command }, '감정사도 이 내용을 보고 판정했습니다. 실행 명령은 거래처 설정에서 고칠 수 있습니다.'),
+      h(
+        'p',
+        { class: 'hint', title: w.command },
+        w.environment ? 'Headquarters 쪽에서 앱을 띄우지 못했습니다. 앱이나 실행 명령의 문제가 아니며, 감정사도 그렇게 알고 판정했습니다.' : '감정사도 이 내용을 보고 판정했습니다. 실행 명령은 거래처 설정에서 고칠 수 있습니다.',
+      ),
     );
   }
   return h(
     'details',
     { class: 'app-window', open: true },
-    h('summary', null, `앱 첫 화면 · ${w.title ? `"${w.title}" ` : ''}${w.width}×${w.height}${w.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : w.contentBlank ? ' · 내용 칸이 그려지지 않음 (제대로 찍히지 않았을 수 있음)' : ''}`),
+    h('summary', null, `앱 첫 화면 · ${w.title ? `"${w.title}" ` : ''}${w.width}×${w.height}${w.blank ? ' · 한 가지 색뿐 (제대로 찍히지 않았을 수 있음)' : w.hiddenWpf ? ' · WPF를 숨은 화면에서 찍음 (내용이 그려지지 않았을 수 있음)' : w.contentBlank ? ' · 내용 칸이 한 가지 색 (제대로 찍히지 않았을 수 있음)' : ''}`),
     screenshot(runId, w.screenshot),
     h('p', { class: 'hint', title: w.command }, '감정 전에 앱을 띄운 직후의 화면입니다 (조작 없음). 감정사도 같은 그림을 봤습니다. 눌러서 크게 보기'),
   );

@@ -5,10 +5,12 @@
 //   앱이 작업 개체에 들어 그 창을 찾고, 끝나면 함께 끈다. 도우미를 준비하지 못하면 전처럼 부모·자식 연결로 찾는다.
 // - 앱은 숨은 데스크톱(win-job.ts HQ_JOB_DESKTOP)에서 띄운다. 길드장 화면에 창이 뜨지 않고 포커스도 가져가지 않는다.
 //   PrintWindow(PW_RENDERFULLCONTENT)는 다른 데스크톱의 창도 찍는다 (WinForms·Win32·Electron으로 확인).
-//   WPF는 입력을 받는 데스크톱이 아니면 그리지 않아 내용 칸이 한 색으로 나온다: WPF 창(창 클래스 HwndWrapper[)이고 내용 칸의 모든 점이
-//   한 색이면 보이는 화면에서 다시 띄워 찍는다. 숨긴 실행(점검)에서는 다시 띄우지 않는다(fallBack: false).
-//   다른 앱은 첫 화면이 정말 한 색일 수 있어(빈 폼, 로딩 화면) 다시 띄우지 않고 그대로 둔다(기록에 "내용 칸이 한 색").
-//   도우미가 없으면 처음부터 보이는 화면에서 띄운다.
+//   하드웨어로 그리는 WPF는 입력을 받는 데스크톱이 아니면 내용을 그리지 않는다. 흰색·검정만 나오고, 유리 틀(WindowChrome)이면
+//   DWM이 창 단추와 바탕(Mica, 어두운 모드)을 그려 화소로는 가릴 수 없다. 그래서 WPF 창(창 클래스 HwndWrapper[, 레이어 창 빼고)이면
+//   그림과 상관없이 보이는 화면에서 다시 띄워 찍는다(retryOnVisible). 소프트웨어 렌더링 WPF도 다시 찍게 되지만 이 기능 전과 같은 동작이다.
+//   숨긴 실행(점검, fallBack: false)은 숨은 데스크톱에서만 띄우고 다시 찍지 않는다. 그때는 감정 프롬프트가 WPF라고 알린다.
+//   다른 앱은 첫 화면이 정말 한 색일 수 있어(빈 폼, 로딩 화면) 다시 띄우지 않는다(기록에 "내용 칸이 한 가지 색").
+//   도우미가 없으면 처음부터 보이는 화면에서 띄운다 (숨긴 실행이면 띄우지 않는다).
 // - 웹 앱의 E2E와 달리 조작은 하지 않는다. 감정사가 화면 배치·문구·잘림을 볼 수 있게 첫 화면만 준다.
 // - 창을 띄우기 전에 앱이 끝나면 출력 끝부분을 오류에 담는다 (시작하자마자 죽는 것도 결함이다).
 // - Windows 전용이다 (user32 PrintWindow). 다른 OS에서는 오류로 알린다.
@@ -21,6 +23,12 @@ import { type AppExit, type JobLauncher, jobLauncher, spawnAppCommand } from '..
 
 export class AppWindowError extends Error {
   override name = 'AppWindowError';
+  /** 앱이 아니라 이 컴퓨터(도우미, 숨은 데스크톱, 프로세스 만들기)의 문제다. 감정사가 앱 결함으로 보지 않게 */
+  readonly environment: boolean;
+  constructor(message: string, o: { environment?: boolean } = {}) {
+    super(message);
+    this.environment = o.environment ?? false;
+  }
 }
 
 export interface AppWindowShot {
@@ -35,13 +43,23 @@ export interface AppWindowShot {
   blank: boolean;
   /** 찍은 곳: hidden은 화면에 보이지 않는 새 데스크톱, visible은 사람이 보는 화면 (가짜 찍기는 없음) */
   desktop?: 'hidden' | 'visible';
-  /** 숨은 데스크톱에서 내용이 그려지지 않아 보이는 화면에서 다시 찍었다 */
+  /** WPF 창이라 숨은 데스크톱에서 그려지지 않을 수 있어 보이는 화면에서 다시 찍었다 */
   fellBack?: boolean;
-  /**
-   * 내용 칸(제목 줄·테두리 안)이 한 가지 색이다: 첫 화면이 정말 비었거나, 숨은 데스크톱에서 그리지 않는 앱(하드웨어로 그리는 WPF).
-   * 숨은 데스크톱의 WPF 유리 틀 창(WindowChrome의 GlassFrameThickness)은 DWM이 그린 창 단추 띠 아래만 본다
-   */
+  /** 내용 칸(제목 줄·테두리 안)의 모든 점이 한 가지 색이다 (첫 화면이 정말 비었거나 그려지지 않음) */
   contentBlank?: boolean;
+  /**
+   * WPF 창이다 (레이어 창 빼고). 하드웨어로 그리는 WPF는 숨은 데스크톱에서 내용을 그리지 않는다: 흰색·검정, 유리 틀이면 DWM이 그린
+   * 창 단추와 바탕(Mica 등)만 남아 화소로는 가릴 수 없다. 소프트웨어 렌더링 WPF는 그리지만 밖에서는 구별할 수 없다
+   */
+  wpf?: boolean;
+}
+
+/**
+ * 숨은 데스크톱에서 찍은 것을 보이는 화면에서 다시 찍을지: WPF 창이면 (그려졌는지 화소로 가릴 수 없다).
+ * 숨긴 실행(fallBack: false)은 다시 찍지 않는다. 그때는 감정 프롬프트가 WPF를 알린다
+ */
+export function retryOnVisible(shot: AppWindowShot, fallBack: boolean | undefined): boolean {
+  return shot.desktop === 'hidden' && shot.wpf === true && fallBack !== false;
 }
 
 export interface CaptureAppWindowOptions {
@@ -77,8 +95,8 @@ const TAIL = 4000;
 // 작업 개체면 루트는 작업 개체 도우미이고, 도우미는 작업 개체가 빌 때 끝난다. 작업 개체는 띄운 쪽(Node)이 끈다.
 // 작업 개체가 없으면 끝날 때 같은 트리의 살아 있는 프로세스를 끈다 (start로 띄워 부모가 먼저 끝난 앱도).
 // Desktop이 있으면 그 숨은 데스크톱도 찾는다 (도우미가 아직 만들지 않았으면 다음 바퀴에 다시 연다). 찍은 창이 어디 있었는지(hidden)와
-// 내용 칸(제목 줄·테두리 밖)이 한 가지 색인지(contentBlank, 모든 점. 숨은 데스크톱의 WPF 유리 틀 창은 DWM 창 단추 띠 아래만), WPF 창인지(wpf, 레이어 창 빼고)를
-// 함께 돌려준다: 숨은 데스크톱에서 그리지 않는 앱을 알아보려고.
+// 내용 칸(제목 줄·테두리 밖)이 한 가지 색인지(contentBlank, 모든 점), WPF 창인지(wpf, 레이어 창 빼고)를 함께 돌려준다:
+// 숨은 데스크톱에서 그리지 않는 앱을 알아보려고.
 // 점 몇 개만 보면 얇은 글씨 획을 놓쳐 글씨만 있는 폼도 한 색으로 판정됐다 (2026-12-08 검토).
 const SCRIPT = `param([int]$RootPid, [int]$TimeoutMs, [int]$SettleMs, [string]$Out, [string]$Job = '', [string]$Desktop = '')
 $ErrorActionPreference = 'Stop'
@@ -164,12 +182,6 @@ public static class HqWindow {
     return r;
   }
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
-  // DWM이 그리는 창 단추 칸 (DWMWA_CAPTION_BUTTON_BOUNDS, 창 왼쪽 위 기준). 못 읽으면 빈 칸
-  public static RECT Buttons(IntPtr h) {
-    RECT r;
-    if (DwmGetWindowAttribute(h, 5, out r, Marshal.SizeOf(typeof(RECT))) != 0) r = new RECT();
-    return r;
-  }
   // WPF 최상위 창(클래스 이름 HwndWrapper[앱;;GUID])이고 레이어 창(AllowsTransparency, WS_EX_LAYERED)이 아니다.
   // 이런 창은 숨은 데스크톱에서 하드웨어로 그리면 내용을 그리지 않는다. 레이어 창과 소프트웨어 렌더링(RenderOptions.ProcessRenderMode)은 그린다 (2026-12-08 확인)
   public static bool Wpf(IntPtr h) {
@@ -188,22 +200,6 @@ public static class HqWindow {
         for (int i = 0; i < w; i++) if ((row[i] & 0xFFFFFF) != first) return false;
       }
       return true;
-    } finally {
-      bmp.UnlockBits(d);
-    }
-  }
-  // 칸의 맨 아래 줄부터 위로, 맨 아래 왼쪽 점과 같은 색인 줄이 이어지는 가장 위 줄 (칸 기준). 칸 전체가 그 색이면 0
-  public static int UniformTop(Bitmap bmp, int x, int y, int w, int h) {
-    if (w < 1 || h < 1) return h;
-    BitmapData d = bmp.LockBits(new Rectangle(x, y, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-    try {
-      int[] row = new int[w];
-      int first = Marshal.ReadInt32(new IntPtr(d.Scan0.ToInt64() + (long)(h - 1) * d.Stride)) & 0xFFFFFF;
-      for (int j = h - 1; j >= 0; j--) {
-        Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)j * d.Stride), row, 0, w);
-        for (int i = 0; i < w; i++) if ((row[i] & 0xFFFFFF) != first) return j + 1;
-      }
-      return 0;
     } finally {
       bmp.UnlockBits(d);
     }
@@ -296,18 +292,6 @@ try {
   $contentBlank = [HqWindow]::Uniform($bmp, $cx, $cy, $cw2, $ch2)
   $hidden = [HqWindow]::OnDesk($hwnd)
   $wpf = [HqWindow]::Wpf($hwnd)
-  # 유리 틀(WindowChrome의 GlassFrameThickness)인 WPF 창은 DWM이 창 단추와 유리 띠를 내용 칸 위쪽에 그린다.
-  # 숨은 데스크톱에서 WPF가 그리지 않으면 그 띠 아래는 흰색이나 검정 한 가지다. 띠는 단추 칸보다 조금 클 수 있어 단추 높이의 1.5배까지 본다.
-  # 그린 앱이 위쪽에만 무언가 있는 경우와 헷갈리지 않게 색도 본다 (흰색·검정이 아니면 그린 것)
-  if (-not $contentBlank -and $hidden -and $wpf) {
-    $b = [HqWindow]::Buttons($hwnd)
-    $band = $b.Bottom - $y - $cy
-    if ($b.Bottom -gt $b.Top -and $band -gt 0 -and $cw2 -gt 0 -and $ch2 -gt 0) {
-      $top = [HqWindow]::UniformTop($bmp, $cx, $cy, $cw2, $ch2)
-      $color = $bmp.GetPixel($cx, $cy + $ch2 - 1).ToArgb() -band 0xFFFFFF
-      $contentBlank = $top -le $band * 1.5 -and $top -lt $ch2 / 2 -and ($color -eq 0 -or $color -eq 0xFFFFFF)
-    }
-  }
   $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
   Finish @{ ok = $true; title = $title; width = $bmp.Width; height = $bmp.Height; readyMs = $readyMs; blank = $blank; contentBlank = $contentBlank; hidden = $hidden; wpf = $wpf }
 } catch {
@@ -343,23 +327,21 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   if (o.signal?.aborted) throw abortError();
   // 숨긴 실행은 숨은 데스크톱에서만 띄운다. 도우미가 없으면 띄우지 않는다 (도우미가 데스크톱을 만들지 못해도 띄우지 않고 실패한다: 'only')
   const hiddenOnly = o.fallBack === false && !o.visible;
-  if (hiddenOnly && !launcher.exe) throw new AppWindowError(`숨긴 실행이라 보이는 화면에는 앱을 띄우지 않습니다. 작업 개체 도우미를 준비하지 못했습니다: ${launcher.problem ?? '까닭 모름'}`);
+  if (hiddenOnly && !launcher.exe) throw new AppWindowError(`Headquarters가 앱을 띄우지 않았습니다 (앱과 무관한 이 컴퓨터의 문제): 숨긴 실행이라 보이는 화면에는 띄우지 않는데, 작업 개체 도우미를 준비하지 못했습니다. ${launcher.problem ?? ''}`.trim(), { environment: true });
   const first = await captureOnce(o, launcher, hiddenOnly ? 'only' : !o.visible && !!launcher.exe, false);
-  // 숨은 데스크톱에서 WPF 창의 내용이 그려지지 않았다: 보이는 화면에서 다시 (WPF 앱이 정말 빈 화면이면 같은 결과를 한 번 더 기다린 셈이다).
-  // 숨긴 실행이면 그대로 돌려준다 (감정 프롬프트가 contentBlank를 알린다)
-  if (first.shot.desktop !== 'hidden' || !first.shot.contentBlank || !first.wpf || o.fallBack === false) return first.shot;
+  if (!retryOnVisible(first, o.fallBack)) return first;
   if (o.signal?.aborted) throw abortError();
-  return { ...(await captureOnce(o, launcher, false, true)).shot, fellBack: true };
+  return { ...(await captureOnce(o, launcher, false, true)), fellBack: true };
 }
 
-async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hidden: boolean | 'only', again: boolean): Promise<{ shot: AppWindowShot; wpf: boolean }> {
+async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hidden: boolean | 'only', again: boolean): Promise<AppWindowShot> {
   mkdirSync(path.dirname(o.outFile), { recursive: true });
   mkdirSync(path.dirname(o.logFile), { recursive: true });
   const script = path.join(path.dirname(o.outFile), 'capture-window.ps1');
   // Windows PowerShell 5.1은 BOM이 없으면 스크립트를 시스템 코드 페이지로 읽는다
   writeFileSync(script, `﻿${SCRIPT}`, 'utf8');
   const log = createWriteStream(o.logFile, { flags: again ? 'a' : 'w' });
-  if (again) log.write('\n[숨은 화면에서 내용이 그려지지 않아 보이는 화면에서 다시 띄웁니다]\n');
+  if (again) log.write('\n[WPF 창은 숨은 화면에서 그려지지 않을 수 있어 보이는 화면에서 다시 띄웁니다]\n');
   log.write(`$ ${o.command}\n`);
   if (launcher.problem) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
   // 앱 출력은 시스템 코드 페이지일 수 있다 (cmd의 echo 등). 로그는 UTF-8로 남긴다
@@ -429,7 +411,9 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
   const withTail = (m: string) => `${m}${tail.trim() ? `\n--- 앱 출력 끝부분 ---\n${tail.trim().slice(-1500)}` : ''}`;
   if (!r) throw new AppWindowError(withTail(`창을 찍는 스크립트가 결과를 내지 못했습니다${err.trim() ? `: ${err.trim().slice(-500)}` : ''}`));
   if (!r.ok) {
-    if (r.reason === 'exited') throw new AppWindowError(withTail(`앱이 창을 띄우기 전에 끝났습니다${exited?.error ? ` (${exited.error})` : exited ? ` (종료 코드 ${exited.code})` : ''}`));
+    // 띄우지 못한 까닭(exited.error)은 도우미나 프로세스 만들기의 실패다: 앱이 아니라 이 컴퓨터의 문제
+    if (r.reason === 'exited' && exited?.error) throw new AppWindowError(withTail(`Headquarters가 앱을 띄우지 못했습니다 (앱과 무관한 이 컴퓨터의 문제): ${exited.error}`), { environment: true });
+    if (r.reason === 'exited') throw new AppWindowError(withTail(`앱이 창을 띄우기 전에 끝났습니다${exited ? ` (종료 코드 ${exited.code})` : ''}`));
     if (r.reason === 'timeout') throw new AppWindowError(withTail(`${Math.round(o.timeoutMs / 1000)}초 안에 앱 창이 나타나지 않았습니다`));
     throw new AppWindowError(withTail(`창을 찍지 못했습니다: ${r.message ?? '알 수 없는 오류'}`));
   }
@@ -443,8 +427,9 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
     blank: r.blank ?? false,
     desktop: r.hidden ? 'hidden' : 'visible',
     ...(r.contentBlank ? { contentBlank: true } : {}),
+    ...(r.wpf ? { wpf: true } : {}),
   };
-  return { shot, wpf: r.wpf ?? false };
+  return shot;
 }
 
 export const windowsAppCapture: AppWindowDriver = { capture: captureAppWindow };

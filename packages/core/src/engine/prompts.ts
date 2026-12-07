@@ -518,7 +518,10 @@ export interface VerifyPromptInput {
   priorFailures?: readonly { id: string; step: number; error: string }[];
 }
 
-export type AppWindowContext = { command: string } & ({ file: string; title: string; width: number; height: number; blank: boolean; contentBlank?: boolean } | { error: string });
+export type AppWindowContext = { command: string } & (
+  | { file: string; title: string; width: number; height: number; blank: boolean; contentBlank?: boolean; hiddenWpf?: boolean }
+  | { error: string; environment?: boolean }
+);
 
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))}KB`;
 
@@ -542,6 +545,19 @@ function artifactsSection(a: CollectedArtifacts | undefined, expected: boolean):
 
 function appWindowSection(w: AppWindowContext | undefined): string {
   if (!w) return '';
+  if ('error' in w && w.environment) {
+    return `## 앱 첫 화면 (띄우지 못함)
+
+Headquarters가 \`${w.command}\`로 앱을 띄우지 못했습니다. 앱이나 이번 변경과는 무관한 이 컴퓨터의 문제입니다.
+
+\`\`\`
+${w.error.trim()}
+\`\`\`
+
+이것을 근거로 fail하지 마세요. 화면에 관한 기준은 코드로 판단하세요.
+
+`;
+  }
   if ('error' in w) {
     return `## 앱 첫 화면 (찍지 못함)
 
@@ -558,7 +574,7 @@ ${w.error.trim()}
   return `## 앱 첫 화면
 
 Headquarters가 \`${w.command}\`로 앱을 띄워 첫 창을 찍었습니다: ${w.file} (창 제목 "${w.title}", ${w.width}×${w.height})
-${w.blank ? '그림이 한 가지 색뿐입니다. 제대로 찍히지 않았을 수 있으니 이 그림만으로 판정하지 마세요.\n' : w.contentBlank ? '창의 내용 칸(제목 줄 안쪽)이 그려지지 않았습니다. 첫 화면이 정말 비었거나, 앱이 화면에 보이지 않는 곳에서는 그리지 않아(WPF 등) 찍히지 않았을 수 있습니다. 이 그림만으로 판정하지 말고 코드로도 확인하세요.\n' : ''}
+${w.blank ? '그림이 한 가지 색뿐입니다. 제대로 찍히지 않았을 수 있으니 이 그림만으로 판정하지 마세요.\n' : w.hiddenWpf ? 'WPF 창을 화면에 보이지 않는 곳에서 찍었습니다. WPF는 그런 곳에서 내용을 그리지 않는 경우가 많습니다(흰색·검정 바탕이나 창 단추만 보임). 그림에 앱의 내용이 없으면 이 그림으로 판정하지 말고 코드로 확인하세요.\n' : w.contentBlank ? '창의 내용 칸(제목 줄 안쪽)이 한 가지 색입니다. 첫 화면이 정말 비었거나 제대로 찍히지 않았을 수 있습니다. 이 그림만으로 판정하지 말고 코드로도 확인하세요.\n' : ''}
 화면에 관한 기준(배치, 문구, 잘림, 겹침)은 코드와 함께 이 그림을 열어 보고 판정하세요. 조작은 하지 않았습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄웠지만, Windows 폴더 API(.NET의 Environment.GetFolderPath, Electron의 app.getPath 등)로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽으므로 데이터가 없는 첫 실행 화면이 아닐 수 있습니다. 그림에 보이는 내용이 이번 변경 때문인지 저장된 데이터 때문인지 코드로 확인하세요. 데이터를 넣거나 조작해야 보이는 화면은 코드로 판단하세요. 근거로 쓰면 evidence에 그림 경로를 넣으세요.
 
 `;

@@ -29,6 +29,17 @@ export function cleanEnv(base: NodeJS.ProcessEnv = process.env, overrides: Recor
   return { ...env, ...overrides };
 }
 
+/**
+ * 거래처 데스크톱 앱(감정의 앱 창 찍기, 직접 써 보기)용 환경 변수: cleanEnv에 더해 HQ_*도 지운다 (overrides는 남김).
+ * 거래처가 Headquarters 자신이면 HQ_HIDDEN(창 숨김), HQ_HOME(데이터 폴더와 단일 실행 잠금)을 물려받아 창을 숨기거나 잠금에 막힌다
+ */
+export function appEnv(base: NodeJS.ProcessEnv = process.env, overrides: Record<string, string> = {}): Record<string, string> {
+  const env = cleanEnv(base, overrides);
+  const keep = new Set(Object.keys(overrides).map((k) => k.toUpperCase()));
+  for (const key of Object.keys(env)) if (key.toUpperCase().startsWith('HQ_') && !keep.has(key.toUpperCase())) delete env[key];
+  return env;
+}
+
 /** 실행 파일과 앞에 붙는 인자. 예: Codex는 `{ command: node, args: [codex.js] }`. */
 export interface Launch {
   command: string;

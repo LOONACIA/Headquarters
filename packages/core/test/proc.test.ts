@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AsyncQueue, cleanEnv, spawnLines } from '@hq/core';
+import { appEnv, AsyncQueue, cleanEnv, spawnLines } from '@hq/core';
 
 const node = process.execPath;
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'hq-proc-한글-'));
@@ -20,6 +20,12 @@ describe('cleanEnv', () => {
   it('API 키와 ORCA_*를 지우고 대소문자 무시로 덮어쓴다', () => {
     const env = cleanEnv({ ANTHROPIC_API_KEY: 'a', openai_api_key: 'b', ORCA_TERMINAL: 'x', Path: 'p', UserProfile: 'old' }, { USERPROFILE: 'new' });
     expect(env).toEqual({ Path: 'p', USERPROFILE: 'new' });
+  });
+
+  // 거래처 앱(앱 창 찍기, 직접 써 보기)이 Headquarters 자신이면 HQ_HIDDEN·HQ_HOME을 물려받아 창을 숨기거나 단일 실행 잠금에 막힌다
+  it('appEnv: 거래처 앱에는 HQ_*도 넘기지 않는다 (덮어쓴 값은 남김)', () => {
+    const env = appEnv({ HQ_HIDDEN: '1', hq_home: 'h', HQ_QUIET: '1', ANTHROPIC_API_KEY: 'a', HQX: 'k', Path: 'p' }, { APPDATA: 'd', HQ_ARTIFACTS_DIR: 'o' });
+    expect(env).toEqual({ HQX: 'k', Path: 'p', APPDATA: 'd', HQ_ARTIFACTS_DIR: 'o' });
   });
 });
 

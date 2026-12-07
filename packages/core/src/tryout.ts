@@ -11,7 +11,7 @@ import path from 'node:path';
 import { acquireDevServerPort, startDevServer } from './e2e/devserver.js';
 import { gateOf } from './engine/machine.js';
 import { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
-import { cleanEnv, killTree } from './proc.js';
+import { appEnv, killTree } from './proc.js';
 import type { Run } from './store.js';
 import { jobLauncher, spawnAppCommand } from './win-job.js';
 
@@ -266,8 +266,9 @@ export class TryOuts {
     const log = createWriteStream(path.join(dir, `app-${Date.now()}.log`));
     log.on('error', () => {});
     log.write(`$ ${command}\n`);
-    if (launcher.problem) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
-    const env = cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') });
+    // 숨긴 점검은 작업 개체(숨은 데스크톱) 없이는 띄우지 않는다 (아래에서 실패를 적는다)
+    if (launcher.problem && !this.#o.hidden) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
+    const env = appEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') });
     const since = Date.now();
     // 숨긴 점검이면 숨은 데스크톱에서만 띄운다 (못 하면 띄우지 않고 실패: 길드장 화면에 창을 띄우지 않는다)
     let app: ReturnType<typeof spawnAppCommand>;
