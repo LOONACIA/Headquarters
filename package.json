@@ -30,7 +30,9 @@
     "precheck:desktop": "npm run build",
     "check:desktop": "node scripts/desktop-smoke.mjs",
     "precheck:desktop-live": "npm run build",
-    "check:desktop-live": "node scripts/desktop-live.mjs"
+    "check:desktop-live": "node scripts/desktop-live.mjs",
+    "prelook": "npm run build",
+    "look": "node scripts/look.mjs"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

@@ -1,0 +1,74 @@
+---
+name: hidden-app
+description: HQ 데스크톱 앱을 창 없이(HQ_HIDDEN) 가짜 길드원으로 띄워 화면을 스크린샷으로 보고 화면 오류를 모은다. 길드장 기록의 안전한 사본으로도 연다. 화면(packages/desktop)을 고친 뒤 확인할 때, 화면 버그를 재현할 때, 실제 데이터로 화면을 볼 때, 앱을 띄우거나 스크린샷을 찍기 전에 쓴다.
+---
+
+# 숨긴 앱으로 화면 보기
+
+```powershell
+npm run look -- --out <스크래치 폴더>\look-<이름> [--steps <스크래치 폴더>\steps.mjs] [--real] [--size 1100x700]
+```
+
+`npm run look`은 빌드한 뒤 `scripts/look.mjs`를 돌린다. 창을 띄우지 않고 포커스도 가져가지 않는다 (AGENTS.md "앱 실행과 화면 확인").
+앱 데이터는 임시 폴더(`HQ_HOME`)에 두고, 길드원은 가짜(`HQ_FAKE_AGENTS=1`), gh 로그인·git 이름·`~/.claude`는 빈 것을 쓴다.
+
+- 결과 폴더는 스크래치 폴더의 절대 경로로 준다. 저장소 폴더에 찍지 않는다.
+- 찍은 그림은 Read 도구로 연다. 출력 끝에 화면 오류(콘솔 오류, 페이지 예외)가 있으면 종료 코드 1이다.
+- `node scripts/look.mjs`로 바로 부르면 빌드를 하지 않는다. 소스가 빌드보다 새로우면 멈춘다(종료 코드 2).
+- 조작 모듈 없이 부르면 첫 화면 한 장만 찍는다.
+
+## 조작 모듈 (`--steps`)
+
+스크래치 폴더에 쓰고 경로를 넘긴다. 저장소에 커밋하지 않는다.
+
+```js
+export default async function (ctx) {
+  const repo = ctx.makeRepo();
+  const p = await ctx.addProject(repo);
+  const run = await ctx.call('runs.create', { projectId: p.id, goal: 'hq-look.md를 만들어' });
+  await ctx.page.waitForSelector(`.run-card[data-run="${run.id}"].needs-gate`, { timeout: 60_000 });
+  await ctx.page.click(`.run-card[data-run="${run.id}"]`);
+  await ctx.shot('design-gate');
+  await ctx.size(1100, 700);
+  await ctx.shot('design-gate-small');
+}
+```
+
+| ctx | 하는 일 |
+|---|---|
+| `page`, `app` | Playwright 페이지와 Electron 앱 |
+| `shot(name, { selector })` | 결과 폴더에 번호를 붙여 저장하고 경로를 돌려준다. `selector`를 주면 그 요소만 찍는다 |
+| `call(method, params)` | 백엔드 메서드. 이름과 인자는 `packages/service/src/protocol/rpc.ts`에 있다. 예: `runs.list`(항목은 `{ run, gate, ... }`), `runs.create`, `runs.decide`(`{ runId, gate: 'design', decision: { action: 'approve' } }`), `runs.attention`, `projects.update` |
+| `makeRepo(files?)` | 임시 git 저장소(main에 첫 커밋). 끝나면 지운다 |
+| `addProject(repo, config?)` | 백엔드로 거래처를 등록하고 화면을 다시 읽는다. 등록 창을 볼 때는 `pickFolder` 뒤에 `#add-project`를 누른다 |
+| `pickFolder(dir)` | 다음 폴더 선택 창이 이 폴더를 고른 것으로 한다 (진짜 창은 숨긴 앱에서도 뜬다) |
+| `size(w, h)` | 창 안쪽 크기. 기본 창은 1480×920이고, 1100×700보다 작게는 줄지 않는다 |
+| `reload()`, `wait(ms)`, `log(m)`, `home`, `out` | 화면 다시 읽기, 기다리기, 출력, 앱 데이터 폴더, 결과 폴더 |
+
+자주 쓰는 선택자: 게시판 카드 `.run-card[data-run="<id>"]`(결재 대기면 `.needs-gate`, 고르면 `.selected`), 아래 탭 `.tab[data-tab="log|spec|report|diff|stages"]`, 탭 내용 `.tab-body`, 결재 패널 `.gate-design`·`.gate-final`, 새 의뢰 `#new-run`, 거래처 등록 `#add-project`.
+더 많은 흐름은 `scripts/desktop-smoke.mjs`에 있다.
+
+## 길드장 기록 사본 (`--real`)
+
+가짜 길드원은 작은 그림, 짧은 경로, 오류 없는 결과만 만든다. 긴 감정서, 큰 변경, 실제 스크린샷 크기, 여러 단계로 나눈 의뢰는 사본으로 본다 (넷째 밤에 이 방법이 버그를 가장 많이 찾았다).
+
+`--real`은 `%APPDATA%\Headquarters`(또는 `--source <폴더>`)를 읽기만 한다.
+
+- 기록(`hq.db`)은 `VACUUM INTO`로 복사하고, `runs/`(감정서 그림, 검사 기록)도 복사한다. 길드장 앱이 열려 있어도 된다.
+- 거래처 저장소는 원본 객체를 빌려 쓰는 복제(`git clone --shared`, 원격 없음)로 바꾸고, 작업 사본 경로는 임시 폴더로 바꾼다. 그래서 사본 안에서 새 의뢰를 붙이거나 결재·머지해도 원본 저장소와 GitHub에 닿지 않는다. 변경 탭은 원본 커밋을 그대로 읽는다.
+- 끝나지 않은 의뢰가 있으면 출력에 목록이 나온다. 사본의 앱이 그 의뢰를 가짜 길드원으로 이어 가려 하므로 상태가 바뀌거나 작업 사본이 없어 실패할 수 있다. 원본에는 닿지 않는다.
+- 사본에서 결재를 시험하려면 `projects.update`로 사본의 거래처 설정을 가볍게 바꾼다 (예: `{ setupCommand: null, checks: [{ name: 'ok', command: 'node -e 0' }], devServer: null }`). 그대로 두면 검사와 개발 서버가 의존성 없는 작업 사본에서 실패한다.
+
+## 볼 때 점검할 것
+
+- **고치기 전에 한 장 찍는다.** 같은 조작 모듈로 고치기 전과 뒤를 찍어야 그 조작이 문제를 실제로 보여 주는지 안다.
+- **같은 요소가 나오는 다른 칸도 본다.** 넓은 탭과 좁은 결재 칸, 기본 창(1480×920)과 가장 작은 창(1100×700).
+- **"없어야 할 것"도 본다.** 남은 패널, 흐린 단추, 잘린 글, 겹친 이름표. 그림을 직접 보고 판단한다.
+- **키보드로 쓰면? 이미 쓰던 사람이 열면?** 앱은 늘 빈 화면 저장소로 열린다. 이미 쓰던 사람의 상태(필터 `hq.filter`, 끝난 의뢰 접힘 `hq.finishedFolded`, 본부 높이, 새 의뢰 초안)는 조작 모듈에서 `page.evaluate`로 `localStorage`에 넣고 `reload()`해서 만든다.
+- **기준값은 재고 넣는다.** 크기·배율 같은 숫자는 `page.evaluate`로 실제 값을 찍어 보고 정한다.
+
+## 이 스킬로 볼 수 없는 것
+
+- 운영체제가 그리는 창 단추, 트레이, Windows 알림, 작업 표시줄: 길드장에게 창을 띄워도 되는지 먼저 묻는다.
+- 진짜 길드원의 타이밍과 긴 말: `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건).
+- 중요한 흐름 전체(등록 → 의뢰 → 결재 → 머지, 여관, 길드장 호출)가 깨지지 않았는지: `npm run check:desktop` (약 3분).

@@ -81,6 +81,7 @@ HQ가 띄운 길드원에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그 �
 | `npm run check:desktop` | 화면 자동 점검: 가짜 길드원으로 등록부터 머지, 사용 한도(여관), 길드장 호출, 앱 재시작까지 (약 3분). 창은 숨긴 채로 돈다. `-- --out <폴더>`로 스크린샷, `-- --show`로 창을 띄워 보기 |
 | `npm run check:desktop-live` | 진짜 길드원으로 웹 샘플 의뢰 하나를 화면에서 끝까지 진행 (보통 3분 안팎, 길면 30분, 사용 한도를 씀). 창은 숨긴 채로 돈다. `-- --goal "<의뢰>"`, `-- --roles design=codex,implement=claude-code`(고급 칸에서 역할을 바꿔 시험), `-- --fake`(가짜 길드원으로 흐름만), `-- --show`(창을 띄워 보기) |
 | `npm run check:handoff` | 밖에서 의뢰 넘기기 점검: 실제 앱 백엔드(가짜 길드원)와 `hq submit`/`hq wait`로 앱이 맡기부터 결재·머지까지 (빌드 포함 약 30초) |
+| `npm run look` | 숨긴 앱을 가짜 길드원으로 띄워 스크린샷과 화면 오류 남기기 (몇 초). `-- --out <폴더>`, `-- --steps <모듈>`(화면 조작), `-- --real`(길드장 기록 사본: 저장소는 원본을 빌려 쓰는 복제라 원본에 닿지 않음), `-- --size 1100x700`. 에이전트용 쓰는 법: [.claude/skills/hidden-app/SKILL.md](.claude/skills/hidden-app/SKILL.md) |
 | `npm run smoke -- --web` | CLI로 웹 샘플 의뢰 하나를 끝까지 진행 (진짜 에이전트) |
 
 ## 문서
