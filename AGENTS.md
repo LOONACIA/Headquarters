@@ -1,6 +1,6 @@
 # 에이전트 지침
 
-Claude Code, Codex, Antigravity가 함께 읽는다. 명령과 구조는 [README.md](README.md)와 [docs/](docs/)에 있다.
+Claude Code, Codex, Antigravity가 함께 읽는다. 명령은 [README.md](README.md)에, 설계와 패키지 구조는 [docs/design.md](docs/design.md)에 있다. [docs/history/](docs/history/)는 지난 계획과 기록이다. 지금의 설계나 코드와 다르면 지금 것을 따른다.
 
 ## 앱 실행과 화면 확인
 

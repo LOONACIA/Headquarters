@@ -1,6 +1,6 @@
 # ② 엔진 + 개발용 CLI 구현 계획
 
-> 승인: 2026-12-05. 설계는 [design.md](design.md), UI 콘셉트는 [ui-concept.md](ui-concept.md).
+> 승인: 2026-12-05. 설계는 [design.md](../design.md), UI 콘셉트는 [ui-concept.md](../ui-concept.md).
 >
 > **진행 상황**
 >

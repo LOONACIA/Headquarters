@@ -30,8 +30,8 @@ function sameRoles(a: Roles, b: Roles): boolean {
 
 /**
  * 기본 조합 말고 실제 길드원으로 머지까지 지나간 역할 배정
- * - 도른 설계 · 엘린 구현 · 미라 감정 (2026-12-07, 문서 overnight-2026-12-07.md ⑦)
- * - 엘린 설계 · 미라 구현 · 도른 감정 (2026-12-07, 문서 review-decisions.md A1)
+ * - 도른 설계 · 엘린 구현 · 미라 감정 (2026-12-07, 문서 docs/history/overnight-2026-12-07.md ⑦)
+ * - 엘린 설계 · 미라 구현 · 도른 감정 (2026-12-07, 문서 docs/history/review-decisions.md A1)
  */
 export const TESTED_ROLES: readonly Roles[] = [
   { design: 'codex', implement: 'claude-code', verify: 'antigravity' },

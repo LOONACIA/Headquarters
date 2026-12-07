@@ -45,7 +45,7 @@
 | 감정사 (검증) | Antigravity | 감정소 | 돋보기, 저울, 감정서 |
 
 - 캐릭터는 이 앱만의 **오리지널 디자인**으로 만든다. 각 회사의 로고나 마스코트, 기존 게임·작품의 캐릭터를 흉내 내지 않는다. 에이전트를 구분하는 색 정도만 정한다.
-- 이름과 성격은 ③에서 정했다: 엘린(Claude Code), 도른(Codex), 미라(Antigravity). `skin.ts`에 있다([review-decisions.md](review-decisions.md) P4).
+- 이름과 성격은 ③에서 정했다: 엘린(Claude Code), 도른(Codex), 미라(Antigravity). `skin.ts`에 있다([review-decisions.md](history/review-decisions.md) P4).
 - 나중에 어댑터가 늘어나면(4.1절) 길드원도 늘어난다.
 
 ## 4. 본부 공간
@@ -229,7 +229,7 @@
 
 정한 것:
 - 시점: 단면도로 시작해 3D 도트 한 맵으로 바꿨다 (2026-12-07, 9절)
-- 길드원 이름, 성격, 색: 엘린, 도른, 미라 ([review-decisions.md](review-decisions.md) P4)
+- 길드원 이름, 성격, 색: 엘린, 도른, 미라 ([review-decisions.md](history/review-decisions.md) P4)
 - 그림: 이미지 생성 도구 없이 코드로 그린 도트 (9절)
 - 렌더링 방식: 프레임워크 없는 DOM + 캔버스 (P2)
 - 트레이 아이콘과 알림: 트레이 아이콘에 마우스를 올리면 결재 대기 수, 창을 보고 있지 않을 때 결재 대기·완료·실패를 Windows 알림으로 (설계 11절)

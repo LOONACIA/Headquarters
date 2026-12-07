@@ -1,7 +1,7 @@
 # ③ 데스크톱 앱 (길드 본부) 구현 계획
 
 > 작성: 2026-12-06 (사용자 부재 중 자율 진행. 결정은 [review-decisions.md](review-decisions.md)의 P 항목에 따로 정리)
-> 설계는 [design.md](design.md), 콘셉트는 [ui-concept.md](ui-concept.md), 엔진은 ② [phase2-plan.md](phase2-plan.md)
+> 설계는 [design.md](../design.md), 콘셉트는 [ui-concept.md](../ui-concept.md), 엔진은 ② [phase2-plan.md](phase2-plan.md)
 
 ## 목표
 
@@ -56,7 +56,7 @@ packages/service/ 시스템 Node에서 도는 백엔드(@hq/service): Engine + �
   - 방마다 상태(깃발, 도장, 종)
   - 이동 중인 아이템
   - 여관
-- 그림은 처음에 SVG SD 캐릭터로 시작했다. 2026-12-06에 코드로 그린 도트(픽셀 아트)로 바꿨다([ui-concept.md](ui-concept.md) 9절, 설계 결정 46번). 처음 본부 장면은 3층 단면도였고, 2026-12-07에 3D 도트 한 맵으로 바꿨다(ba1a8fe. 완료 축하 자리 '보물고'는 로비 '주점'으로).
+- 그림은 처음에 SVG SD 캐릭터로 시작했다. 2026-12-06에 코드로 그린 도트(픽셀 아트)로 바꿨다([ui-concept.md](../ui-concept.md) 9절, 설계 결정 46번). 처음 본부 장면은 3층 단면도였고, 2026-12-07에 3D 도트 한 맵으로 바꿨다(ba1a8fe. 완료 축하 자리 '보물고'는 로비 '주점'으로).
 
 ## 진행 (2026-12-06)
 
