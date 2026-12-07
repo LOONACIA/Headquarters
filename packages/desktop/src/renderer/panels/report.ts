@@ -1,9 +1,9 @@
 // 감정서: 기준별 판정, 스크린샷, E2E 콘솔 오류, 앞 단계 E2E, 앱 창, 검사 산출물, 원래 실패하던 검사.
 import type { VerifyReport, VerifyResult } from '@hq/core';
-import { shortRunPaths } from '../../shared/labels.js';
+import { agentText, shortRunPaths } from '../../shared/labels.js';
 import { api } from '../api.js';
 import { h, replace } from '../dom.js';
-import { agentName } from '../skin.js';
+import { memberName } from '../skin.js';
 
 /** 감정서(VerifyReport). 저장소의 report-N.json에서 읽은 것은 예전 판일 수 있어 칸마다 없을 수 있다고 본다 */
 type ReportLike = Partial<VerifyReport>;
@@ -92,7 +92,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       { class: 'report-sum' },
       h('span', { class: `vbadge big ${r.verdict ?? ''}` }, VERDICT_TEXT[r.verdict ?? ''] ?? r.verdict ?? '?'),
       ` ${r.step ? `단계 ${r.step} · ` : ''}${r.round ?? '?'}회차 · 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
-      r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${agentName(r.verifier.agent, runId)} (${r.verifier.model ?? '모델 모름'})`) : null,
+      r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${memberName('verify', runId)} (${agentText(r.verifier.agent)} · ${r.verifier.model ?? '모델 모름'})`) : null,
     ),
     r.checks?.length
       ? h(

@@ -65,7 +65,7 @@ interface CharDef {
 
 const DEFS: Record<string, CharDef> = {
   // 엘린: 긴 갈색 머리, 호박색 로브, 귀 뒤의 깃펜. 차분한 전략가
-  'claude-code': {
+  design: {
     mats: { hairB: '#6e3f2a', hairF: '#7d4a30', robe: '#de8f34', trim: '#f4e2bd', boots: '#5b3a2b', quill: '#f7f1e6' },
     outfit: { robe: 'robe', trim: 'trim', boots: 'boots' },
     hairBack(g) {
@@ -107,7 +107,7 @@ const DEFS: Record<string, CharDef> = {
     noEdge: ['trim|*'],
   },
   // 도른: 삐죽 머리, 청록 머리띠, 가죽 앞치마. 말수 적은 대장장이
-  codex: {
+  implement: {
     mats: { hairB: '#363c5c', hairF: '#434b6e', band: '#2a9d8f', robe: '#3f6f74', apron: '#8b5a3c', boots: '#4a3326' },
     outfit: { robe: 'robe', apron: 'apron', boots: 'boots' },
     hairBack(g) {
@@ -148,7 +148,7 @@ const DEFS: Record<string, CharDef> = {
     brows: true,
   },
   // 미라: 라벤더 단발, 보라 로브, 외눈 안경. 깐깐한 감정사
-  antigravity: {
+  verify: {
     mats: { hairB: '#b9a6dc', hairF: '#c8b8e6', robe: '#7f5fc9', trim: '#e8c15a', boots: '#4b3552' },
     outfit: { robe: 'robe', trim: 'trim', boots: 'boots' },
     hairBack(g) {
@@ -247,9 +247,9 @@ interface Variant {
 }
 
 const HAIR_BACK: Record<HairStyle, (g: Painter) => void> = {
-  long: DEFS['claude-code']!.hairBack,
-  spiky: DEFS.codex!.hairBack,
-  bob: DEFS.antigravity!.hairBack,
+  long: DEFS.design!.hairBack,
+  spiky: DEFS.implement!.hairBack,
+  bob: DEFS.verify!.hairBack,
   short: FALLBACK.hairBack,
 };
 
@@ -265,7 +265,7 @@ const HAIR_FRONT: Record<HairStyle, (g: Painter, p: Pix) => void> = {
   spiky(g) {
     g.ellipse(16, 10.6, 9.9, 8.4, 'hairF', 20, { clip: (x, y) => y < 7.4 + (Math.floor(x / 3) % 2 ? 1.2 : 0) });
   },
-  bob: DEFS.antigravity!.hairFront,
+  bob: DEFS.verify!.hairFront,
   short: FALLBACK.hairFront,
 };
 
@@ -317,23 +317,23 @@ function variant(v: Variant): CharDef {
 
 Object.assign(DEFS, {
   // 세나: 검은 단발, 귤색 로브
-  'claude-code#1': variant({ style: 'bob', hair: ['#231c2a', '#2c2433'], robe: '#e07a3a', trim: '#f6e6c4', boots: '#4a2f2a', quill: true }),
+  'design#1': variant({ style: 'bob', hair: ['#231c2a', '#2c2433'], robe: '#e07a3a', trim: '#f6e6c4', boots: '#4a2f2a', quill: true }),
   // 오렌: 붉은 삐죽 머리, 짙은 호박색 로브
-  'claude-code#2': variant({ style: 'spiky', hair: ['#9e3826', '#b8442e'], robe: '#c9782c', trim: '#efd9a8', boots: '#4a3326', quill: true, brows: true }),
+  'design#2': variant({ style: 'spiky', hair: ['#9e3826', '#b8442e'], robe: '#c9782c', trim: '#efd9a8', boots: '#4a3326', quill: true, brows: true }),
   // 하루: 짧은 금발, 모래빛 로브
-  'claude-code#3': variant({ style: 'short', hair: ['#c9a862', '#e2c27a'], robe: '#e3a24a', trim: '#fbeed2', boots: '#5b3a2b', quill: true }),
+  'design#3': variant({ style: 'short', hair: ['#c9a862', '#e2c27a'], robe: '#e3a24a', trim: '#fbeed2', boots: '#5b3a2b', quill: true }),
   // 카이: 짧은 갈색 머리
-  'codex#1': variant({ style: 'short', hair: ['#4a3020', '#5a3a26'], robe: '#3a7a6e', apron: '#7a4e34', boots: '#3a2a20', band: '#3fb5a0' }),
+  'implement#1': variant({ style: 'short', hair: ['#4a3020', '#5a3a26'], robe: '#3a7a6e', apron: '#7a4e34', boots: '#3a2a20', band: '#3fb5a0' }),
   // 테오: 검은 긴 머리
-  'codex#2': variant({ style: 'long', hair: ['#1f1f26', '#2a2a30'], robe: '#356a7e', apron: '#94643f', boots: '#4a3326', band: '#2a9d8f' }),
-  // 보라: 주황 단발, 짙은 눈썹
-  'codex#3': variant({ style: 'bob', hair: ['#b06a30', '#c97a3a'], robe: '#4a7d6a', apron: '#6e4a36', boots: '#3f2f25', band: '#2ab0a0', brows: true }),
+  'implement#2': variant({ style: 'long', hair: ['#1f1f26', '#2a2a30'], robe: '#356a7e', apron: '#94643f', boots: '#4a3326', band: '#2a9d8f' }),
+  // 단비: 주황 단발, 짙은 눈썹
+  'implement#3': variant({ style: 'bob', hair: ['#b06a30', '#c97a3a'], robe: '#4a7d6a', apron: '#6e4a36', boots: '#3f2f25', band: '#2ab0a0', brows: true }),
   // 노엘: 짧은 은발
-  'antigravity#1': variant({ style: 'short', hair: ['#cfcfda', '#e6e6ee'], robe: '#6a5bb8', trim: '#e8c15a', boots: '#3f3352', monocle: true }),
+  'verify#1': variant({ style: 'short', hair: ['#cfcfda', '#e6e6ee'], robe: '#6a5bb8', trim: '#e8c15a', boots: '#3f3352', monocle: true }),
   // 리타: 분홍 긴 머리
-  'antigravity#2': variant({ style: 'long', hair: ['#d4849f', '#e89ab8'], robe: '#8e5fbf', trim: '#f0d070', boots: '#4b3552', monocle: true }),
+  'verify#2': variant({ style: 'long', hair: ['#d4849f', '#e89ab8'], robe: '#8e5fbf', trim: '#f0d070', boots: '#4b3552', monocle: true }),
   // 제드: 짙은 삐죽 머리
-  'antigravity#3': variant({ style: 'spiky', hair: ['#2c2438', '#3a3048'], robe: '#6e4fa8', trim: '#d8b04a', boots: '#352a45', monocle: true, brows: true }),
+  'verify#3': variant({ style: 'spiky', hair: ['#2c2438', '#3a3048'], robe: '#6e4fa8', trim: '#d8b04a', boots: '#352a45', monocle: true, brows: true }),
 } satisfies Record<string, CharDef>);
 
 export const KNOWN_CHARACTERS = Object.keys(DEFS);
@@ -741,14 +741,14 @@ export function poseFrames(agent: string, kind: PropKind, pose: Pose | 'walk'): 
   return { frames, ms: seq.map((s) => s.ms) };
 }
 
-/** 대표 색 (이름표 등) */
+/** 대표 색 (이름표 등). 직무 색이다: 전략가는 호박색, 대장장이는 청록, 감정사는 보라 */
 export const CHARACTER_COLOR: Record<string, string> = {
-  'claude-code': '#de8f34',
-  codex: '#2a9d8f',
-  antigravity: '#7f5fc9',
+  design: '#de8f34',
+  implement: '#2a9d8f',
+  verify: '#7f5fc9',
   'guild-master': '#a8343a',
 };
-// 둘째 파티부터의 길드원도 이름표는 집안(에이전트) 색이다: 어느 에이전트가 일하는지 색으로 안다
+// 둘째 파티부터의 길드원도 이름표는 직무 색이다: 어느 직무의 길드원인지 색으로 안다
 for (const id of KNOWN_CHARACTERS) {
   const family = id.split('#')[0]!;
   if (!CHARACTER_COLOR[id] && CHARACTER_COLOR[family]) CHARACTER_COLOR[id] = CHARACTER_COLOR[family];

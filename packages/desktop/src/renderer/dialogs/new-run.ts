@@ -3,7 +3,7 @@ import type { Project, Run } from '@hq/core';
 import { api } from '../api.js';
 import { errorText, h, replace } from '../dom.js';
 import { icon } from '../pixel/view.js';
-import { agentName } from '../skin.js';
+import { agentText } from '../../shared/labels.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { type Toast, modal } from './modal.js';
 
@@ -54,7 +54,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     const p = projects.find((x) => x.id === select.value);
     if (!p) return;
     const r = p.config.roles;
-    replace(info, `전략가 ${agentName(r.design)} → 대장장이 ${agentName(r.implement)} → 감정사 ${agentName(r.verify)} · 검사 ${p.config.checks.map((c) => c.name).join(', ') || '없음'}${p.config.devServer ? ' · 개발 서버 있음 (E2E)' : ''}`);
+    replace(info, `전략가 ${agentText(r.design)} → 대장장이 ${agentText(r.implement)} → 감정사 ${agentText(r.verify)} · 검사 ${p.config.checks.map((c) => c.name).join(', ') || '없음'}${p.config.devServer ? ' · 개발 서버 있음 (E2E)' : ''}`);
   };
   select.onchange = () => (showRoles(), saveDraft());
   showRoles();

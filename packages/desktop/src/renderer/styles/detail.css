@@ -20,6 +20,113 @@
 .welcome .crew-msg {
   margin-top: 6px;
 }
+/* 첫 화면 길드원 판: 파티마다 세 길드원(직무)과 맡은 의뢰. 이름 아래는 일하는 에이전트 */
+.board-hint {
+  margin: -4px 0 6px;
+}
+.party-board {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.party-card {
+  padding: 6px 10px 4px;
+  background: #231b28;
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+.party-card.busy {
+  cursor: pointer;
+  box-shadow:
+    inset 4px 0 0 var(--gold),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+.party-card.busy:hover,
+.party-card.busy:focus-visible {
+  background: #2e2436;
+  outline: none;
+}
+.party-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.party-head > b,
+.party-card.idle > b {
+  font-family: var(--px);
+  color: var(--gold);
+  white-space: nowrap;
+}
+.party-goal {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.party-members {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.party-member {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+}
+.party-member .crew-avatar {
+  height: 58px;
+}
+.party-member b {
+  font-family: var(--px);
+  font-size: 14px;
+  color: var(--agent-color);
+  text-shadow: 2px 2px 0 var(--edge);
+}
+/* 쉬는 파티는 한 줄 */
+.party-card.idle {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.party-card.idle > b {
+  color: var(--muted);
+}
+/* 일하는 에이전트 표식 (길드원 판, 길드원 카드) */
+.agent-mark {
+  display: inline-block;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text);
+  background: #16101a;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+/* 에이전트마다 구독 사용량 한 줄 */
+.welcome-usage .usage-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.welcome-usage .usage-row > b {
+  font-size: 12.5px;
+}
+.welcome-usage .usage {
+  margin-top: 0;
+}
+/* 제목이 이미 "구독 사용량"이라 줄마다 붙는 "구독"은 뺀다 (가장 작은 창에서도 한 줄에) */
+.welcome-usage .usage-label {
+  display: none;
+}
 /* 처음 쓰는 순서: 한 일은 흐리게 ✓, 지금 할 일은 금색 */
 .welcome-steps {
   margin: 12px 0 4px;

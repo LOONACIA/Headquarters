@@ -169,9 +169,9 @@ export class Engine {
   }
 
   setLimitHandover(s: LimitHandoverSettings): LimitHandoverSettings {
-    if (typeof s?.enabled !== 'boolean' || !Array.isArray(s.ownerAgents)) throw new Error('넘기기 설정은 enabled(참·거짓)와 ownerAgents(길드원 목록)가 있어야 합니다');
+    if (typeof s?.enabled !== 'boolean' || !Array.isArray(s.ownerAgents)) throw new Error('넘기기 설정은 enabled(참·거짓)와 ownerAgents(에이전트 목록)가 있어야 합니다');
     const unknown = s.ownerAgents.filter((a) => !(a in this.#core.adapters));
-    if (unknown.length) throw new Error(`모르는 길드원입니다: ${unknown.join(', ')}`);
+    if (unknown.length) throw new Error(`모르는 에이전트입니다: ${unknown.join(', ')}`);
     const v = { enabled: s.enabled, ownerAgents: [...new Set(s.ownerAgents)] };
     this.store.setSetting(LIMIT_HANDOVER_SETTING_KEY, v);
     return v;

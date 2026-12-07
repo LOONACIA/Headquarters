@@ -8,7 +8,7 @@ import type { SceneState } from '../shared/scene.js';
 import { h } from './dom.js';
 import type { IconName } from './pixel/icons.js';
 import { icon } from './pixel/view.js';
-import { agentName } from './skin.js';
+import { namesFor } from './skin.js';
 
 const STEP_ICON: Record<ProgressStepId, IconName> = { design: 'quill', design_gate: 'bell', implement: 'editing', checks: 'flag', verify: 'browsing', final_gate: 'bell', complete: 'coin' };
 
@@ -56,7 +56,7 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
       return { text: '완료 처리 중 (머지 또는 PR)' };
     case 'paused_usage_limit': {
       const l = o.scene.limit;
-      const who = l ? agentName(l.agent, o.detail.run.id) : '길드원';
+      const who = l ? namesFor(o.detail.run.id, o.scene).member(l.agent) : '길드원';
       return { text: `${who} 휴식 · ${l?.resetAt ? `${resumeAt(l.resetAt, o.now)}에 다시 시작합니다` : '길드장이 이어 가기를 눌러야 다시 시작합니다'}` };
     }
     case 'done': {

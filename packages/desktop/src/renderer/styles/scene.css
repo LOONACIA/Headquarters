@@ -587,10 +587,17 @@
 .pose-celebrating .agent-icon {
   animation: ring-step 0.6s steps(2, jump-none) infinite;
 }
+/* 집무실 줄(결재 기다림)도 이름만: 줄이 촘촘해 이름표가 겹친다. 일하는 에이전트는 길드원 판과 카드에 있다 */
 .hq-view.compact .agent-name .duty,
+.pose-waiting .agent-name .duty,
 .pose-resting .agent-name .duty,
 .pose-celebrating .agent-name .duty {
   display: none;
+}
+/* 이름표 옆의 일하는 에이전트: 직무 색 바탕에서 조금 흐리게 (이름이 먼저 읽히게) */
+.agent-name .duty.by-agent {
+  opacity: 0.85;
+  font-size: 11px;
 }
 @keyframes zz {
   0% {

@@ -3,17 +3,18 @@
 // 도장·깃발 같은 표시는 그 위에 얹는 DOM 겹층이다. 겹층은 세계 좌표에 붙어 있어서 카메라를 돌리면 함께 옮겨 간다.
 // 고른 의뢰(또는 마우스를 올린 의뢰, 거래처 필터) 밖의 길드원은 반투명으로 그린다. 소품(도장, 깃발, 축하, 날아가는 아이템 등)은
 // 고르거나 마우스를 올린 의뢰의 것만 그리고, 결재 종은 어느 의뢰든 결재가 기다리면 울린다.
-// 자동 점검이 보는 표식(.agent[data-agent][data-room].pose-*, .room-<방>.active/.celebrate/.running,
-// .bell.ringing, .stamp, .flags .flag, .inn-sign 등)은 그대로 둔다. 길드원 겹층에는 data-look·data-run도 단다.
+// 길드원은 직무이고, 일하는 에이전트는 이름표 옆 표식이다 ("엘린 · Codex"). 맡은 의뢰가 없으면 직무를 적는다 ("엘린 · 전략가").
+// 자동 점검이 보는 표식(.agent[data-duty][data-look][data-room].pose-*, 일할 때 data-agent·data-run, .room-<방>.active/.celebrate/.running,
+// .bell.ringing, .stamp, .flags .flag, .inn-sign 등)은 그대로 둔다.
 import type { StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, clock, josa } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, agentText, clock, josa } from '../shared/labels.js';
 import { layoutCrowd, type Crowd, type Member } from '../shared/crowd.js';
-import { ROOM_LABEL, type AgentScene, type Handoff, type RoomId, type SceneState } from '../shared/scene.js';
+import { ROOM_LABEL, type Handoff, type MemberScene, type RoomId, type SceneState } from '../shared/scene.js';
 import { h, replace } from './dom.js';
 import { bellFrames, flagFrames, lampPix } from './pixel/props.js';
 import { clip, icon, Sprite } from './pixel/view.js';
 import { ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
-import { VISITORS, type Duty } from './voxel/chars.js';
+import { VISITORS } from './voxel/chars.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './voxel/stage.js';
 import type { Turn } from './voxel/render.js';
 import { FLOOR, GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
@@ -49,17 +50,11 @@ interface AgentEl {
   bubble: HTMLElement;
   name: HTMLElement;
   detail: HTMLElement;
-  pose: AgentScene['pose'];
+  pose: MemberScene['pose'];
   member: Member;
   cls: string;
   bubbleTs: number;
   bubbleTimer: number | undefined;
-}
-
-/** 첫 직무가 캐릭터의 손에 드는 도구를 정한다 */
-function dutyOf(a: Pick<AgentScene, 'duties'>): Duty {
-  const d = a.duties[0];
-  return d === 'design' || d === 'implement' || d === 'verify' ? d : null;
 }
 
 /** 입력 중일 때는 회전 단축키를 받지 않는다 */
@@ -116,7 +111,7 @@ export class HqView {
     const { clientWidth: w, clientHeight: hh } = this.el;
     if (!w || !hh) return;
     const k = Math.min(w / STAGE_W, hh / STAGE_H);
-    // 좁게 줄어든 본부에서는 이름표의 역할(· 대장장이)을 숨겨 이름표끼리 덜 겹치게.
+    // 좁게 줄어든 본부에서는 이름표의 표식(· Codex, · 대장장이)을 숨겨 이름표끼리 덜 겹치게.
     // 무대는 도트 한 칸이 2px이라 k가 작다: 기본 창(1480px)·1366px 창은 0.6을 넘고, 최소 창(1100px)은 약 0.45
     this.el.classList.toggle('compact', k < 0.6);
     this.#stageEl.style.transform = `translate(${Math.round((w - STAGE_W * k) / 2)}px, ${Math.round((hh - STAGE_H * k) / 2)}px) scale(${k})`;
@@ -258,7 +253,7 @@ export class HqView {
     const keep = new Set<string>();
     for (const m of crowd.members) {
       keep.add(m.look);
-      this.#stage.place(m.look, m.look, dutyOf(m), m.room, m.index, m.pose, animate, now, m.party > 0 && !wasHidden.has(m.look));
+      this.#stage.place(m.look, m.look, m.duty, m.room, m.index, m.pose, animate, now, m.party > 0 && !wasHidden.has(m.look));
       this.#stage.setDim(m.look, m.dim);
       this.#agentEl(m);
     }
@@ -306,7 +301,7 @@ export class HqView {
         'div',
         {
           class: 'agent',
-          dataset: { agent: a.agent, look },
+          dataset: { duty: a.duty, look },
           onclick: () => {
             const m = this.#agents.get(look)?.member;
             if (m) this.#onAgentClick(m);
@@ -330,15 +325,17 @@ export class HqView {
     cur.root.dataset.room = a.room;
     if (a.runId) cur.root.dataset.run = a.runId;
     else delete cur.root.dataset.run;
+    if (a.agent) cur.root.dataset.agent = a.agent;
+    else delete cur.root.dataset.agent;
     if (cur.pose !== a.pose) replace(cur.icon, icon(POSE_ICON[a.pose]));
     cur.pose = a.pose;
     this.#agentClass(a.look, cur);
     const skin = skinOf(a.look);
-    const duty = a.duties.map((d) => AGENT_DUTY_TEXT[d] ?? d).join('·');
-    // 직무는 따로 감싼다: 여관·주점처럼 모여 있을 때는 이름만 보여 겹치지 않게 한다
-    cur.name.replaceChildren(skin.name, ...(duty ? [h('span', { class: 'duty' }, ` · ${duty}`)] : []));
+    const duty = AGENT_DUTY_TEXT[a.duty] ?? a.duty;
+    // 표식(일하는 에이전트, 맡은 일이 없으면 직무)은 따로 감싼다: 여관·주점처럼 모여 있을 때는 이름만 보여 겹치지 않게 한다
+    cur.name.replaceChildren(skin.name, h('span', { class: `duty${a.agent ? ' by-agent' : ''}` }, ` · ${a.agent ? agentText(a.agent) : duty}`));
     cur.detail.textContent = a.detail ?? '';
-    cur.root.title = `${skin.name} (${a.agent})\n${skin.bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
+    cur.root.title = `${skin.name} (${duty}${a.agent ? ` · ${agentText(a.agent)}로 일함` : ''})\n${skin.bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
     // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 주점에서 겹치지 않게).
     // 여러 의뢰를 또렷하게 그릴 때도 숨긴다 (Member.talk)
     const quiet = a.pose === 'idle' || a.pose === 'resting' || a.pose === 'celebrating' || !a.talk;
@@ -525,7 +522,8 @@ export class HqView {
 /** 의뢰 하나의 장면을 무리로 (미리보기 페이지): 길드원 모두를 그 의뢰의 파티 0으로 */
 function single(scene: SceneState): Crowd {
   const runId = scene.runId ?? 'preview';
-  const joined = { ...scene, agents: Object.fromEntries(Object.entries(scene.agents).map(([k, a]) => [k, { ...a, joined: true }])) };
+  const members = scene.members;
+  const joined = { ...scene, members: { design: { ...members.design, joined: true }, implement: { ...members.implement, joined: true }, verify: { ...members.verify, joined: true } } };
   return layoutCrowd([{ runId, projectId: '', createdAt: '', scene: joined }], new Map([[runId, 0]]), null);
 }
 

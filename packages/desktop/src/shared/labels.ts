@@ -256,6 +256,25 @@ export const APP_WINDOW_TEXT: Record<string, string> = { starting: '띄우는 �
 
 export const AGENT_DUTY_TEXT: Record<string, string> = { design: '전략가', implement: '대장장이', verify: '감정사' };
 
+/** 에이전트 이름. 길드원(엘린 등)은 직무이고, 에이전트는 그 길드원이 일할 때 쓰는 손이다 */
+export const AGENT_TEXT: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+
+export function agentText(agent: string): string {
+  return AGENT_TEXT[agent] ?? agent;
+}
+
+/** 기록 문장에 쓰는 이름 (화면이 의뢰의 파티와 그 무렵의 직무 배정으로 정한다) */
+export interface Names {
+  /** 이 에이전트의 일을 하던 길드원 (길드장, 시험장 포함) */
+  member(agent: string): string;
+  /** 이 직무의 길드원 */
+  duty(duty: 'design' | 'implement' | 'verify'): string;
+  /** 에이전트 이름 (Claude Code 등) */
+  agent(agent: string): string;
+}
+
+const PLAIN: Names = { member: (a) => PARTY_TEXT[a] ?? a, duty: (d) => AGENT_DUTY_TEXT[d] ?? d, agent: agentText };
+
 /**
  * 받침에 맞는 조사만 돌려준다: particle('엘린', '이', '가') → '이', particle('미라', '이', '가') → '가'.
  * 한글이 아니면 끝 글자의 읽는 소리로 어림한다 (숫자 0·1·3·6·7·8, 영어 l·m·n은 받침이 있는 것으로).
@@ -294,12 +313,13 @@ export function duration(ms: number): string {
 }
 
 /** 이벤트 한 줄 (기록 탭). 활동 이벤트는 너무 많아서 null */
-export function describe(e: HqEvent, name: (agent: string) => string = (a) => a): string | null {
+export function describe(e: HqEvent, names: Names = PLAIN): string | null {
+  const name = names.member;
   switch (e.type) {
     case 'run.status':
       return `상태: ${STATUS_TEXT[e.status]}${e.reason ? ` — ${e.reason}` : ''}`;
     case 'stage.started':
-      return `${STAGE_TEXT[e.stage]} 시작${e.round ? ` (${e.round}회차)` : ''}${e.agent ? ` — ${name(e.agent)}` : ''}`;
+      return `${STAGE_TEXT[e.stage]} 시작${e.round ? ` (${e.round}회차)` : ''}${e.agent ? ` — ${e.role === 'design' || e.role === 'implement' || e.role === 'verify' ? names.duty(e.role) : name(e.agent)}(${names.agent(e.agent)})` : ''}`;
     case 'stage.ended':
       return `${STAGE_TEXT[e.stage]} 끝: ${resultText(e.outcome)}${e.detail ? ` — ${e.detail}` : ''}`;
     case 'agent.activity':
@@ -307,7 +327,7 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
     case 'agent.message':
       return `${name(e.agent)}: “${e.text}”`;
     case 'artifact.handoff':
-      return `${ARTIFACT_TEXT[e.artifact]}: ${PARTY_TEXT[e.from] ?? name(e.from)} → ${PARTY_TEXT[e.to] ?? name(e.to)}`;
+      return `${ARTIFACT_TEXT[e.artifact]}: ${name(e.from)} → ${name(e.to)}`;
     case 'gate.waiting':
       return `${josa(GATE_TEXT[e.gate], '을', '를')} 기다림${e.reason ? ` — ${e.reason}` : ''}`;
     case 'gate.decided':
@@ -327,11 +347,11 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
     case 'pr.state':
       return `납품 요청서 ${PR_STATE_TEXT[e.state]}${e.at ? ` (${new Date(e.at).toLocaleString()})` : ''}: ${e.url}`;
     case 'limit.paused':
-      return `${josa(name(e.agent), '이', '가')} 여관에서 휴식${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지)` : ''}`;
+      return `${josa(name(e.agent), '이', '가')} 여관에서 휴식 (${names.agent(e.agent)} 사용 한도${e.resetAt ? `, ${new Date(e.resetAt).toLocaleString()}까지` : ''})`;
     case 'limit.resumed':
       return '휴식을 마치고 다시 일함';
     case 'limit.handover':
-      return `${josa(name(e.from), '이', '가')} 사용 한도에 걸려 여관에서 쉬고, ${josa(name(e.to), '이', '가')} ${AGENT_DUTY_TEXT[e.role] ?? e.role} 일을 이어받음${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지 휴식)` : ''}`;
+      return `${josa(names.agent(e.from), '이', '가')} 사용 한도에 걸려, ${names.duty(e.role)}(${AGENT_DUTY_TEXT[e.role] ?? e.role})의 일을 ${josa(names.agent(e.to), '이', '가')} 이어받음${e.resetAt ? ` (${names.agent(e.from)} 한도는 ${new Date(e.resetAt).toLocaleString()}에 풀림)` : ''}`;
     case 'integrity.violation':
       return `경고: ${e.detail}`;
     case 'log':
@@ -339,8 +359,8 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
   }
 }
 
-export function describeStored(s: StoredEvent, name?: (agent: string) => string): { ts: number; text: string; level: 'info' | 'warn' | 'error' | 'good' } | null {
-  const text = describe(s.event, name);
+export function describeStored(s: StoredEvent, names?: Names): { ts: number; text: string; level: 'info' | 'warn' | 'error' | 'good' } | null {
+  const text = describe(s.event, names);
   // 다른 버전이 남긴 모르는 이벤트도 건너뛴다 (describe가 undefined를 돌려줌)
   if (text == null) return null;
   const e = s.event;

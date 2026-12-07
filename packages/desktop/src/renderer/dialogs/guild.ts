@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { branchNamingForm } from '../branch-form.js';
 import { errorText, h, replace } from '../dom.js';
 import { icon } from '../pixel/view.js';
-import { agentName } from '../skin.js';
+import { agentText } from '../../shared/labels.js';
 import { AGENTS } from '../../shared/agents.js';
 import { setUsage, usageTable } from '../usage-view.js';
 import { type Toast, modal } from './modal.js';
@@ -147,12 +147,12 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
       ),
       h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
-      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field' }, h('span', null, '사용 한도에 걸리면'), h('label', null, handoverOn, ' 다른 길드원이 이어받음'))),
-      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field', id: 'owner-agents' }, h('span', null, '길드장이 직접 쓰는 길드원'), ...owners.map((o) => h('label', null, o.box, ` ${agentName(o.agent)}`)))),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field' }, h('span', null, '사용 한도에 걸리면'), h('label', null, handoverOn, ' 다른 에이전트가 이어받음'))),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field', id: 'owner-agents' }, h('span', null, '길드장이 직접 쓰는 에이전트'), ...owners.map((o) => h('label', null, o.box, ` ${agentText(o.agent)}`)))),
       h(
         'p',
         { class: 'hint' },
-        '담당이 사용 한도에 걸리면 한도가 풀리기를 기다리지 않고 다른 길드원이 같은 일을 새로 이어받습니다. 넘겨받은 길드원은 그 의뢰가 끝날 때까지 그 직무를 맡습니다. 구현한 길드원은 감정을 넘겨받지 않고, 감정사는 구현을 넘겨받지 않습니다. 넘겨받을 길드원이 없으면 지금처럼 여관에서 쉽니다. 길드장이 직접 쓰는 길드원은 사용률이 80% 아래일 때만 넘겨받아, 길드장이 쓸 몫을 남깁니다.',
+        '길드원이 쓰던 에이전트가 사용 한도에 걸리면 한도가 풀리기를 기다리지 않고 다른 에이전트가 같은 일을 새로 이어받습니다. 길드원은 그대로이고 이름표 옆의 에이전트만 바뀌며, 그 의뢰가 끝날 때까지 바뀐 에이전트로 일합니다. 구현한 에이전트는 감정을 넘겨받지 않고, 감정하던 에이전트는 구현을 넘겨받지 않습니다. 넘겨받을 에이전트가 없으면 지금처럼 그 길드원이 여관에서 쉽니다. 길드장이 직접 쓰는 에이전트는 사용률이 80% 아래일 때만 넘겨받아, 길드장이 쓸 몫을 남깁니다.',
       ),
       h('div', { class: 'fields', id: 'guild-branch' }, branch.el),
       h('p', { class: 'hint' }, '거래처 설정에서 따로 정하지 않은 거래처는 이 규칙을 씁니다. 새로 붙이는 의뢰부터 적용되고, 설계 결재에서 이름을 고칠 수 있습니다.'),
@@ -231,7 +231,7 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
       h(
         'table',
         { class: 'grid' },
-        h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentName(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, icon(a.ok ? 'ok' : 'fail')), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
+        h('tbody', null, list.map((a) => h('tr', null, h('td', null, agentText(a.agent)), h('td', { class: 'mono' }, a.agent), h('td', null, icon(a.ok ? 'ok' : 'fail')), h('td', { class: 'mono' }, a.version ?? a.error ?? '')))),
       ),
       h('div', { class: 'usage-head' }, h('h4', null, '구독 사용량'), refresh),
       usageBox,

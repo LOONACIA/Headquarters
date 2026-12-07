@@ -111,8 +111,7 @@
   margin: 18px 0 8px;
   color: var(--gold);
 }
-.crew-card,
-.welcome-card {
+.crew-card {
   display: grid;
   grid-template-columns: 84px 1fr;
   gap: 8px;

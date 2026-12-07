@@ -1,11 +1,12 @@
 // 가운데 아래 탭: 의뢰서, 감정서, 변경(파일별로 접는 칸), 단계.
-import { AGENT_DUTY_TEXT, STAGE_TEXT, clock, duration, resultText, stepsOfStages } from '../../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, duration, resultText, stepsOfStages } from '../../shared/labels.js';
+import { isDuty } from '../../shared/scene.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile, type RunDetail } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { h, replace } from '../dom.js';
 import { markdown } from '../markdown.js';
 import { icon } from '../pixel/view.js';
-import { agentName } from '../skin.js';
+import { memberName } from '../skin.js';
 import { criteriaList } from './gates.js';
 import { reportView } from './report.js';
 
@@ -230,7 +231,7 @@ export function stagesTab(d: RunDetail): HTMLElement {
       ? h(
           'table',
           { class: 'grid' },
-          h('thead', null, h('tr', null, ['길드원', '직무', '모델', '입력(캐시)/출력', '비용', '시간', '결과'].map((x) => h('th', null, x)))),
+          h('thead', null, h('tr', null, ['길드원', '에이전트', '모델', '입력(캐시)/출력', '비용', '시간', '결과'].map((x) => h('th', null, x)))),
           h(
             'tbody',
             null,
@@ -238,8 +239,8 @@ export function stagesTab(d: RunDetail): HTMLElement {
               h(
                 'tr',
                 { title: a.error ?? a.logDir },
-                h('td', null, agentName(a.agent, d.run.id)),
-                h('td', null, AGENT_DUTY_TEXT[a.role] ?? a.role),
+                h('td', null, isDuty(a.role) ? `${memberName(a.role, d.run.id)} (${AGENT_DUTY_TEXT[a.role]})` : (AGENT_DUTY_TEXT[a.role] ?? a.role)),
+                h('td', null, agentText(a.agent)),
                 h('td', { class: 'mono' }, a.model ?? '-'),
                 h('td', null, `${tokens(a.inputTokens)}(${tokens(a.cachedInputTokens)})/${tokens(a.outputTokens)}`),
                 h('td', null, a.costUsd === null ? '-' : `$${a.costUsd.toFixed(2)}`),

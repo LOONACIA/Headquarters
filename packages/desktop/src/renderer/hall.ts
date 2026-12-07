@@ -32,6 +32,7 @@ const KEEP_PARTIES = 300;
 interface Entry {
   projectId: string;
   createdAt: string;
+  goal: string;
   /** 기록을 불러오는 동안은 null (그동안 온 이벤트는 early에) */
   scene: SceneState | null;
   early: StoredEvent[];
@@ -46,6 +47,12 @@ export interface HallContext {
   selectedScene: SceneState | null;
   /** 결재를 기다리는 의뢰 수 (모든 거래처) */
   waiting: number;
+}
+
+/** 첫 화면 길드원 판의 한 줄: 파티와 그 파티가 맡은 의뢰 (없으면 쉬는 중) */
+export interface PartyRow {
+  party: number;
+  run: { runId: string; projectId: string; goal: string; scene: SceneState } | null;
 }
 
 // 지난번에 정한 파티 (앱을 다시 열어도 의뢰 도중에 길드원이 바뀌지 않게)
@@ -65,10 +72,13 @@ export class Hall {
   /** 처음 읽은 의뢰들의 장면을 모두 놓았는지. 그 전에는 걷지 않고 바로 세운다 (앱을 열 때 모두 정문으로 들어오지 않게) */
   #settled = false;
   #refreshed = false;
+  readonly #onChange: () => void;
 
-  constructor(view: HqView, ctx: () => HallContext) {
+  /** onChange: 홀을 다시 그릴 때마다 (첫 화면의 길드원 판) */
+  constructor(view: HqView, ctx: () => HallContext, onChange: () => void = () => {}) {
     this.#view = view;
     this.#ctx = ctx;
+    this.#onChange = onChange;
   }
 
   /** 홀에 나와 있는 의뢰를 백엔드에서 다시 읽는다 */
@@ -84,7 +94,7 @@ export class Hall {
 
   #add(s: RunSummary): void {
     const r = s.run;
-    const e: Entry = { projectId: r.projectId, createdAt: r.createdAt, scene: null, early: [] };
+    const e: Entry = { projectId: r.projectId, createdAt: r.createdAt, goal: r.goal, scene: null, early: [] };
     this.#runs.set(r.id, e);
     void api.call('runs.events', { runId: r.id }).then(
       (events) => {
@@ -146,6 +156,22 @@ export class Hall {
     localStorage.setItem(PARTY_KEY, JSON.stringify(Object.fromEntries(PARTY)));
   }
 
+  /**
+   * 파티마다 맡은 의뢰 (그림이 있는 파티는 모두, 쉬는 파티 포함). others: 그림이 있는 파티보다 많아 견습생이 맡은 의뢰 수.
+   * 장면을 아직 읽지 않은 의뢰는 빠진다
+   */
+  parties(slots: number): { rows: PartyRow[]; others: number } {
+    const rows: PartyRow[] = Array.from({ length: slots }, (_, party) => ({ party, run: null }));
+    let others = 0;
+    for (const [runId, e] of this.#runs) {
+      if (!e.scene) continue;
+      const party = PARTY.get(runId) ?? 0;
+      if (party < slots) rows[party]!.run = { runId, projectId: e.projectId, goal: e.goal, scene: e.scene };
+      else others++;
+    }
+    return { rows, others };
+  }
+
   /** 홀에 나와 있는 의뢰인지 */
   has(runId: string): boolean {
     return this.#runs.has(runId);
@@ -188,5 +214,6 @@ export class Hall {
     const props = hover ? this.#runs.get(hover)!.scene : c.selectedScene;
     this.#view.show(crowd, props, c.waiting, this.#settled);
     if (this.#refreshed && runs.length === this.#runs.size) this.#settled = true;
+    this.#onChange();
   }
 }

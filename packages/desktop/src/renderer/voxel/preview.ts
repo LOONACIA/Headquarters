@@ -1,7 +1,7 @@
 // 3D 도트(스프라이트 스태킹) 시제품: 길드원 셋이 정해진 순서로 일터를 오가며 일한다.
 // 그리기는 앱 본부 화면과 같은 무대(stage.ts)를 쓴다. vite 개발 서버에서 voxel-preview.html로 연다 (npm run preview:voxel).
 import type { Pose, RoomId } from '../../shared/scene.js';
-import { agentName } from '../skin.js';
+import { skinOf } from '../skin.js';
 import type { CharPose, Duty } from './chars.js';
 import type { Turn } from './render.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './stage.js';
@@ -20,7 +20,7 @@ interface Step {
 }
 
 const SCRIPTS: Record<string, { duty: Duty; steps: Step[] }> = {
-  'claude-code': {
+  design: {
     duty: 'design',
     steps: [
       { room: 'strategy', spot: 0, pose: 'editing', ms: 7000 },
@@ -31,7 +31,7 @@ const SCRIPTS: Record<string, { duty: Duty; steps: Step[] }> = {
       { room: 'vault', spot: 1, pose: 'celebrating', ms: 4000 },
     ],
   },
-  codex: {
+  implement: {
     duty: 'implement',
     steps: [
       { room: 'workshop', spot: 0, pose: 'editing', ms: 9000 },
@@ -41,7 +41,7 @@ const SCRIPTS: Record<string, { duty: Duty; steps: Step[] }> = {
       { room: 'vault', spot: 2, pose: 'celebrating', ms: 4000 },
     ],
   },
-  antigravity: {
+  verify: {
     duty: 'verify',
     steps: [
       { room: 'appraisal', spot: 0, pose: 'browsing', ms: 6000 },
@@ -70,7 +70,7 @@ const actors: Actor[] = Object.entries(SCRIPTS).map(([id, s]) => {
   stage.place(id, id, s.duty, first.room, first.spot, first.pose, false, now0);
   const tag = document.createElement('div');
   tag.className = 'tag';
-  tag.textContent = agentName(id);
+  tag.textContent = skinOf(id).name;
   overlay.append(tag);
   return { id, duty: s.duty, si: 0, until: now0 + first.ms, tag };
 });

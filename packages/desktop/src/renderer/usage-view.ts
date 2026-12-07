@@ -2,7 +2,7 @@
 import type { SubscriptionUsage, UsageWindow } from '@hq/core';
 import { h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
-import { agentName } from './skin.js';
+import { agentText } from '../shared/labels.js';
 
 let latest: SubscriptionUsage[] = [];
 let loaded = false;
@@ -86,7 +86,7 @@ export function usageTable(list: SubscriptionUsage[]): HTMLElement {
         h(
           'tr',
           null,
-          h('td', null, agentName(u.agent)),
+          h('td', null, agentText(u.agent)),
           h('td', null, u.windows.length ? u.windows.map((w) => h('div', { class: `usage-win ${usageLevel(w.usedPercent)}`.trim() }, `${w.label} ${pct(w)}%`, h('span', { class: 'hint' }, ` · ${resetText(w.resetsAt)}`))) : h('span', { class: 'hint' }, '읽지 못함')),
           h('td', { class: 'hint' }, u.ok ? `${agoText(u.checkedAt)} 확인` : h('span', { title: u.error ?? '' }, icon('warn', 1), ` ${u.error ?? '읽지 못함'}`)),
         ),

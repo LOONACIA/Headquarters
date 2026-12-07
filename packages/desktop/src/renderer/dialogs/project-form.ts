@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { branchNamingForm } from '../branch-form.js';
 import { clear, errorText, h, replace, type Child } from '../dom.js';
 import { devUrlFor, portOfCommand, readCheckRows, type CheckRow } from '../../shared/project-form.js';
-import { agentName } from '../skin.js';
+import { agentText } from '../../shared/labels.js';
 import { AGENTS, DEFAULT_MODELS, DEFAULT_ROLES, isDefaultRoles, isTestedRoles, rolesProblem, TESTED_ROLES, WRITERS, type Roles } from '../../shared/agents.js';
 
 /** 주격 조사를 붙인다: 받침이 있으면 '이', 없으면 '가' (엘린이, 미라가) */
@@ -285,7 +285,7 @@ export function advancedForm() {
       h(
         'select',
         { class: 'input', dataset: { role } },
-        AGENTS.filter((a) => role !== 'implement' || WRITERS.includes(a)).map((a) => h('option', { value: a }, `${agentName(a)} (${a})`)),
+        AGENTS.filter((a) => role !== 'implement' || WRITERS.includes(a)).map((a) => h('option', { value: a }, agentText(a))),
       ) as HTMLSelectElement,
     ]),
   ) as Record<keyof Roles, HTMLSelectElement>;
@@ -297,7 +297,7 @@ export function advancedForm() {
   ) as Record<TimeoutKey, HTMLInputElement>;
   /** 채운 값: 칸을 건드리지 않았으면 저장된 초를 그대로 둔다 (60의 배수가 아닌 값을 분으로 반올림해 몰래 바꾸지 않게) */
   const filled = new Map<TimeoutKey, { text: string; sec: number }>();
-  const rolesText = (x: Roles) => `${agentName(x.design)} 설계 · ${agentName(x.implement)} 구현 · ${agentName(x.verify)} 감정`;
+  const rolesText = (x: Roles) => `${agentText(x.design)} 설계 · ${agentText(x.implement)} 구현 · ${agentText(x.verify)} 감정`;
   const roleNote = h('small', { class: 'hint', dataset: { roleNote: '' } });
   const readRoles = (): Roles => ({ design: roleSel.design.value, implement: roleSel.implement.value, verify: roleSel.verify.value });
   const showRoleNote = () => {
@@ -305,17 +305,17 @@ export function advancedForm() {
     const notes: string[] = [];
     // 시험해 지나간 조합은 알리기만, 시험하지 않은 조합과 스스로 감정은 경고
     let warn = false;
-    if (isTestedRoles(r)) notes.push('기본 조합은 아니지만 실제 길드원으로 한 번 시험해 머지까지 지나간 조합입니다.');
+    if (isTestedRoles(r)) notes.push('기본 조합은 아니지만 실제 에이전트로 한 번 시험해 머지까지 지나간 조합입니다.');
     else if (!isDefaultRoles(r)) {
-      notes.push(`실제 길드원으로 시험하지 않은 조합입니다. 시험한 조합은 기본 조합(${rolesText(DEFAULT_ROLES)})${TESTED_ROLES.map((t) => `, ${rolesText(t)}`).join('')}입니다.`);
+      notes.push(`실제 에이전트로 시험하지 않은 조합입니다. 시험한 조합은 기본 조합(${rolesText(DEFAULT_ROLES)})${TESTED_ROLES.map((t) => `, ${rolesText(t)}`).join('')}입니다.`);
       warn = true;
     }
     if (r.verify === r.implement) {
-      notes.push(`${withSubject(agentName(r.verify))} 만든 것을 스스로 감정하게 됩니다.`);
+      notes.push(`${withSubject(agentText(r.verify))} 만든 것을 스스로 감정하게 됩니다.`);
       warn = true;
     }
     // agy 쓰기 모드의 제약 (S11): 명령은 샌드박스 안에서만, 네트워크 없음. 밖을 건드리면 실행이 그 자리에서 끝난다
-    if (r.implement === 'antigravity') notes.push(`${withSubject(agentName('antigravity'))} 구현하면 명령이 샌드박스 안에서만 돌아 인터넷을 쓰지 못합니다(새 패키지 설치 불가, 설치 명령은 앱이 미리 돌림).`);
+    if (r.implement === 'antigravity') notes.push(`${withSubject(agentText('antigravity'))} 구현하면 명령이 샌드박스 안에서만 돌아 인터넷을 쓰지 못합니다(새 패키지 설치 불가, 설치 명령은 앱이 미리 돌림).`);
     roleNote.textContent = notes.join(' ');
     roleNote.classList.toggle('bad', warn);
   };
@@ -329,7 +329,7 @@ export function advancedForm() {
     roleNote,
     h('small', { class: 'hint' }, '본부 화면에서는 맡은 역할의 일터로 갑니다.'),
     h('div', { class: 'adv-title' }, '모델'),
-    h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentName(a)), models[a]))),
+    h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentText(a)), models[a]))),
     h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 단계가 실패합니다.'),
     h('div', { class: 'adv-title' }, '시간 제한'),
     h(

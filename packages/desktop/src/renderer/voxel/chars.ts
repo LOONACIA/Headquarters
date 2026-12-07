@@ -40,11 +40,11 @@ interface Look {
 
 const LOOK: Record<string, Look> = {
   // 엘린: 긴 갈색 머리, 호박색 로브, 귀 뒤의 깃펜
-  'claude-code': { robe: '#de8f34', trim: '#f4e2bd', belt: '#f4e2bd', boots: '#5b3a2b', hair: '#7d4a30', hairStyle: 'long', iris: '#9a5a22', quill: true, buckle: true },
+  design: { robe: '#de8f34', trim: '#f4e2bd', belt: '#f4e2bd', boots: '#5b3a2b', hair: '#7d4a30', hairStyle: 'long', iris: '#9a5a22', quill: true, buckle: true },
   // 도른: 삐죽 머리, 청록 머리띠, 가죽 앞치마
-  codex: { robe: '#3f6f74', trim: '#35595e', apron: '#8b5a3c', boots: '#4a3326', hair: '#434b6e', band: '#2a9d8f', hairStyle: 'spiky', iris: '#2e7d84', brows: true },
+  implement: { robe: '#3f6f74', trim: '#35595e', apron: '#8b5a3c', boots: '#4a3326', hair: '#434b6e', band: '#2a9d8f', hairStyle: 'spiky', iris: '#2e7d84', brows: true },
   // 미라: 라벤더 단발, 보라 로브, 외눈 안경
-  antigravity: { robe: '#7f5fc9', trim: '#e8c15a', belt: '#e8c15a', boots: '#4b3552', hair: '#c8b8e6', hairStyle: 'bob', iris: '#7552b8', monocle: true, collar: '#ece4f8' },
+  verify: { robe: '#7f5fc9', trim: '#e8c15a', belt: '#e8c15a', boots: '#4b3552', hair: '#c8b8e6', hairStyle: 'bob', iris: '#7552b8', monocle: true, collar: '#ece4f8' },
   // 길드장: 붉은 망토와 금관
   'guild-master': { robe: '#a8343a', trim: '#f5efe0', belt: '#f2c14e', boots: '#3f2b2b', hair: '#9a6a3e', hairStyle: 'short', iris: '#6a3a26', crown: true, cape: '#7a2230', collar: '#f7f1e6' },
 };
@@ -58,18 +58,18 @@ Object.assign(LOOK, {
   // 마을 사람: 푸른 옷, 땋지 않은 긴 머리
   'visitor-villager': { robe: '#5f78a8', trim: '#eee4cf', belt: '#eee4cf', boots: '#4a3a30', hair: '#2f2a3a', hairStyle: 'long', iris: '#3a3a5a' },
 } satisfies Record<(typeof VISITORS)[number], Look>);
-// 둘째 파티부터의 길드원 (pixel/sprites.ts의 같은 이름과 같은 색). 직무 표시는 집안마다 같다:
+// 둘째 파티부터의 길드원 (pixel/sprites.ts의 같은 이름과 같은 색). 직무 표시는 직무마다 같다:
 // 전략가는 깃펜, 대장장이는 머리띠와 앞치마, 감정사는 외눈 안경과 금빛 단
 Object.assign(LOOK, {
-  'claude-code#1': { robe: '#e07a3a', trim: '#f6e6c4', belt: '#f6e6c4', boots: '#4a2f2a', hair: '#2c2433', hairStyle: 'bob', iris: '#5a3a2a', quill: true },
-  'claude-code#2': { robe: '#c9782c', trim: '#efd9a8', belt: '#7a4a2a', boots: '#4a3326', hair: '#b8442e', hairStyle: 'spiky', iris: '#7a3a22', quill: true, brows: true },
-  'claude-code#3': { robe: '#e3a24a', trim: '#fbeed2', belt: '#fbeed2', boots: '#5b3a2b', hair: '#e2c27a', hairStyle: 'short', iris: '#6a5a2a', quill: true, buckle: true },
-  'codex#1': { robe: '#3a7a6e', trim: '#2f5f57', apron: '#7a4e34', boots: '#3a2a20', hair: '#5a3a26', band: '#3fb5a0', hairStyle: 'short', iris: '#3a6a5a' },
-  'codex#2': { robe: '#356a7e', trim: '#2b5566', apron: '#94643f', boots: '#4a3326', hair: '#2a2a30', band: '#2a9d8f', hairStyle: 'long', iris: '#2e5d74' },
-  'codex#3': { robe: '#4a7d6a', trim: '#3a6354', apron: '#6e4a36', boots: '#3f2f25', hair: '#c97a3a', band: '#2ab0a0', hairStyle: 'bob', iris: '#3a7a5a', brows: true },
-  'antigravity#1': { robe: '#6a5bb8', trim: '#e8c15a', belt: '#e8c15a', boots: '#3f3352', hair: '#e6e6ee', hairStyle: 'short', iris: '#5a4aa8', monocle: true, collar: '#ece4f8' },
-  'antigravity#2': { robe: '#8e5fbf', trim: '#f0d070', belt: '#f0d070', boots: '#4b3552', hair: '#e89ab8', hairStyle: 'long', iris: '#8a4a8a', monocle: true, collar: '#f4e8f4' },
-  'antigravity#3': { robe: '#6e4fa8', trim: '#d8b04a', belt: '#d8b04a', boots: '#352a45', hair: '#3a3048', hairStyle: 'spiky', iris: '#5a3a8a', monocle: true, brows: true, collar: '#e4dcf0' },
+  'design#1': { robe: '#e07a3a', trim: '#f6e6c4', belt: '#f6e6c4', boots: '#4a2f2a', hair: '#2c2433', hairStyle: 'bob', iris: '#5a3a2a', quill: true },
+  'design#2': { robe: '#c9782c', trim: '#efd9a8', belt: '#7a4a2a', boots: '#4a3326', hair: '#b8442e', hairStyle: 'spiky', iris: '#7a3a22', quill: true, brows: true },
+  'design#3': { robe: '#e3a24a', trim: '#fbeed2', belt: '#fbeed2', boots: '#5b3a2b', hair: '#e2c27a', hairStyle: 'short', iris: '#6a5a2a', quill: true, buckle: true },
+  'implement#1': { robe: '#3a7a6e', trim: '#2f5f57', apron: '#7a4e34', boots: '#3a2a20', hair: '#5a3a26', band: '#3fb5a0', hairStyle: 'short', iris: '#3a6a5a' },
+  'implement#2': { robe: '#356a7e', trim: '#2b5566', apron: '#94643f', boots: '#4a3326', hair: '#2a2a30', band: '#2a9d8f', hairStyle: 'long', iris: '#2e5d74' },
+  'implement#3': { robe: '#4a7d6a', trim: '#3a6354', apron: '#6e4a36', boots: '#3f2f25', hair: '#c97a3a', band: '#2ab0a0', hairStyle: 'bob', iris: '#3a7a5a', brows: true },
+  'verify#1': { robe: '#6a5bb8', trim: '#e8c15a', belt: '#e8c15a', boots: '#3f3352', hair: '#e6e6ee', hairStyle: 'short', iris: '#5a4aa8', monocle: true, collar: '#ece4f8' },
+  'verify#2': { robe: '#8e5fbf', trim: '#f0d070', belt: '#f0d070', boots: '#4b3552', hair: '#e89ab8', hairStyle: 'long', iris: '#8a4a8a', monocle: true, collar: '#f4e8f4' },
+  'verify#3': { robe: '#6e4fa8', trim: '#d8b04a', belt: '#d8b04a', boots: '#352a45', hair: '#3a3048', hairStyle: 'spiky', iris: '#5a3a8a', monocle: true, brows: true, collar: '#e4dcf0' },
 } satisfies Record<string, Look>);
 const FALLBACK: Look = { robe: '#8c8c99', trim: '#d8d2c4', boots: '#45404a', hair: '#574c55', hairStyle: 'short', iris: '#4a4048' };
 
@@ -447,11 +447,11 @@ function work(look: Look, duty: Duty, pose: Pose): CharClip {
 const cache = new Map<string, CharClip>();
 
 /** 길드원 몸짓 프레임 (같은 것은 한 번만 만든다) */
-export function charClip(agent: string, duty: Duty, pose: CharPose): CharClip {
-  const key = `${agent}|${duty}|${pose}`;
+export function charClip(id: string, duty: Duty, pose: CharPose): CharClip {
+  const key = `${id}|${duty}|${pose}`;
   let c = cache.get(key);
   if (c) return c;
-  const look = LOOK[agent] ?? FALLBACK;
+  const look = LOOK[id] ?? FALLBACK;
   switch (pose) {
     case 'walk': {
       const sw = (k: number): [P3, P3] => [

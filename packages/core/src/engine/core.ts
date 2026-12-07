@@ -191,7 +191,7 @@ export class EngineCore {
       this.emit(run.id, { type: 'limit.handover', role, from: blocked, to: agent, ...(resetAt ? { resetAt } : {}) });
       return true;
     }
-    this.log(run.id, 'info', `${STAGE_LABEL[role]}을(를) 넘겨받을 길드원이 없어 한도가 풀리기를 기다립니다`);
+    this.log(run.id, 'info', `${STAGE_LABEL[role]}을(를) 넘겨받을 에이전트가 없어 한도가 풀리기를 기다립니다`);
     return false;
   }
 
@@ -207,7 +207,7 @@ export class EngineCore {
     }
     if (!settings.ownerAgents.includes(agent)) return null;
     // 길드장이 직접 쓰는 길드원: 사용률을 읽지 못하면 길드장 몫을 지키는 쪽으로 넘기지 않는다
-    const owner = '길드장이 직접 쓰는 길드원';
+    const owner = '길드장이 직접 쓰는 에이전트';
     if (!adapter.readUsage) return `${owner}인데 사용량을 읽을 수 없습니다`;
     try {
       const u = await adapter.readUsage();

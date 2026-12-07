@@ -72,7 +72,7 @@ try {
   await page.waitForSelector('.welcome');
   // 처음 뜨는 알림은 닫는다 (다른 것을 가리지 않게)
   for (const t of await page.locator('.toast').all()) await t.click().catch(() => {});
-  await page.waitForFunction(() => document.querySelectorAll('.welcome-card .usage-win').length === 6, null, { timeout: 15_000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelectorAll('.welcome-usage .usage-win').length === 6, null, { timeout: 15_000 }).catch(() => {});
   await shot(page, 'empty');
 
   // 거래처 등록: 폴더 고르기 창은 주 프로세스에서 바꿔 끼운다 (앱 코드는 그대로).
@@ -306,7 +306,7 @@ try {
   await page.click('.run-card:has-text("hq-fake.md를 만들어")');
   await page.click('.run-card:has-text("여관에서 쉬었다가")');
   await page.waitForFunction(() => /hq-fake\.md/.test(document.querySelector('.gate-final .warn-box.drift')?.textContent ?? ''), null, { timeout: 10_000 });
-  const smithName = await page.locator('.crew-card[data-agent="codex"] .crew-name b').innerText();
+  const smithName = await page.locator('.crew-card[data-duty="implement"] .crew-name b').innerText();
   // 받침이 있으면 "이", 없으면 "가"
   const smith = `${smithName}${(smithName.charCodeAt(smithName.length - 1) - 0xac00) % 28 ? '이' : '가'}`;
   await page.click('.gate-final button:has-text("보상 수령")');

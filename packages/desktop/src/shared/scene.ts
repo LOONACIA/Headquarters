@@ -1,6 +1,9 @@
 // 길드 본부 장면 모델: 실행 하나의 이벤트를 차례로 넣어 "누가 어느 방에서 무엇을 하는지"를 계산한다 (ui-concept 4~8절).
 // 순수 함수다. 화면은 이 모델만 보고 그린다. 처음 열 때는 DB의 이벤트를 다시 넣어 장면을 복원한다.
+// 길드원은 직무(전략가·대장장이·감정사)다. 에이전트는 그 직무를 맡아 일하는 손이고, 거래처의 역할 배정이나 사용 한도에 따라 바뀐다.
+// 이벤트에는 에이전트 id만 오므로, 지금 단계를 맡은 직무(active)로 어느 길드원의 일인지 정한다 (한 에이전트가 두 직무를 맡을 수 있다).
 import type { AgentActivity, ArtifactKind, GateKind, HqEvent, PrState, RunStatus, StageKind, StoredEvent } from '@hq/core';
+import { DEFAULT_AGENT_ROLES } from '@hq/core/agents';
 
 export type RoomId = 'reception' | 'strategy' | 'workshop' | 'testing' | 'appraisal' | 'office' | 'vault' | 'inn';
 
@@ -15,18 +18,31 @@ export const ROOM_LABEL: Record<RoomId, string> = {
   inn: '여관',
 };
 
+/** 길드원의 직무: 전략가(설계), 대장장이(구현), 감정사(검증) */
+export type Duty = 'design' | 'implement' | 'verify';
+export const DUTIES: readonly Duty[] = ['design', 'implement', 'verify'];
+
+/** 직무 → 맡은 에이전트 */
+export type Roles = Record<Duty, string>;
+
+export const DEFAULT_ROLES: Roles = DEFAULT_AGENT_ROLES;
+
+export function isDuty(x: unknown): x is Duty {
+  return x === 'design' || x === 'implement' || x === 'verify';
+}
+
 /** 장면에서 쓰는 몸짓: 엔진 활동 + 장면 전용(휴식, 축하, 호출 대기) */
 export type Pose = AgentActivity | 'resting' | 'celebrating' | 'waiting';
 
-export interface AgentScene {
-  id: string;
+export interface MemberScene {
+  duty: Duty;
+  /** 지금 이 직무를 맡은 에이전트 */
+  agent: string;
   room: RoomId;
   pose: Pose;
   detail: string | null;
   /** 말풍선 (마지막 메시지) */
   message: { text: string; ts: number } | null;
-  /** 이 실행에서 맡은 직무 */
-  duties: string[];
   /** 이 실행에서 한 번이라도 일하거나 자리를 옮겼는지 (본부 화면이 둘째 파티부터는 이때부터 그린다) */
   joined: boolean;
 }
@@ -47,13 +63,18 @@ export interface Handoff {
   toRoom: RoomId;
 }
 
-export interface SceneState {
+/** 에이전트 이벤트를 어느 직무의 일로 볼지 정하는 데 드는 것 (장면, 기록 문장) */
+export interface DutyContext {
+  roles: Roles;
+  /** 지금 단계를 맡은 직무 (설계·구현·검증 단계 동안) */
+  active: Duty | null;
+}
+
+export interface SceneState extends DutyContext {
   runId: string | null;
   status: RunStatus | null;
   statusReason: string | null;
-  /** 직무 → 에이전트 */
-  roles: { design: string; implement: string; verify: string };
-  agents: Record<string, AgentScene>;
+  members: Record<Duty, MemberScene>;
   stage: { kind: StageKind; round: number } | null;
   /** 시험장 깃발: 마지막 검사 회차 */
   checks: CheckFlag[];
@@ -71,8 +92,6 @@ export interface SceneState {
   lastEventId: number;
 }
 
-export const DEFAULT_AGENTS = ['claude-code', 'codex', 'antigravity'] as const;
-
 const STAGE_ROOM: Partial<Record<StageKind, RoomId>> = {
   design: 'strategy',
   implement: 'workshop',
@@ -87,17 +106,16 @@ const STAGE_ROOM: Partial<Record<StageKind, RoomId>> = {
 /** 사람(길드장)과 시험장 같은 비에이전트 참가자의 방 */
 const PARTY_ROOM: Record<string, RoomId> = { 'guild-master': 'office', checks: 'testing' };
 
-export function initialScene(o: { runId?: string | null; roles?: SceneState['roles']; agents?: readonly string[] } = {}): SceneState {
-  const roles = o.roles ?? { design: 'claude-code', implement: 'codex', verify: 'antigravity' };
-  const ids = [...new Set([...(o.agents ?? DEFAULT_AGENTS), roles.design, roles.implement, roles.verify])];
-  const agents: Record<string, AgentScene> = {};
-  for (const id of ids) agents[id] = { id, room: homeRoom(id, roles), pose: 'idle', detail: null, message: null, duties: duties(id, roles), joined: false };
+export function initialScene(o: { runId?: string | null; roles?: Roles } = {}): SceneState {
+  const roles = { ...(o.roles ?? DEFAULT_ROLES) };
+  const member = (duty: Duty): MemberScene => ({ duty, agent: roles[duty], room: homeRoom(duty), pose: 'idle', detail: null, message: null, joined: false });
   return {
     runId: o.runId ?? null,
     status: null,
     statusReason: null,
     roles,
-    agents,
+    active: null,
+    members: { design: member('design'), implement: member('implement'), verify: member('verify') },
     stage: null,
     checks: [],
     verdict: null,
@@ -113,37 +131,46 @@ export function initialScene(o: { runId?: string | null; roles?: SceneState['rol
   };
 }
 
-function duties(id: string, roles: SceneState['roles']): string[] {
-  const out: string[] = [];
-  if (roles.design === id) out.push('design');
-  if (roles.implement === id) out.push('implement');
-  if (roles.verify === id) out.push('verify');
-  return out;
+/** 쉬는 자리: 직무의 일터 */
+export function homeRoom(duty: Duty): RoomId {
+  return duty === 'design' ? 'strategy' : duty === 'implement' ? 'workshop' : 'appraisal';
 }
 
-/** 쉬는 자리: 맡은 직무의 방, 없으면 접수대 */
-export function homeRoom(id: string, roles: SceneState['roles']): RoomId {
-  if (roles.design === id) return 'strategy';
-  if (roles.implement === id) return 'workshop';
-  if (roles.verify === id) return 'appraisal';
-  return 'reception';
+/**
+ * 이 에이전트의 이벤트가 어느 직무의 일인지: 지금 단계의 직무를 그 에이전트가 맡았으면 그 직무,
+ * 아니면 그 에이전트가 맡은 첫 직무. 맡은 직무가 없으면 null
+ */
+export function dutyOf(c: DutyContext, agent: string): Duty | null {
+  if (c.active && c.roles[c.active] === agent) return c.active;
+  return DUTIES.find((d) => c.roles[d] === agent) ?? null;
 }
 
-/** 산출물을 주고받는 쪽의 방 */
-export function partyRoom(s: SceneState, party: string, artifact?: ArtifactKind): RoomId {
-  if (PARTY_ROOM[party]) return PARTY_ROOM[party];
-  if (party === s.roles.design && artifact === 'spec') return 'strategy';
-  return s.agents[party]?.room ?? 'reception';
+/** 이벤트 하나를 지난 뒤의 직무 배정. 단계 시작이 그 직무의 에이전트를 알려 준다 (사용 한도로 넘긴 뒤의 기록을 처음부터 다시 읽어도 맞게) */
+export function nextDuties(c: DutyContext, e: HqEvent): DutyContext {
+  if (e.type === 'stage.started') {
+    if (!isDuty(e.role)) return c.active === null ? c : { ...c, active: null };
+    return { roles: e.agent ? { ...c.roles, [e.role]: e.agent } : c.roles, active: e.role };
+  }
+  if (e.type === 'limit.handover') return { ...c, roles: { ...c.roles, [e.role]: e.to } };
+  return c;
+}
+
+/** 산출물을 주고받는 에이전트가 맡은 직무. 한 에이전트가 두 직무를 맡았으면 산출물로 고른다 */
+function handoffDuty(s: SceneState, agent: string, artifact: ArtifactKind, side: 'from' | 'to'): Duty | null {
+  const mine = DUTIES.filter((d) => s.roles[d] === agent);
+  if (mine.length < 2) return mine[0] ?? null;
+  const prefer: Duty = side === 'from' ? (artifact === 'spec' ? 'design' : artifact === 'build' ? 'implement' : 'verify') : artifact === 'spec' || artifact === 'report' ? 'implement' : 'verify';
+  return mine.includes(prefer) ? prefer : mine[0]!;
 }
 
 const KEEP_HANDOFFS = 6;
 
-function setAll(s: SceneState, f: (a: AgentScene) => Partial<AgentScene>): void {
-  for (const a of Object.values(s.agents)) Object.assign(a, f(a));
+function setAll(s: SceneState, f: (m: MemberScene) => Partial<MemberScene>): void {
+  for (const m of Object.values(s.members)) Object.assign(m, f(m));
 }
 
 function rest(s: SceneState): void {
-  setAll(s, (a) => ({ room: homeRoom(a.id, s.roles), pose: 'idle', detail: null }));
+  setAll(s, (m) => ({ room: homeRoom(m.duty), pose: 'idle', detail: null }));
 }
 
 function applyStatus(s: SceneState, status: RunStatus): void {
@@ -156,10 +183,8 @@ function applyStatus(s: SceneState, status: RunStatus): void {
     case 'escalated':
       rest(s);
       // 결재를 올린 길드원은 집무실 앞에서 기다린다
-      for (const id of s.gate === 'design' ? [s.roles.design] : s.gate === 'final' ? [s.roles.verify] : []) {
-        const a = s.agents[id];
-        if (a) Object.assign(a, { room: 'office', pose: 'waiting' });
-      }
+      if (s.gate === 'design') Object.assign(s.members.design, { room: 'office', pose: 'waiting' });
+      if (s.gate === 'final') Object.assign(s.members.verify, { room: 'office', pose: 'waiting' });
       return;
     case 'completing':
       setAll(s, () => ({ room: 'vault', pose: 'idle', detail: null }));
@@ -176,15 +201,22 @@ function applyStatus(s: SceneState, status: RunStatus): void {
       return;
     default:
       // 결재가 끝나 다시 일을 시작하면 집무실 앞에서 기다리던 길드원은 제자리로 돌아간다
-      for (const a of Object.values(s.agents)) if (a.pose === 'waiting' || a.pose === 'celebrating') Object.assign(a, { room: homeRoom(a.id, s.roles), pose: 'idle', detail: null });
+      for (const m of Object.values(s.members)) if (m.pose === 'waiting' || m.pose === 'celebrating') Object.assign(m, { room: homeRoom(m.duty), pose: 'idle', detail: null });
       return;
   }
+}
+
+/** 이 에이전트의 일을 하는 길드원 (지금 단계 기준) */
+function memberFor(s: SceneState, agent: string): MemberScene | undefined {
+  const d = dutyOf(s, agent);
+  return d ? s.members[d] : undefined;
 }
 
 export function reduceScene(state: SceneState, stored: StoredEvent): SceneState {
   const s: SceneState = structuredClone(state);
   s.lastEventId = Math.max(s.lastEventId, stored.id);
   const e: HqEvent = stored.event;
+  Object.assign(s, nextDuties(s, e));
   switch (e.type) {
     case 'run.status':
       s.statusReason = e.reason ?? null;
@@ -197,31 +229,34 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
         s.verdict = null;
         s.e2e = [];
       }
-      const agent = e.agent ? s.agents[e.agent] : undefined;
       const room = STAGE_ROOM[e.stage];
-      if (agent && room) Object.assign(agent, { room, pose: 'thinking', detail: null });
+      if (isDuty(e.role) && room) Object.assign(s.members[e.role], { room, pose: 'thinking', detail: null });
       break;
     }
     case 'stage.ended': {
-      for (const a of Object.values(s.agents)) if (a.pose !== 'waiting' && a.pose !== 'celebrating' && a.pose !== 'resting') Object.assign(a, { pose: 'idle', detail: null });
+      for (const m of Object.values(s.members)) if (m.pose !== 'waiting' && m.pose !== 'celebrating' && m.pose !== 'resting') Object.assign(m, { pose: 'idle', detail: null });
       break;
     }
     case 'agent.activity': {
-      const a = s.agents[e.agent];
-      if (a) Object.assign(a, { pose: e.activity, detail: e.detail ?? null });
+      const m = memberFor(s, e.agent);
+      if (m) Object.assign(m, { pose: e.activity, detail: e.detail ?? null });
       break;
     }
     case 'agent.message': {
-      const a = s.agents[e.agent];
-      if (a) a.message = { text: e.text, ts: stored.ts };
+      const m = memberFor(s, e.agent);
+      if (m) m.message = { text: e.text, ts: stored.ts };
       break;
     }
     case 'artifact.handoff': {
-      const h: Handoff = { eventId: stored.id, ts: stored.ts, from: e.from, to: e.to, artifact: e.artifact, fromRoom: partyRoom(s, e.from, e.artifact), toRoom: partyRoom(s, e.to, e.artifact) };
-      if (e.to === 'checks') h.toRoom = 'testing';
-      if (e.to === s.roles.implement) h.toRoom = 'workshop';
-      if (e.to === s.roles.verify) h.toRoom = 'appraisal';
-      if (e.to === s.roles.design && e.from !== 'guild-master') h.toRoom = 'strategy';
+      const room = (party: string, side: 'from' | 'to'): RoomId => {
+        if (PARTY_ROOM[party]) return PARTY_ROOM[party];
+        const d = handoffDuty(s, party, e.artifact, side);
+        if (!d) return 'reception';
+        // 보내는 쪽은 지금 서 있는 곳(의뢰서는 전략실), 받는 쪽은 그 직무의 일터
+        if (side === 'to') return homeRoom(d);
+        return e.artifact === 'spec' ? 'strategy' : s.members[d].room;
+      };
+      const h: Handoff = { eventId: stored.id, ts: stored.ts, from: e.from, to: e.to, artifact: e.artifact, fromRoom: room(e.from, 'from'), toRoom: room(e.to, 'to') };
       s.handoffs = [...s.handoffs, h].slice(-KEEP_HANDOFFS);
       break;
     }
@@ -243,25 +278,20 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     case 'app.window':
       s.devServer = e.state === 'captured' ? 'stopped' : e.state;
       break;
+    // 넘겨받을 에이전트가 없어 한도가 풀리기를 기다림: 그 일을 하던 길드원이 여관에서 쉰다
     case 'limit.paused': {
       s.limit = { agent: e.agent, resetAt: e.resetAt ?? null };
-      const a = s.agents[e.agent];
-      if (a) Object.assign(a, { room: 'inn', pose: 'resting', detail: null });
+      const m = memberFor(s, e.agent);
+      if (m) Object.assign(m, { room: 'inn', pose: 'resting', detail: null });
       break;
     }
-    // 한도에 걸린 길드원은 여관으로, 넘겨받은 길드원이 그 역할을 의뢰 끝까지 맡는다
-    case 'limit.handover': {
-      s.roles = { ...s.roles, [e.role]: e.to };
-      for (const a of Object.values(s.agents)) a.duties = duties(a.id, s.roles);
-      const from = s.agents[e.from];
-      if (from) Object.assign(from, { room: 'inn', pose: 'resting', detail: null });
-      const to = s.agents[e.to];
-      if (to) Object.assign(to, { room: homeRoom(to.id, s.roles), pose: 'idle', detail: null });
+    // 다른 에이전트가 넘겨받음: 길드원은 그대로 일터에 남아 표식(에이전트)만 바꿔 이어 간다
+    case 'limit.handover':
+      Object.assign(s.members[e.role], { room: homeRoom(e.role), pose: 'idle', detail: null });
       break;
-    }
     case 'limit.resumed':
       s.limit = null;
-      for (const a of Object.values(s.agents)) if (a.pose === 'resting') Object.assign(a, { room: homeRoom(a.id, s.roles), pose: 'idle' });
+      for (const m of Object.values(s.members)) if (m.pose === 'resting') Object.assign(m, { room: homeRoom(m.duty), pose: 'idle' });
       break;
     case 'pr.created':
       s.prUrl = e.url;
@@ -278,7 +308,10 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     default:
       break;
   }
-  for (const a of Object.values(s.agents)) if (!a.joined && (a.pose !== 'idle' || a.room !== homeRoom(a.id, s.roles))) a.joined = true;
+  for (const m of Object.values(s.members)) {
+    m.agent = s.roles[m.duty];
+    if (!m.joined && (m.pose !== 'idle' || m.room !== homeRoom(m.duty))) m.joined = true;
+  }
   return s;
 }
 
