@@ -1,0 +1,78 @@
+// 의뢰 상세의 머리: 상태 칩, 제목, 사유, 회차, 철회·이어 가기·다시 붙이기.
+import type { Project } from '@hq/core';
+import { decisionText, josa, statusTone } from '../../shared/labels.js';
+import type { RunDetail, RunSummary } from '@hq/service/protocol';
+import { api } from '../api.js';
+import { ask } from '../dialogs.js';
+import { h, type Child } from '../dom.js';
+import { icon } from '../pixel/view.js';
+import { type PanelCtx, isTerminalStatus, act, statusBadge } from './common.js';
+
+/** 의뢰의 첫 줄 (제목으로 쓴다) */
+export function goalTitle(goal: string): string {
+  return (goal.trim().split('\n')[0] ?? goal).trim();
+}
+const goalRest = (goal: string) => goal.trim().includes('\n');
+
+/** 순서 대기, 결재함 표시 (진행 중은 따로) */
+export function drivingChip(s: Pick<RunSummary, 'driving' | 'decided'>): HTMLElement | null {
+  if (s.decided) return h('span', { class: 'chip decided', title: decidedText(s.decided) }, `${decisionText(s.decided.action)} · 차례 기다림`);
+  if (s.driving === 'queued') return h('span', { class: 'chip', title: '동시에 진행할 수 있는 의뢰 수가 차 있습니다. 진행 중인 의뢰가 결재나 끝에 닿으면 시작합니다' }, '순서 대기');
+  return null;
+}
+
+function decidedText(d: NonNullable<RunSummary['decided']>): string {
+  return `${josa(decisionText(d.action), '으로', '로')} 결재했습니다. 다른 의뢰가 진행 중이라, 그 의뢰가 결재나 끝에 닿으면 이 결재대로 이어 갑니다.`;
+}
+
+export function detailHead(d: RunDetail, project: Project | undefined, ctx: PanelCtx): HTMLElement {
+  const r = d.run;
+  const terminal = isTerminalStatus(r.status);
+  const chips: Child[] = [statusBadge(r.status)];
+  if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
+  // 단계로 나눈 의뢰 (설계 3.3절): 진행 중이면 지금 단계, 끝났으면 단계 수
+  if (r.stepCount > 1) chips.push(h('span', { class: 'chip step', title: '의뢰를 단계로 나눠 단계마다 구현·감정합니다' }, terminal ? `${r.stepCount}단계` : `단계 ${r.step}/${r.stepCount}`));
+  if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
+  const dchip = drivingChip(d);
+  if (dchip) chips.push(dchip);
+  chips.push(h('span', { class: 'chip mono', title: '실행 ID' }, r.id));
+  const meta: [string, string | null][] = [
+    ['거래처', project ? project.name : r.projectId],
+    ['브랜치', r.branch],
+    ['설계', r.designRound ? `${r.designRound}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''}` : null],
+    // 나눈 의뢰는 구현·감정 회차를 단계마다 이어 센다 (3회차가 세 번 다시 한 것이 아니라 셋째 단계일 수 있다)
+    ['구현', r.implAttempt ? `${r.implAttempt}회차 (${r.stepCount > 1 ? `${r.stepCount}단계를 이어 셈 · ` : ''}재시도 ${r.implRetries}/${r.config.maxImplRetries})` : null],
+    ['감정', r.verifyRound ? `${r.verifyRound}회차${r.stepCount > 1 ? ` (${r.stepCount}단계를 이어 셈)` : ''}` : null],
+    ['접수', new Date(r.createdAt).toLocaleString()],
+    ['끝', r.finishedAt ? new Date(r.finishedAt).toLocaleString() : null],
+  ];
+  const cancel = h('button', { class: 'btn danger small' }, '의뢰 철회') as HTMLButtonElement;
+  cancel.onclick = async () => {
+    if (!(await ask('이 의뢰를 철회할까요? 진행 중인 길드원을 멈춥니다. 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true }))) return;
+    void act(cancel, ctx, () => api.call('runs.cancel', { runId: r.id }), '철회를 요청했습니다');
+  };
+  const resume = h('button', { class: 'btn small' }, '이어 가기') as HTMLButtonElement;
+  resume.onclick = () => void act(resume, ctx, () => api.call('runs.resume', { runId: r.id }), '이어 갑니다');
+  const canResume = !terminal && !d.gate && d.driving === null;
+  return h(
+    'div',
+    { class: 'detail-head' },
+    h('div', { class: 'chips' }, chips),
+    h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
+    goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
+    // 길드장 호출의 사유는 결재 패널이 쉬운 말로 풀고 원문은 접어 둔다
+    r.statusReason && !d.decided && d.gate !== 'escalation' ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    d.decided ? h('p', { class: 'reason tone-decided' }, decidedText(d.decided)) : null,
+    r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
+    h(
+      'dl',
+      { class: 'meta' },
+      meta.filter(([, v]) => v).map(([k, v]) => [h('dt', null, k), h('dd', { title: v ?? '' }, v)]),
+    ),
+    terminal
+      ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost
+        ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
+        : null
+      : h('div', { class: 'detail-actions' }, canResume ? resume : null, d.gate ? null : cancel),
+  );
+}
