@@ -1,9 +1,9 @@
 // 진행 줄 (오른쪽 의뢰 머리 아래): 지금 칸, 길드장 차례, 지금 구간에 쓴 시간과 보통 걸리는 시간.
-// 시간 글씨는 1분마다 다시 그린다 (main.ts)
+// 시간 글씨는 20초마다 다시 그린다 (main.ts)
 import type { StoredEvent } from '@hq/core';
 import type { RunDetail, TypicalTimes, WaitingGate } from '@hq/service/protocol';
 import { clock } from '../shared/labels.js';
-import { minutes, phaseTimes, PROGRESS_STEPS, progressOf, type ProgressStepId } from '../shared/progress.js';
+import { minutes, phaseTimes, PROGRESS_STEPS, progressOf, syncingAfterApproval, type ProgressStepId } from '../shared/progress.js';
 import type { SceneState } from '../shared/scene.js';
 import { h } from './dom.js';
 import type { IconName } from './pixel/icons.js';
@@ -42,6 +42,7 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
     const w = o.waiting.find((x) => x.runId === r.id);
     return w ? (o.now - w.since < 60_000 ? ' · 방금 올라옴' : ` · ${minutes(o.now - w.since)}째 기다림`) : '';
   };
+  if (syncingAfterApproval(r.status, o.events)) return { text: '완료 처리 중 · 기본 브랜치의 새 커밋을 합쳐 시험을 다시 돌립니다 (통과하면 결재 없이 머지)' };
   switch (r.status) {
     case 'queued':
       return { text: o.detail.driving === 'queued' ? '접수 · 동시에 진행할 의뢰 수가 차서 차례를 기다립니다' : '접수 · 곧 설계를 시작합니다' };
@@ -56,7 +57,7 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
     case 'paused_usage_limit': {
       const l = o.scene.limit;
       const who = l ? agentName(l.agent) : '길드원';
-      return { text: `${who} 휴식 · ${l?.resetAt ? `${clock(l.resetAt).slice(0, 5)}에 다시 시작합니다` : '길드장이 이어 가기를 눌러야 다시 시작합니다'}` };
+      return { text: `${who} 휴식 · ${l?.resetAt ? `${resumeAt(l.resetAt, o.now)}에 다시 시작합니다` : '길드장이 이어 가기를 눌러야 다시 시작합니다'}` };
     }
     case 'done':
       return { text: took < 60_000 ? '완료 · 접수하고 1분 안에 끝남' : `완료 · 접수부터 끝까지 ${minutes(took)}` };
@@ -75,4 +76,11 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
       return { text: `${what} ${elapsed(t.elapsedMs)}${typical}`, ...(basis ? { title: `결재·휴식 대기는 빼고 셉니다. ${basis}` } : { title: '결재·휴식 대기는 빼고 셉니다' }), slow };
     }
   }
+}
+
+/** 휴식이 끝나는 시각: 오늘이면 시:분, 아니면 날짜도 (주간 한도는 며칠 뒤에 풀린다) */
+function resumeAt(at: number, now: number): string {
+  const d = new Date(at);
+  const hm = clock(at).slice(0, 5);
+  return d.toDateString() === new Date(now).toDateString() ? hm : `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`;
 }

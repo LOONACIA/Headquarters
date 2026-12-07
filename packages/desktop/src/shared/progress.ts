@@ -47,9 +47,24 @@ export interface Progress {
 
 const STOP_STATE: Partial<Record<RunStatus, ProgressState>> = { escalated: 'escalated', paused_usage_limit: 'resting', cancelled: 'stopped', failed: 'stopped' };
 
+/**
+ * 최종 결재를 받은 뒤 기본 브랜치의 새 커밋을 충돌 없이 합쳐 검사만 다시 하는 중인지 (통과하면 결재 없이 머지한다).
+ * 검사에 실패하거나 충돌해서 구현으로 돌아가면 감정과 최종 결재를 다시 거치므로 여기에 들지 않는다
+ */
+export function syncingAfterApproval(status: RunStatus, events: readonly Pick<StoredEvent, 'event'>[]): boolean {
+  if (status !== 'checking') return false;
+  let synced = false;
+  for (const { event: e } of events) {
+    if (e.type === 'gate.decided' || (e.type === 'run.status' && e.status === 'implementing')) synced = false;
+    else if (e.type === 'stage.ended' && e.stage === 'complete' && e.outcome === 'synced') synced = true;
+  }
+  return synced;
+}
+
 /** 상태와 기록으로 지금 칸을 고른다. 호출·휴식·철회·실패는 그 직전에 있던 칸 (기록의 마지막 run.status 가운데 칸이 있는 것) */
 export function progressOf(status: RunStatus, events: readonly Pick<StoredEvent, 'event'>[]): Progress {
   const at = (id: ProgressStepId | undefined) => Math.max(0, PROGRESS_STEPS.findIndex((s) => s.id === id));
+  if (syncingAfterApproval(status, events)) return { index: at('complete'), state: 'active' };
   const stop = STOP_STATE[status];
   if (!stop) {
     const index = at(STATUS_STEP[status]);
@@ -61,12 +76,16 @@ export function progressOf(status: RunStatus, events: readonly Pick<StoredEvent,
   return { index: at(last), state: stop };
 }
 
-/** 지금 일하는 구간과 그 구간을 연 시각 (마지막 결재 결정, 없으면 접수) */
+/**
+ * 지금 일하는 구간과 그 구간을 연 시각 (마지막 설계·최종 결재 결정, 없으면 접수).
+ * 길드장 호출에 답한 것은 구간을 새로 열지 않는다: 보통 시간(typicalTimes)도 호출 앞뒤를 한 구간으로 센다.
+ * 최종 결재 뒤 기본 브랜치를 합쳐 다시 검사하는 것은 완료 처리라서 구간이 없다
+ */
 export function workPhase(status: RunStatus, events: readonly StoredEvent[], createdAt: string): { phase: WorkPhase; since: number } | null {
   const phase: WorkPhase | null = status === 'designing' ? 'design' : status === 'implementing' || status === 'checking' || status === 'verifying' ? 'build' : null;
-  if (!phase) return null;
+  if (!phase || syncingAfterApproval(status, events)) return null;
   let since = Date.parse(createdAt);
-  for (const se of events) if (se.event.type === 'gate.decided') since = se.ts;
+  for (const se of events) if (se.event.type === 'gate.decided' && se.event.gate !== 'escalation') since = se.ts;
   return { phase, since };
 }
 

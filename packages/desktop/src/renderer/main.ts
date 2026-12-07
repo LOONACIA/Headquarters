@@ -40,8 +40,10 @@ const state = {
   anyRun: false,
   /** 게시판 찾기 (저장하지 않음) */
   query: '',
-  /** 거래처마다 지난 의뢰에서 보통 걸린 시간 (진행 줄). 읽은 시각과 함께 */
+  /** 거래처마다 지난 의뢰에서 보통 걸린 시간 (진행 줄). 읽은 시각과 함께 (at 0: 낡아서 다시 읽을 것) */
   typical: new Map<string, { times: TypicalTimes; at: number }>(),
+  /** 거래처마다 보통 시간을 읽은 차례. 읽는 사이에 낡으면 늦게 온 옛 값을 버린다 */
+  typicalRev: new Map<string, number>(),
 };
 
 /** 오른쪽 패널의 한 칸으로 스크롤하고 깜빡인다 */
@@ -580,17 +582,27 @@ function renderProgress(): void {
   replace(els.progress, progressView({ detail: d, events: logEvents, scene: state.scene, waiting: state.waiting, typical, now: Date.now() }));
 }
 
-/** 진행 줄의 "보통 N분": 거래처마다 10분에 한 번만 다시 읽는다 (의뢰가 끝나면 바로 다시) */
+/** 진행 줄의 "보통 N분": 거래처마다 10분에 한 번만 다시 읽는다 (의뢰가 끝나면 바로 다시: staleTypical) */
 function loadTypical(projectId: string): void {
   const had = state.typical.get(projectId);
   if (had && Date.now() - had.at < 600_000) return;
+  const rev = state.typicalRev.get(projectId) ?? 0;
   void api.call('projects.typicalTimes', { projectId }).then(
     (times) => {
+      if ((state.typicalRev.get(projectId) ?? 0) !== rev) return;
       state.typical.set(projectId, { times, at: Date.now() });
       if (state.detail?.run.projectId === projectId) renderProgress();
     },
     () => {}, // 못 읽으면 보통 시간 없이 보인다
   );
+}
+
+/** 거래처의 의뢰가 끝나 보통 시간이 바뀌었을 수 있다: 다시 읽을 때까지 지금 값을 보이고, 그 거래처를 보고 있으면 바로 읽는다 */
+function staleTypical(projectId: string): void {
+  state.typicalRev.set(projectId, (state.typicalRev.get(projectId) ?? 0) + 1);
+  const had = state.typical.get(projectId);
+  if (had) had.at = 0;
+  if (state.detail?.run.projectId === projectId) loadTypical(projectId);
 }
 
 function renderCrew(): void {
@@ -868,7 +880,7 @@ const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 've
 function onEvent(se: StoredEvent): void {
   const summary = state.runs.find((x) => x.run.id === se.runId);
   // 의뢰가 끝나면 그 거래처의 보통 시간을 다음에 다시 읽는다
-  if (se.event.type === 'run.status' && se.event.status === 'done' && summary) state.typical.delete(summary.run.projectId);
+  if (se.event.type === 'run.status' && se.event.status === 'done' && summary) staleTypical(summary.run.projectId);
   if (!summary) scheduleList();
   else if (se.event.type === 'run.status') {
     summary.run = { ...summary.run, status: se.event.status, statusReason: se.event.reason ?? null };
