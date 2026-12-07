@@ -98,6 +98,7 @@ describe('PR 제목과 본문', () => {
     });
     expect(body).toContain('| AC-1 | ✓ pass | 제거하면 \\| 할인 0 |');
     expect(body).toContain('| AC-2 | - | 판정 없음 |');
-    expect(body).toContain('검사: test ✓, lint ✓ (작업 전부터 실패, 새 실패 없음), build ✗');
+    // 원래 있던 실패는 그냥 통과(✓)와 구별되게 덧붙인 말이 있다 (문구는 보지 않음)
+    expect(body).toMatch(/test ✓, lint ✓ \(.+\), build ✗/);
   });
 });

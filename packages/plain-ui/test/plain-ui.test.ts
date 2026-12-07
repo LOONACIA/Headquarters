@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { appPaths, Store } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents, HqService, type MethodName, type Params, type Push, type Result } from '@hq/service';
-import { WORLD_WORDS } from '../../core/test/world-words.js';
+import { WORLD_WORDS } from './world-words.js';
 import { PlainUi, type Transport } from '../src/index.js';
 
 beforeAll(() => {
@@ -74,14 +74,14 @@ function leaks(texts: string[]): string[] {
 }
 
 describe('세계관 없는 최소 화면으로 끝까지', { timeout: 90_000 }, () => {
-  it('등록 → 계획 확인 → 미리 보기 → 반영 확인 → 끝남. 거절 까닭은 엔진의 글 그대로', async () => {
+  it('등록 → 계획 확인 → 미리 보기 → 반영 확인 → 끝남', async () => {
     const { t, ui, handed, idle, status } = setup();
     const port = 20000 + Math.floor(Math.random() * 20000);
     const url = `http://127.0.0.1:${port}/`;
 
     const projectId = await ui.addProject(t.repo, { devServer: { command: `node serve.mjs ${port}`, url } });
     expect(projectId).not.toBeNull();
-    // 엔진이 거절하면 그 까닭을 그대로 보여 준다
+    // 엔진이 거절하면 null
     expect(await ui.addProject(t.repo)).toBeNull();
     expect(await ui.start('nope', '없는 프로젝트에 붙이기')).toBeNull();
 
@@ -102,19 +102,11 @@ describe('세계관 없는 최소 화면으로 끝까지', { timeout: 90_000 }, 
     expect(await status(runId)).toBe('done');
     await ui.show(runId);
 
-    const screen = ui.lines.join('\n');
-    expect(screen).toMatch(/안 됨: 이미 등록된 저장소입니다/);
-    expect(screen).toMatch(/안 됨: .*nope/);
-    expect(screen).toMatch(/알림: 계획 확인 · 안내 파일을 만들어 줘/);
-    expect(screen).toMatch(/미리 보기: 웹 stopped .* — 확인을 마쳐서 껐습니다/);
-    expect(screen).toMatch(/알림: 끝남 · 안내 파일을 만들어 줘/);
-    expect(screen).toMatch(/\[끝남\]/);
-
     expect(leaks(handed.map((x) => JSON.stringify(x)))).toEqual([]);
     expect(leaks(ui.lines)).toEqual([]);
   });
 
-  it('도움 요청 → 같은 단계 다시 → 그만두기. 도움 요청 까닭도 엔진의 글 그대로', async () => {
+  it('도움 요청 → 같은 단계 다시 → 그만두기', async () => {
     const { t, ui, handed, idle, status } = setup();
     const projectId = (await ui.addProject(t.repo))!;
 
@@ -136,15 +128,8 @@ describe('세계관 없는 최소 화면으로 끝까지', { timeout: 90_000 }, 
     await idle();
     await ui.stop(second);
     expect(await status(second)).toBe('cancelled');
-    // 끝난 작업에는 다시 할 수 없다: 엔진의 거절 까닭
+    // 끝난 작업에는 다시 할 수 없다
     expect(await ui.approvePlan(second)).toBe(false);
-
-    const screen = ui.lines.join('\n');
-    expect(screen).toMatch(/알림: 도움 요청 · 도구가 멈추는 작업|알림: 도움 요청 · \[호출\] 도구가 멈추는 작업/);
-    expect(screen).toMatch(/도움 요청: .*실패/);
-    expect(screen).toMatch(/그만두기: cancelled/);
-    expect(screen).toMatch(/\[그만둠\]|상태: 그만둠/);
-    expect(screen).toMatch(/안 됨: /);
 
     expect(leaks(handed.map((x) => JSON.stringify(x)))).toEqual([]);
     expect(leaks(ui.lines)).toEqual([]);

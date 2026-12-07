@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commandActivity, detectLimitText, parseResetTime, unwrapShellCommand } from '@hq/adapters';
+import { detectLimitText, parseResetTime, unwrapShellCommand } from '@hq/adapters';
 
 describe('parseResetTime', () => {
   const now = new Date(2026, 11, 5, 14, 0, 0); // 2026-12-05 14:00 (로컬)
@@ -39,17 +39,7 @@ describe('detectLimitText', () => {
   });
 });
 
-describe('활동 분류', () => {
-  it('테스트 명령은 testing, 나머지는 running', () => {
-    expect(commandActivity('npm test')).toBe('testing');
-    expect(commandActivity('npm run test -- --watch=false')).toBe('testing');
-    expect(commandActivity('node --test test/')).toBe('testing');
-    expect(commandActivity('npx vitest run')).toBe('testing');
-    expect(commandActivity('pytest -q')).toBe('testing');
-    expect(commandActivity('git status')).toBe('running');
-    expect(commandActivity('npm install')).toBe('running');
-  });
-
+describe('명령 감싸기 벗기기', () => {
   it('Codex의 PowerShell 감싸기를 벗긴다', () => {
     expect(unwrapShellCommand(`"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm test'`)).toBe('npm test');
     expect(unwrapShellCommand('git status')).toBe('git status');

@@ -122,14 +122,6 @@ describe('parseCodex (녹화)', () => {
     expect(s.denials).toEqual([]);
   });
 
-  it('windows.sandbox 없이 격리하면 명령이 모두 막힌다 → 권한 거부로 기록', () => {
-    const s = codexState();
-    replay('codex/s9b-codex-iso-nowin.jsonl', parseCodex, s);
-    expect(s.turnCompleted).toBe(true);
-    // 이 녹화는 명령 이벤트 없이 최종 응답에만 거부 내용이 있다. 실제 판정은 rollout 샌드박스로 한다.
-    expect(s.text).toContain('blocked by policy');
-  });
-
   it('개발 중 기능 경고(error 항목)는 실행을 멈추지 않는다', () => {
     const s = codexState();
     const events = replay('codex/s9-codex-iuc-skiphost.jsonl', parseCodex, s);

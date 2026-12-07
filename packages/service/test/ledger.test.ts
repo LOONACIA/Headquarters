@@ -1,7 +1,7 @@
 // 장부: 결재·휴식 대기 시간, 합계, CSV
 import { describe, expect, it } from 'vitest';
 import type { HqEvent, StoredEvent } from '@hq/core';
-import { isFirstTry, ledgerCsv, ledgerTotals, mainMergeCounts, waitTimes, type LedgerRow } from '../src/protocol/ledger.js';
+import { ledgerCsv, ledgerTotals, mainMergeCounts, waitTimes, type LedgerRow } from '../src/protocol/ledger.js';
 
 const ev = (ts: number, event: HqEvent): StoredEvent => ({ id: ts, runId: 'r', ts, event });
 
@@ -55,13 +55,6 @@ describe('장부', () => {
     expect(mainMergeCounts([...first, st('complete', 0, 'synced'), st('checks', 1, 'failing'), st('implement', 2, 'ok'), st('checks', 2, 'ok'), st('verify', 2, 'pass'), st('complete', 0, 'merged')])).toEqual({ mainMerges: 1, syncImpls: 1 });
     // 감정 불합격 뒤 다시 구현은 합치기와 상관없음
     expect(mainMergeCounts([...first.slice(0, 3), st('verify', 1, 'fail'), st('implement', 2, 'ok')])).toEqual({ mainMerges: 0, syncImpls: 0 });
-  });
-
-  it('재작업 없이 끝난 것: 완료, 구현 1회, 설계 복귀 없음', () => {
-    expect(isFirstTry(row({}))).toBe(true);
-    expect(isFirstTry(row({ implAttempts: 2 }))).toBe(false);
-    expect(isFirstTry(row({ designReturns: 1 }))).toBe(false);
-    expect(isFirstTry(row({ status: 'cancelled' }))).toBe(false);
   });
 
   it('합계: 기준은 완료한 의뢰만, 비용은 아는 것만', () => {

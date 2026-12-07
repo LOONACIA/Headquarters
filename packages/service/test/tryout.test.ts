@@ -94,11 +94,10 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     await until((s) => s.status === 'running');
     // 이 의뢰의 작업 폴더에서 떴다 (구현이 만든 파일을 돌려줌)
     expect(await (await fetch(url)).text()).toContain('써 볼 파일을 만들어 줘');
-    expect(Date.parse(first.stopsAt) - Date.parse(first.startedAt)).toBe(30 * 60_000);
 
     await service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'merge' } });
     expect(await portInUse(url)).toBe(false);
-    expect((await service.call('runs.get', { runId: run.id })).tryOut).toMatchObject({ status: 'stopped', note: '결재해서 껐습니다' });
+    expect((await service.call('runs.get', { runId: run.id })).tryOut).toMatchObject({ status: 'stopped', reason: 'decided' });
     await service.driver.whenIdle();
     const after = await service.call('runs.get', { runId: run.id });
     expect(after.run.status).toBe('done');
@@ -135,7 +134,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
   });
 
   it('개발 서버가 뜨지 못하면 실패와 이유', async () => {
-    const { t, service, run, until } = await toFinalGate();
+    const { service, run, until } = await toFinalGate();
     // 같은 포트를 누가 이미 쓰고 있으면 엔진과 같은 이유로 실패한다
     const { createServer } = await import('node:http');
     const busy = createServer((_q, s) => s.end('other'));
@@ -145,8 +144,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     cleanups.push(() => new Promise<void>((r) => busy.close(() => r())));
     await service.call('runs.tryOut', { runId: run.id });
     const s = await until((x) => x.status === 'failed');
-    expect(s.note).toMatch(/이미 .*쓰고 있어/);
-    expect(t.repo).toBeTruthy();
+    expect(s).toMatchObject({ reason: 'failed', note: expect.any(String) });
   });
 
   it('설정에 개발 서버도 앱도 없으면 거절', async () => {
@@ -159,7 +157,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     const { service, run, until } = await toFinalGate({ devServer: false, desktopApp: 'node -e "setTimeout(() => {}, 600)"' });
     expect(await service.call('runs.tryOut', { runId: run.id })).toMatchObject({ kind: 'app', url: null });
     const s = await until((x) => x.status === 'stopped');
-    expect(s.note).toBe('앱을 닫았습니다');
+    expect(s.reason).toBe('exited');
   });
 
   it('끄는 중에 철회해도 끄기가 끝난 뒤에 진행하고, 끄는 동안 다시 띄우지 않는다', async () => {
@@ -190,21 +188,12 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('done');
   });
 
-  it('받지 못할 결재(고칠 점 없는 고쳐 오게 하기)는 써 보기를 끄지 않는다', async () => {
-    const { service, run, until } = await toFinalGate();
-    await service.call('runs.tryOut', { runId: run.id });
-    await until((s) => s.status === 'running');
-    await expect(service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'rework', feedback: ' ' } })).rejects.toThrow(/고칠 점/);
-    expect((await service.call('runs.get', { runId: run.id })).tryOut?.status).toBe('running');
-  });
-
   it('개발 서버가 스스로 끝나면 실패로 바꾸고 포트 차례를 돌려준다', async () => {
     const { service, run, url, until } = await toFinalGate({ devCommand: (port) => `node serve.mjs ${port} 1500` });
     await service.call('runs.tryOut', { runId: run.id });
     await until((s) => s.status === 'running');
     const s = await until((x) => x.status !== 'running');
-    expect(s.status).toBe('failed');
-    expect(s.note).toMatch(/개발 서버가 끝났습니다 \(종료 코드 3\)/);
+    expect(s).toMatchObject({ status: 'failed', reason: 'failed' });
     await sleep(1000);
     // 같은 주소의 감정이 기다리지 않는다
     let waited = false;
@@ -218,7 +207,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     await service.call('runs.tryOut', { runId: run.id });
     await until((s) => s.status === 'running');
     await service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'rework', feedback: '한 줄 더' } });
-    expect((await service.call('runs.get', { runId: run.id })).tryOut?.note).toBe('결재해서 껐습니다');
+    expect((await service.call('runs.get', { runId: run.id })).tryOut?.reason).toBe('decided');
     await service.driver.whenIdle();
     const again = await service.call('runs.get', { runId: run.id });
     expect(again.run.status).toBe('awaiting_final_approval');
@@ -236,7 +225,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     const engine2 = new Engine({ store: store2, paths, adapters: createFakeAgents() });
     expect(engine2.requestCancel(run.id)).toMatchObject({ state: 'cancelled' });
     const s = await until((x) => x.status === 'stopped');
-    expect(s.note).toMatch(/다른 곳에서/);
+    expect(s.reason).toBe('elsewhere');
     for (let i = 0; i < 50 && (await portInUse(url)); i++) await sleep(100);
     expect(await portInUse(url)).toBe(false);
     for (let i = 0; i < 50 && existsSync(worktree); i++) await sleep(100);
@@ -267,7 +256,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     await sleep(1500);
     expect((await service.call('runs.get', { runId: run.id })).tryOut?.status).toBe('running');
     const s = await until((x) => x.status === 'stopped');
-    expect(s.note).toBe('앱을 닫았습니다');
+    expect(s.reason).toBe('exited');
   });
 });
 

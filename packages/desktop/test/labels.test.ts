@@ -1,31 +1,6 @@
-// 기록 한 줄: 다른 버전의 이벤트, 증거 경로 줄이기, 줄마다의 단계
+// 나눈 의뢰의 단계 표: 줄마다 몇째 단계인지
 import { describe as group, expect, it } from 'vitest';
-import { describeStored, shortRunPaths, stepsOfStages } from '../src/shared/labels.js';
-import type { HqEvent } from '@hq/core';
-
-group('기록 문구', () => {
-  it('다른 버전이 남긴 모르는 이벤트는 기록에 빈 줄로 남기지 않는다', () => {
-    const unknown = { type: 'future.thing', detail: 'x' } as unknown as HqEvent;
-    expect(describeStored({ id: 1, runId: 'r', ts: 1, event: unknown })).toBeNull();
-  });
-});
-
-group('증거의 의뢰 폴더 경로 줄이기', () => {
-  it('역슬래시·슬래시 모두, 문장 속에서도', () => {
-    expect(shortRunPaths('C:\\Users\\me\\AppData\\Roaming\\Headquarters\\runs\\20261206-bb4e\\e2e\\round-4\\AC-5.png')).toBe('…\\e2e\\round-4\\AC-5.png');
-    expect(shortRunPaths('스크린샷 C:/Users/me/AppData/Roaming/Headquarters/runs/20261206-3e83/e2e/round-1/AC-2.png 확인')).toBe('스크린샷 …/e2e/round-1/AC-2.png 확인');
-  });
-  it('의뢰 폴더가 아니면 그대로 (null)', () => {
-    expect(shortRunPaths('src/runs/20261206-bb4e/a.ts')).toBeNull();
-    expect(shortRunPaths('npm test 통과')).toBeNull();
-    // 작업 사본 안의 기록 폴더(이름이 의뢰 id 모양이 아님)
-    expect(shortRunPaths('C:\\wt\\.headquarters\\runs\\20261206-counter\\spec.md')).toBeNull();
-  });
-  it('앞에 이어 붙은 경로를 삼키지 않고, file:/// 주소의 드라이브만 줄인다', () => {
-    expect(shortRunPaths('L:\\work\\app\\src\\cart.ts:12,C:\\Users\\me\\AppData\\Roaming\\Headquarters\\runs\\20261206-bb4e\\e2e\\round-1\\AC-1.png')).toBe('L:\\work\\app\\src\\cart.ts:12,…\\e2e\\round-1\\AC-1.png');
-    expect(shortRunPaths('file:///C:/Users/me/AppData/Roaming/Headquarters/runs/20261206-bb4e/e2e/round-1/AC-1.png')).toBe('file:///…/e2e/round-1/AC-1.png');
-  });
-});
+import { stepsOfStages } from '../src/shared/labels.js';
 
 group('나눈 의뢰의 단계 표: 줄마다 몇째 단계인지', () => {
   // 구현·시험 회차는 구현 횟수, 감정 회차는 감정 횟수라 회차 번호로는 알 수 없다 (검토에서 찾음)

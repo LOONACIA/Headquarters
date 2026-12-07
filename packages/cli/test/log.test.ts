@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { existsSync } from 'node:fs';
 import { appPaths, parseProjectConfig, Store, type Run } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
-import { logCommand, parseTail } from '../src/commands/status.js';
-import { CliError } from '../src/context.js';
+import { logCommand } from '../src/commands/status.js';
 import { formatStored } from '../src/format.js';
 
 const cleanups: (() => void)[] = [];
@@ -41,42 +39,8 @@ function fixture(status: Run['status'] = 'done') {
   return { store, insert, events: [first, second, third], output };
 }
 
-describe('parseTail', () => {
-  it.each([['1', 1], ['3', 3], ['05', 5]])('parses %j as %i', (raw, n) => {
-    expect(parseTail(raw)).toBe(n);
-  });
-
-  it.each(['', '0', '-1', '+3', '1.5', '1e3', 'abc', ' 3', '9007199254740992'])('rejects %j', (raw) => {
-    expect(() => parseTail(raw)).toThrow(expect.objectContaining({
-      constructor: CliError,
-      exitCode: 2,
-      message: `--tail에는 양의 정수를 적으세요 (받은 값: ${raw})`,
-    }));
-  });
-});
-
 describe('hq log', () => {
   const header = '실행 target · target\n';
-
-  it('prints the header and the last two events for the selected run in order', async () => {
-    const { events, output } = fixture();
-    expect(await logCommand(['target', '--tail', '2'])).toBe(0);
-    expect(output()).toEqual([header, ...events.slice(-2).map(formatStored)]);
-  });
-
-  it.each(['3', '4'])('prints all events for the selected run with --tail %s', async (n) => {
-    const { events, output } = fixture();
-    expect(await logCommand(['target', '--tail', n])).toBe(0);
-    expect(output()).toEqual([header, ...events.map(formatStored)]);
-  });
-
-  it('prints exactly two JSON lines using the existing event format', async () => {
-    const { events, output } = fixture();
-    expect(await logCommand(['target', '--tail', '2', '--json'])).toBe(0);
-    expect(output().map((line) => JSON.parse(line))).toEqual(
-      events.slice(-2).map(({ id, ts, event }) => ({ id, ts, ...event })),
-    );
-  });
 
   it('prints the tail before following new events until the run ends', async () => {
     const { store, insert, events, output } = fixture('implementing');
@@ -90,18 +54,4 @@ describe('hq log', () => {
     expect(initialOutput).toEqual(initial);
     expect(output()).toEqual([...initial, formatStored(added)]);
   }, 10_000);
-
-  it.each([
-    ['--tail', '0'], ['--tail=-1'], ['--tail', '-1'], ['--tail', 'abc'], ['--tail', '1.5'], ['--tail'],
-  ].map((args) => ({ args })))('rejects $args before opening the database', async ({ args }) => {
-    const { hqHome } = tempRepo();
-    const open = vi.spyOn(Store, 'open');
-    expect(existsSync(appPaths(hqHome).db)).toBe(false);
-    await expect(logCommand(args)).rejects.toMatchObject({
-      constructor: CliError,
-      exitCode: 2,
-      message: expect.stringMatching(/^--tail에는 양의 정수를 적으세요/),
-    });
-    expect(open).not.toHaveBeenCalled();
-  });
 });

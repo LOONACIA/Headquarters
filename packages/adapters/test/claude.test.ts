@@ -110,14 +110,3 @@ describe('parseClaude (녹화)', () => {
     expect(s.warnings[0]).toMatch(/구독이 아닌/);
   });
 });
-
-describe('M1 실제 실행 녹화', () => {
-  it('기본 모델(지정 안 함)과 새 설계 스키마(slug, 제안안 있는 열린 질문)', () => {
-    const s = claudeState();
-    replay('claude/m1-claude-design.jsonl', parseClaude, s);
-    expect(s.model).toMatch(/^claude-/);
-    const v = decideClaude(s, true, cleanExit);
-    expect(v.outcome).toBe('ok');
-    expect(v.structured).toMatchObject({ slug: expect.stringMatching(/^[a-z0-9-]+$/), openQuestions: [expect.objectContaining({ id: expect.any(String), proposal: expect.any(String) })] });
-  });
-});

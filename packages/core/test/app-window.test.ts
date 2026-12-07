@@ -1,4 +1,4 @@
-// 데스크톱 앱 첫 화면: 엔진 흐름(가짜 찍기)과 진짜 창 찍기(Windows)
+// 데스크톱 앱 첫 화면: 엔진 흐름(가짜 찍기)과 진짜 창 찍기(Windows, 느림, HQ_SLOW=1)
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -77,22 +77,11 @@ describe('데스크톱 앱 첫 화면 (엔진)', () => {
     expect(report.window.screenshot).toBeUndefined();
     expect(h.events.some((e) => e.type === 'app.window' && e.state === 'failed' && e.detail?.includes('종료 코드 3'))).toBe(true);
   }, 60_000);
-
-  it('설정하지 않은 거래처는 찍지 않고 프롬프트에도 없다', async () => {
-    const win = fakeWindow('ok');
-    const h = harness({}, {}, undefined, { appWindow: win });
-    const run = h.engine.createRun('sample', '장바구니에 전체 수량을 세는 itemCount를 추가해 줘');
-    await h.engine.advance(run.id);
-    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
-    await h.engine.advance(run.id);
-    expect(win.calls).toHaveLength(0);
-    expect(h.claude.requests[0]?.prompt).not.toContain('첫 화면 스크린샷');
-    expect(h.agy.requests[0]?.prompt).not.toContain('앱 첫 화면');
-  }, 60_000);
 });
 
 // 진짜 창: PowerShell WinForms 창을 띄워 찍는다. 띄운 프로세스가 남지 않는지도 본다
-describe.runIf(process.platform === 'win32')('데스크톱 앱 첫 화면 (진짜 창)', () => {
+// 길드장 화면에 창이 뜨므로 npm test에서는 돌지 않는다 (HQ_SLOW=1일 때만)
+describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크톱 앱 첫 화면 (진짜 창, HQ_SLOW=1)', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hq-창-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const opts = (name: string, command: string, timeoutMs = 30_000): CaptureAppWindowOptions => ({

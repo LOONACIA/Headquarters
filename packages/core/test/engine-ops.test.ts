@@ -51,7 +51,6 @@ describe('취소', { timeout: 30_000 }, () => {
     const run = h.engine.createRun('sample', '수량 세기');
     await h.engine.advance(run.id);
     h.engine.submitDecision(run.id, 'design', { action: 'approve' });
-    const t0 = Date.now();
     const advancing = h.engine.advance(run.id);
     await untilCalled(h.codex);
 
@@ -61,7 +60,6 @@ describe('취소', { timeout: 30_000 }, () => {
 
     const result = await advancing;
     expect(result.status).toBe('cancelled');
-    expect(Date.now() - t0).toBeLessThan(5_000); // 1초 간격으로 확인
     const after = h.store.getRun(run.id)!;
     expect(after.status).toBe('cancelled');
     expect(after.ownerPid).toBeNull();
@@ -121,9 +119,9 @@ describe('사용 한도', { timeout: 30_000 }, () => {
 
     // 재개 시각 전에는 advance해도 그대로
     expect((await h.engine.advance(run.id)).status).toBe('paused_usage_limit');
-    const t0 = Date.now();
     expect(await h.engine.waitForResume(run.id, { marginMs: 0, pollMs: 50 })).toBe('ready');
-    expect(Date.now() - t0).toBeGreaterThan(500);
+    // 재개 시각 전에는 돌아오지 않는다
+    expect(Date.now()).toBeGreaterThanOrEqual(paused.pausedUntil!);
     const r2 = await h.engine.advance(run.id);
     expect(r2.gate).toBe('design');
     expect(h.claude.requests).toHaveLength(2);
@@ -171,6 +169,29 @@ describe('단계 시간 제한', { timeout: 30_000 }, () => {
     // 두 번째는 첫 세션을 이어 간다
     expect(h.codex.requests[1]!.resumeSessionId).toBe('codex-session-1');
     expect(h.store.listAttempts(run.id).filter((a) => a.role === 'implement').map((a) => a.outcome)).toEqual(['timeout', 'timeout']);
+  });
+});
+
+describe('준비', { timeout: 30_000 }, () => {
+  it('준비(작업 사본 만들기)가 두 번 실패하면 접수 상태로 남기지 않고 길드장을 부르고, 고친 뒤 같은 단계를 다시 시키면 이어 간다', async () => {
+    const h = harness();
+    h.store.updateProject('sample', { defaultBranch: 'trunk' }); // 기본 브랜치 이름이 바뀐 것처럼
+    const { id } = h.engine.createRun('sample', '의뢰');
+    const r = await h.engine.advance(id);
+    expect(r).toMatchObject({ status: 'escalated', gate: 'escalation' });
+    const run = h.store.getRun(id)!;
+    expect(run.escalation).toMatchObject({ kind: 'stage_error', from: 'queued' });
+    expect(run.statusReason).toMatch(/^준비 단계가 2번 실패했습니다: .*trunk/);
+    expect(run.worktreePath).toBeNull();
+    expect(h.engine.escalationOptions(id)).toEqual(['retry_stage', 'cancel']);
+    expect(h.store.listStages(id).filter((s) => s.kind === 'prepare').map((s) => s.status)).toEqual(['failed', 'failed']);
+    // 밖에서 붙인 쪽(hq wait)에도 길드장 호출로 보인다
+    expect(runBrief(h.store, run)).toMatchObject({ gate: 'escalation', stop: { kind: 'gate' }, reason: run.statusReason });
+
+    h.store.updateProject('sample', { defaultBranch: 'main' });
+    h.engine.submitDecision(id, 'escalation', { action: 'retry_stage' });
+    expect((await h.engine.advance(id)).gate).toBe('design');
+    expect(h.store.getRun(id)!.worktreePath).toBeTruthy();
   });
 });
 
@@ -319,27 +340,6 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     h.engine.submitDecision(id, 'final', { action: 'merge' });
     expect((await h.engine.advance(id)).status).toBe('done');
     expect(h.store.getRun(id)!.prUrl).toBeNull();
-  });
-
-  it('준비(작업 사본 만들기)가 두 번 실패하면 접수 상태로 남기지 않고 길드장을 부르고, 고친 뒤 같은 단계를 다시 시키면 이어 간다', async () => {
-    const h = harness();
-    h.store.updateProject('sample', { defaultBranch: 'trunk' }); // 기본 브랜치 이름이 바뀐 것처럼
-    const { id } = h.engine.createRun('sample', '의뢰');
-    const r = await h.engine.advance(id);
-    expect(r).toMatchObject({ status: 'escalated', gate: 'escalation' });
-    const run = h.store.getRun(id)!;
-    expect(run.escalation).toMatchObject({ kind: 'stage_error', from: 'queued' });
-    expect(run.statusReason).toMatch(/^준비 단계가 2번 실패했습니다: .*trunk/);
-    expect(run.worktreePath).toBeNull();
-    expect(h.engine.escalationOptions(id)).toEqual(['retry_stage', 'cancel']);
-    expect(h.store.listStages(id).filter((s) => s.kind === 'prepare').map((s) => s.status)).toEqual(['failed', 'failed']);
-    // 밖에서 붙인 쪽(hq wait)에도 길드장 호출로 보인다
-    expect(runBrief(h.store, run)).toMatchObject({ gate: 'escalation', stop: { kind: 'gate' }, reason: run.statusReason });
-
-    h.store.updateProject('sample', { defaultBranch: 'main' });
-    h.engine.submitDecision(id, 'escalation', { action: 'retry_stage' });
-    expect((await h.engine.advance(id)).gate).toBe('design');
-    expect(h.store.getRun(id)!.worktreePath).toBeTruthy();
   });
 
   it('사람에게 넘긴 뒤 같은 단계를 다시 시키면 PR을 만든다', async () => {

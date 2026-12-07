@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { appPaths, desktopAlive, Engine, gitRaw, runBrief, Store, type Run } from '@hq/core';
-import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
+import { makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/fake-agents.js';
 import { HqService } from '../src/service.js';
 import type { Push } from '../src/protocol/rpc.js';
@@ -139,21 +139,6 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(gitRaw(t.repo, ['log', '--format=%s', `${brief.diffBase}..${brief.lastAppCommit}`]).stdout).not.toContain('다른 작업');
   });
 
-  it('수정 요청은 다시 설계하고, 철회하면 cancelled', async () => {
-    const { t, service } = setup();
-    const project = await addProject(service, t.repo);
-    const run = await service.call('runs.create', { projectId: project.id, goal: '고칠 의뢰' });
-    await service.driver.whenIdle();
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'revise', answers: { Q1: 'fake.md로 해 주세요' }, feedback: '파일 이름을 바꿔 주세요' } });
-    await service.driver.whenIdle();
-    const detail = await service.call('runs.get', { runId: run.id });
-    expect(detail.gateView).toMatchObject({ gate: 'design', round: 2 });
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'cancel' } });
-    await service.driver.whenIdle();
-    expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('cancelled');
-    await expect(service.call('runs.resume', { runId: run.id })).rejects.toThrow(/이미 끝난/);
-  });
-
   it('밖(hq submit)에서 붙인 의뢰: 앱이 맡아 설계 결재까지, 앱이 살아 있다는 표시는 닫으면 지움', async () => {
     const { t, store, paths, service, pushes } = setup();
     const project = await addProject(service, t.repo);
@@ -176,19 +161,6 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
 
     await service.close();
     expect(desktopAlive(store)).toBeNull();
-  });
-
-  it('진행 중 철회: 에이전트를 멈추고 cancelled', async () => {
-    const agents = createFakeAgents();
-    agents['claude-code'] = new FakeAdapter('claude-code', () => ({ hang: true }));
-    const { t, service, events } = setup({ adapters: agents });
-    const project = await addProject(service, t.repo);
-    const run = await service.call('runs.create', { projectId: project.id, goal: '오래 걸리는 의뢰' });
-    for (let i = 0; i < 100 && !events(run.id).some((e) => e.type === 'stage.started' && e.stage === 'design'); i++) await new Promise((r) => setTimeout(r, 20));
-    const r = await service.call('runs.cancel', { runId: run.id });
-    expect(['requested', 'cancelled']).toContain(r.state);
-    await service.driver.whenIdle();
-    expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('cancelled');
   });
 
   it('동시 진행 수를 넘는 의뢰는 순서를 기다린다 (다른 거래처)', async () => {

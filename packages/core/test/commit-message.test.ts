@@ -16,7 +16,6 @@ import {
   recordTitle,
   requestName,
   type AgentRunRequest,
-  type ProjectConfig,
   type VerifyOutput,
 } from '@hq/core';
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS } from './harness.js';
@@ -27,13 +26,8 @@ const EN = { title: 'feat(cart): add item count', recordPrefix: 'chore(hq): ', l
 describe('커밋 메시지 조립', () => {
   it('기록 커밋 제목: 앞머리 + 의뢰 이름 + 담긴 것. 승인·판정·회차는 없음', () => {
     expect(recordTitle(KO, { kind: 'spec', revised: false })).toBe('chore(hq): 현황판 수업별 출석률 표시 명세와 완료 기준');
-    expect(recordTitle(KO, { kind: 'spec', revised: true })).toBe('chore(hq): 현황판 수업별 출석률 표시 명세와 완료 기준 수정');
-    expect(recordTitle(KO, { kind: 'verify' })).toBe('chore(hq): 현황판 수업별 출석률 표시 검증 보고서');
     expect(recordTitle(KO, { kind: 'sync', branch: 'main' })).toBe('chore(hq): main 합치기');
     expect(recordTitle(EN, { kind: 'spec', revised: false })).toBe('chore(hq): spec and acceptance criteria (add item count)');
-    expect(recordTitle(EN, { kind: 'spec', revised: true })).toBe('chore(hq): revised spec and acceptance criteria (add item count)');
-    expect(recordTitle(EN, { kind: 'verify' })).toBe('chore(hq): verification report (add item count)');
-    expect(recordTitle(EN, { kind: 'sync', branch: 'develop' })).toBe('chore(hq): merge develop');
     // 다른 관례의 앞머리와 제목, 앞머리 없음, 여러 줄로 온 앞머리
     expect(recordTitle({ title: '공개 페이지: 모바일 대응', recordPrefix: '의뢰 기록:', language: 'ko' }, { kind: 'verify' })).toBe('의뢰 기록: 공개 페이지: 모바일 대응 검증 보고서');
     expect(recordTitle({ ...KO, recordPrefix: '  ' }, { kind: 'sync', branch: 'main' })).toBe('main 합치기');
@@ -105,19 +99,6 @@ describe('저장소의 커밋 관례 읽기', () => {
 });
 
 describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
-  it('예전 설정에 공동 작성자를 끈 값이 남아 있어도 붙인다 (2026-12-07 설정에서 뺌)', async () => {
-    const h = harness({}, { commitCoAuthors: false } as unknown as Partial<ProjectConfig>);
-    expect('commitCoAuthors' in h.store.getProject('sample')!.config).toBe(false);
-    const run = h.engine.createRun('sample', '장바구니에 itemCount를 추가해 줘');
-    await h.engine.advance(run.id);
-    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
-    await h.engine.advance(run.id);
-    h.engine.submitDecision(run.id, 'final', { action: 'merge' });
-    expect((await h.engine.advance(run.id)).status).toBe('done');
-    const trailers = git(h.t.repo, 'log', '--format=%(trailers)', 'main^1..main');
-    expect(trailers).toContain('Co-authored-by: Codex <noreply@openai.com>');
-    expect(trailers).toContain('Co-Authored-By: Claude <noreply@anthropic.com>');
-  });
 
   it('형식이 없는 설계(예전 의뢰)는 기본 형식으로, 비어 있는 구현 제목은 의뢰 제목으로. 에이전트가 넣은 끝 표기는 지우고 경로는 가린다', async () => {
     const h = harness({

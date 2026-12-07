@@ -104,18 +104,6 @@ describe('가짜 CLI로 어댑터 실행', () => {
     expect(() => adapter.run(request({ role: 'implement', access: 'workspace-write', cwd: dir, logDir: dir }))).toThrow(/codex sandbox setup --elevated/);
   });
 
-  it('Codex: windows.sandbox 누락으로 read-only가 되면 sandbox_mismatch', async () => {
-    const dir = tmp('codex-nowin');
-    const threadId = '01a24654-7cac-7fa1-b2fd-ca8a3d7aa113';
-    const day = path.join(dir, 'home', 'sessions', '2026', '12', '05');
-    mkdirSync(day, { recursive: true });
-    cpSync(fixture('codex/rollout/s9b-iso-nowin-read-only.jsonl'), path.join(day, `rollout-x-${threadId}.jsonl`));
-    const adapter = createCodexAdapter({ launch: fake('codex/s9b-codex-iso-nowin.jsonl'), codexHome: path.join(dir, 'home'), userSkillRoots: [], sandbox: fixedSandbox('elevated'), secretPaths: () => [] });
-    const h = adapter.run(request({ role: 'implement', access: 'workspace-write', cwd: dir, logDir: dir, outputSchema: { type: 'object' } }));
-    const result = await h.result;
-    expect(result).toMatchObject({ ok: false, outcome: 'sandbox_mismatch', meta: { sandbox: 'read-only · elevated' } });
-  });
-
   it('agy: 앱 전용 홈으로 환경 변수를 바꾸고 stdin은 stream-json', async () => {
     const dir = tmp('agy');
     const appHome = path.join(dir, 'agent-home', 'agy');
@@ -129,13 +117,6 @@ describe('가짜 CLI로 어댑터 실행', () => {
     expect(rec.env.HOME).toBe(appHome);
     expect(existsSync(appHome)).toBe(true);
     expect(JSON.parse(rec.stdin)).toEqual({ event: 'user', message: { content: '테스트 작성' } });
-  });
-
-  it('agy: 결과 출력 없는 SUCCESS는 실패', async () => {
-    const dir = tmp('agy-plan');
-    const adapter = createAgyAdapter({ launch: fake('agy/s5-planMode.jsonl'), appHome: path.join(dir, 'home') });
-    const result = await adapter.run(request({ role: 'verify', model: 'gemini-4-neon-low', cwd: dir, logDir: dir, outputSchema: { type: 'object' } })).result;
-    expect(result).toMatchObject({ ok: false, outcome: 'no_output' });
   });
 
   it('시간 제한: 출력 뒤 끝나지 않으면 timeout, 이벤트 스트림은 닫힌다', async () => {

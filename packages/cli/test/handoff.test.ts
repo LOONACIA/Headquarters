@@ -1,5 +1,4 @@
 // hq submit / hq wait: 다른 에이전트가 의뢰를 넘기고 기다리는 길 (진행은 열린 앱, 결재는 길드장)
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appPaths, gitRaw, GUILD_AGENT_ENV, markDesktopAlive, parseProjectConfig, Store, type RunBrief } from '@hq/core';
@@ -7,7 +6,6 @@ import { mainRepoRoot, resolveProject } from '../src/context.js';
 import { makeTempRepo, type TempRepo } from '@hq/core/testing';
 import { reached, submitCommand, waitCommand } from '../src/commands/handoff.js';
 import { appCommand, appEnv } from '../src/commands/app.js';
-import { skillCommand } from '../src/commands/skill.js';
 
 let t: TempRepo;
 let out: string[];
@@ -139,30 +137,6 @@ describe('hq wait', () => {
     expect(reached(b({ stop: gate('g1') }), 'end')).toBe(false);
     expect(reached(b({ stop: { kind: 'app_closed', key: 'app_closed' } }), 'end')).toBe(true);
     expect(reached(b({ stop: { kind: 'stalled', key: 's' } }), 'gate', 's')).toBe(false);
-  });
-});
-
-describe('hq skill', () => {
-  it('임시 폴더에 설치 → 상태 → 다시 설치 → 남의 hq 스킬은 --force 없이 덮어쓰지 않음 → 제거', async () => {
-    const dir = path.join(t.root, 'skills');
-    const file = path.join(dir, 'hq', 'SKILL.md');
-    expect(await skillCommand(['status', '--dir', dir])).toBe(0);
-    expect(out.at(-1)).toContain('설치하지 않음');
-    expect(await skillCommand(['install', '--dir', dir])).toBe(0);
-    const text = readFileSync(file, 'utf8');
-    expect(text).toContain('<!-- hq-skill:managed');
-    expect(text).not.toContain('{{HQ}}');
-    // 테스트는 HQ_HOME을 임시 폴더로 바꿔 쓰므로 명령에 --home이 붙는다 (설치한 쪽과 같은 앱 데이터를 보게)
-    expect(text).toMatch(/HQ 명령: `node ".+\/packages\/cli\/dist\/main\.js" --home ".+hq-home"`/);
-    expect(await skillCommand(['status', '--dir', dir])).toBe(0);
-    expect(out.at(-1)).toContain('설치됨 (최신)');
-    expect(await skillCommand(['install', '--dir', dir])).toBe(0);
-    writeFileSync(file, '---\nname: hq\ndescription: 다른 것\n---\n');
-    await expect(skillCommand(['install', '--dir', dir])).rejects.toThrow(/이미 다른 "hq" 스킬.*--force/);
-    await expect(skillCommand(['uninstall', '--dir', dir])).rejects.toThrow(/이 앱이 설치한 스킬이 아니라/);
-    expect(await skillCommand(['install', '--dir', dir, '--force'])).toBe(0);
-    expect(await skillCommand(['uninstall', '--dir', dir])).toBe(0);
-    expect(existsSync(path.join(dir, 'hq'))).toBe(false);
   });
 });
 

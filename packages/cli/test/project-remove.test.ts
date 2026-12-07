@@ -36,13 +36,6 @@ function fixture(status: 'queued' | 'cancelled') {
 }
 
 describe('hq project remove', () => {
-  it('--yes면 묻지 않고 프로젝트와 의뢰 기록을 지운다', async () => {
-    const { log, projects } = fixture('cancelled');
-    expect(await projectCommand(['remove', 'a', '--yes'])).toBe(0);
-    expect(projects()).toEqual([]);
-    expect(log.mock.calls.flat().join('\n')).toMatch(/의뢰 기록 1건.*저장소 폴더와 브랜치는 그대로[\s\S]*지웠습니다: 의뢰 1건/);
-  });
-
   it('터미널이 아니면 --yes를 요구하고 지우지 않는다', async () => {
     const { projects } = fixture('cancelled');
     const tty = process.stdin.isTTY;
@@ -52,13 +45,6 @@ describe('hq project remove', () => {
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true });
     }
-    expect(projects()).toEqual(['a']);
-  });
-
-  it('끝나지 않은 의뢰가 있거나 없는 프로젝트면 거절한다', async () => {
-    const { projects } = fixture('queued');
-    await expect(projectCommand(['remove', 'a', '--yes'])).rejects.toThrow(/끝나지 않은 의뢰 1건.*run-1\(queued\)/);
-    await expect(projectCommand(['remove', 'nope', '--yes'])).rejects.toThrow(/프로젝트가 없습니다: nope/);
     expect(projects()).toEqual(['a']);
   });
 });

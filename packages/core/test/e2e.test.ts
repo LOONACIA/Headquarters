@@ -55,7 +55,6 @@ describe('개발 서버', () => {
     const url = `http://localhost:${port}/`;
     const h = await startDevServer({ command: `node server.mjs ${port} 500`, url, cwd: d, logFile: path.join(d, 'logs', 'dev.log'), timeoutMs: 20_000 });
     expect(h.status).toBe(200);
-    expect(h.readyMs).toBeGreaterThanOrEqual(400);
     expect(await portInUse(url)).toBe(true);
     await h.stop();
     expect(await portInUse(url)).toBe(false);

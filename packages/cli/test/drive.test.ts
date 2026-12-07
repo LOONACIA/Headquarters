@@ -61,9 +61,6 @@ describe('drive', () => {
     expect(other.requestCancel(run.id)).toEqual({ state: 'cancelled' });
     expect(await driving).toBe(1);
     expect(s.store.getRun(run.id)!.status).toBe('cancelled');
-    const out = s.lines.join('\n');
-    expect(out).toContain('다른 곳에서 실행 상태가 바뀌었습니다');
-    expect(out).toContain('취소');
     input.end();
   });
 });

@@ -45,7 +45,7 @@ export function countTypes(events: AgentEvent[]): Record<string, number> {
 export function fixedSandbox(mode: 'mxc' | 'elevated' | 'unelevated' | null = 'mxc'): WindowsSandboxSelector {
   return new WindowsSandboxSelector({
     launch: { command: 'hq-no-codex', args: [] },
-    codexHome: 'C:\none',
+    codexHome: 'C:\\none',
     platform: 'win32',
     setting: () => mode ?? 'mxc',
     elevatedInstalled: () => true,

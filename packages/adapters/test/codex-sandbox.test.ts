@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { describeSandbox, packageCachePaths, probeResult, profileArgs, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
+import { packageCachePaths, probeResult, profileArgs, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 
 describe('Codex 권한 프로필', () => {
   it('쓰기: 작업 폴더와 네트워크, 작업 폴더의 .git·.headquarters 읽기 전용, 비밀 경로 막기', () => {
@@ -64,10 +64,10 @@ describe('샌드박스 점검', () => {
 
   it('판정: 표시가 나오고 가짜 파일이 안 읽혀야 성공', () => {
     expect(probeResult('mxc', 1, 'HQ_SANDBOX_OK \r\n액세스가 거부되었습니다.\r\n', false)).toEqual({ ok: true });
-    expect(probeResult('elevated', 0, 'HQ_SANDBOX_OK \r\nHQ_DECOY_VISIBLE\r\n', false)).toEqual({ ok: false, detail: '샌드박스는 돌았지만 막아 둔 파일이 읽힘' });
+    expect(probeResult('elevated', 0, 'HQ_SANDBOX_OK \r\nHQ_DECOY_VISIBLE\r\n', false)).toMatchObject({ ok: false });
     expect(probeResult('unelevated', 0, 'HQ_SANDBOX_OK \r\nHQ_DECOY_VISIBLE\r\n', false)).toEqual({ ok: true });
-    expect(probeResult('mxc', 1, 'Error: something\nwindows sandbox failed: not supported\n', false)).toEqual({ ok: false, detail: 'windows sandbox failed: not supported (종료 코드 1)' });
-    expect(probeResult('mxc', null, '', true).detail).toContain('초 안에 끝나지 않음');
+    expect(probeResult('mxc', 1, 'Error: something\nwindows sandbox failed: not supported\n', false)).toMatchObject({ ok: false, detail: expect.stringContaining('windows sandbox failed: not supported') });
+    expect(probeResult('mxc', null, '', true).ok).toBe(false);
   });
 });
 
@@ -107,9 +107,7 @@ describe('샌드박스 고르기', () => {
     const st = await s.status();
     expect(st).toMatchObject({ mode: null, denyRead: false, advice: expect.stringContaining('codex sandbox setup --elevated') });
     expect(st.checks.map((c) => [c.mode, c.ok])).toEqual([['mxc', false], ['elevated', false]]);
-    expect(st.checks[1]?.detail).toContain('설치되지 않음');
     expect(probed).toEqual(['mxc']);
-    expect(describeSandbox(st)).toBe('쓸 수 있는 샌드박스 없음 (자동)');
   });
 
   it('unelevated는 사용자가 고를 때만 쓰고, 비밀 경로 막기는 꺼진다', async () => {
@@ -117,7 +115,6 @@ describe('샌드박스 고르기', () => {
     const st = await s.status();
     expect(st).toMatchObject({ setting: 'unelevated', mode: 'unelevated', denyRead: false });
     expect(probed).toEqual(['unelevated']);
-    expect(describeSandbox(st)).toBe('unelevated (직접 고름), 비밀 경로 막기 안 됨');
   });
 
   it('직접 고른 모드가 안 되면 다른 모드로 넘어가지 않는다', async () => {

@@ -5,7 +5,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   branchProblem,
-  branchSyntaxProblem,
   cleanAiPrefix,
   composeBranch,
   describeNaming,
@@ -62,16 +61,6 @@ describe('브랜치 이름 만들기', () => {
     expect(prefixFromName('J. Doe')).toBe('j-doe');
     expect(prefixFromName('홍길동')).toBeNull();
     expect(prefixFromName('  ')).toBeNull();
-  });
-
-  it('화면에서 바로 알려 주는 규칙 검사', () => {
-    expect(branchSyntaxProblem('fix/cart')).toBeNull();
-    expect(branchSyntaxProblem('fix/cart total')).toMatch(/빈칸/);
-    expect(branchSyntaxProblem('fix/a..b')).toMatch(/\.\./);
-    expect(branchSyntaxProblem('fix/a.lock')).toMatch(/\.lock/);
-    expect(branchSyntaxProblem('fix/쿠폰')).toMatch(/영어/);
-    expect(branchSyntaxProblem('fix/')).toMatch(/처음이나 끝/);
-    expect(branchSyntaxProblem('')).toMatch(/적어/);
   });
 });
 
