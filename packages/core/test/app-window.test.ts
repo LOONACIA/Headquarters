@@ -112,7 +112,8 @@ describe.runIf(process.platform === 'win32')('데스크톱 앱 첫 화면: 실�
 });
 
 // 진짜 창: PowerShell WinForms 창을 띄워 찍는다. 띄운 프로세스가 남지 않는지도 본다
-// 길드장 화면에 창이 뜨므로 npm test에서는 돌지 않는다 (HQ_SLOW=1일 때만)
+// 느려서(PowerShell, 처음엔 도우미 컴파일) npm test에서는 돌지 않는다 (HQ_SLOW=1일 때만).
+// WinForms 창은 숨은 데스크톱에서 찍혀 화면에 뜨지 않는다. WPF 다시 찍기 시험은 보이는 화면에 창을 띄운다
 describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크톱 앱 첫 화면 (진짜 창, HQ_SLOW=1)', () => {
   // 건너뛸 때도 describe 본문은 돌므로 폴더는 beforeAll에서 만든다
   let dir = '';
@@ -129,16 +130,28 @@ describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크
 
   it('창이 뜨면 찍고 프로세스 트리를 끈다', async () => {
     const pidFile = path.join(dir, 'pid.txt');
-    const form = `powershell -NoProfile -Command "Set-Content -Path '${pidFile}' -Value $PID; Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'HQ 시험 창'; $f.Width = 420; $f.Height = 300; [void]$f.ShowDialog()"`;
+    const form = `powershell -NoProfile -Command "Set-Content -Path '${pidFile}' -Value $PID; Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'HQ 시험 창'; $f.Width = 420; $f.Height = 300; $l = New-Object System.Windows.Forms.Label; $l.Text = '첫 화면'; $l.AutoSize = $true; $l.Left = 20; $l.Top = 20; $f.Controls.Add($l); [void]$f.ShowDialog()"`;
     const shot = await captureAppWindow(opts('form', form));
     expect(shot.title).toBe('HQ 시험 창');
     expect(shot.width).toBeGreaterThan(300);
     expect(shot.height).toBeGreaterThan(200);
     expect(shot.blank).toBe(false);
+    // 길드장 화면이 아니라 숨은 데스크톱에서 찍었다 (도우미가 데스크톱을 못 만들면 보이는 화면에서 찍혀 이것만 실패한다)
+    expect(shot.desktop).toBe('hidden');
+    expect(shot.fellBack).toBeUndefined();
     expect(readFileSync(shot.file).subarray(0, 8).equals(PNG_HEAD)).toBe(true);
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     expect(() => process.kill(pid, 0)).toThrow();
   }, 60_000);
+
+  it('숨은 데스크톱에서 그리지 않는 앱(WPF)은 보이는 화면에서 다시 찍는다', async () => {
+    const wpf = `powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; $w = New-Object System.Windows.Window; $w.Title = 'HQ WPF 창'; $w.Width = 420; $w.Height = 300; $t = New-Object System.Windows.Controls.TextBlock; $t.Text = '첫 화면'; $t.FontSize = 32; $t.Background = 'Orange'; $w.Content = $t; [void]$w.ShowDialog()"`;
+    const shot = await captureAppWindow({ ...opts('wpf', wpf), settleMs: 1_500 });
+    expect(shot.title).toBe('HQ WPF 창');
+    expect(shot.desktop).toBe('visible');
+    expect(shot.fellBack).toBe(true);
+    expect(readFileSync(path.join(dir, 'wpf.log'), 'utf8')).toContain('보이는 화면에서 다시 띄웁니다');
+  }, 90_000);
 
   it('창을 띄우기 전에 끝나면 종료 코드와 출력을 알린다', async () => {
     await expect(captureAppWindow(opts('exit', 'echo missing config & exit 3'))).rejects.toThrow(/창을 띄우기 전에 끝났습니다 \(종료 코드 3\)[\s\S]*missing config/);

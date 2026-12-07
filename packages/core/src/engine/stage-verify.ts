@@ -143,7 +143,7 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
       env: cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') }),
       ...(signal ? { signal } : {}),
     });
-    core.emit(run.id, { type: 'app.window', state: 'captured', command: app.command, detail: `"${s.title}" ${s.width}×${s.height}, ${(s.readyMs / 1000).toFixed(1)}초${s.blank ? ', 한 가지 색뿐' : ''}` });
+    core.emit(run.id, { type: 'app.window', state: 'captured', command: app.command, detail: `"${s.title}" ${s.width}×${s.height}, ${(s.readyMs / 1000).toFixed(1)}초${s.blank ? ', 한 가지 색뿐' : ''}${s.fellBack ? ', 숨은 화면에서 그려지지 않아 보이는 화면에서 다시 찍음' : ''}` });
     return {
       context: { command: app.command, file: s.file, title: s.title, width: s.width, height: s.height, blank: s.blank },
       report: { command: app.command, log: rel(logFile), screenshot: rel(s.file), title: s.title, width: s.width, height: s.height, readyMs: s.readyMs, blank: s.blank },

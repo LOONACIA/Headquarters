@@ -152,8 +152,8 @@ export interface EngineDeps {
   pr?: PrDriver;
   /** 데스크톱 앱 첫 화면 찍기 (기본: Windows PrintWindow) */
   appWindow?: AppWindowDriver;
-  /** 직접 써 보기 시간 (테스트용): 저절로 끄는 시간, 띄운 앱이 닫혔는지 보는 간격, 다른 프로세스의 결재를 보는 간격 */
-  tryOut?: { maxMs?: number; pollMs?: number; watchMs?: number };
+  /** 직접 써 보기 시간 (테스트용): 저절로 끄는 시간, 띄운 앱이 닫혔는지 보는 간격, 다른 프로세스의 결재를 보는 간격. hidden은 앱을 보이지 않는 데스크톱에서 (숨긴 앱 점검) */
+  tryOut?: { maxMs?: number; pollMs?: number; watchMs?: number; hidden?: boolean };
 }
 
 /** report-N.json의 e2e 절 */

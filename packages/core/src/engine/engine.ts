@@ -119,6 +119,7 @@ export class Engine {
       },
       ...(t.maxMs !== undefined ? { maxMs: t.maxMs } : {}),
       ...(t.pollMs !== undefined ? { pollMs: t.pollMs } : {}),
+      ...(t.hidden ? { hidden: true } : {}),
     });
     // 최종 결재를 떠나면 써 보기를 끈다. 다시 최종 결재로 오면 지난 회차의 끈 이유를 지운다
     this.onEvent(({ runId, event: e }) => {

@@ -62,6 +62,8 @@ export interface TryOutsOptions {
   maxMs?: number;
   /** 띄우고 바로 끝나는 앱 명령에서 띄운 앱이 닫혔는지 보는 간격 (작업 개체 없이 띄웠을 때) */
   pollMs?: number;
+  /** 앱을 보이지 않는 데스크톱에서 띄운다. 숨긴 앱으로 하는 점검용이다 (사람이 써 보려면 보여야 한다) */
+  hidden?: boolean;
 }
 
 const live = (s: TryOutState) => s.status === 'starting' || s.status === 'running';
@@ -267,7 +269,7 @@ export class TryOuts {
     if (launcher.problem) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
     const env = cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') });
     const since = Date.now();
-    const app = spawnAppCommand(command, { cwd: run.worktreePath!, env, launcher: launcher.exe });
+    const app = spawnAppCommand(command, { cwd: run.worktreePath!, env, launcher: launcher.exe, hidden: this.#o.hidden ?? false });
     app.child.stdout?.on('data', (d: Buffer) => log.writable && log.write(d));
     app.child.stderr?.on('data', (d: Buffer) => log.writable && log.write(d));
     // 작업 개체 없이 띄웠으면 (도우미를 준비하지 못함) 자손을 기록해 둔다: cmd가 띄우고 바로 끝나는 명령(start "")이 남긴 앱도 끌 때 찾는다.

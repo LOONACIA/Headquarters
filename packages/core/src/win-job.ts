@@ -25,6 +25,9 @@ const SOURCE = String.raw`// hq-job: 명령을 Windows 작업 개체 안에서 �
 // - 명령의 표준 출력·오류는 이 프로세스의 것, 표준 입력은 바로 끝나는(EOF) 파이프. 창은 숨김(SW_HIDE), 콘솔은 이 프로세스의 것을 같이 쓴다.
 // - 이 프로세스의 표준 입력은 끄기 신호다: 닫히면(부모가 죽어도) 작업 개체 안을 모두 끄고 빌 때까지 기다린다.
 // - 이 프로세스가 죽으면 작업 개체 핸들이 닫혀 KILL_ON_JOB_CLOSE로 안의 프로세스가 모두 끝난다.
+// - HQ_JOB_DESKTOP(데스크톱 이름)이 있으면 그 이름으로 새 데스크톱을 만들어 그 위에서 띄운다. 화면에 보이지 않고 포커스도 가져가지 않는다.
+//   명령이 띄운 앱도 그 데스크톱을 물려받는다. 만들지 못하면 지금 데스크톱에서 띄운다 (찍는 쪽이 두 데스크톱을 모두 찾는다).
+//   데스크톱 핸들은 끝날 때까지 쥔다 (마지막 핸들이 닫히면 데스크톱이 사라진다).
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -109,6 +112,8 @@ static class HqJob {
   static extern bool ReadFile(IntPtr file, byte[] buffer, int toRead, out int read, IntPtr overlapped);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool CloseHandle(IntPtr handle);
+  [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr devmode, uint flags, uint access, IntPtr attributes);
 
   // 콘솔 코드 페이지를 바꾸지 않고 UTF-8 바이트로 쓴다 (콘솔은 명령과 같이 쓴다)
   static int Fail(string what) {
@@ -121,8 +126,10 @@ static class HqJob {
     string name = Environment.GetEnvironmentVariable("HQ_JOB_NAME");
     string command = Environment.GetEnvironmentVariable("HQ_JOB_COMMAND");
     if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(command)) return Fail("HQ_JOB_NAME과 HQ_JOB_COMMAND가 필요합니다");
+    string desktop = Environment.GetEnvironmentVariable("HQ_JOB_DESKTOP");
     Environment.SetEnvironmentVariable("HQ_JOB_NAME", null);
     Environment.SetEnvironmentVariable("HQ_JOB_COMMAND", null);
+    Environment.SetEnvironmentVariable("HQ_JOB_DESKTOP", null);
 
     IntPtr job = CreateJobObjectW(IntPtr.Zero, name);
     if (job == IntPtr.Zero) return Fail("작업 개체를 만들지 못했습니다");
@@ -157,6 +164,8 @@ static class HqJob {
     si.hStdInput = inRead;
     si.hStdOutput = stdout;
     si.hStdError = stderr;
+    // 숨은 데스크톱 (GENERIC_ALL, 물려주지 않는 핸들). 이 프로세스가 끝날 때 닫힌다
+    if (!string.IsNullOrEmpty(desktop) && CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) != IntPtr.Zero) si.lpDesktop = desktop;
     ProcessInfo pi;
     if (!CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, null, ref si, out pi)) return Fail("명령을 띄우지 못했습니다");
     CloseHandle(inRead);
@@ -309,6 +318,8 @@ export interface AppProcess {
   readonly pid: number | undefined;
   /** 작업 개체 이름. 작업 개체 없이 띄웠으면 null (그때 exited는 명령이 끝날 때라, 실행기가 띄운 앱은 따로 찾아야 한다) */
   readonly job: string | null;
+  /** 숨은 데스크톱 이름 (hidden이고 작업 개체로 띄웠을 때). 도우미가 만들지 못했으면 앱은 지금 데스크톱에 있다 */
+  readonly desktop: string | null;
   /** 작업 개체면 띄운 프로세스가 모두 끝났을 때, 아니면 명령이 끝났을 때 */
   readonly exited: Promise<AppExit>;
   /** 끄고 끝나기를 기다린다. 작업 개체면 안의 프로세스가 모두 끝날 때까지 */
@@ -317,15 +328,17 @@ export interface AppProcess {
 
 /**
  * 앱 명령을 띄운다. Windows는 cmd로, 도우미(jobLauncher)가 있으면 작업 개체 안에서.
- * 콘솔 창은 숨긴다. GUI 앱의 창은 숨김이 넘어가지 않는다 (cmd가 자식에게 STARTUPINFO를 물려주지 않음)
+ * 콘솔 창은 숨긴다. GUI 앱의 창은 숨김이 넘어가지 않는다 (cmd가 자식에게 STARTUPINFO를 물려주지 않음).
+ * hidden이면 GUI 앱도 보이지 않는 새 데스크톱에서 띄운다 (도우미가 있을 때만. 데스크톱은 자식이 물려받는다)
  */
-export function spawnAppCommand(command: string, o: { cwd: string; env: Record<string, string>; launcher: string | null }): AppProcess {
+export function spawnAppCommand(command: string, o: { cwd: string; env: Record<string, string>; launcher: string | null; hidden?: boolean }): AppProcess {
   const job = process.platform === 'win32' && o.launcher ? jobName() : null;
+  const desktop = job && o.hidden ? `hq-desk-${process.pid}-${randomBytes(6).toString('hex')}` : null;
   const child =
     process.platform !== 'win32'
       ? spawn('/bin/sh', ['-c', command], { cwd: o.cwd, env: o.env, detached: true })
       : job && o.launcher
-        ? spawn(o.launcher, [], { cwd: o.cwd, env: { ...o.env, HQ_JOB_NAME: job, HQ_JOB_COMMAND: cmdLine(command) }, windowsHide: true })
+        ? spawn(o.launcher, [], { cwd: o.cwd, env: { ...o.env, HQ_JOB_NAME: job, HQ_JOB_COMMAND: cmdLine(command), ...(desktop ? { HQ_JOB_DESKTOP: desktop } : {}) }, windowsHide: true })
         : spawn(comspec(), ['/d', '/s', '/c', `"${command}"`], { cwd: o.cwd, env: o.env, windowsHide: true, windowsVerbatimArguments: true });
   // 도우미가 명령을 띄우기 전에 실패하면 그 까닭이 표준 오류의 앞부분에 있다
   let head = Buffer.alloc(0);
@@ -348,6 +361,7 @@ export function spawnAppCommand(command: string, o: { cwd: string; env: Record<s
     child,
     pid: child.pid,
     job,
+    desktop,
     exited,
     async stop() {
       if (done || child.pid === undefined) return;

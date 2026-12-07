@@ -200,7 +200,7 @@ try {
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)
   const appCmd = page.locator('dialog input[placeholder^="예: dotnet run"]');
   const windowsApp = process.platform === 'win32';
-  if (windowsApp) await appCmd.fill(`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '샘플 앱'; $f.Width = 480; $f.Height = 320; [void]$f.ShowDialog()"`);
+  if (windowsApp) await appCmd.fill(`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '샘플 앱'; $f.Width = 480; $f.Height = 320; $l = New-Object System.Windows.Forms.Label; $l.Text = '샘플 앱 첫 화면'; $l.AutoSize = $true; $l.Left = 20; $l.Top = 20; $f.Controls.Add($l); [void]$f.ShowDialog()"`);
   const designShown = await page.locator('dialog input[data-timeout="designSec"]').inputValue();
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });

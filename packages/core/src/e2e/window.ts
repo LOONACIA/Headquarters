@@ -3,6 +3,10 @@
 //   잠시 기다렸다가(로딩) PrintWindow로 찍은 뒤 모두 끈다.
 // - 명령은 Windows 작업 개체 안에서 띄운다(win-job.ts). 실행기(Update.exe --processStart)가 앱을 띄우고 곧바로 끝나도
 //   앱이 작업 개체에 들어 그 창을 찾고, 끝나면 함께 끈다. 도우미를 준비하지 못하면 전처럼 부모·자식 연결로 찾는다.
+// - 앱은 숨은 데스크톱(win-job.ts HQ_JOB_DESKTOP)에서 띄운다. 길드장 화면에 창이 뜨지 않고 포커스도 가져가지 않는다.
+//   PrintWindow(PW_RENDERFULLCONTENT)는 다른 데스크톱의 창도 찍는다 (WinForms·Win32·Electron으로 확인).
+//   WPF처럼 입력을 받는 데스크톱이 아니면 그리지 않는 앱은 내용 칸이 한 색으로 나온다: 그러면 보이는 화면에서 다시 띄워 찍는다.
+//   도우미가 없으면 처음부터 보이는 화면에서 띄운다.
 // - 웹 앱의 E2E와 달리 조작은 하지 않는다. 감정사가 화면 배치·문구·잘림을 볼 수 있게 첫 화면만 준다.
 // - 창을 띄우기 전에 앱이 끝나면 출력 끝부분을 오류에 담는다 (시작하자마자 죽는 것도 결함이다).
 // - Windows 전용이다 (user32 PrintWindow). 다른 OS에서는 오류로 알린다.
@@ -11,7 +15,7 @@ import { createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs
 import path from 'node:path';
 import { cleanEnv, killTree } from '../proc.js';
 import { decodeOutput, LineDecoder } from '../text.js';
-import { type AppExit, jobLauncher, spawnAppCommand } from '../win-job.js';
+import { type AppExit, type JobLauncher, jobLauncher, spawnAppCommand } from '../win-job.js';
 
 export class AppWindowError extends Error {
   override name = 'AppWindowError';
@@ -27,6 +31,10 @@ export interface AppWindowShot {
   readyMs: number;
   /** 화면이 한 가지 색뿐 (찍기가 안 됐을 수 있음) */
   blank: boolean;
+  /** 찍은 곳: hidden은 화면에 보이지 않는 새 데스크톱, visible은 사람이 보는 화면 (가짜 찍기는 없음) */
+  desktop?: 'hidden' | 'visible';
+  /** 숨은 데스크톱에서 내용이 그려지지 않아 보이는 화면에서 다시 찍었다 */
+  fellBack?: boolean;
 }
 
 export interface CaptureAppWindowOptions {
@@ -42,6 +50,8 @@ export interface CaptureAppWindowOptions {
   settleMs?: number;
   signal?: AbortSignal;
   env?: Record<string, string>;
+  /** 처음부터 보이는 화면에서 띄운다 (기본은 숨은 데스크톱) */
+  visible?: boolean;
 }
 
 export interface AppWindowDriver {
@@ -54,7 +64,9 @@ const TAIL = 4000;
 // 띄운 창 가운데 보이고, 최소화되지 않고, 다른 창에 딸리지 않은 가장 큰 창. DPI를 인식해야 배율을 쓰는 화면에서 창이 잘리지 않는다.
 // 작업 개체면 루트는 작업 개체 도우미이고, 도우미는 작업 개체가 빌 때 끝난다. 작업 개체는 띄운 쪽(Node)이 끈다.
 // 작업 개체가 없으면 끝날 때 같은 트리의 살아 있는 프로세스를 끈다 (start로 띄워 부모가 먼저 끝난 앱도).
-const SCRIPT = `param([int]$RootPid, [int]$TimeoutMs, [int]$SettleMs, [string]$Out, [string]$Job = '')
+// Desktop이 있으면 그 숨은 데스크톱도 찾는다 (도우미가 아직 만들지 않았으면 다음 바퀴에 다시 연다). 찍은 창이 어디 있었는지(hidden)와
+// 내용 칸(제목 줄·테두리 밖)이 한 가지 색인지(contentBlank)를 함께 돌려준다: 숨은 데스크톱에서 그리지 않는 앱을 알아보려고.
+const SCRIPT = `param([int]$RootPid, [int]$TimeoutMs, [int]$SettleMs, [string]$Out, [string]$Job = '', [string]$Desktop = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Drawing
@@ -66,7 +78,12 @@ using System.Text;
 public static class HqWindow {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr desk, EnumProc f, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenDesktopW(string name, uint flags, bool inherit, uint access);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -97,9 +114,12 @@ public static class HqWindow {
     }
     return set;
   }
+  // 숨은 데스크톱 (DESKTOP_READOBJECTS | DESKTOP_ENUMERATE). 핸들은 이 프로세스가 끝날 때 닫힌다
+  public static IntPtr Desk = IntPtr.Zero;
+  public static void OpenDesk(string name) { if (Desk == IntPtr.Zero) Desk = OpenDesktopW(name, 0, false, 0x41); }
   public static IntPtr Largest(HashSet<uint> pids) {
     IntPtr best = IntPtr.Zero; long bestArea = 0;
-    EnumWindows(delegate (IntPtr h, IntPtr l) {
+    EnumProc look = delegate (IntPtr h, IntPtr l) {
       uint p; GetWindowThreadProcessId(h, out p);
       if (!pids.Contains(p) || !IsWindowVisible(h) || IsIconic(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
       RECT r; GetWindowRect(h, out r);
@@ -107,8 +127,23 @@ public static class HqWindow {
       if (w < 80 || hh < 60) return true;
       if (w * hh > bestArea) { best = h; bestArea = w * hh; }
       return true;
-    }, IntPtr.Zero);
+    };
+    EnumWindows(look, IntPtr.Zero);
+    if (Desk != IntPtr.Zero) EnumDesktopWindows(Desk, look, IntPtr.Zero);
     return best;
+  }
+  public static bool OnDesk(IntPtr target) {
+    bool found = false;
+    if (Desk != IntPtr.Zero) EnumDesktopWindows(Desk, delegate (IntPtr h, IntPtr l) { if (h == target) { found = true; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
+  // 내용 칸 (창 왼쪽 위 기준)
+  public static RECT Client(IntPtr h) {
+    RECT w; GetWindowRect(h, out w);
+    RECT c; GetClientRect(h, out c);
+    POINT o; o.X = 0; o.Y = 0; ClientToScreen(h, ref o);
+    RECT r; r.Left = o.X - w.Left; r.Top = o.Y - w.Top; r.Right = r.Left + c.Right; r.Bottom = r.Top + c.Bottom;
+    return r;
   }
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   // 그림자와 크기 조절 테두리를 뺀 창 영역 (창 왼쪽 위 기준)
@@ -155,6 +190,7 @@ function Finish($result) {
 try {
   $deadline = $started.AddMilliseconds($TimeoutMs)
   while ($true) {
+    if ($Desktop) { [HqWindow]::OpenDesk($Desktop) }
     $t = Get-Tree
     $hwnd = [HqWindow]::Largest($t.Pids)
     if ($hwnd -ne [IntPtr]::Zero) { break }
@@ -195,8 +231,25 @@ try {
       if ($bmp.GetPixel([int](($bmp.Width - 1) * $i / 21), [int](($bmp.Height - 1) * $j / 21)).ToArgb() -ne $first) { $blank = $false; break }
     }
   }
+  # 내용 칸만: 숨은 데스크톱에서 그리지 않는 앱도 제목 줄과 테두리는 그려져 blank로는 알 수 없다
+  $c = [HqWindow]::Client($hwnd)
+  $cx = [Math]::Max($c.Left - $x, 0)
+  $cy = [Math]::Max($c.Top - $y, 0)
+  $cw2 = [Math]::Min($c.Right - $x, $bmp.Width) - $cx
+  $ch2 = [Math]::Min($c.Bottom - $y, $bmp.Height) - $cy
+  $contentBlank = $false
+  if ($cw2 -gt 1 -and $ch2 -gt 1) {
+    $contentBlank = $true
+    $cfirst = $bmp.GetPixel($cx, $cy).ToArgb()
+    for ($i = 0; $i -le 20 -and $contentBlank; $i++) {
+      for ($j = 0; $j -le 20; $j++) {
+        if ($bmp.GetPixel($cx + [int](($cw2 - 1) * $i / 20), $cy + [int](($ch2 - 1) * $j / 20)).ToArgb() -ne $cfirst) { $contentBlank = $false; break }
+      }
+    }
+  }
+  $hidden = [HqWindow]::OnDesk($hwnd)
   $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
-  Finish @{ ok = $true; title = $title; width = $bmp.Width; height = $bmp.Height; readyMs = $readyMs; blank = $blank }
+  Finish @{ ok = $true; title = $title; width = $bmp.Width; height = $bmp.Height; readyMs = $readyMs; blank = $blank; contentBlank = $contentBlank; hidden = $hidden }
 } catch {
   Finish @{ ok = $false; reason = 'error'; message = $_.Exception.Message }
 }
@@ -211,6 +264,8 @@ interface ScriptResult {
   height?: number;
   readyMs?: number;
   blank?: boolean;
+  contentBlank?: boolean;
+  hidden?: boolean;
 }
 
 function abortError(): Error {
@@ -222,15 +277,24 @@ function abortError(): Error {
 /** 명령을 띄워 첫 창을 찍고 끈다. 창을 못 찍으면 AppWindowError (메시지에 앱 출력 끝부분) */
 export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppWindowShot> {
   if (process.platform !== 'win32') throw new AppWindowError('앱 첫 화면 찍기는 Windows에서만 됩니다');
-  // 작업 개체 도우미 (처음 한 번 컴파일)
+  // 작업 개체 도우미 (처음 한 번 컴파일). 숨은 데스크톱은 도우미가 만든다
   const launcher = await jobLauncher();
   if (o.signal?.aborted) throw abortError();
+  const first = await captureOnce(o, launcher, !o.visible && !!launcher.exe, false);
+  // 숨은 데스크톱에서 내용이 그려지지 않았다: 보이는 화면에서 다시 (앱이 정말 빈 화면이면 같은 결과를 한 번 더 기다린 셈이다)
+  if (first.shot.desktop !== 'hidden' || !first.contentBlank) return first.shot;
+  if (o.signal?.aborted) throw abortError();
+  return { ...(await captureOnce(o, launcher, false, true)).shot, fellBack: true };
+}
+
+async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hidden: boolean, again: boolean): Promise<{ shot: AppWindowShot; contentBlank: boolean }> {
   mkdirSync(path.dirname(o.outFile), { recursive: true });
   mkdirSync(path.dirname(o.logFile), { recursive: true });
   const script = path.join(path.dirname(o.outFile), 'capture-window.ps1');
   // Windows PowerShell 5.1은 BOM이 없으면 스크립트를 시스템 코드 페이지로 읽는다
   writeFileSync(script, `﻿${SCRIPT}`, 'utf8');
-  const log = createWriteStream(o.logFile);
+  const log = createWriteStream(o.logFile, { flags: again ? 'a' : 'w' });
+  if (again) log.write('\n[숨은 화면에서 내용이 그려지지 않아 보이는 화면에서 다시 띄웁니다]\n');
   log.write(`$ ${o.command}\n`);
   if (launcher.problem) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
   // 앱 출력은 시스템 코드 페이지일 수 있다 (cmd의 echo 등). 로그는 UTF-8로 남긴다
@@ -243,7 +307,7 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   const appOut = new LineDecoder();
   const appErr = new LineDecoder();
   const env = o.env ?? cleanEnv(process.env);
-  const app = spawnAppCommand(o.command, { cwd: o.cwd, env, launcher: launcher.exe });
+  const app = spawnAppCommand(o.command, { cwd: o.cwd, env, launcher: launcher.exe, hidden });
   app.child.stdout?.on('data', (d: Buffer) => write(appOut.push(d)));
   app.child.stderr?.on('data', (d: Buffer) => write(appErr.push(d)));
   let exited: AppExit | undefined;
@@ -257,7 +321,7 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   }
 
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-RootPid', String(app.pid), '-TimeoutMs', String(o.timeoutMs), '-SettleMs', String(o.settleMs ?? 2_000), '-Out', o.outFile];
-  const ps = spawn('powershell.exe', app.job ? [...args, '-Job', app.job] : args, { windowsHide: true });
+  const ps = spawn('powershell.exe', [...args, ...(app.job ? ['-Job', app.job] : []), ...(app.desktop ? ['-Desktop', app.desktop] : [])], { windowsHide: true });
   const outBufs: Buffer[] = [];
   const errBufs: Buffer[] = [];
   let spawnError = '';
@@ -305,7 +369,8 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
     throw new AppWindowError(withTail(`창을 찍지 못했습니다: ${r.message ?? '알 수 없는 오류'}`));
   }
   if (!existsSync(o.outFile)) throw new AppWindowError('찍은 그림 파일이 없습니다');
-  return { file: o.outFile, title: r.title ?? '', width: r.width ?? 0, height: r.height ?? 0, readyMs: r.readyMs ?? Date.now() - t0, blank: r.blank ?? false };
+  const shot: AppWindowShot = { file: o.outFile, title: r.title ?? '', width: r.width ?? 0, height: r.height ?? 0, readyMs: r.readyMs ?? Date.now() - t0, blank: r.blank ?? false, desktop: r.hidden ? 'hidden' : 'visible' };
+  return { shot, contentBlank: r.contentBlank ?? false };
 }
 
 export const windowsAppCapture: AppWindowDriver = { capture: captureAppWindow };
