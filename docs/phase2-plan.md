@@ -12,7 +12,7 @@
 > | M3 라우팅과 재시도 | 완료 (2026-12-05) |
 > | M4 E2E | 완료 (2026-12-06) |
 > | M5 운영 | 완료 (2026-12-06) |
-> | M6 비교 실험 | 완료 (2026-12-06) |
+> | M6 비교 실험 | 완료 (2026-12-06). 뒤에 걷어냄 (설계 결정 49) |
 > | M7 실제 태스크 | 완료 (2026-12-06, 사용자 부재 중) |
 >
 > **M1에서 알게 된 것** (실제 `hq agent-run` 실행, 녹화는 `packages/adapters/test/fixtures/*/m1-*`)
@@ -40,8 +40,8 @@
 >
 > **M4에서 정한 것과 알게 된 것**
 > - 재시도 경로 확인 방법(사용자 결정): 실제 세 에이전트로 자연스럽게 돌리고, "1회차 실패 → 재시도 → 2회차 통과"는 진짜 Chrome·진짜 개발 서버 + 가짜 에이전트의 느린 테스트로 결정적으로 확인한다. 엔진에 개발용 우회 경로는 넣지 않는다.
-> - **실제 실행** (`npm run smoke -- --web`, run `20261206-16bd`, 173초): 화면과 개발 서버가 있는 샘플에 "쿠폰 제거 버튼" 목표. Claude가 e2e 기준 2개(AC-5, AC-6)를 만들고, agy가 Playwright 테스트 2개를 작성(필요한 상태를 테스트 안에서 다시 만들고 `waitForFunction`으로 기다림), 앱 러너가 진짜 Chrome으로 0.6초·1.0초에 통과, 판정은 같은 대화(`--conversation`)에서 스크린샷 2장을 `read_file`로 열어 본 뒤 7개 기준 모두 pass → 머지. 개발 서버는 끝난 뒤 포트까지 비었다. **앱 데이터에 있는 스크린샷을 앱 전용 홈의 agy가 읽을 수 있음**을 확인했다(아래 "남은 위험"의 해당 항목 해소).
-> - 실제 실행에서는 재시도가 일어나지 않았다. 샘플에 "상품 목록이 같으면 다시 그리지 않는다(`render(force)`)"는 함정을 심었는데, **Claude 설계가 이 함정을 찾아 spec에 "쿠폰 변경 뒤에는 반드시 `render(true)`"라고 적었고** Codex가 그대로 구현했다. 설계 단계가 구현 결함을 미리 막은 사례로 가설 검증(M6)에서 참고한다.
+> - **실제 실행** (`npm run smoke -- --web`, run `20261206-16bd`, 173초): 화면과 개발 서버가 있는 샘플에 "쿠폰 제거 버튼" 목표. Claude가 e2e 기준 2개(AC-5, AC-6)를 만들고, agy가 Playwright 테스트 2개를 작성(필요한 상태를 테스트 안에서 다시 만들고 `waitForFunction`으로 기다림), 앱 러너가 진짜 Chrome으로 0.6초·1.0초에 통과, 판정은 같은 대화(`--conversation`)에서 스크린샷 2장을 `read_file`로 열어 본 뒤 7개 기준 모두 pass → 머지. 개발 서버는 끝난 뒤 포트까지 비었다. **앱 데이터에 있는 스크린샷을 앱 전용 홈의 agy가 읽을 수 있음**을 확인했다.
+> - 실제 실행에서는 재시도가 일어나지 않았다. 샘플에 "상품 목록이 같으면 다시 그리지 않는다(`render(force)`)"는 함정을 심었는데, **Claude 설계가 이 함정을 찾아 spec에 "쿠폰 변경 뒤에는 반드시 `render(true)`"라고 적었고** Codex가 그대로 구현했다. 설계 단계가 구현 결함을 미리 막은 사례다.
 > - 재시도 경로는 `packages/core/test/engine-e2e-chrome.test.ts`(HQ_SLOW=1)로 확인: 1회차 E2E `AssertionError: '13,500' !== '15,000'` → fail/implementation → Codex 재시도 프롬프트에 그 이유 → 개발 서버 다시 띄움 → 2회차 pass → 머지. 회차별 스크린샷은 진짜 PNG.
 > - 러너는 테스트(소스 실행)에서 `runner.ts`를 Node 타입 제거로 그대로 띄운다. 그래서 러너는 다른 모듈에서 타입만 가져온다.
 > - 테스트 코드는 `vm` 컨텍스트에서 실행해 `process`, `require`, `import()`를 막았다(느린 테스트로 확인). 보안 경계가 아니라 실수 방지다.
@@ -57,13 +57,6 @@
 > - **project add 제안** (실제 Claude, 웹 샘플): 9초, 약 $0.09. 파일 4개를 읽고 설치 명령 없음, 검사 `npm test`, 개발 서버 `node serve.mjs 5199` + `http://127.0.0.1:5199/`를 제안했다. serve.mjs가 127.0.0.1에서만 듣는 것을 보고 localhost 대신 127.0.0.1을 골랐다는 메모를 남겼다. 제안은 등록 전에 보여 주고 이대로·편집기로 고치기·빈 설정·취소 중에서 고른다.
 > - 개발 서버 주소가 `localhost:5199`처럼 스킴 없이 와도 zod `url()`이 통과시키는 것을 발견해 http(s)만 받게 고쳤다.
 >
-> **M6에서 정한 것과 알게 된 것** (사용자 부재 중 자율 결정은 [review-decisions.md](review-decisions.md) D1~D9)
-> - **S10** ([spikes/RESULTS.md](../spikes/RESULTS.md#s10-claude-쓰기-모드--m6-2026-12-06)): Windows의 Claude Code에는 OS 샌드박스가 없다. 파일 도구는 작업 폴더 밖이 막히지만, 명령을 전체 허용하면 명령으로 밖에 쓸 수 있다. 사용자 결정: 단독 실행 기본은 Claude Code, 명령 전체 허용(결정 41).
-> - 단독 실행은 같은 엔진에서 `kind = 'solo'`로 돈다: `queued → implementing → checking → verifying → done`. 파이프라인 실행의 base와 설정을 쓰고, 승인된 기준은 채점용으로만 가져온다(`design` 단계 r0에 `imported`로 기록). 재시도 없음, 검사가 실패해도 채점, blocked만 1회 재검증. 브랜치 `hq/<날짜>-<slug>-solo`는 남기고 머지하지 않는다.
-> - `hq experiment "<목표>"`(파이프라인 → 단독), `hq experiment --from <실행>`, `hq experiment report [ID…] [--csv 파일]`. 점검 스크립트는 `npm run experiment:sample -- --web`.
-> - **실제 비교 1건** (웹 샘플 "쿠폰 제거 버튼", 396초): 파이프라인 7/7 통과(재시도 0, 2분 40초), 단독(Claude) 5/7(fail 1, blocked 1, 3분 54초). 양쪽 검증 에이전트·모델(gemini-4-neon-medium)·격리 설정이 같음을 기록에서 확인했다. 단독 실행도 다시 그리지 않는 함정(`render(true)`)은 피했다(E2E 3개 통과).
-> - **채점의 치우침**: 단독 실행이 놓친 두 기준은 모두 목표에 없고 설계에서 정한 세부였다. 하나는 반환값 규칙("같은 cart 객체를 반환", 단독은 boolean 반환)이고, 다른 하나는 특정 테스트(쿠폰 제거 뒤 다시 적용하는 테스트)다. 승인된 기준으로 채점하면 단독 실행은 "목표 달성"과 별개로 설계 세부에서 불리하다. M7에서 비교를 더 할 때는 기준을 "목표에서 바로 나오는 것"과 "설계에서 정한 세부"로 나눠 보는 방법을 검토한다(review-decisions D9).
->
 > **M7에서 정한 것과 알게 된 것** (사용자 부재 중. 대상과 방법은 [review-decisions.md](review-decisions.md) D10~D11)
 > - **대상**: Headquarters 저장소의 로컬 복제본(원격 제거), 별도 앱 데이터 폴더, 작업 중인 코드와 분리한 hq 스냅샷. 태스크 5건은 모두 hq CLI의 실제 개선이다.
 > - **결과**: 5건 모두 사람 입력 없이(`--auto-approve-design --auto-final merge`) 머지까지 갔다. 모두 구현 1회, 재시도 0, 설계 복귀 0, 검증 1회차에 전부 pass였다.
@@ -76,16 +69,15 @@
 >   | T4 | `hq log --tail` | 7/7 | 1분 37초 · 3분 24초 · 51초 | 파일 2개 +145 |
 >   | T5 | `hq project list --json` | 6/6 | 53초 · 2분 21초 · 30초 | 파일 2개 +126 |
 >
-> - **비교 실험 1건 (T3)**: 파이프라인 8/8(5분 48초, Claude $0.36) vs 단독 Claude 6/8(4분 31초, $0.66). 단독이 놓친 두 기준은 이번에도 설계에서 정한 세부였다. 하나는 마크다운 제목·표 머리의 정확한 형식이고, 다른 하나는 `hq --help` 요약 줄 갱신이다(D9의 치우침이 다시 보임).
 > - **찾아서 고친 문제 1: worktree 정리가 바깥 파일을 지움** (05d4f74, 결정 43). 정션(`node_modules` 연결)이 있는 worktree를 `git worktree remove --force`로 지우면 Windows의 git이 정션을 따라가 원본 node_modules까지 지웠다. hq 스냅샷의 zod와 better-sqlite3가 사라져서 알게 됐다. 이제 Node `rmSync`(링크만 지움) 뒤 `worktree prune`을 쓴다. `git clean`도 같은 문제가 있어 `.headquarters/` 정리는 `git ls-files --others`로 고른 항목만 지운다.
 > - **찾아서 고친 문제 2: 남은 하위 프로세스가 worktree를 붙잡음** (6f1f840, ac2a371, 결정 44)
 >   - 증상: Codex가 끝난 뒤에도 Codex의 명령 실행기(`codex-command-runner`)와 그 아래 테스트 서버가 남았다. 이들이 worktree를 현재 폴더로 붙잡아 머지 뒤 worktree 삭제가 EBUSY로 실패했고, 실행이 "완료 처리 중"에 멈췄다(T2, T3).
 >   - 수정: 에이전트와 검사 명령마다 자손 프로세스를 3초 간격으로 기록하고, 끝난 뒤 남은 것을 종료한다. worktree 정리가 실패하면 경고만 남기고 실행은 끝낸다.
 >   - 실제 확인: T4에서 11개, T5에서 17개를 정리했고 두 실행 모두 worktree를 정상적으로 지웠다.
 >   - 남은 한계: 1.5초 만에 끝나는 중간 프로세스(`cmd.exe`) 아래의 테스트 서버 2개는 아직 놓친다. 이 프로젝트의 테스트가 Codex 샌드박스 안에서 개발 서버를 끄지 못해 생긴 것이고, worktree는 붙잡지 않는다. 완전히 막으려면 Windows Job Object가 필요한데, Codex 샌드박스와 부딪칠 수 있어 미뤘다.
-> - **에이전트가 쓴 코드의 위험 1건**: T2가 만든 `hq prune`은 `git worktree remove --force`를 쓴다. 위 문제 1을 고치기 전 코드에서 시작했기 때문이고, 검증도 이를 잡지 못했다(기준에 없었음). 결과 브랜치를 가져올 때 `removeWorktree`(core)로 바꿔야 한다.
-> - **결과물**: 5건의 머지를 이 저장소의 `m7-results` 브랜치로 가져왔다(머지하지 않음, main과 충돌 없음). 가져갈지는 사용자가 정한다(D11).
-> - 실제 GitHub PR(결정 39)은 만들지 않았다. 사용자가 실제로 쓸 저장소를 고른 뒤에 만든다.
+> - **에이전트가 쓴 코드의 위험 1건**: T2가 만든 `hq prune`은 `git worktree remove --force`를 썼다. 위 문제 1을 고치기 전 코드에서 시작했기 때문이고, 검증도 이를 잡지 못했다(기준에 없었음). 결과를 main에 합친 뒤 `removeWorktree`(core)로 바꿨다(f758a30).
+> - **결과물**: 5건의 머지를 이 저장소의 `m7-results` 브랜치로 가져왔다(D11). 같은 날 오후 사용자 요청으로 main 위에 다시 쌓아 fast-forward했고, 브랜치는 지웠다(f758a30의 기록).
+> - 실제 GitHub PR(결정 39)은 M7에서는 만들지 않았다. 뒤에 시험 저장소를 비공개 GitHub 저장소로 올려 처음 만들었다(3e83b0b의 기록, review-decisions R3).
 
 ## Context
 기술 검증(①)이 끝났습니다. 세 CLI의 무인 실행, 구조화 출력, 권한, 개인 환경 격리, Playwright 방식 E2E를 `spikes/`에서 확인했고, 결과는 `docs/design.md`(4.2~4.4절, 7.2절)와 `spikes/RESULTS.md`에 반영했습니다.
@@ -93,7 +85,7 @@
 ②에서는 다음 파이프라인을 **엔진(core)과 개발용 CLI(`hq`)**로 실제 저장소에서 끝까지 돌립니다.
 - 설계(Claude) → 설계 게이트 → 구현(Codex) → 정해진 검사 → 검증(agy) → 최종 게이트 → 머지
 
-그다음 `hq experiment`로 단독 실행과 비교해 가설을 확인합니다. 엔진은 Electron에 의존하지 않게 만들어서 ③ 데스크톱 앱이 그대로 재사용합니다.
+엔진은 Electron에 의존하지 않게 만들어서 ③ 데스크톱 앱이 그대로 재사용합니다.
 
 ## 이번에 정한 것 (2026-12-05)
 | 항목 | 결정 |
@@ -117,7 +109,7 @@
 - 설계 복귀 뒤 구현은 Codex 새 스레드로 시작하고, 코드는 worktree에 그대로 둔다.
 - 중단, 사용 한도, 인프라 오류는 재시도 횟수를 차감하지 않는다. 인프라 오류는 1회 자동 재시도하고, 다시 실패하면 사람에게 넘긴다.
 - 보호 파일 확인은 해시 대신 "마지막 앱 커밋 대비 `git status`/`git diff -- .headquarters/`"로 한다. 변경과 삭제를 잡고, 에이전트가 커밋해서 HEAD가 움직였으면 soft reset한다.
-- 어댑터 인터페이스: `run()`은 `{events, result, cancel, pid}` 핸들을 돌려준다. 이어 가기는 `req.resumeSessionId` 필드로 통일한다. 단독 실행의 role 이름은 `'solo'`로 한다.
+- 어댑터 인터페이스: `run()`은 `{events, result, cancel, pid}` 핸들을 돌려준다. 이어 가기는 `req.resumeSessionId` 필드로 통일한다.
 
 ## 구조
 npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존성은 최소로 둔다: core는 `better-sqlite3`, `zod`(→ JSON Schema), `playwright-core`, cli는 `node:util parseArgs`와 `node:readline/promises`만 쓴다. 의존 방향은 `cli → adapters → core`이고, 어댑터 인터페이스와 자식 프로세스 도구는 core에 둔다.
@@ -129,7 +121,7 @@ npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존
 | `core/git` | 모든 호출에 `-c core.longpaths=true -c core.quotepath=false`. worktree 생성과 정리, 멱등 커밋, `merge --no-ff`, `gh pr create` | `lib.mjs` `git`, `00-setup-sample.mjs` |
 | `core/store` | SQLite(WAL, `user_version` 마이그레이션), 저장소 계층 | – |
 | `core/engine` | `machine.ts`(**순수** `transition`), `route.ts`(**순수** 3.2 라우팅), `engine.ts`(`createRun`, `advance`, `submitDecision`, `cancel`, `recover`), `lease.ts`(owner_pid와 heartbeat) | 설계 3절 |
-| `core/stages` | prepare, design, designGate, implement, checks(+기준선), verify, finalGate, complete, solo 러너. 모두 **멱등** | s2, s3, s4p 흐름 |
+| `core/stages` | prepare, design, designGate, implement, checks(+기준선), verify, finalGate, complete. 모두 **멱등** | s2, s3, s4p 흐름 |
 | `core/e2e` | 개발 서버 수명 관리, DOM 스냅샷, **별도 Node 프로세스** 테스트 러너 | `s4p-playwright.mjs`, `s4p-runner.mjs`, `demo-server.mjs` |
 | `core/integrity` | 보호 파일 복구, 에이전트 커밋 감지, 검증자 사후 확인(추적 파일 되돌리기, untracked 파일을 증거 폴더로) | 설계 7.2, 8 |
 | `core/prompts`, `core/schemas` | 단계별 프롬프트(순수 함수, 사본 저장)와 zod 스키마 → JSON Schema(Codex strict 규칙 검사) | s2, s3, s4p 프롬프트와 스키마 |
@@ -138,7 +130,7 @@ npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존
 | `adapters/codex` | 새 세션과 resume 인자(resume에도 `sandbox_mode`, network, `windows.sandbox`를 **항상**), 격리 인자(`--ignore-user-config`, plugins와 apps 끄기, 사용자 스킬 `skills.config`), rollout `turn_context`로 모델과 샌드박스 확인(다르면 실패) | `s3*`, `s9b-isolated-run.mjs` |
 | `adapters/agy` | 4.2 명령(`--model` 없으면 예외), deny 설정, 앱 전용 홈 환경 변수, `--conversation` | `s4p`, `s9b` |
 | `adapters/limits.ts`, `ready.ts` | 한도 신호 파서(Claude, Codex 텍스트, agy), 버전과 격리 점검 | RESULTS S7, S9 |
-| `cli` | `doctor`, `project add` (Claude 제안 → 사람 확정), `project show/edit`, `run`, `resume`, `status`, `list`, `log`, `cancel`, `experiment`, `experiment report`, `agent-run`(디버그용) | – |
+| `cli` | `doctor`, `project add` (Claude 제안 → 사람 확정), `project show/edit`, `run`, `resume`, `status`, `list`, `log`, `cancel`, `agent-run`(디버그용) | – |
 
 **엔진 동작**
 - `advance(runId)`는 게이트, 일시정지, 종료 상태에 닿을 때까지 러너를 실행하고 반환한다. stage 종료 기록과 상태 전이는 한 트랜잭션으로 쓴다.
@@ -152,7 +144,7 @@ npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존
 - `goals`, `runs`(상태, 카운터, `impl_session_id`, base와 last_app_commit, `isolation_json`, `agents_json`, lease)
 - `stages`, `attempts`(에이전트 프로세스 1회 단위: 로그·프롬프트 경로, 모델, 샌드박스, 토큰, 비용, 시간)
 - `events`(정규화 이벤트만), `decisions`(게이트 입력 = 사람 개입 횟수)
-- `check_runs`(기준선 캐시 키는 project + base_commit + config_hash), `reports`, `integrity_events`, `metrics`, `experiments`
+- `check_runs`(기준선 캐시 키는 project + base_commit + config_hash), `reports`, `integrity_events`, `metrics`
 
 **앱 데이터 폴더** (`%APPDATA%\Headquarters\`, 테스트에서는 `HQ_HOME`으로 바꿈)
 - `hq.db`
@@ -221,7 +213,6 @@ npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존
   - ② 판정(`--conversation`). 입력: 러너 결과(스크린샷 경로, 에러, 콘솔). 출력: `{results[{id, verdict, defect, reason, evidence}], notes}`
   - e2e 기준이 없으면 대화를 이어 가지 않고 한 번 호출로 판정한다.
   - 앱의 정규화: 빠진 ID는 blocked로, fail이 아닌 항목의 defect는 none으로, fail인데 defect가 none이면 implementation으로 본다.
-- **단독 실행**(실험): 원래 목표, 지침, 공통 규칙, 검사 명령. spec과 기준은 주지 않는다.
 - **프로젝트 등록 제안**(Claude, 읽기 전용): `{setupCommand, checks[], devServer|null, notes}`
 
 ## 마일스톤 (가장 먼저 한 건을 끝까지 실행한다)
@@ -233,7 +224,6 @@ npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존
 | **M3** 라우팅과 재시도 | `route` 전체(이번 결정 포함), Codex resume 재시도, 기준선과 캐시와 새 실패 비교, 보호 파일·에이전트 커밋 처리, 검증자 사후 확인, blocked 재검증, 설계 복귀, 사람에게 넘긴 run에서 고를 행동(재시도, 재검증, 재설계, 최종으로, 취소) | 가짜 에이전트 시나리오 전체(아래 테스트 참고). 실제 실행: 기준선에서 이미 실패하는 테스트가 있는 샘플에서 그 실패를 결함으로 보지 않음 |
 | **M4** E2E | 개발 서버(회차마다 띄우고 끔, 포트 확인, 준비 실패는 인프라 오류로 처리), DOM 스냅샷, 러너 자식 프로세스, agy 2단계 호출, 증거 저장 | 느린 테스트(진짜 Chrome). 실제 실행: "쿠폰 제거 후 다시 그리지 않음" 결함 목표에서 1회차 fail/implementation → 재시도 → 2회차 pass. 스크린샷이 `runs/<id>/e2e/`에 저장됨 |
 | **M5** 운영 | 사용 한도 대기와 자동 재개, 단계별 시간 제한, 인프라 재시도, 다른 터미널에서 `hq cancel`, PR 완료, `project add`의 Claude 제안 | 가짜 한도(`resetAt = 지금 + 5초`)로 일시정지 후 자동 재개. 다른 터미널에서 취소하면 프로세스 트리가 정리됨 |
-| **M6** 비교 실험 | **먼저 S10 spike**: Windows에서 Claude 쓰기 모드로 단독 실행할 때의 권한 조합과 worktree 밖 쓰기 위험 확인(안전하지 않으면 단독 실행 기본을 Codex로 바꿀지 다시 묻기). 이어서 `hq experiment`(설계 승인 뒤 같은 base에서 단독 실행, 같은 검사와 검증으로 채점), `experiment report`(표와 CSV, 비용은 에이전트별로 따로, 시간은 대기를 뺀 실행 시간) | 샘플 저장소로 비교 표 1건. 두 쪽의 격리 설정과 검증 모델이 같은지 기록에서 확인 |
 | **M7** 실제 태스크 | 실제 저장소 3~5건 실행. 프롬프트, 시간 제한, 진단 출력 조정 | MVP 성공 기준: 사람 개입을 최소로 하고 끝까지 통과 |
 
 ## 테스트 전략
@@ -261,12 +251,10 @@ npm workspaces, TypeScript(strict, ESM, NodeNext), `tsc -b`, vitest, tsx. 의존
 5. **실제 스모크 실행**(`npm run smoke`, 약 5~10분): `scripts/make-sample-repo.mjs`로 한글 경로 샘플을 만들고, `hq run --auto-approve-design --auto-final=merge`(개발용 플래그)로 돌린다. 확인할 것: 상태 done, `--no-ff` 머지, `hq:` 커밋, report, worktree 정리, 남은 프로세스 없음.
 
 ## 남은 위험과 메모
-- **better-sqlite3 ABI**: Node와 Electron이 서로 다르다. ③에서 `@electron/rebuild`가 필요하고, DB 접근은 `store/` 안에만 둔다. e2e 러너는 Electron에서 `ELECTRON_RUN_AS_NODE=1`이나 시스템 node로 띄운다.
-- **로컬 머지 대상은 사용자의 실제 체크아웃이다.** 기본 브랜치이면서 깨끗할 때만 머지하고, 아니면 최종 게이트에 머문다. 충돌이 나면 `merge --abort` 후 사람에게 넘긴다. 최종 게이트에서 diff stat을 보여 주고, `.env*`나 빌드 결과물 같은 위험 패턴이 있으면 경고한다.
-- **로그인 확인**: `doctor`는 버전만 확인하고, `--live`를 주면 실제로 1회 호출한다. 실행 중 인증 오류는 사람에게 넘긴다.
+- **로컬 머지 대상은 사용자의 실제 체크아웃이다.** 기본 브랜치이면서 깨끗할 때만 머지하고, 아니면 최종 게이트에 머문다. 의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면 먼저 작업 사본에 합친다(충돌은 구현 담당이 푼다, ③의 F4). 그래도 머지가 실패하면 `merge --abort` 후 사람에게 넘긴다. 최종 게이트에서 diff stat을 보여 주고, `.env*`나 빌드 결과물 같은 위험 패턴이 있으면 경고한다.
+- **로그인 확인**: `doctor`는 버전만 확인한다(실제로 1회 호출해 보는 `--live`는 만들지 않았다). 실행 중 인증 오류는 사람에게 넘긴다.
 - **사용 한도 신호**: Claude의 거부 상태값, Codex 메시지, agy 신호를 아직 직접 관찰하지 못했다. 분류할 수 없는 오류는 사람에게 넘기고 원본을 보존한다.
 - **기준선 비교**: 기준선이 통과면 종료 코드만 본다. 기준선이 실패면 정규화한 실패 줄의 차집합을 구하고, 파싱을 못 하면 경고만 한다.
-- ~~**판정 단계의 스크린샷 읽기**: 스크린샷이 worktree 밖에 있다. 앱 전용 홈 환경에서 읽을 수 있는지 M4에서 확인한다(s4p에서는 됐음).~~ M4 실제 실행에서 확인함.
 - **개발 서버가 만드는 파일**: 개발 서버나 검사가 worktree에 gitignore되지 않은 파일을 만들면 다음 구현 커밋에 섞일 수 있다(설치가 만든 경로만 제외 중). 실제 저장소(M7)에서 보이면 처리한다.
 
 ## 검증 (전체)

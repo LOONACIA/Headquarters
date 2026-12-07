@@ -102,7 +102,7 @@ node spikes/s11-agy-write.mjs <TEMP 밖 빈 폴더> <AppData\Roaming 아래 빈 
 - **스크린샷이 worktree 안에 저장된다**(`e2e-1.png` 등, 추적되지 않는 파일). deny 규칙으로 막히지 않으므로, 앱이 검증 후 증거 폴더로 옮기고 worktree를 정리해야 한다.
 - 녹화는 `~/.gemini/antigravity-cli/brain/<서브에이전트 conversation_id>/recording.mp4`에 저장된다(`subagent_info.subagents[].conversation_id`로 찾을 수 있음).
 - 검증을 못 했는데도 `status: SUCCESS`가 나온다. 리포트에 **"확인 불가(blocked)" 판정이 필요하다.** 그렇지 않으면 환경 문제가 구현 결함으로 잘못 분류된다.
-- 사용자 전역 스킬 폴더 `~/.agents/skills`(Orca가 설치한 `orca-cli`, `orchestration`)가 agy 컨텍스트에 들어간다. 모델이 "orca 브라우저 CLI를 쓰라"고 언급했다. 격리 방법은 아직 없다.
+- 사용자 전역 스킬 폴더 `~/.agents/skills`(Orca가 설치한 `orca-cli`, `orchestration`)가 agy 컨텍스트에 들어간다. 모델이 "orca 브라우저 CLI를 쓰라"고 언급했다. 격리 방법은 S9에서 찾았다.
 
 → 매번 사람이 클릭해야 해서 **E2E는 Playwright 방식으로 확정했다(2026-12-05).**
 
@@ -239,7 +239,7 @@ agy (앱 전용 빈 홈)
 | 네트워크 (`fetch`) | ✅ 200 | ❌ 실패 | ❌ 실패 | ✅ 200 |
 
 **발견**
-- `workspace-write`는 worktree 밖 쓰기를 막는다. 다만 **`%TEMP%` 쓰기는 Codex 설계상 허용된다**(빌드 도구용). 설계 결정 21번("worktree 안에서만")과 다르므로 결정이 필요하다.
+- `workspace-write`는 worktree 밖 쓰기를 막는다. 다만 **`%TEMP%` 쓰기는 Codex 설계상 허용된다**(빌드 도구용). 설계 결정 21번("worktree 안에서만")과 다르므로 결정이 필요했다(허용으로 정함, 아래 "설계에 반영한 것" 5).
 - ⚠️ **`codex exec resume`는 원래 샌드박스 설정을 이어받지 않고 기본값(read-only, 네트워크 없음)으로 돌아간다.** `resume`에는 `-s`가 없으므로 `-c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true`를 매번 다시 넘겨야 한다.
 - 샌드박스 안에서는 `~/.config/git/ignore` 읽기 경고가 난다. 동작에는 영향이 없다.
 
@@ -320,7 +320,7 @@ agy (앱 전용 빈 홈)
 - `--tools default`에는 바깥으로 나가는 도구(Task, Cron*, RemoteTrigger, SendMessage, PushNotification, WebSearch, Workflow 등)가 들어 있다. 쓰기 모드에서는 도구 목록을 명시해야 한다.
 - 비용(구독 환산): accept $0.13, sandbox $0.06, cmds $0.06, full $0.08.
 
-**결정 (사용자, 2026-12-06)**: 단독 실행 기본은 Claude Code, **명령 전체 허용**(full 조합). Codex와 능력을 맞추는 쪽을 택했다. 위험: Claude가 명령으로 worktree 밖에 쓰는 것을 OS가 막지 못한다. 프롬프트로 금지하고, 개인 환경 격리(4.4절)와 바깥으로 나가는 도구 제외로 통로를 줄인다. 파이프라인의 정해진 검사도 에이전트가 쓴 코드를 샌드박스 없이 실행한다는 점은 같다.
+**결정 (사용자, 2026-12-06)**: 단독 실행 기본은 Claude Code, **명령 전체 허용**(full 조합). Codex와 능력을 맞추는 쪽을 택했다. 위험: Claude가 명령으로 worktree 밖에 쓰는 것을 OS가 막지 못한다. 프롬프트로 금지하고, 개인 환경 격리(4.4절)와 바깥으로 나가는 도구 제외로 통로를 줄인다. 파이프라인의 정해진 검사도 에이전트가 쓴 코드를 샌드박스 없이 실행한다는 점은 같다. 단독 실행은 뒤에 걷어냈고(설계 결정 49), 이 조합은 Claude Code가 구현을 맡을 때 쓴다(`packages/adapters/src/claude.ts`).
 
 ## S11. agy 쓰기 모드 (구현 담당, 2026-12-07)
 
@@ -353,7 +353,7 @@ agy (앱 전용 빈 홈)
 - 권한 방식은 init 이벤트의 `permission_mode`로 확인할 수 있다. 어댑터는 구현일 때 이 값이 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 실패시킨다(Codex rollout 확인과 같은 뜻).
 - 설정 키는 `--settings`에 넣으면 모델을 부르기 전에 검사된다("unknown setting"). `toolPermission` 값은 `always-proceed`, `request-review`, `strict`, `proceed-in-sandbox`.
 
-## 설계에 반영할 것
+## 설계에 반영한 것
 
 1. Claude 호출에 `--setting-sources project,local`을 추가한다(개인 hook과 플러그인 격리).
 2. 대상 저장소의 CLAUDE.md와 AGENTS.md는 앱이 읽어서 프롬프트에 넣는다.

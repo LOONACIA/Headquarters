@@ -309,14 +309,14 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(store.getRun(a.id)?.status).toBe('awaiting_final_approval');
   });
 
-  it('의뢰 여러 건을 한 번에 붙이면 순서대로 접수하고, 첫 의뢰만 시작한다', async () => {
+  it('의뢰 여러 건을 한 번에 붙이면 순서대로 접수하고, 서로 기다리지 않고 함께 시작한다', async () => {
     const { t, store, service } = setup({ concurrency: 3 });
     const project = await addProject(service, t.repo);
     const runs = await service.call('runs.createMany', { projectId: project.id, goals: ['  첫 의뢰 ', '', '둘째 의뢰', '셋째 의뢰'] });
     expect(runs.map((r) => r.goal)).toEqual(['첫 의뢰', '둘째 의뢰', '셋째 의뢰']);
     await service.driver.whenIdle();
     const [a, b, c] = runs.map((r) => store.getRun(r.id));
-    // 서로 기다리지 않는다: 동시 진행 수(1)만큼씩 차례로 설계까지 가고, 모두 같은 base에서 갈라진다
+    // 서로 기다리지 않는다: 동시 진행 수(3) 안에서 함께 설계까지 가고, 모두 같은 base에서 갈라진다
     expect([a?.status, b?.status, c?.status]).toEqual(['awaiting_design_approval', 'awaiting_design_approval', 'awaiting_design_approval']);
     expect(new Set([a?.baseCommit, b?.baseCommit, c?.baseCommit]).size).toBe(1);
     await expect(service.call('runs.createMany', { projectId: project.id, goals: [' ', ''] })).rejects.toThrow(/만들 목표가 없습니다/);

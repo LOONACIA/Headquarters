@@ -213,7 +213,7 @@ export type EscalationAction = (typeof ESCALATION_ACTIONS)[number];
 export type EscalationDecision =
   | { action: 'retry_implement' }
   /**
-   * 지금 단계(나누지 않은 의뢰는 구현 전체)를 처음부터: 앱이 그 단계의 구현을 되돌리는 커밋을 남기고 새 세션에 맡긴다.
+   * 지금 단계(나누지 않은 의뢰는 구현 전체)를 처음부터: 앱이 브랜치를 그 단계의 구현 시작점으로 되감고(그사이 기록은 기록 커밋으로 다시 남김) 새 세션에 맡긴다.
    * 메모는 앞선 시도가 막힌 곳과 함께 구현 담당에게 간다 (2026-12-07 길드장 결정)
    */
   | { action: 'restart_step'; feedback?: string }
@@ -1107,7 +1107,7 @@ export class Engine {
       runDir = this.#newRunDir(project.id, project.repoPath, `${date}-${slug}`);
       git(wt, 'switch', '-q', '-c', branch);
     }
-    // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, Codex는 새 스레드, 코드는 그대로 (설계 3.2절)
+    // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, 구현 담당은 새 세션, 코드는 그대로 (설계 3.2절)
     const respec = run.implAttempt > 0;
     // 단계 (설계 3.3절): 처음이면 단계 1부터. 설계 복귀면 합격한 단계는 그대로 두고 지금 단계부터,
     // 합격한 단계의 기준이 바뀌었으면(길드장이 결재에서 승인함) 바뀐 가장 앞 단계부터
@@ -1183,7 +1183,7 @@ export class Engine {
       const wt = this.#worktree(run);
       if (!mergeInProgress(wt) && !isAncestor(wt, sync.target, 'HEAD')) gitRaw(wt, ['merge', '--no-ff', '--no-edit', sync.target]);
     }
-    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: Codex 자기 스레드(설계 6절). 설계 복귀·처음부터 다시: 새 스레드
+    // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: 구현 담당의 같은 세션(설계 6절). 설계 복귀·처음부터 다시: 새 세션
     const mode = !newAttempt && run.implSessionId ? 'continue' : sync ? 'sync' : input?.kind === 'restart' ? 'restart' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
     const resumeSessionId = (mode === 'continue' || mode === 'retry' || mode === 'sync') && run.implSessionId ? run.implSessionId : undefined;
     const stage = this.#startStage(run, 'implement', attempt, 'implement');
@@ -2677,7 +2677,6 @@ export class Engine {
   }
 
   // ---------- 조회 (CLI·화면용) ----------
-  /** 설계 게이트에 보여 줄 설계 출력 */
   /** 설계 결재에 보여 줄 설계. 2회차부터는 직전 회차 설계도 준다 (무엇이 바뀌었는지 보여 주려고) */
   designForGate(runId: string): { round: number; design: DesignOutput; previous?: DesignOutput; branch: DesignGateBranch; lock?: DesignGateLock } | undefined {
     const run = this.#mustRun(runId);

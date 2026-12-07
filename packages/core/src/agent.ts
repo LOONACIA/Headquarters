@@ -107,7 +107,7 @@ export interface AgentRunRequest {
  * - no_output: 끝났지만 구조화 출력이 없음
  * - limit: 사용 한도
  * - timeout / cancelled / spawn_error: 앱 쪽 사정
- * - sandbox_mismatch: 실제 적용된 샌드박스가 요청과 다름 (Codex rollout으로 확인)
+ * - sandbox_mismatch: 실제 적용된 샌드박스가 요청과 다름 (Codex는 rollout, agy는 init이 알린 도구 권한 방식으로 확인)
  */
 export type AgentOutcome = 'ok' | 'agent_error' | 'no_output' | 'limit' | 'timeout' | 'cancelled' | 'spawn_error' | 'sandbox_mismatch';
 

@@ -137,7 +137,7 @@ export interface Methods {
   'runs.get': { params: { runId: string }; result: RunDetail };
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };
   'runs.create': { params: { projectId: string; goal: string }; result: Run };
-  /** 의뢰 여러 건을 순서대로 붙인다. 같은 거래처라서 앞 의뢰가 끝난 뒤에 차례로 시작한다 */
+  /** 의뢰 여러 건을 순서대로 붙인다. 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름) */
   'runs.createMany': { params: { projectId: string; goals: string[] }; result: Run[] };
   'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
   /** 결재를 기다리는 의뢰 (모든 거래처, 오래 기다린 것부터) */

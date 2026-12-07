@@ -75,7 +75,7 @@ HQ가 띄운 길드원에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그 �
 | `npm test` | 단위·통합 테스트. 느린 테스트(진짜 Chrome)를 넣으려면 `HQ_SLOW=1` |
 | `npm run check:desktop` | 화면 자동 점검: 가짜 길드원으로 등록부터 머지, 사용 한도(여관), 길드장 호출, 앱 재시작까지 (약 2분). `-- --out <폴더>`로 스크린샷 |
 | `npm run check:desktop-live` | 진짜 길드원으로 웹 샘플 의뢰 하나를 화면에서 끝까지 진행 (보통 3분 안팎, 길면 30분, 사용 한도를 씀). `-- --goal "<의뢰>"`, `-- --roles design=codex,implement=claude-code`(고급 칸에서 역할을 바꿔 시험), `-- --fake`(가짜 길드원으로 흐름만) |
-| `npm run check:handoff` | 밖에서 의뢰 넘기기 점검: 실제 앱 백엔드(가짜 길드원)와 `hq submit`/`hq wait`로 앱이 맡기부터 결재·머지까지 (약 20초) |
+| `npm run check:handoff` | 밖에서 의뢰 넘기기 점검: 실제 앱 백엔드(가짜 길드원)와 `hq submit`/`hq wait`로 앱이 맡기부터 결재·머지까지 (빌드 포함 약 30초) |
 | `npm run smoke -- --web` | CLI로 웹 샘플 의뢰 하나를 끝까지 진행 (진짜 에이전트) |
 
 ## 문서
@@ -86,3 +86,7 @@ HQ가 띄운 길드원에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그 �
 - [docs/ui-concept.md](docs/ui-concept.md): 길드 본부 콘셉트
 - [docs/review-decisions.md](docs/review-decisions.md): 사용자 부재 중에 내린 결정 (검토용)
 - [docs/hq-skill.md](docs/hq-skill.md): 다른 에이전트에서 HQ로 의뢰 넘기기 (hq submit/wait, Claude Code 스킬)
+- [docs/trial-saas.md](docs/trial-saas.md): SaaS 시험 운전 (스튜디오 슬롯)
+- [docs/trial-large.md](docs/trial-large.md): 큰 의뢰 시험 (단계로 나누기 전후 비교)
+- [docs/autonomy-notes.md](docs/autonomy-notes.md): 무인 진행 기록 (사용자가 자리를 비운 동안 어떻게 판단했는지)
+- [docs/overnight-2026-12-07.md](docs/overnight-2026-12-07.md): 넷째 밤 기록 (2026-12-06 밤 ~ 12-07 오전)

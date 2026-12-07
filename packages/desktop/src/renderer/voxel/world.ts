@@ -53,7 +53,7 @@ const area = (id: RoomId, hub: [number, number], out: [number, number][] = [[hub
 export const AREAS: Record<RoomId, Area> = {
   // 접수: 카운터 틈
   reception: area('reception', [COUNTER_X, AISLE_Y], []),
-  // 완료 축하: 로비 주점 탁자 (앱에서는 '보물고' 단계)
+  // 완료 축하: 로비 주점 탁자 (방 이름 vault는 저장 기록 호환 때문에 그대로)
   vault: area('vault', [166, 104]),
   office: area('office', [58, AISLE_Y], []),
   strategy: area('strategy', [86, 62]),

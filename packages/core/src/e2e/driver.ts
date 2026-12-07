@@ -51,7 +51,7 @@ export class ChromeE2e implements E2eDriver {
 
   #call<T>(input: RunnerInput, o: E2eCallOptions): Promise<T> {
     if (o.signal?.aborted) return Promise.reject(abortError());
-    // ③ Electron에서는 process.execPath가 Electron이라 ELECTRON_RUN_AS_NODE로 Node처럼 띄운다
+    // 엔진은 시스템 Node에서 돈다. Electron 안에서 불려도 러너가 Node로 뜨게 ELECTRON_RUN_AS_NODE를 붙여 둔다
     const child = spawn(process.execPath, [this.runnerPath], {
       env: cleanEnv(process.env, { ELECTRON_RUN_AS_NODE: '1' }),
       windowsHide: true,

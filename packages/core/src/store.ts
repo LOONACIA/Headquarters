@@ -1,4 +1,4 @@
-// SQLite 저장소 (설계 5.2절). DB 접근은 이 파일 안에만 둔다 (③ Electron에서 better-sqlite3를 다시 빌드해야 하므로).
+// SQLite 저장소 (설계 5.2절). DB 접근은 이 파일 안에만 둔다.
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -163,11 +163,11 @@ export interface Project {
 export interface EscalationInfo {
   /** 넘기기 직전 상태 */
   from: RunStatus;
-  /** stage_error: 같은 단계 오류 반복, checks/verify: 라우팅, merge: 머지 충돌 */
+  /** stage_error: 같은 단계 오류 반복, checks/verify: 라우팅, merge: 머지·PR 실패나 기본 브랜치 합치기 실패(합치기 한도, 남은 충돌 표시 등) */
   kind: 'stage_error' | 'checks' | 'verify' | 'merge';
 }
 
-/** 구현 재시도 때 Codex에게 넘기는 것 (실패한 검사 출력이나 fail/implementation 항목만, 설계 6절) */
+/** 구현 재시도 때 구현 담당에게 넘기는 것 (실패한 검사 출력이나 fail/implementation 항목만, 설계 6절) */
 export type ImplementInput =
   | { kind: 'checks'; checks: CheckVerdict[] }
   | { kind: 'verify'; failures: VerifyResult[] }

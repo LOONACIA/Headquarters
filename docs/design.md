@@ -1,7 +1,7 @@
 # Headquarters 설계 문서
 
-> 상태: 확정 (2026-12-05), 기술 검증 반영
-> 다음 단계: ② 엔진 + 개발용 CLI ([구현 계획](phase2-plan.md)). UI 콘셉트는 [ui-concept.md](ui-concept.md)
+> 상태: 확정 (2026-12-05), 기술 검증 반영. ② 엔진 + 개발용 CLI([구현 계획](phase2-plan.md))와 ③ 데스크톱 앱([구현 계획](phase3-plan.md))을 만들었고, 이 문서는 지금 코드의 동작을 적는다.
+> UI 콘셉트는 [ui-concept.md](ui-concept.md)
 
 ## 1. 목적과 가설
 
@@ -24,14 +24,12 @@ Headquarters는 AI 코딩 에이전트 여러 개에게 역할을 나눠 맡기�
 - 본인 전용, Windows 로컬 데스크톱 앱
 - 종류를 가리지 않는 git 저장소
 - 실행(run) 1건 = 기능 또는 버그 1건이며, 설계 → 구현 → 검증 순서로 처리
-- 한 번에 실행 1개 (나머지는 대기열에서 기다림)
+- 실행 여러 개를 함께 진행 (기본 제한 없음, 길드 설정에서 제한, 11절)
 
 **나중으로 미룸**
 
 - 의뢰 여러 개 사이의 의존(DAG). 데이터 모델도 아직 없다(`goal_id`와 목표 테이블은 만들지 않았다, 2026-12-06 확인). 큰 작업을 **한 의뢰 안에서 단계로 나누는 것**은 [3.3절](#33-단계로-나눈-의뢰-2026-12-06)에 있다.
-- 병렬 실행
 - 다중 사용자, 서버 배포
-- 최종 앱의 비교 모드
 
 ## 3. 파이프라인
 
@@ -58,6 +56,8 @@ Headquarters는 AI 코딩 에이전트 여러 개에게 역할을 나눠 맡기�
      ├─ 스펙 결함 (설계 복귀 < 1) ──▶ ① 다시 설계 → 설계 승인 게이트 다시 거침
      └─ 횟수 소진 ──────────────────▶ 사람에게 넘김 (escalated)
 ```
+
+최종 승인 게이트에서는 고칠 점을 적어 구현으로 돌려보낼 수도 있다(고쳐 오게 하기). 구현 담당이 같은 세션에서 고치고 검사와 검증을 다시 거쳐 돌아온다. 구현 재시도 횟수는 1 늘어난다.
 
 ### 3.1 실행 상태
 
@@ -94,7 +94,7 @@ queued → designing → awaiting_design_approval → implementing → checking
 | 정해진 검사 실패(재시도 소진, 커밋 훅 실패 포함) | 구현 재시도, 처음부터 다시, 재설계, 최종 게이트로, 취소 |
 | 검증 실패(재시도·설계 복귀 소진, blocked만 남음) | 구현 재시도, 처음부터 다시, 재검증, 재설계, 최종 게이트로, 취소 |
 | 단계 오류 반복 | 같은 단계 다시, 재설계(설계를 승인한 뒤라면), 취소. 준비(작업 사본 만들기) 실패도 여기: 같은 단계 다시는 접수 상태로 돌아가 준비부터 |
-| 머지 실패(충돌) | 같은 단계 다시(머지 재시도), 취소 |
+| 머지 실패(충돌, PR 만들기 실패) | 같은 단계 다시(머지 재시도), 최종 게이트로, 취소 |
 
 - **재설계와 처음부터 다시에 메모를 붙일 수 있다.** 재설계 메모는 설계 게이트의 수정 요청처럼 설계자에게 가고 spec에 반영된다. 구현 재시도에는 메모를 받지 않는다. 구현 에이전트에게는 산출물(실패한 검사 출력, fail 항목)만 넘긴다는 원칙(6절) 때문이다. 처음부터 다시는 앞선 시도의 코드가 없어지므로, 막힌 곳(실패한 검사 이름과 새 실패, fail 항목과 이유)과 길드장 메모를 함께 넘긴다(2026-12-07 길드장 결정).
 - **처음부터 다시**(2026-12-07 길드장 결정): 지금 단계(나누지 않은 의뢰는 구현 전체)의 구현을 되감고 새 세션에 맡긴다.
@@ -186,7 +186,7 @@ queued → designing → awaiting_design_approval → implementing → checking
 2. **비교 실험(13절) 걷어내기** (결정 49)
     - **끝남**: 단독 실행, `hq experiment`, 견본 스크립트를 지웠다. 의뢰 한 건의 지표(`runMetrics`)는 장부가 쓰므로 `core/src/metrics.ts`로 옮겨 남겼다.
 3. **단계 구현**: 시험 결과와 상관없이 만든다. 그 뒤 같은 main에 같은 목표를 다시 맡겨 전후를 비교한다.
-   - **끝남** (브랜치 `feat/run-steps`, [review-decisions.md](review-decisions.md) S3). 전후 비교([trial-large.md](trial-large.md) 끝): 설계 담당이 스스로 3단계로 나눴다. 단계마다 감정 diff는 한도의 36~49%였고, 전체 diff(132KB)는 나누지 않았으면 한도를 넘었다. 모든 단계가 첫 감정에서 합격했다. 대신 설계 승인부터 최종 결재까지 1.75배 걸렸다.
+   - **끝남** (main에 넣음, [review-decisions.md](review-decisions.md) S3). 전후 비교([trial-large.md](trial-large.md) 끝): 설계 담당이 스스로 3단계로 나눴다. 단계마다 감정 diff는 한도의 36~49%였고, 전체 diff(132KB)는 나누지 않았으면 한도를 넘었다. 모든 단계가 첫 감정에서 합격했다. 대신 설계 승인부터 최종 결재까지 1.75배 걸렸다.
 
 ## 4. 역할과 어댑터
 
@@ -200,8 +200,10 @@ queued → designing → awaiting_design_approval → implementing → checking
 ```ts
 interface AgentAdapter {
   id: string;                                   // 'claude-code' | 'codex' | 'antigravity' | ...
-  checkReady(): Promise<ReadyStatus>;           // 설치 여부, 버전, 격리 점검
+  displayName: string;
+  checkReady(): Promise<ReadyStatus>;           // 설치 여부, 버전 (Codex는 샌드박스 점검도)
   run(req: AgentRunRequest): AgentRunHandle;
+  readUsage?(): Promise<SubscriptionUsage>;     // 구독 사용량 (토큰을 쓰지 않는 조회)
 }
 
 interface AgentRunHandle {
@@ -217,10 +219,11 @@ interface AgentRunRequest {
   prompt: string;
   outputSchema?: object;                        // 구조화 출력 스키마
   access: 'read-only' | 'workspace-write';
-  resumeSessionId?: string;                     // Codex 스레드 이어 가기, agy 대화 이어 가기
+  resumeSessionId?: string;                     // Codex 스레드, agy 대화, Claude 세션 이어 가기
   model?: string;                               // 지정하지 않으면 CLI 기본 모델 (agy는 필수)
   isolation: { userSkills: boolean; userConfig: boolean };  // 4.4절
   logDir: string;                               // 원본 JSONL, stderr, 스키마 파일 저장 위치
+  logName?: string;                             // 로그 파일 이름 앞부분 (기본은 에이전트 ID)
   timeoutMs: number;
   signal?: AbortSignal;
 }
@@ -237,7 +240,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
   | { type: 'warning' | 'error'; message: string };
 ```
 
-결과의 `outcome`은 `ok`, `agent_error`, `no_output`(구조화 출력 없음), `limit`, `timeout`, `cancelled`, `spawn_error`, `sandbox_mismatch`(Codex rollout으로 확인한 샌드박스가 요청과 다름) 중 하나다. 스키마 검증은 엔진이 한다.
+결과의 `outcome`은 `ok`, `agent_error`, `no_output`(구조화 출력 없음), `limit`, `timeout`, `cancelled`, `spawn_error`, `sandbox_mismatch`(실제 적용된 샌드박스가 요청과 다름. Codex는 rollout, agy는 init이 알린 도구 권한 방식으로 확인) 중 하나다. 스키마 검증은 엔진이 한다.
 
 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. 기본값은 1절 표와 같다.
 
@@ -250,8 +253,8 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 역할 | 명령 |
 |---|---|
 | 설계 | `claude -p --output-format stream-json --verbose --permission-prompts none --strict-mcp-config --setting-sources project,local --json-schema '<schema>' --tools Read,Grep,Glob` (cwd = worktree, 프롬프트는 stdin, 가변 인자 `--tools`는 맨 끝) |
-| 구현 | `node <codex.js> exec --json -C <worktree> -s workspace-write -c sandbox_workspace_write.network_access=true -c windows.sandbox="elevated" <격리> --output-schema <file> -o <file> -` (프롬프트는 stdin) |
-| 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true -c windows.sandbox="elevated" <격리> --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않고 read-only로 돌아가므로 `-c`로 매번 다시 넘긴다.** |
+| 구현 | `node <codex.js> exec --json -C <worktree> <권한 프로필> -c windows.sandbox="<모드>" <격리> --output-schema <file> -o <file> -` (프롬프트는 stdin) |
+| 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json <권한 프로필> -c windows.sandbox="<모드>" <격리> --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않으므로 권한 프로필과 `windows.sandbox`를 매번 다시 넘긴다.** |
 | 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 | 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
@@ -264,8 +267,11 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 - agy에게 구현을 맡기면(결정 50, S11) 파일 도구는 `accept-edits`라 작업 폴더 안 편집만 자동 승인되고, 명령은 터미널 샌드박스 안에서만 돈다(작업 폴더와 TEMP에만 쓰고 **네트워크 없음**). 작업 폴더 밖을 읽거나 쓰려 하면 headless라 승인이 거부되고 **실행이 그 자리에서 끝난다**(구조화 출력 없음 → 단계 오류). 거래처 저장소의 `.git`은 작업 사본의 git 명령이 쓰도록 읽기만 연다. 어댑터는 init의 `permission_mode`가 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 처리한다. 옵션 없이 띄우면(`request-review`) 파일 도구가 작업 폴더 밖과 거래처 저장소 원본까지 고쳤다.
 - `--setting-sources project,local`은 사용자 개인 hook과 플러그인을 빼면서 구독 인증은 유지한다. `--bare`는 OAuth를 읽지 않아서 쓸 수 없다.
 - Codex `<격리>`와 agy 앱 전용 홈은 4.4절을 따른다.
-- **Codex에 `-c windows.sandbox="elevated"`를 반드시 넘긴다.** 이 값은 원래 사용자 `config.toml`에 있어서, `--ignore-user-config`로 빼면 `-s workspace-write`를 줘도 read-only로 떨어지고 모든 명령이 "blocked by policy"로 막힌다. 그런데도 종료 코드는 0이다(S9-B).
-- Codex는 실제로 적용된 모델과 샌드박스를 이벤트로 알려 주지 않는다. 앱은 rollout 파일(`$CODEX_HOME/sessions/**/rollout-*-<thread_id>.jsonl`)의 `turn_context`에서 `model`과 `sandbox_policy.type`을 읽어 기록하고, 샌드박스가 기대와 다르면 실패로 처리한다.
+- Codex `<권한 프로필>`은 `-c default_permissions="headquarters"`와 그 프로필 정의(`permissions.headquarters.*`)다. 구현은 작업 폴더와 임시 폴더에 쓰고 네트워크를 켜며, 작업 폴더의 `.git`·`.headquarters`·`.agents`·`.codex`는 읽기만 한다. 비밀 경로(`~/.codex/auth.json`, `~/.ssh`, `~/.aws`, `.npmrc` 등)는 읽지 못하게 막는다(unelevated에서는 막지 못함).
+- **Codex에 `-c windows.sandbox="<모드>"`를 반드시 넘긴다.** 이 값은 원래 사용자 `config.toml`에 있어서, `--ignore-user-config`로 빼면 read-only로 떨어지고 모든 명령이 "blocked by policy"로 막힌다. 그런데도 종료 코드는 0이다(S9-B).
+  - 모드는 앱이 고른다. 길드 설정의 Codex 샌드박스가 자동(기본)이면 점검 명령을 돌려 `mxc`(Windows 11 24H2 이상, 관리자 승인 없음) → `elevated`(관리자 승인으로 설치한 별도 계정, 설치했을 때만 점검) 순서로 되는 것을 쓴다. `unelevated`(같은 사용자 권한, 격리가 약함)는 직접 고를 때만 쓴다.
+  - 쓸 수 있는 모드가 없으면 Codex 길드원 점검이 실패하고 할 일을 알려 준다. `mxc`에서는 그 샌드박스의 제약(dotnet 빌드에 `-m:1`, Store판 Python 안 됨 등)을 `developer_instructions`로 함께 알린다.
+- Codex는 실제로 적용된 모델과 샌드박스를 이벤트로 알려 주지 않는다. 앱은 rollout 파일(`$CODEX_HOME/sessions/**/rollout-*-<thread_id>.jsonl`)의 `turn_context`에서 `model`, `sandbox_policy.type`, 권한 프로필 이름, 막힌 경로를 읽어 기록하고, 샌드박스·프로필·비밀 경로 막기가 기대와 다르면 실패(`sandbox_mismatch`)로 처리한다.
 
 ### 4.3 세 어댑터 공통 규칙
 
@@ -300,12 +306,12 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 - Codex에 `USERPROFILE`을 바꿔 주기. Windows API로 홈 폴더를 찾아서 효과가 없다.
 - agy `--disable-slash-commands`. 스킬 목록은 그대로 남는다.
 
-**설정에서 조정**: 앱 설정에서 에이전트마다 아래 두 가지를 켤 수 있다. 기본값은 둘 다 꺼짐(전부 격리)이다.
-- 사용자 스킬 사용
-- 사용자 설정·플러그인·MCP 사용
+**설정에서 조정**: 프로젝트 설정의 `isolation`에서 에이전트마다 아래 두 가지를 켤 수 있다(`hq project edit`로 고친다. 데스크톱 앱 화면에는 이 칸이 없다). 기본값은 둘 다 꺼짐(전부 격리)이다.
+- 사용자 스킬 사용 (`userSkills`)
+- 사용자 설정·플러그인·MCP 사용 (`userConfig`)
 
-에이전트에 따라 두 항목을 따로 나눌 수 없는 경우가 있다. 이때 UI는 두 항목을 함께 켜고 끄며 그 이유를 보여 준다.
-- Claude: 둘 중 하나라도 켜면 `--setting-sources user,project,local`
+에이전트에 따라 두 항목을 따로 나눌 수 없는 경우가 있다.
+- Claude: 둘 중 하나라도 켜면 `--setting-sources user,project,local`. `userConfig`를 켜면 `--strict-mcp-config`도 뺀다
 - Codex: 두 항목을 따로 적용할 수 있다. 사용자 설정을 켜도 `windows.sandbox`와 샌드박스 옵션은 앱이 계속 넘긴다.
 - agy: 둘 중 하나라도 켜면 실제 사용자 홈을 쓴다.
 
@@ -360,7 +366,7 @@ run 폴더 이름은 `.headquarters/runs/<YYYYMMDD>-<slug>`이고, `<slug>`는 �
 
 ### 5.2 앱 데이터 폴더 (`%APPDATA%\Headquarters\`)
 
-- `hq.db` (SQLite): projects, goals, runs, stages, attempts, events, metrics
+- `hq.db` (SQLite): projects, runs, stages, attempts, events, decisions, check_baselines, settings
 - `runs/<run-id>/`: 에이전트 원본 로그, 정해진 검사 출력, 스크린샷과 녹화, 보낸 프롬프트 사본
 - `worktrees/<project>/<run-id>/`: 실행별 worktree
 - `agent-home/agy/`: agy 전용 홈 폴더 (4.4절). agy 대화 기록과 녹화가 여기 쌓인다.
@@ -446,7 +452,7 @@ run 폴더 이름은 `.headquarters/runs/<YYYYMMDD>-<slug>`이고, `<slug>`는 �
 | 받는 쪽 | 받는 것 | 받지 않는 것 |
 |---|---|---|
 | 설계 (Claude) | 목표, 저장소(읽기), 게이트에서 받은 답변과 수정 요청. 다시 설계할 때는 직전 spec과 기준, report의 스펙 결함 항목(기준 ID와 이유), 사람에게 넘긴 실행에서 고른 재설계의 메모도 받음. | 구현·검증 에이전트의 대화 |
-| 구현 (Codex) | spec.md, acceptance.json, 기준선에서 이미 실패하던 항목. 재시도할 때는 실패한 검사의 새 실패 항목과 출력 끝부분, 또는 report의 fail/implementation 항목(이유와 근거)만 받음. | Claude의 설계 대화, report 전체, blocked 항목 |
+| 구현 (Codex) | spec.md, acceptance.json, 기준선에서 이미 실패하던 항목. 재시도할 때는 실패한 검사의 새 실패 항목과 출력 끝부분, 또는 report의 fail/implementation 항목(이유와 근거)만 받음. 그 밖에는 최종 게이트에서 사람이 적은 고칠 점, "처음부터 다시"의 막힌 곳과 메모(3.2절), 머지 전에 기본 브랜치를 합치다 충돌한 파일(9절)을 받음. | Claude의 설계 대화, report 전체, blocked 항목 |
 | 검증 (Antigravity) | spec.md, acceptance.json, base..HEAD diff, 정해진 검사 결과(기준선 실패만 남은 검사는 그렇게 표시). blocked 재검증 때는 직전 회차의 blocked 기준과 이유. | Codex의 대화와 추론, 이전 회차의 report 전체 |
 
 - 구현을 재시도할 때 Codex는 **자기** 이전 세션을 이어서(resume) 진행한다. 설계 복귀 뒤에는 새 스레드로 시작하고, 이전 구현은 worktree에 남아 있다고 알려 준다.
@@ -456,7 +462,10 @@ run 폴더 이름은 `.headquarters/runs/<YYYYMMDD>-<slug>`이고, `<slug>`는 �
 
 ### 7.1 정해진 검사 (앱이 직접 실행)
 
-- 프로젝트를 등록할 때 Claude가 저장소를 분석해 **설치 명령(`setupCommand`, 예: `npm ci`)**과 build, test, lint, typecheck 명령을 제안한다. 사람이 고쳐서 확정하면 프로젝트 설정에 저장한다. worktree에는 의존성이 없으므로 앱이 첫 구현 직전에 설치 명령을 먼저 실행한다(설계는 읽기만 하므로 의존성이 필요 없다). 설치가 만든 추적되지 않는 경로(예: `node_modules/`)는 앱 커밋에서 뺀다.
+- 프로젝트를 등록할 때 **설치 명령(`setupCommand`, 예: `npm ci`)**과 검사 명령(build, test, lint, typecheck 등)을 정한다. 사람이 고쳐서 확정하면 프로젝트 설정에 저장한다.
+  - 데스크톱 앱은 폴더를 고르면 저장소 파일(package.json, 잠금 파일, .sln, Cargo.toml 등)만 보고 바로 채운다(에이전트를 부르지 않음). 더 정확히 하려면 Claude에게 제안을 받는다(저장소를 읽기만 함). 데스크톱 앱 실행 명령은 Claude 제안으로만 채운다.
+  - 개발용 CLI `hq project add`는 설정 옵션을 주지 않으면 Claude 제안을 받는다.
+- worktree에는 의존성이 없으므로 앱이 첫 구현 직전에 설치 명령을 먼저 실행한다(설계는 읽기만 하므로 의존성이 필요 없다). 설치가 만든 추적되지 않는 경로(예: `node_modules/`)는 앱 커밋에서 뺀다.
 - 첫 구현 직전에 base 커밋에서 검사를 한 번 돌려 **기준선**을 남긴다. 같은 base 커밋과 같은 검사 설정이면 결과를 재사용한다. 기준선에 없던 새 실패만 결함으로 본다.
   - 기준선이 통과면 종료 코드만 본다.
   - 기준선이 실패면 실패 줄을 정규화(줄·열 번호 제거)해서 새로 생긴 것만 결함으로 본다. 출력을 해석하지 못하면 경고만 한다.
@@ -469,7 +478,7 @@ run 폴더 이름은 `.headquarters/runs/<YYYYMMDD>-<slug>`이고, `<slug>`는 �
 
 agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로세스를 띄울 때마다 Chrome "허용" 클릭이 필요해 사람 없이 돌릴 수 없었다(S4). 그래서 E2E는 **검증자가 테스트를 쓰고 앱이 실행하는 방식**으로 한다(S4-P).
 
-1. **개발 서버**: `verify: "e2e"` 기준이 있으면 앱이 worktree에서 개발 서버를 띄우고, 준비 확인 URL이 응답할 때까지 기다린다. 명령과 URL은 프로젝트 등록 때 Claude가 제안하고 사람이 확정한다(7.1과 같은 방식).
+1. **개발 서버**: `verify: "e2e"` 기준이 있으면 앱이 worktree에서 개발 서버를 띄우고, 준비 확인 URL이 응답할 때까지 기다린다. 명령과 URL은 프로젝트 등록 때 정한다(7.1과 같은 방식).
 2. **DOM 스냅샷**: 앱이 Playwright로 첫 화면을 열어 DOM을 뜬다. 검증자는 URL·브라우저 도구를 믿을 수 없기 때문이다.
 3. **테스트 작성**: 검증자가 spec, 기준, diff, 정해진 검사 결과, DOM 스냅샷을 받는다. 모든 기준을 리뷰하고, e2e 기준마다 Playwright 테스트 본문(`async function (page, assert)`)을 구조화 출력으로 낸다.
 4. **테스트 실행**: 앱이 **별도 Node 프로세스**에서 `playwright-core`와 설치된 Chrome(headless)으로 실행한다. 테스트마다 새 컨텍스트, 시간 제한, 실행 후 스크린샷, 콘솔 에러를 수집한다. 스크린샷과 테스트 코드는 앱 데이터 폴더(`runs/<run-id>/e2e/`)에 저장한다.
@@ -479,7 +488,7 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 - **개발 서버**: 프로젝트 설정 `devServer {command, url}`. 띄우기 전에 그 포트에 누가 이미 듣고 있으면 띄우지 않고 인프라 오류로 처리한다(사용자가 원래 체크아웃에서 띄운 서버를 검증하는 사고를 막음). `url`이 HTTP로 응답하면 준비된 것으로 보고(`timeouts.devServerSec`, 기본 120초), 테스트 실행이 끝나면 판정 전에 프로세스 트리째 끄고 포트가 닫힐 때까지 기다린다. 다음 검증 회차에는 새로 띄운다. 환경 변수 `BROWSER=none`.
 - **인프라 오류**: 개발 서버가 뜨지 않음, 포트 사용 중, DOM 스냅샷·러너 실패는 같은 검증 회차를 1회 자동으로 다시 하고, 또 실패하면 사람에게 넘긴다(재시도 횟수 차감 없음). 사람은 원인을 치운 뒤 "같은 단계 다시"를 고른다.
 - **DOM 스냅샷**: 스크립트·스타일 본문과 SVG 내용을 비운 DOM, 최대 30,000자. `load` 뒤 네트워크가 잠잠해질 때까지 최대 3초 기다린다(SPA 대비).
-- **러너**: 앱 프로세스 밖의 Node 자식 프로세스(③ Electron에서는 `ELECTRON_RUN_AS_NODE=1`). 테스트 코드는 `vm` 컨텍스트에서 `page`, `assert`, 타이머, `console.log`만 보이게 실행한다(`process`, `require`, `import()` 없음). 보안 경계는 아니고 실수를 막는 장치다. 테스트 하나의 시간 제한은 `timeouts.e2eTestSec`(기본 30초), 테스트마다 새 브라우저 컨텍스트(ko-KR, 1280×800)와 전체 화면 스크린샷.
+- **러너**: 엔진 프로세스 밖의 Node 자식 프로세스. 테스트 코드는 `vm` 컨텍스트에서 `page`, `assert`, 타이머, `console.log`만 보이게 실행한다(`process`, `require`, `import()` 없음). 보안 경계는 아니고 실수를 막는 장치다. 테스트 하나의 시간 제한은 `timeouts.e2eTestSec`(기본 30초), 테스트마다 새 브라우저 컨텍스트(ko-KR, 1280×800)와 전체 화면 스크린샷.
 - **테스트 고르기**: e2e 기준 ID로 온 테스트만, 기준마다 첫 테스트만 실행한다. 테스트가 없는 e2e 기준은 판정 단계에 알려 주고 blocked가 되게 한다.
 - **판정 대화**: 작성 단계에서 대화 ID를 받지 못했으면 판정은 맥락(명세, diff, 테스트 코드, 검토 메모)을 다시 넣어 새 대화로 묻는다.
 - **리뷰 기준**: 작성 단계에서 e2e가 아닌 기준도 검토 메모(`review`)로 남기고, 판정 단계에서 모든 기준을 함께 판정한다.
@@ -504,6 +513,7 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 - 브랜치 이름은 `[접두사/][YYYYMMDD-]<slug>`. 접두사는 AI 추천(설계 담당이 feat·fix·docs… 가운데 고름, 저장소에서 쓰는 접두사가 있으면 그 관례), 사용자 이름(gh 로그인 또는 영어 git user.name), 직접 입력, 없음 가운데 하나이고 날짜는 따로 켠다. 기본은 AI 추천, 날짜 없음. 길드 설정이 기본이고 거래처마다 따로 정할 수 있다. 접수할 때 규칙을 의뢰에 적어 두므로 나중에 설정을 바꿔도 진행 중인 의뢰는 그대로다. 저장소에 같은 이름(로컬·원격, 대소문자 무시)이 있으면 끝에 `-2`…를 붙인다. 이 기능 전의 의뢰는 `hq/<YYYYMMDD>-<slug>`를 쓴다.
 - 완료 처리는 프로젝트별 기본값을 따르고, 최종 게이트에서 바꿀 수 있다.
   - **로컬 머지**: 기본 브랜치에 `--no-ff`로 머지해서 spec과 report 커밋 이력을 남긴다. 푸시는 사람이 한다. 사용자의 실제 체크아웃이 기본 브랜치이고 깨끗할 때만 머지하고, 아니면 이유를 보여 주고 최종 게이트에 머문다. 충돌이 나면 `merge --abort` 후 사람에게 넘긴다.
+    - 의뢰를 시작한 뒤 기본 브랜치가 앞으로 갔으면, 머지하기 전에 기본 브랜치를 작업 사본에 먼저 합친다. 충돌 없이 합쳐지면 검사만 다시 돌리고 통과하면 머지한다. 충돌하면 구현 담당이 같은 세션에서 풀고, 검사와 검증을 다시 거쳐 최종 게이트로 돌아온다. 기본 브랜치가 계속 앞으로 가서 3번 합쳐도 머지하지 못하면 사람에게 넘긴다.
   - **PR**: 브랜치를 푸시하고 `gh pr create`를 실행한다. 원격 저장소가 있는 프로젝트에서만 쓸 수 있다.
     - 원격은 `origin`이다. 원격이 없거나, 작업을 시작한 커밋(base)이 `origin/<기본 브랜치>`에 없으면(사용자가 아직 push하지 않은 커밋이 PR에 섞임) 이유를 보여 주고 최종 게이트에 머문다. 확인 전에 `git fetch`로 원격 기본 브랜치를 받는다.
     - 사용자의 체크아웃은 건드리지 않는다(브랜치 ref를 그대로 push). 원격이 GitHub이면 `gh`에 `--repo owner/name`을 넘겨 원격이 여럿이어도 묻지 않게 한다.
@@ -518,13 +528,13 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 | 단계 | 권한 |
 |---|---|
 | 설계 | 읽기 전용 (읽기 도구만, 권한 요청은 자동 거부) |
-| 구현 | worktree 안에서만 쓰기와 명령 실행, 네트워크 허용. `%TEMP%` 쓰기는 빌드 도구 때문에 허용(Codex 기본 동작). |
+| 구현 | worktree 안에서만 쓰기와 명령 실행, 네트워크 허용. `%TEMP%` 쓰기는 빌드 도구 때문에 허용(Codex 기본 동작). Claude·Antigravity에게 맡길 때는 4.2절 |
 | 검증 | 읽기 전용 (+ 앱의 사후 확인) |
 
-- 각 CLI에 이미 로그인된 구독을 그대로 쓴다. 실행 전에 세 CLI의 로그인 상태를 확인한다(확인 명령은 기술 검증에서 확정).
+- 각 CLI에 이미 로그인된 구독을 그대로 쓴다. `hq doctor`와 앱의 길드원 상태 창은 세 CLI의 설치와 버전(Codex는 샌드박스도)을 확인한다. 로그인 상태는 실행 전에 따로 확인하지 않는다.
 - **정책 메모**
   - Claude: 본인 구독으로 공식 바이너리를 그대로 호출하는 것은 허용 범위다. Agent SDK는 API 키를 권하므로 쓰지 않는다.
-  - Antigravity: 약관 §6이 다른 도구에서 headless로 호출하는 것을 허용한다(2026-12-01경 개정). OAuth 토큰을 직접 쓰는 것은 금지다. S1에서 다시 확인한다.
+  - Antigravity: 약관 §6이 다른 도구에서 headless로 호출하는 것을 허용한다(2026-12-01경 개정). OAuth 토큰을 직접 쓰는 것은 금지다. S1에서 다시 확인했다(2026-12-05, [spikes/RESULTS.md](../spikes/RESULTS.md)).
 
 ## 11. 운영
 
@@ -532,7 +542,7 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 - **실행 소유권(lease)**: 실행 하나는 한 프로세스만 진행한다. 진행하는 프로세스가 `owner_pid`와 5초마다 heartbeat를 남기고, 다른 프로세스는 그 pid가 살아 있고 heartbeat가 30초 안이면 진행하지 않는다.
 - **중단과 재개**: 프로세스가 죽으면 다음 `advance`가 `running`으로 남은 단계를 `interrupted`로 바꾸고, 남은 에이전트 프로세스(실행 파일 이름이 맞을 때만)를 종료한 뒤 같은 회차를 다시 실행한다. 구현은 `started` 이벤트에서 저장한 세션 ID로 Codex 세션을 이어 가고, "이전 작업이 중단되었다"는 프롬프트로 남은 작업을 마무리시킨다.
 - **단계 오류**: 에이전트 오류, 출력 없음, 스키마 불일치, 시간 초과, 설치 실패는 같은 단계를 1회 자동으로 다시 하고, 또 실패하면 사람에게 넘긴다. 재시도 횟수(`impl_retries`)는 차감하지 않는다.
-- **타임아웃**: 단계마다 둔다. 프로젝트별로 설정하고, 기본값은 기술 검증에서 실제 소요 시간을 보고 정한다.
+- **타임아웃**: 단계마다 둔다. 프로젝트별로 설정한다(`timeouts`). 기본값은 설계 15분, 구현 45분, 검증 20분, 정해진 검사 15분, 설치 15분, 개발 서버 준비 120초, E2E 테스트 하나 30초, 데스크톱 앱 창 60초다.
 - **취소**: 언제든 할 수 있다. 자식 프로세스 트리 전체를 종료한다.
   - 진행 중인 프로세스가 없으면(게이트, 일시정지, 중단) 그 자리에서 취소한다. 있으면 실행에 취소 요청(`cancel_requested_at`)을 남기고, 진행 중인 프로세스가 1초마다 확인해 에이전트·검사·개발 서버를 멈춘 뒤 취소한다. 요청을 처리하기 전에 그 프로세스가 죽으면 다음에 이어 갈 때 취소한다.
   - 취소하면 worktree를 정리하고 브랜치는 남긴다. 개발용 CLI는 `hq cancel [실행 ID]`이고, 게이트에서 답을 기다리던 `hq run`은 상태가 바뀐 것을 보고 묻기를 그만둔다.
@@ -540,14 +550,14 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
   - Claude: `rate_limit_event.rate_limit_info`에 `status`, `resetsAt`(Unix 초), 5시간·7일 창별 `utilization`이 온다.
   - Codex: 한도 신호가 `error`나 `turn.failed`의 메시지 텍스트로만 온다고 알려져 있다("Try again at …"). 텍스트로 감지하고 시각을 파싱한다(미관찰, S7).
   - 재개 시각이 이미 지났으면 모르는 것으로 본다(곧바로 다시 막히는 되풀이를 막음). 자동 재개는 재개 시각에서 5초 더 기다린 뒤 한다. 사용 한도는 단계 오류로 세지 않는다.
-- **Windows 알림**: 게이트 대기, 사용 한도 일시정지, 완료, 사람에게 넘길 때 보낸다.
+- **Windows 알림**: 게이트 대기(사람에게 넘길 때 포함), 완료, 실패 때 보낸다. 앱 창을 보고 있을 때는 보내지 않는다. 사용 한도 일시정지와 취소는 알리지 않는다.
 - **기록**: 단계별 결과, 재시도 횟수, 소요 시간, 토큰과 비용(제공되는 경우), 사람 개입 횟수, 무결성 위반
 
 ## 12. 기술 스택과 구조
 
-- Electron + TypeScript + React (③)
+- Electron + TypeScript (③). 화면은 프레임워크 없는 DOM과 캔버스, 엔진은 시스템 Node에서 도는 서비스 서버 프로세스(결정 45)
 - TypeScript 7(strict, ESM, NodeNext), `tsc -b`, vitest, zod(스키마 → JSON Schema)
-- SQLite (better-sqlite3). Electron에서는 `@electron/rebuild`로 다시 빌드해야 하므로 DB 접근은 `core/store` 안에만 둔다.
+- SQLite (better-sqlite3). DB 접근은 `core/src/store.ts` 안에만 둔다. 엔진이 Electron이 아니라 시스템 Node에서 돌아서 Electron용으로 다시 빌드하지 않는다.
 - Node `child_process`로 CLI 실행
 - E2E 실행: `playwright-core` + 설치된 Chrome (`channel: 'chrome'`, 브라우저를 따로 내려받지 않음)
 - npm workspaces 기반 monorepo
@@ -576,7 +586,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 
 ## 13. 가설 검증 (개발 단계 ②, 끝남)
 
-비교 실험 기능(단독 실행, `hq experiment`)은 2026-12-06에 걷어냈다(결정 49). 여기에는 방법과 결과만 남긴다. 자세한 기록은 [phase2-plan.md](phase2-plan.md)의 M6·M7과 [review-decisions.md](review-decisions.md) D1~D9에 있다.
+비교 실험 기능(단독 실행, `hq experiment`)은 2026-12-06에 걷어냈다(결정 49). 여기에는 방법과 결과만 남긴다. 결정은 [review-decisions.md](review-decisions.md) 결정 표의 D1~D9, M7 실행 결과는 [phase2-plan.md](phase2-plan.md)의 M7에 있고, 그 밖의 자세한 기록은 git 기록에 있다.
 
 - **방법**
   - 같은 목표를 파이프라인과 단독 실행으로 각각 돌렸다. 단독 실행은 에이전트 하나(Claude Code)가 원래 목표만 받아 혼자 끝까지 처리했다.
@@ -591,7 +601,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 
 - **읽는 법**
   - 두 번 모두 파이프라인은 기준을 전부 통과했고, 단독 실행은 두 개씩 놓쳤다.
-  - 단독 실행이 놓친 기준은 모두 목표에 없고 설계에서 정한 세부였다(반환값 규칙, 특정 테스트, 출력 형식, 도움말 줄). 승인된 기준으로 채점하면 단독 실행은 설계 세부에서 불리하다(D9).
+  - 단독 실행이 놓친 기준은 모두 목표에 없고 설계에서 정한 세부였다(반환값 규칙, 특정 테스트, 출력 형식, 도움말 줄). 승인된 기준으로 채점하면 단독 실행은 설계 세부에서 불리하다.
   - 그래서 이 결과는 "목표를 더 잘 이룬다"보다 "설계에서 정한 것을 빠짐없이 지킨다"를 보여 준다. 표본이 2건이라 가설을 확정하지는 않았다.
 - **남긴 것**
   - 의뢰 한 건의 지표(기준 통과율, 재시도, 대기를 뺀 시간, 에이전트별 비용, 사람 개입)는 `core/src/metrics.ts`의 `runMetrics`가 계산하고 장부가 쓴다.
@@ -602,7 +612,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 
 1. **기술 검증** (`spikes/`): 세 CLI의 무인 실행, 구조화 출력, 권한, agy 브라우저 검증을 확인한다. (완료)
 2. **엔진 + 개발용 CLI**: 실제 저장소로 파이프라인을 끝까지 돌리고, 비교 실험으로 가설을 검증한다(끝남, 비교 실험은 걷어냄). 마일스톤 M0~M7은 [phase2-plan.md](phase2-plan.md). 게이트는 터미널에서 묻는다.
-3. **Electron UI (길드 본부)**: 프로젝트 등록, 게이트(열린 질문 답변, 승인), 진행 모니터링, diff·스크린샷·리포트 보기. 콘셉트는 [ui-concept.md](ui-concept.md). 엔진은 ②에서 화면용 이벤트를 미리 발행한다.
+3. **Electron UI (길드 본부)**: 프로젝트 등록, 게이트(열린 질문 답변, 승인), 진행 모니터링, diff·스크린샷·리포트 보기(끝남, U0~U4는 [phase3-plan.md](phase3-plan.md)). 콘셉트는 [ui-concept.md](ui-concept.md). 엔진은 ②에서 화면용 이벤트를 미리 발행했다.
 
 ## 15. 기술 검증 계획 (①)
 
@@ -611,7 +621,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | S1 | agy 설치, 로그인, 약관 | 사용자가 설치하고 Google 로그인 → `agy -p "hello" --output-format json` | 구독 로그인으로 무인 실행 성공. 약관 §6 다시 확인. |
 | S2 | Claude 설계 단계 | 샘플 저장소에서 `claude -p` + `--json-schema` + 읽기 도구만 허용 | 스키마에 맞는 출력이 나옴. 파일 변경 없음. 구독으로 실행됨. |
 | S3 | Codex 구현 단계 | `codex exec --json -C … -s workspace-write` + 네트워크 허용 설정 + `--output-schema`. `exec resume`가 같은 샌드박스와 작업 폴더를 유지하는지 확인. | worktree 밖 쓰기가 막힘. 패키지 설치 성공. 재개한 세션이 같은 설정으로 동작. |
-| S4 | agy 무인 브라우저 검증 | 샘플 웹앱의 dev 서버를 띄우고 `agy -p`로 E2E 확인을 요청 | 사람 클릭 없이 스크린샷 확보 → 7.2 (a) 채택. 안 되면 (b). |
+| S4 | agy 무인 브라우저 검증 | 샘플 웹앱의 dev 서버를 띄우고 `agy -p`로 E2E 확인을 요청 | 사람 클릭 없이 스크린샷 확보. 안 되면 다른 E2E 방식 (결과: 안 되어 7.2절의 Playwright 방식, S4-P) |
 | S5 | agy 읽기 전용 | 권한 모드(`--mode plan` 등)에서 파일 수정을 유도 | 수정이 막힘. 막히지 않으면 최소한 앱의 사후 확인으로 잡힘. |
 | S6 | 이벤트 정규화 | 세 CLI의 stream-json/JSONL 출력 샘플 수집 | 세션 ID, 결과, 사용량, 권한 거부 이벤트를 식별할 수 있음 |
 | S7 | 사용 한도 신호 | 각 CLI가 한도에 걸렸을 때 내는 에러와 이벤트 형태를 문서와 이슈로 조사, 가능하면 직접 관찰 | 감지 규칙을 만들 수 있고, 리셋 시각을 뽑을 수 있는지 알게 됨 |
@@ -629,7 +639,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | agy 브라우저는 실행마다 Chrome 허용 클릭이 필요함 (S4에서 확인) | Playwright 방식으로 대체함 (S4-P) |
 | 검증자가 쓴 테스트 코드를 실행함 | 앱과 분리된 자식 프로세스에서 시간 제한을 두고 실행. 대상은 로컬 개발 서버뿐 |
 | 사용자 개인 환경(전역 스킬, 플러그인, MCP)이 에이전트 컨텍스트에 섞임 | 4.4절의 방법으로 기본 격리 (S9) |
-| 격리에 쓰는 옵션이 CLI 업데이트로 바뀔 수 있음 (Codex `skills.config`, agy의 홈 폴더 탐색 방식) | `checkReady`에서 기준용 스킬로 격리가 유지되는지 확인하는 점검 명령을 둔다 (CLI 버전이 바뀌었을 때 실행) |
+| 격리에 쓰는 옵션이 CLI 업데이트로 바뀔 수 있음 (Codex `skills.config`, agy의 홈 폴더 탐색 방식) | `hq doctor`가 검증한 CLI 버전과 다르면 경고하고, `hq agent-run`으로 출력 형식과 격리를 다시 확인하게 한다 |
 | Codex는 사용자 설정을 빼면 Windows 샌드박스가 조용히 read-only로 떨어짐 | `windows.sandbox`를 앱이 직접 넘기고, rollout의 `turn_context`로 실제 샌드박스를 확인 |
 | Antigravity 약관이 최근에 바뀌었고 다시 바뀔 수 있음 | 어댑터를 교체할 수 있는 구조로 대비 |
 | 구독으로 자동화하는 것은 회색 지대 (Claude 플랜 한도는 "일반적인 개인 사용"을 가정) | 사용량 기록. 동시 실행은 길드 설정에서 제한 (기본 제한 없음, 사용자 결정) |
@@ -653,7 +663,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 11 | 정보 전달 | 산출물만 전달 |
 | 12 | 설계 상호작용 | 스펙 + 열린 질문 → 게이트에서 답변 |
 | 13 | 결함 판정 | 검증 에이전트가 판정 |
-| 14 | UI | 데스크톱 앱 (Electron + TypeScript + React) |
+| 14 | UI | 데스크톱 앱 (Electron + TypeScript + React) → React는 쓰지 않음 (**45번**) |
 | 15 | 작업 공간 | 실행마다 git worktree + 브랜치 |
 | 16 | 검사 명령 | 등록할 때 Claude가 제안하고 사람이 확정 |
 | 17 | 동시 실행 | MVP는 1개 → ③에서 기본 제한 없음, 설정으로 제한 (사용자 결정) |
@@ -680,7 +690,7 @@ spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 | 38 | 사람에게 넘긴 실행의 메모 | 재설계에 메모를 붙인다(설계자에게 수정 요청으로 전달). 구현 재시도는 산출물만 넘긴다. 2026-12-07에 더한 "처음부터 다시"는 앞선 시도의 코드가 없어지므로 막힌 곳과 메모를 함께 넘긴다(3.2절) |
 | 38 | UI 일정 | 화면은 ③에서. ②에서는 콘셉트 문서와 화면용 이벤트만 |
 | 39 | PR 완료 확인 범위 | ②에서는 로컬 bare 저장소(origin)와 가짜 gh로 확인. 실제 GitHub PR은 M7 실제 저장소에서 처음 만든다 |
-| 40 | 프로젝트 등록 | 설정 옵션을 주지 않으면 Claude가 저장소를 읽기만 하고 설치 명령·검사·개발 서버를 제안, 사람이 확인·편집한 뒤 등록 |
+| 40 | 프로젝트 등록 | 설정 옵션을 주지 않으면 Claude가 저장소를 읽기만 하고 설치 명령·검사·개발 서버를 제안, 사람이 확인·편집한 뒤 등록. 2026-12-07부터 데스크톱 앱은 저장소 파일만 보고 바로 채우고 Claude 제안은 골라서 받는다(7.1절, [review-decisions.md](review-decisions.md) U3) |
 | 41 | 단독 실행 권한 (S10) | 기본 Claude Code, 명령(Bash·PowerShell) 전체 허용. 파일 도구는 작업 폴더 안만. Windows에 OS 샌드박스가 없어 명령의 worktree 밖 쓰기는 막지 못함(위험을 알고 Codex와 능력을 맞춤). **단독 실행은 걷어냄** (결정 49). 같은 쓰기 모드는 구현을 Claude에게 맡길 때 쓴다 |
 | 42 | 비교 실험 진행 | 파이프라인을 끝낸 뒤 같은 base에서 단독 실행. 단독 실행은 재시도 없이 한 번, 같은 검사·검증으로 채점, blocked만 1회 재검증 (자율 결정, [review-decisions.md](review-decisions.md)). **걷어냄** (결정 49) |
 | 43 | worktree 정리 (M7) | `git worktree remove --force`와 `git clean`은 Windows에서 정션을 따라가 바깥 파일까지 지운다. worktree는 Node `rmSync`(링크만 지움) 뒤 `git worktree prune`, `.headquarters/` 정리는 `git ls-files --others`로 고른 항목만 지운다 |
