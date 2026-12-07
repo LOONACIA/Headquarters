@@ -89,6 +89,8 @@ export interface SceneState extends DutyContext {
   prUrl: string | null;
   /** 의뢰인이 PR을 머지했는지·닫았는지 (pr.state 이벤트). 막 만든 PR은 null (열림과 같음) */
   prState: PrState | null;
+  /** 끝난 시각 (마지막 run.status 이벤트가 끝난 상태일 때). PR을 따라가는 기간(30일)이 지났는지 가른다 */
+  finishedAt: string | null;
   lastEventId: number;
 }
 
@@ -127,6 +129,7 @@ export function initialScene(o: { runId?: string | null; roles?: Roles } = {}): 
     warnings: [],
     prUrl: null,
     prState: null,
+    finishedAt: null,
     lastEventId: 0,
   };
 }
@@ -220,6 +223,7 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
   switch (e.type) {
     case 'run.status':
       s.statusReason = e.reason ?? null;
+      s.finishedAt = e.status === 'done' || e.status === 'cancelled' || e.status === 'failed' ? new Date(stored.ts).toISOString() : null;
       applyStatus(s, e.status);
       break;
     case 'stage.started': {

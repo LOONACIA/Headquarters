@@ -1,7 +1,7 @@
 // 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, agentText, clock, describeStored, runLook, waitedText } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, describeStored, runLook, waitedText } from '../shared/labels.js';
 import { AGENTS } from '../shared/agents.js';
 import { characterOf, dutyOfLook, rosterIndex, ROSTER } from '../shared/crowd.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
@@ -444,7 +444,8 @@ function renderList(): void {
 
 /** 게시판 찾기에 맞는 의뢰인지 (의뢰 내용, id, 브랜치, 거래처 이름, 상태 글씨) */
 function matchesSearch(words: readonly string[], s: RunSummary): boolean {
-  return runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, STATUS_TEXT[s.run.status], runLook(s.run).text]);
+  // 상태 글씨는 보이는 그대로 (PR로 납품한 의뢰는 "의뢰 완료"가 아니라 그 결과로 찾힌다)
+  return runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, runLook(s.run).text]);
 }
 
 /** 접힌 "끝난 의뢰" 안의 카드인지. 접힌 details 속은 content-visibility로 숨어서 offsetParent로는 알 수 없고 포커스도 받지 못한다 */
@@ -625,7 +626,7 @@ function renderBoard(): void {
 
 /** 파티 카드의 상태: 장면이 아는 상태와 PR 결과로 (게시판 카드와 같은 글과 색) */
 function sceneBadge(sc: SceneState): HTMLElement {
-  const look = runLook({ status: sc.status ?? 'queued', prUrl: sc.prUrl, prState: sc.prState, finishedAt: null });
+  const look = runLook({ status: sc.status ?? 'queued', prUrl: sc.prUrl, prState: sc.prState, finishedAt: sc.finishedAt });
   return h('span', { class: `badge tone-${look.tone}`, title: look.hint ?? null }, look.text);
 }
 
@@ -1048,6 +1049,10 @@ function onEvent(se: StoredEvent): void {
   else if (se.event.type === 'run.status') {
     summary.run = { ...summary.run, status: se.event.status, statusReason: se.event.reason ?? null };
     summary.gate = GATE_OF[se.event.status] ?? null;
+    renderList();
+  } else if (se.event.type === 'pr.created') {
+    // PR로 납품함: 곧 올 완료에서 게시판이 "의뢰 완료"가 아니라 검수 중으로 묶는다 (엔진은 PR 주소와 열림을 적은 뒤 이 이벤트를 낸다)
+    summary.run = { ...summary.run, prUrl: se.event.url, prState: 'open' };
     renderList();
   } else if (se.event.type === 'pr.state') {
     // 의뢰인이 머지하거나 닫음: 게시판의 결과와 묶음이 바뀐다

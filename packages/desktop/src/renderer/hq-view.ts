@@ -7,7 +7,7 @@
 // 자동 점검이 보는 표식(.agent[data-duty][data-look][data-room].pose-*, 일할 때 data-agent·data-run, .room-<방>.active/.celebrate/.running,
 // .bell.ringing, .stamp, .flags .flag, .inn-sign 등)은 그대로 둔다.
 import type { StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, agentText, clock, josa } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, agentText, clock, josa, runLook } from '../shared/labels.js';
 import { layoutCrowd, type Crowd, type Member } from '../shared/crowd.js';
 import { ROOM_LABEL, type Handoff, type MemberScene, type RoomId, type SceneState } from '../shared/scene.js';
 import { h, replace } from './dom.js';
@@ -422,7 +422,9 @@ export class HqView {
     d.done?.classList.toggle('finished', accepted);
     d.done?.classList.toggle('returned', returned);
     d.pr?.classList.toggle('show', pr);
-    if (d.prText) d.prText.textContent = `납품 요청서(PR)${!done ? '' : sc?.prState === 'merged' ? ' · 머지됨' : sc?.prState === 'closed' ? ' · 닫힘' : ' · 의뢰인 검수 중'}`;
+    // 게시판 카드와 같은 판정: 따라가는 기간이 지나 저절로 확인하지 않는 PR은 검수 중이라 하지 않는다
+    const outcome = sc && done ? runLook({ status: sc.status ?? 'done', prUrl: sc.prUrl, prState: sc.prState, finishedAt: sc.finishedAt }).outcome : null;
+    if (d.prText) d.prText.textContent = `납품 요청서(PR)${outcome === 'accepted' ? ' · 머지됨' : outcome === 'returned' ? ' · 닫힘' : outcome === 'unwatched' ? ' · 확인하지 않음' : outcome === 'reviewing' ? ' · 의뢰인 검수 중' : ''}`;
     if (d.warn) {
       const warnings = sc?.warnings ?? [];
       replace(d.warn, warnings.length ? [icon('warn'), h('span', null, warnings.at(-1) ?? '')] : []);
