@@ -448,7 +448,7 @@ lint=node -e "process.exit(0)"`);
     list: [...document.querySelectorAll('.diff-files li .diff-path')].map((x) => x.textContent),
     open: [...document.querySelectorAll('details.diff-file')].map((d) => `${d.dataset.path}:${d.open ? 'open' : 'fold'}`),
     lockLines: document.querySelectorAll('details.diff-file[data-path="package-lock.json"] .diff-lines > span').length,
-    gutter: [...document.querySelectorAll('details.diff-file[data-path="notes/길드 목록.md"] .diff-lines > span.add i')].map((i) => i.textContent).join(','),
+    gutter: [...document.querySelectorAll('details.diff-file[data-path="notes/한글 목록.md"] .diff-lines > span.add i')].map((i) => i.textContent).join(','),
   }));
   await page.click('details.diff-file[data-path="package-lock.json"] > summary');
   // toggle 이벤트는 누른 뒤 따로 온다
@@ -456,7 +456,7 @@ lint=node -e "process.exit(0)"`);
   const lockOpened = await page.locator('details.diff-file[data-path="package-lock.json"] .diff-lines > span').count();
   check(
     '변경 탭: 파일 목록과 파일별 칸 (잠금 파일은 접어 둠)',
-    diffView.list.join('|') === 'hq-fake.md|notes/길드 목록.md|package-lock.json' && diffView.open.join('|') === 'hq-fake.md:open|notes/길드 목록.md:open|package-lock.json:fold' && diffView.lockLines === 0 && lockOpened > 0 && diffView.gutter === ',1,,2,,3,,4,,5',
+    diffView.list.join('|') === 'hq-fake.md|notes/한글 목록.md|package-lock.json' && diffView.open.join('|') === 'hq-fake.md:open|notes/한글 목록.md:open|package-lock.json:fold' && diffView.lockLines === 0 && lockOpened > 0 && diffView.gutter === ',1,,2,,3,,4,,5',
     JSON.stringify({ ...diffView, lockOpened }),
   );
   await shot(page, 'tab-diff-files');
@@ -654,7 +654,7 @@ lint=node -e "process.exit(0)"`);
   const stepHeads = await page.locator('.gate-design .step-head').allInnerTexts();
   check(
     '단계: 설계 결재에 나눈 이유와 단계별 기준',
-    /2단계로 나눔/.test(planText) && /따로 감정하려고/.test(planText) && stepHeads.length === 2 && /^단계 1\. 파일 만들기/.test(stepHeads[0] ?? '') && (await page.locator('.gate-design .step-block >> nth=1').locator('li').count()) === 1,
+    /2단계로 나눔/.test(planText) && /따로 검증하려고/.test(planText) && stepHeads.length === 2 && /^단계 1\. 파일 만들기/.test(stepHeads[0] ?? '') && (await page.locator('.gate-design .step-block >> nth=1').locator('li').count()) === 1,
     `${planText.replace(/\s+/g, ' ')} // ${stepHeads.join(' | ')}`,
   );
   await shot(page, 'design-steps');

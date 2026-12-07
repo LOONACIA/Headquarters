@@ -61,7 +61,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
         { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review', step: 1 },
         { id: 'AC-2', desc: respec ? '파일에 의뢰 목표 문장이 그대로 들어 있다' : '파일에 의뢰 내용이 들어 있다', verify: 'review', step: split ? 2 : 1 },
         // 다시 설계할 때 답변이 있으면 기준이 하나 는다 (화면의 "새 기준" 표시를 점검)
-        ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '길드장의 답변을 반영한다', verify: 'review' as const, step: split ? 2 : 1 }] : []),
+        ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '사람의 답변을 반영한다', verify: 'review' as const, step: split ? 2 : 1 }] : []),
       ],
       steps: split
         ? [
@@ -69,7 +69,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
             { name: '내용 채우기', goal: '파일에 의뢰 내용을 적는다' },
           ]
         : [{ name: '가짜 의뢰', goal }],
-      splitReason: split ? '파일을 만드는 일과 내용을 채우는 일을 따로 감정하려고 나눴습니다 (가짜 길드원)' : '',
+      splitReason: split ? '파일을 만드는 일과 내용을 채우는 일을 따로 검증하려고 나눴습니다 (가짜 에이전트)' : '',
       openQuestions: prompt.includes('## 다시 설계하기') ? [] : [{ id: 'Q1', question: '파일 이름은 hq-fake.md로 할까요?', proposal: '네, hq-fake.md로 합니다' }],
     };
   };
@@ -79,7 +79,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     // [여러 파일]: 변경 탭의 파일 목록을 점검하려고 한글·공백 경로와 잠금 파일도 쓴다
     if (text.includes('[여러 파일]')) {
       mkdirSync(path.join(cwd, 'notes'), { recursive: true });
-      writeFileSync(path.join(cwd, 'notes', '길드 목록.md'), '# 길드 목록\n\n- 엘린\n- 도른\n- 미라\n');
+      writeFileSync(path.join(cwd, 'notes', '한글 목록.md'), '# 한글 목록\n\n- 하나\n- 둘\n- 셋\n');
       writeFileSync(path.join(cwd, 'package-lock.json'), `${JSON.stringify({ name: 'fake', lockfileVersion: 3, packages: {} }, null, 2)}\n`);
     }
   };
@@ -111,7 +111,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
           }
         : { id, verdict: 'pass' as const, defect: 'none' as const, reason: '파일을 확인했습니다', evidence: ['hq-fake.md'] },
     );
-    const message = fail === 'implementation' ? '감정 결과: AC-2 불합격, 다시 만들어 주세요.' : fail === 'spec' ? '감정 결과: AC-2는 의뢰서가 모호해요. 전략실로 돌려보냅니다.' : '감정 결과: 모두 합격입니다.';
+    const message = fail === 'implementation' ? '검증 결과: AC-2 불합격, 다시 만들어 주세요.' : fail === 'spec' ? '검증 결과: AC-2는 명세가 모호해요. 설계로 돌려보냅니다.' : '검증 결과: 모두 합격입니다.';
     return { out: { results, notes: '' }, message };
   };
 

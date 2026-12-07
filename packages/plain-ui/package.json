@@ -1,0 +1,17 @@
+{
+  "name": "@hq/plain-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "세계관 없는 최소 화면 (평범한 작업 목록 말). 엔진·서비스를 고치지 않고 화면만 갈아끼울 수 있는지 자동 테스트로 지킨다.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@hq/core": "*",
+    "@hq/service": "*"
+  }
+}

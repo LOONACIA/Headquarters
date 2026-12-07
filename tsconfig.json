@@ -5,6 +5,7 @@
     { "path": "packages/adapters" },
     { "path": "packages/cli" },
     { "path": "packages/service" },
+    { "path": "packages/plain-ui" },
     { "path": "packages/desktop" }
   ]
 }

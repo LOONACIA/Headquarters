@@ -9,18 +9,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { WORLD_WORDS } from './world-words.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
-/** 화면 컨셉(docs/ui-concept.md의 대응표)에만 있는 낱말 */
-export const WORLD_WORDS = ['길드', '거래처', '감정', '철회', '보상', '여관', '주점', '게시판', '집무실', '납품', '영지', '장부'];
-
 /** 엔진 쪽 패키지와 가져오면 안 되는 것 */
-const ENGINE: { dir: string; forbidden: RegExp; wordsExempt?: string[] }[] = [
+const ENGINE: { dir: string; forbidden: RegExp }[] = [
   { dir: 'packages/core/src', forbidden: /^(electron|@hq\/(desktop|cli|adapters|service))(\/|$)/ },
   { dir: 'packages/adapters/src', forbidden: /^(electron|@hq\/(desktop|cli|service))(\/|$)/ },
-  // 가짜 에이전트(fake-agents.ts)가 내는 글은 에이전트 출력 흉내라 서비스의 글이 아니다 (진짜 에이전트도 아무 말이나 한다)
-  { dir: 'packages/service/src', forbidden: /^(electron|@hq\/(desktop|cli))(\/|$)/, wordsExempt: ['fake-agents.ts'] },
+  { dir: 'packages/service/src', forbidden: /^(electron|@hq\/(desktop|cli))(\/|$)/ },
 ];
 
 const PROTOCOL = 'packages/service/src/protocol';
@@ -63,20 +60,18 @@ function moduleStatements(text: string): { stmt: string; spec: string }[] {
 }
 
 describe('엔진과 화면의 경계', () => {
-  for (const { dir, forbidden, wordsExempt = [] } of ENGINE) {
+  for (const { dir, forbidden } of ENGINE) {
     it(`${dir}는 화면 쪽을 가져오지 않는다`, () => {
       const bad = sources(dir).flatMap((f) => importsOf(readFileSync(f, 'utf8')).filter((s) => forbidden.test(s) || (s.startsWith('.') && !path.resolve(path.dirname(f), s).startsWith(path.join(root, dir)))).map((s) => `${path.relative(root, f)}: ${s}`));
       expect(bad).toEqual([]);
     });
 
     it(`${dir}의 글에 화면 세계관 낱말이 없다`, () => {
-      const hits = sources(dir)
-        .filter((f) => !wordsExempt.includes(path.basename(f)))
-        .flatMap((f) =>
-          codeLines(readFileSync(f, 'utf8'))
-            .filter(({ line }) => WORLD_WORDS.some((w) => line.includes(w)))
-            .map(({ n, line }) => `${path.relative(root, f)}:${n}: ${line.trim().slice(0, 120)}`),
-        );
+      const hits = sources(dir).flatMap((f) =>
+        codeLines(readFileSync(f, 'utf8'))
+          .filter(({ line }) => WORLD_WORDS.some((w) => line.includes(w)))
+          .map(({ n, line }) => `${path.relative(root, f)}:${n}: ${line.trim().slice(0, 120)}`),
+      );
       expect(hits).toEqual([]);
     });
   }
@@ -90,6 +85,26 @@ describe('엔진과 화면의 경계', () => {
         .map(({ spec }) => `${path.relative(root, f)}: ${spec}`),
     );
     expect(bad).toEqual([]);
+  });
+
+  it('다른 화면(plain-ui)은 서비스 규약과 엔진 타입만 가져오고, 길드 세계관 낱말을 쓰지 않는다', () => {
+    const dir = 'packages/plain-ui/src';
+    const files = sources(dir);
+    expect(files.length).toBeGreaterThan(0);
+    const badImports = files.flatMap((f) =>
+      moduleStatements(readFileSync(f, 'utf8'))
+        .filter(({ stmt, spec }) =>
+          spec.startsWith('.') ? !path.resolve(path.dirname(f), spec).startsWith(path.join(root, dir)) : !(spec === '@hq/service/protocol' || (spec === '@hq/core' && /^(?:import|export)\s+type\b/.test(stmt))),
+        )
+        .map(({ spec }) => `${path.relative(root, f)}: ${spec}`),
+    );
+    expect(badImports).toEqual([]);
+    const words = files.flatMap((f) =>
+      codeLines(readFileSync(f, 'utf8'))
+        .filter(({ line }) => WORLD_WORDS.some((w) => line.includes(w)))
+        .map(({ n, line }) => `${path.relative(root, f)}:${n}: ${line.trim().slice(0, 120)}`),
+    );
+    expect(words).toEqual([]);
   });
 
   it('화면 번들이 가져오는 엔진 하위 경로(@hq/core/agents, @hq/core/branch)는 아무것도 가져오지 않는다', () => {
