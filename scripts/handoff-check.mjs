@@ -1,0 +1,130 @@
+// 넘기기 점검: 실제 앱 백엔드 프로세스(가짜 길드원, 임시 앱 데이터) + 실제 hq CLI로
+// submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --until next → 최종 결재 → 머지 → 앱을 닫으면 알림 (약 20초, 에이전트를 부르지 않음)
+// 사용: npm run check:handoff
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const HQ = fileURLToPath(new URL('..', import.meta.url));
+const root = mkdtempSync(path.join(os.tmpdir(), 'hq-넘기기-'));
+const repo = path.join(root, '샘플 저장소');
+const home = path.join(root, 'hq-home');
+mkdirSync(repo);
+const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
+git('init', '-q', '-b', 'main');
+git('config', 'user.email', 'test@example.invalid');
+git('config', 'user.name', '테스트');
+writeFileSync(path.join(repo, 'README.md'), '# 샘플\n');
+git('add', '.');
+git('commit', '-qm', '처음');
+
+const env = { ...process.env, HQ_HOME: home, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: '50' };
+delete env.HQ_GUILD_AGENT;
+const results = [];
+const check = (name, ok, extra = '') => {
+  results.push({ name, ok });
+  console.log(`${ok ? '통과' : '실패'} · ${name}${extra ? ` — ${extra}` : ''}`);
+};
+
+const backend = spawn(process.execPath, [path.join(HQ, 'packages/desktop/dist/backend/server.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+let stderr = '';
+backend.stderr.on('data', (d) => (stderr += d));
+const pushes = [];
+const waiters = new Map();
+let nextId = 1;
+let readyResolve;
+const ready = new Promise((r) => (readyResolve = r));
+createInterface({ input: backend.stdout }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.ready) readyResolve();
+  else if (m.push) pushes.push(m.push);
+  else if (m.id && waiters.has(m.id)) {
+    const w = waiters.get(m.id);
+    waiters.delete(m.id);
+    m.error ? w.reject(new Error(m.error)) : w.resolve(m.result);
+  }
+});
+const call = (method, params) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiters.set(id, { resolve, reject });
+    backend.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
+  });
+// 비동기로: spawnSync는 이벤트 루프를 막아 백엔드 알림을 읽지 못하게 한다
+const hq = (args, extraEnv = {}) =>
+  new Promise((resolve) => {
+    const c = spawn(process.execPath, [path.join(HQ, 'packages/cli/dist/main.js'), ...args], { cwd: repo, env: { ...env, ...extraEnv } });
+    let out = '';
+    let err = '';
+    c.stdout.on('data', (d) => (out += d));
+    c.stderr.on('data', (d) => (err += d));
+    c.on('close', (code) => resolve({ code, out, err }));
+  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+try {
+  await ready;
+  const draft = await call('projects.inspect', { path: repo });
+  const project = await call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
+  await sleep(300); // 살아 있다는 표시가 써지도록
+
+  // 길드원 안에서는 거절
+  const guild = await hq(['submit', '--json', '의뢰'], { HQ_GUILD_AGENT: 'implement' });
+  check('길드원 안에서 submit 거절', guild.code !== 0 && guild.err.includes('길드원(implement)'), `코드 ${guild.code}`);
+
+  writeFileSync(path.join(root, 'goal.txt'), '안내 파일을 하나 만들어 줘.\n끝 기준: 파일이 있음');
+  const t0 = Date.now();
+  const sub = await hq(['submit', '--goal-file', path.join(root, 'goal.txt'), '--json']);
+  const s = JSON.parse(sub.out);
+  check('submit: 접수만 하고 앱이 열려 있다고 알림', sub.code === 0 && s.status === 'queued' && s.appRunning === true && s.projectId === project.id, sub.out.trim());
+
+  const w1 = await hq(['wait', s.id, '--timeout', '60', '--json']);
+  const b1 = JSON.parse(w1.out);
+  check('wait: 설계 결재에서 멈춤', w1.code === 0 && b1.gate === 'design' && b1.decided === false && b1.reached === true, `${((Date.now() - t0) / 1000).toFixed(1)}초 · ${b1.status}`);
+  check('앱이 맡았다는 기록', pushes.some((p) => p.type === 'log' && p.message.includes('밖에서 붙인 의뢰를 맡았습니다') && p.message.includes(s.id)));
+  check('앱 화면에 진행 알림(driver)', pushes.some((p) => p.type === 'driver' && p.runId === s.id && p.driving === 'running'));
+  check('앱 화면에 결재 알림(notice)', pushes.some((p) => p.type === 'notice' && JSON.stringify(p).includes(s.id)));
+  const list = await call('runs.list', {});
+  check('앱 목록에 보임', JSON.stringify(list).includes(s.id));
+
+  // 사람 대신 앱에서 결재
+  // 설계 결재를 기다리는 중에 --until next로 기다리기 시작 → 앱에서 승인 → 최종 결재에서 멈춤
+  const same = await hq(['wait', s.id, '--until', 'next', '--timeout', '3', '--json']);
+  check('wait --until next: 지금 결재는 건너뜀 (승인 전엔 시간 초과)', same.code === 3 && JSON.parse(same.out).gate === 'design');
+  const nextWait = hq(['wait', s.id, '--until', 'next', '--timeout', '60', '--json']);
+  await sleep(2500);
+  await call('runs.decide', { runId: s.id, gate: 'design', decision: { action: 'approve' } });
+  const w2 = await nextWait;
+  const b2 = JSON.parse(w2.out);
+  check('wait: 최종 결재에서 멈춤, 감정 요약', w2.code === 0 && b2.gate === 'final' && b2.report?.verdict === 'pass', JSON.stringify(b2.report));
+  const text = await hq(['wait', s.id, '--timeout', '0']);
+  console.log(text.out.trim().split('\n').map((l) => `    ${l}`).join('\n'));
+
+  await call('runs.decide', { runId: s.id, gate: 'final', decision: { action: 'merge' } });
+  const w3 = await hq(['wait', s.id, '--until', 'end', '--timeout', '60', '--json']);
+  const b3 = JSON.parse(w3.out);
+  check('wait --until end: 머지로 끝', w3.code === 0 && b3.status === 'done' && b3.finished === true && b3.worktreePath === null, b3.status);
+  check('main에 머지됨', git('log', '--oneline', 'main').split('\n').length > 1, git('log', '--oneline', '-3', 'main').replaceAll('\n', ' | '));
+
+  // 앱을 닫으면 표시가 지워진다
+  backend.stdin.end();
+  await new Promise((r) => backend.once('exit', r));
+  const w4 = await hq(['wait', s.id, '--timeout', '0', '--json']);
+  check('앱을 닫으면 appRunning false', JSON.parse(w4.out).appRunning === false);
+  const sub2 = await hq(['submit', '--json', '닫힌 뒤 의뢰']);
+  check('앱이 닫혀 있으면 submit이 알림', JSON.parse(sub2.out).appRunning === false);
+  const w5 = await hq(['wait', JSON.parse(sub2.out).id, '--timeout', '3']);
+  check('닫힌 채 wait: 시간 초과 코드 3, 앱을 열라는 안내', w5.code === 3 && w5.err.includes('앱이 열려 있지 않아'), w5.out.trim().replaceAll('\n', ' | '));
+} catch (e) {
+  check('예외 없음', false, String(e?.stack ?? e));
+} finally {
+  if (backend.exitCode === null) backend.kill();
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} 통과`);
+  if (failed && stderr) console.log(`백엔드 표준 오류:\n${stderr.slice(-2000)}`);
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  process.exit(failed ? 1 : 0);
+}

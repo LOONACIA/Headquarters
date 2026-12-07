@@ -24,7 +24,7 @@ for await (const d of process.stdin) stdin += d;
 const record = opt('record');
 if (record) {
   const adapterArgs = rest.filter((a) => !a.startsWith('--fake-'));
-  writeFileSync(record, JSON.stringify({ args: adapterArgs, stdin, cwd: process.cwd(), env: { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null, ORCA_TEST: process.env.ORCA_TEST ?? null } }));
+  writeFileSync(record, JSON.stringify({ args: adapterArgs, stdin, cwd: process.cwd(), env: { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null, ORCA_TEST: process.env.ORCA_TEST ?? null, HQ_GUILD_AGENT: process.env.HQ_GUILD_AGENT ?? null } }));
 }
 
 const grandchildPidFile = opt('grandchild');

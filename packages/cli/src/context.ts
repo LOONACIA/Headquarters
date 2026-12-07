@@ -65,7 +65,8 @@ export function resolveRun(store: Store, idOrPrefix: string | undefined): Run {
 }
 
 /** --project 값 또는 현재 폴더가 속한 저장소로 프로젝트를 찾는다 */
-export function resolveProject(store: Store, id: string | undefined, cwd = process.cwd()): Project {
+/** strict: 현재 폴더의 저장소가 아니면 거래처가 하나뿐이어도 고르지 않는다 (다른 에이전트가 엉뚱한 거래처에 붙이지 않게) */
+export function resolveProject(store: Store, id: string | undefined, cwd = process.cwd(), o: { strict?: boolean } = {}): Project {
   if (id) {
     const p = store.getProject(id);
     if (!p) throw new CliError(`프로젝트가 없습니다: ${id} (hq project list)`);
@@ -76,6 +77,7 @@ export function resolveProject(store: Store, id: string | undefined, cwd = proce
     if (p) return p;
   }
   const all = store.listProjects();
+  if (o.strict) throw new CliError(`현재 폴더(${cwd})의 저장소가 HQ 거래처로 등록되어 있지 않습니다. 앱의 "거래처 등록"으로 등록하거나 --project로 지정하세요 (hq project list)`);
   if (all.length === 1 && all[0]) return all[0];
   throw new CliError(
     all.length === 0

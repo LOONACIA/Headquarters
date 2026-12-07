@@ -19,6 +19,7 @@
     "check:cancel": "tsc -b && node scripts/check-cancel.mjs",
     "desktop": "npm run build && node scripts/desktop.mjs",
     "desktop:fake": "npm run build && node scripts/desktop.mjs --fake",
+    "check:handoff": "npm run build && node scripts/handoff-check.mjs",
     "check:desktop": "npm run build && node scripts/desktop-smoke.mjs",
     "check:desktop-live": "npm run build && node scripts/desktop-live.mjs"
   },

@@ -42,6 +42,24 @@ npm run hq -- --help   # 개발용 CLI
 
 앱 데이터는 `%APPDATA%\Headquarters`에 있습니다. `HQ_HOME` 환경 변수로 바꿀 수 있습니다.
 
+## 다른 에이전트에서 의뢰 넘기기 (Claude Code 스킬)
+
+Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고 결과를 기다리게 할 수 있습니다.
+진행은 열려 있는 앱이 맡고, **결재는 언제나 길드장이 앱에서** 합니다.
+
+```powershell
+npm run build
+npm run hq -- skill install          # ~/.claude/skills/hq 에 설치 (저장소 하나에만: --dir <저장소>\.claude\skills)
+```
+
+스킬이 쓰는 명령은 둘입니다. 직접 써도 됩니다.
+
+- `hq submit [--goal-file <파일>] [--json] "<의뢰>"`: 현재 폴더의 저장소(등록된 거래처)에 의뢰를 붙이기만 합니다. 앱이 몇 초 안에 맡습니다 (닫혀 있으면 열 때).
+- `hq wait [ID] [--until gate|next|end] [--timeout <초>] [--json]`: 결재를 기다리게 되거나(`next`는 지금 결재 다음의 결재) 끝날 때까지 기다렸다가 요약을 출력합니다. 시간을 넘기면 종료 코드 3.
+
+HQ가 띄운 길드원에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그 안에서는 `hq submit`이 거절합니다 (길드원이 의뢰를 또 붙이지 않게).
+자세한 내용: [docs/hq-skill.md](docs/hq-skill.md)
+
 ## 점검
 
 | 명령 | 내용 |
@@ -49,6 +67,7 @@ npm run hq -- --help   # 개발용 CLI
 | `npm test` | 단위·통합 테스트. 느린 테스트(진짜 Chrome)를 넣으려면 `HQ_SLOW=1` |
 | `npm run check:desktop` | 화면 자동 점검: 가짜 길드원으로 등록부터 머지, 사용 한도(여관), 길드장 호출, 앱 재시작까지 (약 2분). `-- --out <폴더>`로 스크린샷 |
 | `npm run check:desktop-live` | 진짜 길드원으로 웹 샘플 의뢰 하나를 화면에서 끝까지 진행 (보통 3분 안팎, 길면 30분, 사용 한도를 씀). `-- --goal "<의뢰>"`, `-- --roles design=codex,implement=claude-code`(고급 칸에서 역할을 바꿔 시험), `-- --fake`(가짜 길드원으로 흐름만) |
+| `npm run check:handoff` | 밖에서 의뢰 넘기기 점검: 실제 앱 백엔드(가짜 길드원)와 `hq submit`/`hq wait`로 앱이 맡기부터 결재·머지까지 (약 20초) |
 | `npm run smoke -- --web` | CLI로 웹 샘플 의뢰 하나를 끝까지 진행 (진짜 에이전트) |
 
 ## 문서
@@ -58,3 +77,4 @@ npm run hq -- --help   # 개발용 CLI
 - [docs/phase3-plan.md](docs/phase3-plan.md): 데스크톱 앱 (U0~U4)
 - [docs/ui-concept.md](docs/ui-concept.md): 길드 본부 콘셉트
 - [docs/review-decisions.md](docs/review-decisions.md): 사용자 부재 중에 내린 결정 (검토용)
+- [docs/hq-skill.md](docs/hq-skill.md): 다른 에이전트에서 HQ로 의뢰 넘기기 (hq submit/wait, Claude Code 스킬)

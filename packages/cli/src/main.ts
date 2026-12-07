@@ -5,8 +5,10 @@ import { appDataRoot } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
 import { cancelCommand } from './commands/cancel.js';
 import { doctor } from './commands/doctor.js';
+import { submitCommand, waitCommand } from './commands/handoff.js';
 import { projectCommand } from './commands/project.js';
 import { pruneCommand } from './commands/prune.js';
+import { skillCommand } from './commands/skill.js';
 import { usageCommand } from './commands/usage.js';
 import { resumeCommand, runCommand } from './commands/run.js';
 import { listCommand, logCommand, statusCommand } from './commands/status.js';
@@ -28,11 +30,14 @@ const COMMANDS: Command[] = [
   { name: 'project', summary: '프로젝트 등록과 설정 (add, list, show, edit)', run: projectCommand },
   { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', run: runCommand },
   { name: 'resume', summary: '중단되거나 게이트에서 멈춘 실행을 이어 간다', run: resumeCommand },
+  { name: 'submit', summary: '의뢰를 붙이기만 한다. 진행은 열린 앱이, 결재는 길드장이 앱에서 (다른 에이전트가 일을 넘길 때)', run: submitCommand },
+  { name: 'wait', summary: '의뢰가 결재를 기다리거나 끝날 때까지 기다렸다가 요약을 출력한다 (결재는 하지 않음)', run: waitCommand },
   { name: 'status', summary: '실행 하나의 상태, 단계, 에이전트 실행 기록', run: statusCommand },
   { name: 'list', summary: '최근 실행 목록', run: listCommand },
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
   { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
   { name: 'usage', summary: '세 길드원의 구독 사용량(5시간·주간 비율과 리셋 시각)을 본다. 토큰을 쓰지 않음', run: usageCommand },
+  { name: 'skill', summary: 'Claude Code 스킬 "hq"를 설치한다 (다른 세션이 HQ에 의뢰를 넘기는 법. hq skill install)', run: skillCommand },
   { name: 'prune', summary: '끝난 실행에 남은 worktree를 정리한다 (기본은 미리 보기, --yes로 제거)', run: pruneCommand },
 ];
 

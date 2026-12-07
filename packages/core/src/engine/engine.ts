@@ -76,6 +76,7 @@ import {
 import { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision } from './route.js';
 import { GhCli, githubRepoOf, prBody, prTitle, type PrDriver } from './pr.js';
 import { repoPathMasker, type PathMasker } from '../redact.js';
+import { gateRound } from '../handoff.js';
 import {
   coAuthorTrailers,
   commitBody,
@@ -509,7 +510,7 @@ export class Engine {
   }
 
   #gateRound(run: Run, gate: GateKind): number {
-    return gate === 'design' ? run.designRound : gate === 'final' ? run.verifyRound : run.implAttempt;
+    return gateRound(run, gate);
   }
 
   // ---------- 진행 ----------

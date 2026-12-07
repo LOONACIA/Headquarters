@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { CODEX_SANDBOX_SETTING_KEY, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
-import { appPaths, gitRaw, Store } from '@hq/core';
+import { appPaths, desktopAlive, Engine, gitRaw, Store } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/backend/fake-agents.js';
 import { HqService } from '../src/backend/service.js';
@@ -128,6 +128,30 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     await service.driver.whenIdle();
     expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('cancelled');
     await expect(service.call('runs.resume', { runId: run.id })).rejects.toThrow(/이미 끝난/);
+  });
+
+  it('밖(hq submit)에서 붙인 의뢰: 앱이 맡아 설계 결재까지, 앱이 살아 있다는 표시는 닫으면 지움', async () => {
+    const { t, store, paths, service, pushes } = setup();
+    const project = await addProject(service, t.repo);
+    // 다른 프로세스처럼: 같은 DB를 따로 연 엔진으로 접수만 (진행기는 모름)
+    const other = Store.open(paths.db);
+    cleanups.push(() => other.close());
+    const run = new Engine({ store: other, paths, adapters: {} }).createRun(project.id, '밖에서 붙인 의뢰');
+    expect(service.driver.state(run.id)).toBeNull();
+
+    service.watchHandoffs(100);
+    expect(desktopAlive(store)?.pid).toBe(process.pid);
+    // 붙인 지 2초가 지나야 맡는다
+    for (let i = 0; i < 100 && service.driver.state(run.id) === null && store.getRun(run.id)?.status === 'queued'; i++) await new Promise((r) => setTimeout(r, 100));
+    await service.driver.whenIdle();
+    expect(store.getRun(run.id)?.status).toBe('awaiting_design_approval');
+    expect(pushes.some((p) => p.type === 'log' && p.message.includes(`밖에서 붙인 의뢰를 맡았습니다`) && p.message.includes(run.id))).toBe(true);
+    // 앱이 맡아 진행한 의뢰는 다시 맡지 않는다 (결재를 기다리는 동안)
+    await new Promise((r) => setTimeout(r, 300));
+    expect(service.driver.state(run.id)).toBeNull();
+
+    await service.close();
+    expect(desktopAlive(store)).toBeNull();
   });
 
   it('진행 중 철회: 에이전트를 멈추고 cancelled', async () => {

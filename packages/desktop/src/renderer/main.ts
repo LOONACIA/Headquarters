@@ -822,7 +822,7 @@ function onPush(p: Push): void {
     if (s) {
       s.driving = p.driving;
       renderList();
-    }
+    } else scheduleList(); // 밖(hq submit)에서 붙인 의뢰를 앱이 맡음
     // 다른 의뢰를 불러오는 중이면 state.detail은 아직 앞 의뢰다
     if (p.runId === state.selected && state.detail?.run.id === p.runId) {
       state.detail = { ...state.detail, driving: p.driving };

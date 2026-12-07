@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   AsyncQueue,
   cleanEnv,
+  GUILD_AGENT_ENV,
   spawnLines,
   type AgentEvent,
   type AgentOutcome,
@@ -92,7 +93,8 @@ export function runProcess<S extends BaseState>(spec: ProcessRunSpec<S>): AgentR
     command: spec.launch.command,
     args,
     cwd: req.cwd,
-    env: cleanEnv(spec.baseEnv ?? process.env, spec.envOverrides),
+    // 길드원 표시: 길드원이 hq submit으로 의뢰를 또 붙이지 않게 (hq가 거절한다)
+    env: cleanEnv(spec.baseEnv ?? process.env, { [GUILD_AGENT_ENV]: req.role, ...spec.envOverrides }),
     stdin: spec.stdin,
     stdoutFile: files.stdout,
     stderrFile: files.stderr,

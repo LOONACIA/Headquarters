@@ -3,7 +3,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, isWindowsSandboxSetting, secretPaths, type WindowsSandboxSelector, type WindowsSandboxStatus } from '@hq/adapters';
 import {
+  DESKTOP_ALIVE_KEY,
   defaultBranch,
+  desktopAlive,
+  markDesktopAlive,
+  runsToAdopt,
   detectUserName,
   Engine,
   formatZodError,
@@ -267,7 +271,38 @@ export class HqService {
     return out;
   }
 
+  #handoffs: ReturnType<typeof setInterval> | undefined;
+  /** 이번에 열린 동안 맡은 의뢰 (시작에 실패해 접수 상태로 남아도 몇 초마다 다시 맡지 않게. 다시 열면 이어 가기가 맡음) */
+  #adopted = new Set<string>();
+
+  /**
+   * 앱 밖(hq submit, 다른 에이전트)에서 붙인 의뢰를 몇 초마다 찾아 맡고, 앱이 살아 있다는 표시를 고쳐 쓴다.
+   * 결재는 앱에서 받는다. 앱을 열 때 이어 가기(resumeUnfinished) 뒤에 켠다
+   */
+  watchHandoffs(everyMs = 3_000): void {
+    if (this.#handoffs) return;
+    const tick = () => {
+      try {
+        markDesktopAlive(this.#o.store, process.pid);
+        for (const run of runsToAdopt(this.#o.store)) {
+          if (this.#adopted.has(run.id) || this.driver.state(run.id)) continue;
+          this.#adopted.add(run.id);
+          this.driver.ensure(run.id);
+          this.#o.push({ type: 'log', level: 'info', message: `밖에서 붙인 의뢰를 맡았습니다: ${goalHeadline(run.goal)} (${run.id})` });
+        }
+      } catch {
+        // 저장소가 잠깐 잠김 등: 다음 차례에 다시
+      }
+    };
+    tick();
+    this.#handoffs = setInterval(tick, everyMs);
+    this.#handoffs.unref?.();
+  }
+
   async close(): Promise<void> {
+    if (this.#handoffs) clearInterval(this.#handoffs);
+    // 앱이 꺼졌다고 바로 알 수 있게 (hq submit이 "앱이 열려 있지 않음"을 알림)
+    if (desktopAlive(this.#o.store)?.pid === process.pid) this.#o.store.setSetting(DESKTOP_ALIVE_KEY, null);
     this.usage.stop();
     await this.driver.stopAll();
   }
