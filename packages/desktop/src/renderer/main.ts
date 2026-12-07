@@ -658,7 +658,12 @@ async function select(runId: string | null): Promise<void> {
     return;
   }
   try {
-    const [d, events] = await Promise.all([api.call('runs.get', { runId }), api.call('runs.events', { runId })]);
+    // 기록을 받은 뒤에 상세를 묻는다. 함께 물으면 백엔드가 상세를 먼저 읽고 그 뒤의 결재 이벤트가 기록에만 들어갈 수 있는데,
+    // 그 이벤트는 이미 받은 것이라 아래에서 건너뛰어 상세를 다시 묻지 않는다 (게시판은 결재 대기, 상세에는 결재 패널 없음).
+    // 이 순서면 상세는 언제나 기록보다 새것이고, 기록 뒤에 온 이벤트는 아래에서 상세를 다시 묻게 한다
+    const events = await api.call('runs.events', { runId });
+    if (state.selected !== runId) return;
+    const d = await api.call('runs.get', { runId });
     if (state.selected !== runId) return;
     if (loading === load) loading = null;
     state.detail = withLatestTryOut(d);
