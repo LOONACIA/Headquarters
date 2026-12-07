@@ -161,7 +161,7 @@ export async function checksStage(core: EngineCore, run: Run, signal: AbortSigna
     return core.store.tx(() => applyRoute(core, run, decision, { kind: 'checks', checks: failed }));
   }
   core.store.tx(() => {
-    core.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: run.config.roles.verify, artifact: 'check_result' });
+    core.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: run.config.roles.verify, artifact: 'check_result', toRole: 'verify' });
     core.move(run, 'verifying', { verifyRound: run.verifyRound + 1 });
   });
   return undefined;

@@ -268,7 +268,7 @@ export interface Names {
   /** 이 에이전트의 일을 하던 길드원 (길드장, 시험장 포함) */
   member(agent: string): string;
   /** 산출물을 보내거나 받는 길드원: 한 에이전트가 두 직무를 맡았으면 산출물로 고른다 (장면과 같은 규칙) */
-  handoff(agent: string, artifact: ArtifactKind, side: 'from' | 'to'): string;
+  handoff(agent: string, artifact: ArtifactKind, side: 'from' | 'to', duty?: 'design' | 'implement' | 'verify'): string;
   /** 이 직무의 길드원 */
   duty(duty: 'design' | 'implement' | 'verify'): string;
   /** 에이전트 이름 (Claude Code 등) */
@@ -329,7 +329,7 @@ export function describe(e: HqEvent, names: Names = PLAIN): string | null {
     case 'agent.message':
       return `${name(e.agent)}: “${e.text}”`;
     case 'artifact.handoff':
-      return `${ARTIFACT_TEXT[e.artifact]}: ${names.handoff(e.from, e.artifact, 'from')} → ${names.handoff(e.to, e.artifact, 'to')}`;
+      return `${ARTIFACT_TEXT[e.artifact]}: ${names.handoff(e.from, e.artifact, 'from', e.fromRole)} → ${names.handoff(e.to, e.artifact, 'to', e.toRole)}`;
     case 'gate.waiting':
       return `${josa(GATE_TEXT[e.gate], '을', '를')} 기다림${e.reason ? ` — ${e.reason}` : ''}`;
     case 'gate.decided':

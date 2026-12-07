@@ -153,7 +153,7 @@ export async function verifyE2e(
       ignored = [...new Set(ignored)];
       writeFileSync(path.join(e2eDir, 'tests.json'), `${JSON.stringify(w.data, null, 2)}
 `);
-      core.emit(run.id, { type: 'artifact.handoff', from: verifier, to: 'checks', artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
+      core.emit(run.id, { type: 'artifact.handoff', from: verifier, to: 'checks', artifact: 'e2e_tests', fromRole: 'verify', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
 
       if (tests.length) {
         const perTest = run.config.timeouts.e2eTestSec * 1000;
@@ -191,7 +191,7 @@ export async function verifyE2e(
   }
   // ② 같은 대화를 이어 판정 (세션 ID가 없으면 맥락을 다시 넣어 새로 묻는다)
   const missing = e2eIds.filter((id) => !tests.some((t) => t.id === id));
-  core.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: verifier, artifact: 'e2e_tests', ref: path.relative(runRoot, path.join(e2eDir, 'results.json')).replaceAll('\\', '/') });
+  core.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: verifier, artifact: 'e2e_tests', toRole: 'verify', ref: path.relative(runRoot, path.join(e2eDir, 'results.json')).replaceAll('\\', '/') });
   const before = new Set(untrackedAndModified(wt));
   const judgePrompt = verifyE2eJudgePrompt({
     results,

@@ -139,7 +139,7 @@ async function afterImplement(
     const { implement: _done, ...rest } = run.stageInput;
     const next = core.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(sessionId ? { implSessionId: sessionId } : {}) });
     core.endStage(run, stage, 'ok', { ...data, integrity, commit, ...(hook ? { hook } : {}) });
-    core.emit(run.id, { type: 'artifact.handoff', from: core.agentFor(run, 'implement'), to: 'checks', artifact: 'build', ...(commit ? { ref: commit } : {}) });
+    core.emit(run.id, { type: 'artifact.handoff', from: core.agentFor(run, 'implement'), to: 'checks', artifact: 'build', fromRole: 'implement', ...(commit ? { ref: commit } : {}) });
     core.move(next, 'checking');
   });
   return undefined;

@@ -81,7 +81,7 @@ export async function designStage(core: EngineCore, run: Run, signal: AbortSigna
   writeFileSync(path.join(gateDir, `spec-r${round}.md`), design.specMarkdown);
   core.store.tx(() => {
     core.endStage(run, stage, 'ok', design);
-    core.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.design, to: 'guild-master', artifact: 'spec', ref: path.join(gateDir, `spec-r${round}.md`) });
+    core.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.design, to: 'guild-master', artifact: 'spec', fromRole: 'design', ref: path.join(gateDir, `spec-r${round}.md`) });
     core.move(run, 'awaiting_design_approval');
   });
   return undefined;
@@ -241,7 +241,7 @@ function approveDesign(core: EngineCore, run: Run, slugOverride: string | undefi
     steps: steps.map((p, i) => (i === step - 1 && !p.start ? { ...p, start: commit } : p)),
     ...(respec ? { implRetries: 0, implSessionId: null } : {}),
   });
-  core.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', ref: `${runDir}/spec.md` });
+  core.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', toRole: 'implement', ref: `${runDir}/spec.md` });
   return undefined;
 }
 

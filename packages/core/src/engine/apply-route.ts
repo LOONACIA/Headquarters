@@ -31,7 +31,7 @@ export function applyRoute(
       if (steps && cur.step < cur.stepCount) {
         const next = cur.step + 1;
         const head = cur.lastAppCommit as string;
-        core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', ...ref });
+        core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', fromRole: 'verify', toRole: 'implement', ...ref });
         core.move(
           run,
           'implementing',
@@ -40,7 +40,7 @@ export function applyRoute(
         );
         return undefined;
       }
-      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', ...ref });
+      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', fromRole: 'verify', ...ref });
       core.move(run, 'awaiting_final_approval', { ...tidy, stageInput: rest, ...(steps ? { steps } : {}) });
       return undefined;
     }
@@ -52,7 +52,7 @@ export function applyRoute(
     }
     case 'redesign': {
       const specDefects = source.kind === 'verify' ? source.results.filter((x) => x.verdict === 'fail' && x.defect === 'spec') : [];
-      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.design, artifact: 'report', ...(source.kind === 'verify' ? { ref: source.reportPath } : {}) });
+      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.design, artifact: 'report', fromRole: 'verify', toRole: 'design', ...(source.kind === 'verify' ? { ref: source.reportPath } : {}) });
       core.move(
         run,
         'designing',
@@ -71,6 +71,8 @@ export function applyRoute(
         from: source.kind === 'checks' ? 'checks' : roles.verify,
         to: roles.implement,
         artifact: source.kind === 'checks' ? 'check_result' : 'report',
+        ...(source.kind === 'checks' ? {} : { fromRole: 'verify' as const }),
+        toRole: 'implement',
         ...(source.kind === 'verify' ? { ref: source.reportPath } : {}),
       });
       core.move(

@@ -40,7 +40,19 @@ export type HqEvent =
   | { type: 'stage.ended'; stage: StageKind; round: number; outcome: string; role?: AgentRole; agent?: string; detail?: string }
   | { type: 'agent.activity'; agent: string; activity: AgentActivity; detail?: string }
   | { type: 'agent.message'; agent: string; text: string }
-  | { type: 'artifact.handoff'; from: string; to: string; artifact: ArtifactKind; ref?: string }
+  | {
+      type: 'artifact.handoff';
+      from: string;
+      to: string;
+      artifact: ArtifactKind;
+      ref?: string;
+      /**
+       * 보내는·받는 쪽이 에이전트일 때 그 직무. 한 에이전트가 두 직무를 맡아도(설정, 사용 한도로 넘겨받음) 화면이 누구인지 안다.
+       * 받는 직무는 산출물로 정해지지 않는다: 감정서는 다시 구현이면 구현, 명세 결함이면 설계가 받는다. 2026-12-08 전 기록에는 없다
+       */
+      fromRole?: 'design' | 'implement' | 'verify';
+      toRole?: 'design' | 'implement' | 'verify';
+    }
   | { type: 'gate.waiting'; gate: GateKind; round: number; reason?: string }
   | { type: 'gate.decided'; gate: GateKind; round: number; action: string }
   | {

@@ -158,8 +158,12 @@ export function nextDuties(c: DutyContext, e: HqEvent): DutyContext {
   return c;
 }
 
-/** 산출물을 주고받는 에이전트가 맡은 직무. 한 에이전트가 두 직무를 맡았으면 산출물로 고른다 (장면의 방과 기록 문장이 함께 쓴다) */
-export function handoffDuty(roles: Roles, agent: string, artifact: ArtifactKind, side: 'from' | 'to'): Duty | null {
+/**
+ * 산출물을 주고받는 에이전트가 맡은 직무 (장면의 방과 기록 문장이 함께 쓴다). 이벤트가 직무를 실었으면(fromRole·toRole) 그것을 쓴다.
+ * 2026-12-08 전 기록은 짐작한다: 한 에이전트가 두 직무를 맡았으면 산출물로 고른다 (돌려보낸 감정서·시험 결과표는 틀릴 수 있다)
+ */
+export function handoffDuty(roles: Roles, agent: string, artifact: ArtifactKind, side: 'from' | 'to', said?: Duty): Duty | null {
+  if (said) return said;
   const mine = DUTIES.filter((d) => roles[d] === agent);
   if (mine.length < 2) return mine[0] ?? null;
   const prefer: Duty = side === 'from' ? (artifact === 'spec' ? 'design' : artifact === 'build' ? 'implement' : 'verify') : artifact === 'spec' || artifact === 'report' ? 'implement' : 'verify';
@@ -254,7 +258,7 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     case 'artifact.handoff': {
       const room = (party: string, side: 'from' | 'to'): RoomId => {
         if (PARTY_ROOM[party]) return PARTY_ROOM[party];
-        const d = handoffDuty(s.roles, party, e.artifact, side);
+        const d = handoffDuty(s.roles, party, e.artifact, side, side === 'from' ? e.fromRole : e.toRole);
         if (!d) return 'reception';
         // 보내는 쪽은 지금 서 있는 곳(의뢰서는 전략실), 받는 쪽은 그 직무의 일터
         if (side === 'to') return homeRoom(d);

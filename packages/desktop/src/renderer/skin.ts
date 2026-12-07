@@ -99,8 +99,8 @@ export function namesFor(runId: string, ctx: DutyContext): Names {
   };
   return {
     member,
-    handoff: (agent, artifact, side) => {
-      const d = handoffDuty(ctx.roles, agent, artifact, side);
+    handoff: (agent, artifact, side, duty) => {
+      const d = handoffDuty(ctx.roles, agent, artifact, side, duty);
       return d ? memberName(d, runId) : member(agent);
     },
     duty: (duty) => memberName(duty, runId),

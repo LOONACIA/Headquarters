@@ -561,7 +561,7 @@ function renderHead(): void {
         h('div', { class: 'welcome-steps' }),
         h('h4', { class: 'crew-title' }, '길드원'),
         h('p', { class: 'hint board-hint' }, '의뢰마다 전략가·대장장이·감정사 한 명씩 파티를 꾸립니다. 새 의뢰에서 고르지 않으면 쉬는 길드원이 명단 앞 순서대로 맡습니다.'),
-        h('div', { class: 'party-board' }),
+        h('div', { class: 'party-board', tabindex: -1, 'aria-label': '길드원 판' }),
         h('h4', { class: 'crew-title' }, '구독 사용량'),
         h(
           'div',
@@ -615,9 +615,10 @@ function renderBoard(): void {
   // 명단보다 많은 의뢰가 한 직무를 함께 쓰면 견습생이 맡는다 (명단에는 없다)
   const apprentices = rows.reduce((n, r) => n + DUTIES.filter((d) => rosterIndex(r.crew[d]) >= ROSTER).length, 0);
   // 다시 그려도 키보드로 머물던 파티 카드에 그대로 (길드원 몸짓이 바뀔 때마다 다시 그려서, 되돌리지 않으면 포커스가 사라진다).
-  // 그 의뢰가 홀을 떠났으면 같은 자리의 카드로
+  // 그 의뢰가 홀을 떠났으면 같은 자리의 카드로. 카드가 하나도 남지 않으면 판에 두었다가(Tab이 이어지게) 카드가 다시 생기면 첫 카드로
   const cards = () => [...el.querySelectorAll<HTMLElement>('.party-card')];
   const was = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('.party-card') : null;
+  const waiting = document.activeElement === el;
   const at = was ? cards().indexOf(was) : -1;
   replace(
     el,
@@ -627,10 +628,10 @@ function renderBoard(): void {
     roster(busy),
     apprentices ? h('p', { class: 'hint' }, `견습생 ${apprentices}명도 일하고 있습니다 (명단의 길드원이 모두 바쁠 때 맡음).`) : null,
   );
-  if (was) {
+  if (was || waiting) {
     const now = cards();
-    const next = now.find((c) => c.dataset.run === was.dataset.run) ?? now[Math.min(at, now.length - 1)];
-    next?.focus({ preventScroll: true });
+    const next = (was ? (now.find((c) => c.dataset.run === was.dataset.run) ?? now[Math.min(at, now.length - 1)]) : now[0]) ?? el;
+    next.focus({ preventScroll: true });
   }
 }
 
@@ -778,12 +779,21 @@ function renderCrew(): void {
       // 이 의뢰를 맡은 파티의 그 직무 길드원 (길드장이 고르거나 쉬는 길드원이 맡음). 호출은 그 직무의 것, 구독 사용량은 일하는 에이전트의 것
       const a = sc.members[duty];
       const look = memberOf(duty, d.run.id);
-      // 순서를 기다리는 의뢰의 고르지 않은 직무는 홀에 나올 때 쉬는 길드원이 맡는다: 지금 다른 의뢰에서 일하는 엘린·도른·미라로 보이지 않게
-      const undecided = d.run.status === 'queued' && !pickedMember(duty, d.run.id);
-      const skin = undecided ? { ...skinOf(look), name: '자동', bio: '순서가 오면 쉬는 길드원 가운데 명단 앞 사람이 맡습니다' } : skinOf(look);
+      // 정해진 길드원이 없는 직무를 엘린·도른·미라(다른 의뢰에서 일하는 중일 수 있음)로 보이지 않게.
+      // 순서를 기다리는 의뢰는 홀에 나올 때 쉬는 길드원이 맡는다. 끝난 의뢰는 그 직무의 호출이 없으면 아무도 맡지 않았다
+      // (호출이 있으면 파티를 남기기 전의 의뢰라 첫 파티였다)
+      const picked = pickedMember(duty, d.run.id);
+      const finished = d.run.status === 'done' || d.run.status === 'cancelled' || d.run.status === 'failed';
+      const undecided = !picked && d.run.status === 'queued';
+      const nobody = !picked && finished && !d.attempts.some((x) => x.role === duty);
+      const skin = undecided
+        ? { ...skinOf(look), name: '자동', bio: '순서가 오면 쉬는 길드원 가운데 명단 앞 사람이 맡습니다' }
+        : nobody
+          ? { ...skinOf(look), name: '없음', bio: '이 직무의 일을 하기 전에 끝난 의뢰입니다' }
+          : skinOf(look);
       return h(
         'div',
-        { class: `crew-card pose-${a.pose}${undecided ? ' undecided' : ''}`, dataset: { duty, look, agent: a.agent }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}` },
+        { class: `crew-card pose-${a.pose}${undecided || nobody ? ' undecided' : ''}`, dataset: { duty, look, agent: a.agent }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}` },
         h('div', { class: 'crew-avatar' }, crewSprite(look, a.pose).el),
         h(
           'div',
