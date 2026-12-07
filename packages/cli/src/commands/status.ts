@@ -148,12 +148,15 @@ export async function listCommand(argv: string[]): Promise<number> {
       return 0;
     }
     const now = Date.now();
+    // 칸 너비는 보이는 줄에서 가장 긴 것에 맞춘다 (거래처 이름이 10칸을 넘으면 줄이 어긋났다)
+    const projectWidth = Math.max(10, ...runs.map((r) => displayWidth(r.projectId)));
+    const statusWidth = Math.max(...runs.map((r) => displayWidth(statusLabel(r, now))));
     for (const r of runs) {
       const t = new Date(r.updatedAt);
       const when = `${t.getMonth() + 1}/${t.getDate()} ${clock(t.getTime()).slice(0, 5)}`;
       // 단계로 나눈 의뢰는 진행 중일 때 "단계 2/3" (설계 3.3절)
       const tag = r.kind === 'solo' ? '[단독] ' : r.stepCount > 1 && !isTerminal(r.status) ? `[${r.step}/${r.stepCount}] ` : '';
-      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(statusLabel(r, now), 20)} ${when.padStart(11)}  ${tag}${truncate(r.goal, 50 - tag.length)}`);
+      console.log(`${r.id}  ${padDisplay(r.projectId, projectWidth)}  ${padDisplay(statusLabel(r, now), statusWidth)}  ${when.padStart(11)}  ${tag}${truncate(r.goal, 50 - tag.length)}`);
     }
     return 0;
   } finally {

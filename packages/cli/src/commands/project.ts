@@ -26,6 +26,7 @@ import {
   type Store,
 } from '@hq/core';
 import { cliAdapters, CliError, normalizeRepoPath, openContext, openEditor, type Context } from '../context.js';
+import { displayWidth, padDisplay } from './doctor.js';
 
 export const PROJECT_HELP = `사용법:
   hq project add [저장소 폴더] [옵션]   프로젝트 등록 (기본: 현재 폴더)
@@ -297,7 +298,8 @@ function list(store: Store, argv: string[]): number {
     return 0;
   }
   if (all.length === 0) console.log('등록된 프로젝트가 없습니다. 대상 저장소에서 hq project add를 실행하세요.');
-  for (const p of all) console.log(`${p.id.padEnd(16)} ${p.repoPath}  (기본 브랜치 ${p.defaultBranch}, 검사 ${p.config.checks.length}개)`);
+  const width = Math.max(16, ...all.map((p) => displayWidth(p.id)));
+  for (const p of all) console.log(`${padDisplay(p.id, width)}  ${p.repoPath}  (기본 브랜치 ${p.defaultBranch}, 검사 ${p.config.checks.length}개)`);
   return 0;
 }
 
