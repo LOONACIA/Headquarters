@@ -1721,6 +1721,22 @@ pre.error {
   padding-bottom: 8px;
   border-bottom: 2px dotted var(--line);
 }
+.console-errors {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.console-errors summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.console-errors ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.console-errors li {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
 .shot-frame {
   box-sizing: border-box;
   max-width: 100%;

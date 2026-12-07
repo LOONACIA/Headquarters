@@ -264,7 +264,8 @@ const DOM_MAX_CHARS = 30_000;
 interface E2eReport {
   url: string;
   devServerReadyMs: number;
-  tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[];
+  /** consoleErrors는 개수, consoleErrorTexts는 앞의 3개 글 (예전 감정서에는 없음) */
+  tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number; consoleErrorTexts?: string[] }[];
   missing: string[];
   ignored: string[];
   /** 테스트를 쓸 때 검증자가 남긴 메모 */
@@ -1660,6 +1661,8 @@ export class Engine {
           // 앱 데이터의 run 폴더 기준 상대 경로 (report는 저장소에 커밋된다)
           screenshot: r.screenshot ? path.relative(runRoot, r.screenshot).replaceAll('\\', '/') : null,
           consoleErrors: r.consoleErrors.length,
+          // 길드장이 감정서에서 무슨 오류인지 볼 수 있게 앞의 몇 개만 (report는 저장소에 커밋되니 짧게)
+          ...(r.consoleErrors.length ? { consoleErrorTexts: r.consoleErrors.slice(0, 3).map((e) => (e.length > 300 ? `${e.slice(0, 300)}…` : e)) } : {}),
         })),
         missing,
         ignored,

@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { chromium, type Browser, type Page } from 'playwright-core';
-// 타입만 가져온다: 테스트에서는 이 파일을 Node 타입 제거로 소스 그대로 실행한다
+// 타입만 가져온다: 테스트에서는 이 파일을 Node 타입 제거로 소스 그대로 실행한다 (상대 경로 .js를 .ts로 찾지 못함)
 import type { RunnerInput, RunnerTestResult, SnapshotOutput } from './protocol.js';
 
 /** protocol.ts의 RESULT_MARKER와 같아야 한다 */
@@ -57,10 +57,21 @@ async function launch(): Promise<Browser> {
   return chromium.launch(executablePath ? { executablePath, headless: true } : { channel: 'chrome', headless: true });
 }
 
+/**
+ * 콘솔 오류에 어디서 났는지 붙인다. Chrome의 "Failed to load resource: … 404"는 글에 주소가 없고 위치에만 있어서
+ * 무엇이 없는지(favicon인지 앱 파일인지) 알 수 없었다. 자원 오류는 위치가 0:0이라 주소만, 스크립트 오류는 줄:칸까지(1부터).
+ * 이 파일은 불러오기만 해도 돌아가므로 테스트는 진짜 Chrome 테스트(HQ_SLOW=1)로 한다
+ */
+function withSource(text: string, at: { url: string; lineNumber: number; columnNumber: number } | undefined): string {
+  if (!at?.url || text.includes(at.url)) return text;
+  const where = at.lineNumber || at.columnNumber ? `${at.url}:${at.lineNumber + 1}:${at.columnNumber + 1}` : at.url;
+  return `${text} (${where})`;
+}
+
 function collectErrors(page: Page, into: string[]): void {
   page.on('pageerror', (e) => into.length < MAX_LIST && into.push(clip(String(e), 500)));
   page.on('console', (m) => {
-    if (m.type() === 'error' && into.length < MAX_LIST) into.push(clip(m.text(), 500));
+    if (m.type() === 'error' && into.length < MAX_LIST) into.push(clip(withSource(m.text(), m.location()), 500));
   });
 }
 

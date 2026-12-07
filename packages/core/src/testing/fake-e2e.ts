@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { E2eCallOptions, E2eDriver, RunnerTestResult, SnapshotOutput } from '../e2e/driver.js';
 
-export type FakeE2eHandler = (test: { id: string; code: string }, call: number) => { pass: boolean; error?: string };
+export type FakeE2eHandler = (test: { id: string; code: string }, call: number) => { pass: boolean; error?: string; consoleErrors?: string[] };
 
 export class FakeE2e implements E2eDriver {
   readonly snapshots: string[] = [];
@@ -31,7 +31,7 @@ export class FakeE2e implements E2eDriver {
       const r = this.handler(t, call);
       const screenshot = path.join(o.shotsDir, `${t.id}.png`);
       writeFileSync(screenshot, 'fake-png');
-      return { id: t.id, pass: r.pass, error: r.pass ? null : (r.error ?? 'AssertionError: 값이 다름'), durationMs: 5, screenshot, consoleErrors: [], logs: [] };
+      return { id: t.id, pass: r.pass, error: r.pass ? null : (r.error ?? 'AssertionError: 값이 다름'), durationMs: 5, screenshot, consoleErrors: r.consoleErrors ?? [], logs: [] };
     });
   }
 }

@@ -35,8 +35,9 @@ console.log('서버 시작 중', port);
 if (exit !== undefined) { console.error('설정 오류로 종료'); process.exit(Number(exit)); }
 setTimeout(() => {
   http.createServer((req, res) => {
+    if (req.url === '/missing.png') { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><html><head><title>장바구니</title><style>.x{}</style></head><body><h1>장바구니</h1><button id="add">담기</button><strong id="total">0</strong><script>document.getElementById("add").onclick = () => { document.getElementById("total").textContent = "10,000"; }; console.error("콘솔 오류 예시");</script></body></html>');
+    res.end('<!doctype html><html><head><title>장바구니</title><style>.x{}</style></head><body><h1>장바구니</h1><img src="/missing.png" alt=""><button id="add">담기</button><strong id="total">0</strong><script>document.getElementById("add").onclick = () => { document.getElementById("total").textContent = "10,000"; }; console.error("콘솔 오류 예시");</script></body></html>');
   }).listen(Number(port), '127.0.0.1', () => console.log('준비됨'));
 }, Number(delay));
 `;
@@ -112,7 +113,10 @@ describe.skipIf(!process.env.HQ_SLOW)('러너와 진짜 Chrome (HQ_SLOW=1)', () 
       expect(snap.html).toContain('<button id="add">담기</button>');
       expect(snap.html).not.toContain('textContent');
       expect(snap.html).not.toContain('.x{}');
-      expect(snap.consoleErrors).toContain('콘솔 오류 예시');
+      // 어디서 난 오류인지 붙는다 (페이지 첫 줄의 인라인 스크립트)
+      expect(snap.consoleErrors.some((e) => e.startsWith('콘솔 오류 예시 (http://localhost:') && /:1:\d+\)$/.test(e))).toBe(true);
+      // 없는 파일(404)은 글에 주소가 없어 위치의 주소를 붙인다
+      expect(snap.consoleErrors.some((e) => /404.*\(http:\/\/localhost:\d+\/missing\.png\)$/.test(e)), snap.consoleErrors.join(' | ')).toBe(true);
 
       const shots = path.join(d, 'shots 한글');
       const results = await e2e.run(
@@ -148,7 +152,7 @@ describe.skipIf(!process.env.HQ_SLOW)('러너와 진짜 Chrome (HQ_SLOW=1)', () 
       expect(byId['AC-6']).toMatchObject({ pass: true, error: null });
       expect(byId['AC-7']?.error).toMatch(/AssertionError/);
       expect(byId['AC-8']).toMatchObject({ pass: true, error: null });
-      expect(byId['AC-1']?.consoleErrors).toContain('콘솔 오류 예시');
+      expect(byId['AC-1']?.consoleErrors.some((e) => e.startsWith('콘솔 오류 예시 ('))).toBe(true);
       for (const r of results) expect(r.screenshot && existsSync(r.screenshot)).toBe(true);
     } finally {
       await h.stop();

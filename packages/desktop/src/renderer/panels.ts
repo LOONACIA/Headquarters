@@ -504,7 +504,7 @@ interface ReportLike {
   window?: { command: string; screenshot?: string; title?: string; width?: number; height?: number; blank?: boolean; error?: string };
   e2e?: {
     url?: string;
-    tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number }[];
+    tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number; consoleErrorTexts?: string[] }[];
     missing?: string[];
     notes?: string;
     /** 앞 단계에서 합격한 E2E를 앱이 다시 돌린 결과 */
@@ -619,8 +619,9 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
             h(
               'div',
               { class: 'e2e-test' },
-              h('div', null, h('span', { class: 'mono crit-id' }, t.id), h('span', { class: `vbadge ${t.pass ? 'pass' : 'fail'}` }, t.pass ? '통과' : '실패'), h('span', { class: 'hint' }, ` ${(t.durationMs / 1000).toFixed(1)}초${t.consoleErrors ? ` · 콘솔 오류 ${t.consoleErrors}` : ''}`)),
+              h('div', null, h('span', { class: 'mono crit-id' }, t.id), h('span', { class: `vbadge ${t.pass ? 'pass' : 'fail'}` }, t.pass ? '통과' : '실패'), h('span', { class: 'hint' }, ` ${(t.durationMs / 1000).toFixed(1)}초${t.consoleErrors && !t.consoleErrorTexts?.length ? ` · 콘솔 오류 ${t.consoleErrors}` : ''}`)),
               t.error ? h('pre', { class: 'error' }, t.error) : null,
+              consoleErrorsBox(t),
               t.screenshot ? screenshot(runId, t.screenshot) : null,
             ),
           ),
@@ -628,6 +629,20 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       : null,
     r.e2e?.prior?.length ? priorE2eBox(r.e2e.prior, runId, o.compact) : null,
     r.notes ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
+  );
+}
+
+/** E2E 시험 중 브라우저 콘솔 오류 (감정서에 앞의 3개 글이 있을 때만. 예전 감정서는 개수만) */
+function consoleErrorsBox(t: { consoleErrors: number; consoleErrorTexts?: string[] }): HTMLElement | null {
+  const texts = t.consoleErrorTexts ?? [];
+  if (!texts.length) return null;
+  const more = t.consoleErrors - texts.length;
+  return h(
+    'details',
+    { class: 'console-errors' },
+    h('summary', null, `콘솔 오류 ${t.consoleErrors}개 보기`),
+    h('ul', null, texts.map((e) => h('li', { class: 'mono' }, e))),
+    more > 0 ? h('p', { class: 'hint' }, `그 밖에 ${more}개는 의뢰 폴더의 e2e 결과에 있습니다`) : null,
   );
 }
 

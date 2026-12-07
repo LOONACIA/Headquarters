@@ -145,7 +145,9 @@ describe('E2E 검증', () => {
 
   it('E2E가 실패하면 구현을 재시도하고, 다음 회차에 개발 서버를 다시 띄워 통과한다', async () => {
     const port = await freePort();
-    const fake = new FakeE2e((_t, call) => (call === 1 ? { pass: false, error: "AssertionError: '13,500' !== '15,000'" } : { pass: true }));
+    // 둘째 회차는 통과하지만 콘솔 오류 4개 (감정서에는 앞의 3개 글만, 길면 줄여서)
+    const noisy = ['Failed to load resource: 404 (http://localhost/favicon.ico)', 'x'.repeat(400), 'TypeError: a is undefined (http://localhost/app.js:3:9)', '넷째'];
+    const fake = new FakeE2e((_t, call) => (call === 1 ? { pass: false, error: "AssertionError: '13,500' !== '15,000'" } : { pass: true, consoleErrors: noisy }));
     const h = await e2eHarness(fake, port);
     const id = await approve(h);
     const r = await h.engine.advance(id);
@@ -156,6 +158,13 @@ describe('E2E 검증', () => {
     expect(fake.runs.map((x) => path.basename(x.shotsDir))).toEqual(['round-1', 'round-2']);
     const dev = h.events.filter((e) => e.type === 'devserver').map((e) => (e.type === 'devserver' ? e.state : ''));
     expect(dev).toEqual(['starting', 'ready', 'stopped', 'starting', 'ready', 'stopped']);
+    const run = h.store.getRun(id);
+    const tests = (n: number) => JSON.parse(git(run?.worktreePath as string, 'show', `HEAD:${run?.runDir}/report-${n}.json`)).e2e.tests[0];
+    expect(tests(1)).toMatchObject({ consoleErrors: 0 });
+    expect(tests(1).consoleErrorTexts).toBeUndefined();
+    const second = tests(2);
+    expect(second.consoleErrors).toBe(4);
+    expect(second.consoleErrorTexts).toEqual([noisy[0], `${'x'.repeat(300)}…`, noisy[2]]);
   }, 90_000);
 
   it('포트를 다른 프로그램이 쓰고 있으면 인프라 오류로 한 번 더 해 보고 사람에게 넘기며, 비운 뒤 같은 단계를 다시 할 수 있다', async () => {
