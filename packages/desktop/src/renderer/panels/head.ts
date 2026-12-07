@@ -63,8 +63,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h('div', { class: 'chips' }, chips),
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
-    // 길드장 호출의 사유는 결재 패널이 쉬운 말로 풀고 원문은 접어 둔다
-    r.statusReason && !d.decided && d.gate !== 'escalation' ? h('p', { class: `reason tone-${reasonTone}` }, r.statusReason) : null,
+    // 길드장 호출의 사유는 결재 패널이 쉬운 말로 풀고 원문은 접어 둔다. "PR을 만들었습니다: <주소>"는 바로 아래 납품 요청서 줄과 같다
+    r.statusReason && !d.decided && d.gate !== 'escalation' && !(r.prUrl && r.statusReason.includes(r.prUrl)) ? h('p', { class: `reason tone-${reasonTone}` }, r.statusReason) : null,
     d.decided ? h('p', { class: 'reason tone-decided' }, decidedText(d.decided)) : null,
     prLine(r, ctx),
     h(

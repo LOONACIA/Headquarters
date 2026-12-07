@@ -267,8 +267,20 @@ dialog {
 .run-meta {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 11.5px;
   color: #6d5b4e;
+}
+/* 좁은 게시판(1100×700)에서 의뢰 번호는 한 줄로, 거래처 이름은 남는 폭에서 말줄임 (마우스를 올리면 전체) */
+.run-meta > .mono {
+  flex: none;
+  white-space: nowrap;
+}
+.run-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .gate-dot {
   display: inline-flex;

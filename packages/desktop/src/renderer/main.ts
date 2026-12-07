@@ -407,7 +407,7 @@ function renderList(): void {
         r.stepCount > 1 && !FINISHED.has(r.status) ? h('span', { class: 'chip step', title: '의뢰를 단계로 나눠 단계마다 구현·감정합니다' }, `단계 ${r.step}/${r.stepCount}`) : null,
       ),
       h('div', { class: 'run-goal' }, shortGoal(r.goal)),
-      h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
+      h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', { class: 'run-project', title: project?.name ?? r.projectId }, project?.name ?? r.projectId)),
     );
   };
   // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다.
