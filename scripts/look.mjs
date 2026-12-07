@@ -5,9 +5,10 @@
 //   --real    길드장 앱 기록의 사본으로 연다. 원본은 읽기만 한다 (copyRealHome 주석)
 //   --size    창 안쪽 크기 (기본은 앱의 기본 창 1480x920. 앱의 가장 작은 창은 1100x700)
 //   --keep    임시 폴더(앱 데이터, 저장소 복제)를 지우지 않는다. --out을 주지 않으면 스크린샷이 그 안에 있어서 늘 남긴다
+//             (강제로 끝나 숨긴 앱이 남았으면 다음 look이 앱만 끝내고 폴더는 남긴다)
 // 종료 코드: 0 끝남, 1 조작 실패나 화면 오류, 2 준비 실패(오래된 빌드, 기록 사본, 앱 띄우기)
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -83,8 +84,9 @@ function alive(pid) {
 }
 
 /**
- * 강제로 끝난 look(도구 시간 초과 등)이 남긴 숨긴 앱과 임시 폴더(기록 사본 포함)를 치운다.
+ * 강제로 끝난 look(도구 시간 초과 등)이 남긴 숨긴 앱을 끝내고, 임시 폴더(기록 사본 포함)를 치운다.
  * look.json이 남아 있고 그 look 프로세스가 없는 폴더만 본다 (정상으로 끝나며 폴더를 남길 때는 look.json을 지운다).
+ * 폴더를 남기기로 한 실행(--keep, --out 없음: 그림이 그 안에 있음)은 앱만 끝내고 폴더는 남긴다.
  * 숨긴 앱의 하위 프로세스(렌더러·GPU) 명령줄에는 --user-data-dir=<HQ_HOME>\electron이 있고, 그 부모가 Electron 주 프로세스다.
  * 경로로 찾으므로 같은 electron.exe로 도는 길드장 앱은 건드리지 않는다
  */
@@ -94,27 +96,34 @@ function sweepLeftovers() {
     if (!name.startsWith('hq-look-')) continue;
     try {
       const rec = JSON.parse(readFileSync(path.join(TMP, name, 'look.json'), 'utf8'));
-      if (!alive(rec.look)) dead.push(path.join(TMP, name));
+      if (!alive(rec.look)) dead.push({ dir: path.join(TMP, name), keep: rec.keep === true });
     } catch {
-      // look.json이 없음: 지금 판이 아닌 look이 남긴 것이거나 --keep으로 남긴 것
+      // look.json이 없음: 정상으로 끝나며 남긴 폴더이거나, look.json을 쓰기 전 판의 look이 남긴 것
     }
   }
   if (!dead.length) return;
-  const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }"], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 });
+  // Windows PowerShell은 파이프로 내보낼 때 OEM 코드 페이지(한국어 Windows는 CP949)로 쓴다. 한글 경로를 맞게 읽으려면 UTF-8로 내보내게 한다
+  const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }"], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20, timeout: 20_000 });
   const rows = (ps.stdout ?? '').split(/\r?\n/).flatMap((line) => {
     const m = /^(\d+) (\d+) (\S+) ?(.*)$/.exec(line);
     return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), name: m[3].toLowerCase(), cmd: m[4].toLowerCase() }] : [];
   });
   const isElectron = (pid) => rows.some((p) => p.pid === pid && p.name === 'electron.exe');
   const userDataDir = (cmd) => /--user-data-dir=(?:"([^"]*)"|(\S+))/.exec(cmd)?.slice(1).find(Boolean);
-  for (const dir of dead) {
+  for (const { dir, keep } of dead) {
     // 그 경로를 검색하는 셸 같은 남의 프로세스를 잡지 않게: electron.exe의 --user-data-dir 값이 이 폴더이고 부모도 electron.exe인 것만
     const target = path.join(dir, 'home', 'electron').toLowerCase();
     const mains = [...new Set(rows.filter((p) => p.name === 'electron.exe' && userDataDir(p.cmd) === target && isElectron(p.ppid)).map((p) => p.ppid))];
     for (const pid of mains) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    const procs = mains.length ? ` (숨긴 앱 프로세스 ${mains.join(', ')})` : '';
     try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-      console.log(`지난 look이 남긴 것을 치웠습니다: ${dir}${mains.length ? ` (숨긴 앱 프로세스 ${mains.join(', ')})` : ''}`);
+      if (keep) {
+        rmSync(path.join(dir, 'look.json'), { force: true });
+        console.log(`지난 look이 남긴 숨긴 앱을 끝냈습니다. 폴더는 남깁니다: ${dir}${procs}`);
+      } else {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+        console.log(`지난 look이 남긴 것을 치웠습니다: ${dir}${procs}`);
+      }
     } catch (e) {
       console.warn(`지난 look이 남긴 폴더를 지우지 못했습니다: ${dir} (${e instanceof Error ? e.message : String(e)})`);
     }
@@ -128,18 +137,26 @@ function git(cwd, args) {
 sweepLeftovers();
 const work = mkdtempSync(path.join(TMP, 'hq-look-'));
 const MARK = path.join(work, 'look.json');
-writeFileSync(MARK, JSON.stringify({ look: process.pid, started: Date.now() }));
+const KEEP_WORK = values.keep || !values.out;
+writeFileSync(MARK, JSON.stringify({ look: process.pid, started: Date.now(), keep: KEEP_WORK }));
 const home = path.join(work, 'home');
 const out = values.out ? path.resolve(values.out) : path.join(work, 'shots');
-const downloads = path.join(out, 'downloads');
+// 받은 파일 폴더. 결과 폴더에 원래 있던 폴더(Windows는 대소문자를 가리지 않아 Downloads도)와 겹치지 않는 이름
+const downloads = path.join(out, 'look-downloads');
+const madeDownloads = !existsSync(downloads);
 mkdirSync(home, { recursive: true });
 mkdirSync(downloads, { recursive: true });
-// 같은 결과 폴더를 다시 쓰면 지난 그림이 이번 것처럼 섞인다. 지난 실행이 만든 파일만 지운다
+// 같은 결과 폴더를 다시 쓰면 지난 그림이 이번 것처럼 섞인다. 지난 실행이 만든 파일만 지운다 (폴더는 지우지 않는다)
 const MANIFEST = path.join(out, 'look-files.txt');
 if (existsSync(MANIFEST)) {
   for (const rel of readFileSync(MANIFEST, 'utf8').split('\n').filter(Boolean)) {
     const f = path.resolve(out, rel);
-    if (f.startsWith(out + path.sep)) rmSync(f, { force: true });
+    if (!f.startsWith(out + path.sep)) continue;
+    try {
+      if (statSync(f).isFile()) rmSync(f);
+    } catch {
+      // 이미 없음
+    }
   }
 }
 
@@ -214,6 +231,8 @@ let n = 0;
 let repoN = 0;
 let exitCode = 0;
 let app = null;
+/** 이번 실행에서 다 받은 파일 이름 */
+let got = [];
 
 async function ready(page) {
   await page.waitForSelector('.titlebar .brand', { timeout: 30_000 });
@@ -250,10 +269,15 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;
 
   app = await electron.launch({ executablePath: electronPath, args: [pkg('desktop')], env, timeout: 60_000 });
-  // 숨긴 앱에서도 진짜 창으로 뜨는 것: 폴더 선택 창은 취소로(ctx.pickFolder가 바꿔 끼움), 다운로드(장부 CSV)는 묻지 않고 결과 폴더의 downloads로
+  // 숨긴 앱에서도 진짜 창으로 뜨는 것: 폴더 선택 창은 취소로(ctx.pickFolder가 바꿔 끼움), 다운로드(장부 CSV)는 묻지 않고 결과 폴더의 look-downloads로.
+  // 이번 실행에서 다 받은 파일만 적어 둔다 (그 폴더에 원래 있던 것이나 강제로 끝난 실행이 남긴 것을 이번 것으로 세지 않게)
   await app.evaluate(({ dialog, session }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
-    session.defaultSession.on('will-download', (_e, item) => item.setSavePath(`${dir}/${item.getFilename()}`));
+    globalThis.lookDownloads = [];
+    session.defaultSession.on('will-download', (_e, item) => {
+      item.setSavePath(`${dir}/${item.getFilename()}`);
+      item.once('done', (_d, state) => state === 'completed' && globalThis.lookDownloads.push(item.getFilename()));
+    });
   }, downloads);
   const page = await app.firstWindow();
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
@@ -336,13 +360,21 @@ try {
   exitCode = 2;
   console.error(`준비 실패: ${e instanceof Error ? e.message : String(e)}`);
 } finally {
-  if (app) await app.close().catch(() => {});
+  if (app) {
+    got = await app.evaluate(() => globalThis.lookDownloads ?? []).catch(() => []);
+    await app.close().catch(() => {});
+  }
 }
 
-const got = readdirSync(downloads);
-if (got.length) console.log(`받은 파일 ${got.length}개: ${downloads}`);
-else rmSync(downloads, { recursive: true, force: true });
-writeFileSync(MANIFEST, [...shots.map((f) => path.basename(f)), ...got.map((f) => `downloads/${f}`)].join('\n'));
+if (got.length) console.log(`받은 파일 ${got.length}개: ${got.map((f) => path.join(downloads, f)).join(', ')}`);
+else if (madeDownloads) {
+  try {
+    rmdirSync(downloads);
+  } catch {
+    // 비어 있지 않음
+  }
+}
+writeFileSync(MANIFEST, [...shots.map((f) => path.basename(f)), ...got.map((f) => `look-downloads/${f}`)].join('\n'));
 console.log(`\n스크린샷 ${shots.length}장: ${out}`);
 if (errors.length) {
   exitCode ||= 1;
@@ -351,7 +383,7 @@ if (errors.length) {
 } else {
   console.log('화면 오류 없음');
 }
-if (values.keep || !values.out) {
+if (KEEP_WORK) {
   rmSync(MARK, { force: true });
   console.log(`임시 폴더(앱 데이터${values.real ? ', 저장소 복제' : ''}): ${work}`);
 } else {
