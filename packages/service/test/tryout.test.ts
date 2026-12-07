@@ -35,6 +35,10 @@ if (!/try-out/.test(process.env.APPDATA ?? '')) process.exit(0);
 writeFileSync('app.pid', String(process.pid));
 setTimeout(() => {}, Number(process.argv[2] ?? 60000));
 `;
+// 실행기: 앱을 떼어 띄우고 곧바로 끝난다 (Squirrel `Update.exe --processStart app.exe`처럼). 부모·자식 연결로는 앱을 찾지 못한다
+const LAUNCH = `import { spawn } from 'node:child_process';
+spawn(process.execPath, process.argv.slice(2), { detached: true, stdio: 'ignore' }).unref();
+`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid: number) => {
@@ -49,7 +53,7 @@ const alive = (pid: number) => {
 async function toFinalGate(o: { devServer?: boolean; devCommand?: (port: number) => string; desktopApp?: string } = {}) {
   const port = 20000 + Math.floor(Math.random() * 20000);
   const url = `http://127.0.0.1:${port}/`;
-  const t = makeTempRepo({ 'README.md': '# 샘플\n', 'serve.mjs': SERVE, 'slow.mjs': SLOW, 'app.mjs': APP });
+  const t = makeTempRepo({ 'README.md': '# 샘플\n', 'serve.mjs': SERVE, 'slow.mjs': SLOW, 'app.mjs': APP, 'launch.mjs': LAUNCH });
   const paths = appPaths(t.hqHome);
   const store = Store.open(paths.db);
   const pushes: Push[] = [];
@@ -232,8 +236,8 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     expect(existsSync(worktree)).toBe(false);
   });
 
-  it.runIf(process.platform === 'win32')('실행기형 앱 명령: 명령이 끝나도 띄운 앱이 남으면 켜진 것으로, 결재하면 그 앱도 끈다', async () => {
-    const { service, run, worktree, until } = await toFinalGate({ devServer: false, desktopApp: 'start "" /b node app.mjs 60000' });
+  it.runIf(process.platform === 'win32')('실행기형 앱 명령: 실행기가 앱을 띄우고 곧바로 끝나도 앱이 남으면 켜진 것으로, 결재하면 그 앱도 끈다', async () => {
+    const { service, run, worktree, until } = await toFinalGate({ devServer: false, desktopApp: 'node launch.mjs app.mjs 60000' });
     await service.call('runs.tryOut', { runId: run.id });
     await until((s) => s.status === 'running');
     const pidFile = path.join(worktree, 'app.pid');
@@ -250,7 +254,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
   });
 
   it.runIf(process.platform === 'win32')('실행기형 앱 명령: 띄운 앱을 닫으면 꺼짐으로', async () => {
-    const { service, run, until } = await toFinalGate({ devServer: false, desktopApp: 'start "" /b node app.mjs 2500' });
+    const { service, run, until } = await toFinalGate({ devServer: false, desktopApp: 'node launch.mjs app.mjs 2500' });
     await service.call('runs.tryOut', { runId: run.id });
     await until((s) => s.status === 'running');
     await sleep(1500);

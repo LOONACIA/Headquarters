@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppWindowError, captureAppWindow, git, type AppWindowDriver, type CaptureAppWindowOptions } from '@hq/core';
 import { harness } from './harness.js';
 
@@ -79,11 +79,45 @@ describe('데스크톱 앱 첫 화면 (엔진)', () => {
   }, 60_000);
 });
 
+// 실행기형 명령: 실행기가 앱을 떼어 띄우고 곧바로 끝난다 (Squirrel `Update.exe --processStart`처럼).
+// 앱은 창 없는 콘솔 프로세스라 화면에 창이 뜨지 않는다 (npm test에서 돈다)
+describe.runIf(process.platform === 'win32')('데스크톱 앱 첫 화면: 실행기형 명령 (Windows)', () => {
+  it('실행기가 끝나도 앱이 끝난 것으로 보지 않고, 찍기가 끝나면 그 앱을 끈다', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'hq-창-'));
+    const appPid = () => (existsSync(path.join(dir, 'app.pid')) ? Number(readFileSync(path.join(dir, 'app.pid'), 'utf8')) : 0);
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    writeFileSync(path.join(dir, 'launch.mjs'), `import { spawn } from 'node:child_process';\nspawn(process.execPath, ['app.mjs'], { detached: true, stdio: 'ignore' }).unref();\n`);
+    writeFileSync(path.join(dir, 'app.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync('app.pid', String(process.pid));\nsetTimeout(() => {}, 60000);\n`);
+    try {
+      // 창이 없는 앱이라 시간 초과가 맞다 ("창을 띄우기 전에 끝났습니다"가 아니라)
+      const o = { command: 'node launch.mjs', cwd: dir, outFile: path.join(dir, 'shot.png'), logFile: path.join(dir, 'app.log'), timeoutMs: 3_000, settleMs: 200 };
+      await expect(captureAppWindow(o)).rejects.toThrow(/3초 안에 앱 창이 나타나지 않았습니다/);
+      expect(appPid()).toBeGreaterThan(0);
+      expect(alive(appPid())).toBe(false);
+    } finally {
+      // 실패해서 앱이 남았으면 끄고, 끝나기를 기다린 뒤 폴더를 지운다
+      const pid = appPid();
+      if (pid && alive(pid)) process.kill(pid);
+      for (let i = 0; i < 50 && pid && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
+});
+
 // 진짜 창: PowerShell WinForms 창을 띄워 찍는다. 띄운 프로세스가 남지 않는지도 본다
 // 길드장 화면에 창이 뜨므로 npm test에서는 돌지 않는다 (HQ_SLOW=1일 때만)
 describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크톱 앱 첫 화면 (진짜 창, HQ_SLOW=1)', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'hq-창-'));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  // 건너뛸 때도 describe 본문은 돌므로 폴더는 beforeAll에서 만든다
+  let dir = '';
+  beforeAll(() => void (dir = mkdtempSync(path.join(os.tmpdir(), 'hq-창-'))));
+  afterAll(() => void (dir && rmSync(dir, { recursive: true, force: true })));
   const opts = (name: string, command: string, timeoutMs = 30_000): CaptureAppWindowOptions => ({
     command,
     cwd: dir,

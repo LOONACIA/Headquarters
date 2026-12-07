@@ -5,7 +5,7 @@
 // - 개발 서버는 엔진의 검증과 같은 포트 차례(acquireDevServerPort)를 쓴다. 써 보는 동안 같은 주소의 검증은 기다린다.
 //   그래서 오래 잊고 두지 않게 정해진 시간이 지나면 저절로 끄고, 서버가 스스로 끝나도 바로 차례를 돌려준다.
 // - 띄운 프로세스의 pid를 실행 폴더에 적어 두고 끄면 지운다. 앱이 비정상으로 끝나 남은 것은 다음에 시작할 때 정리한다.
-import { spawn } from 'node:child_process';
+// - 데스크톱 앱 명령은 Windows 작업 개체 안에서 띄운다(win-job.ts). 실행기가 앱을 띄우고 곧바로 끝나도 그 앱이 모두 닫혀야 꺼진 것으로 보고, 끌 때 함께 끈다.
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { acquireDevServerPort, startDevServer } from './e2e/devserver.js';
@@ -13,6 +13,7 @@ import { gateOf } from './engine/machine.js';
 import { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
 import { cleanEnv, killTree } from './proc.js';
 import type { Run } from './store.js';
+import { jobLauncher, spawnAppCommand } from './win-job.js';
 
 export const TRY_OUT_MAX_MS = 30 * 60_000;
 
@@ -59,7 +60,7 @@ export interface TryOutsOptions {
   logDir: (runId: string) => string;
   onChange: (state: TryOutState) => void;
   maxMs?: number;
-  /** 띄우고 바로 끝나는 앱 명령에서 띄운 앱이 닫혔는지 보는 간격 */
+  /** 띄우고 바로 끝나는 앱 명령에서 띄운 앱이 닫혔는지 보는 간격 (작업 개체 없이 띄웠을 때) */
   pollMs?: number;
 }
 
@@ -250,6 +251,10 @@ export class TryOuts {
 
   async #app(run: Run, e: Entry): Promise<void> {
     const command = run.config.desktopApp!.command;
+    // Windows는 작업 개체 안에서 띄운다: 실행기형 명령(start "", Update.exe --processStart)이 띄운 앱도 작업 개체에 들어,
+    // 그 앱이 모두 닫혀야 끝나고 끌 때 함께 끝난다. 도우미는 처음 한 번 컴파일한다
+    const launcher = await jobLauncher();
+    if (e.abort.signal.aborted) return;
     const dir = this.#o.logDir(run.id);
     // 앱 자료 폴더 환경 변수는 이 실행 전용 폴더로 (엔진의 앱 창 찍기와 같다). 바뀐 코드가 사람의 실제 자료를 고치지 않게.
     // 이 환경 변수를 직접 읽는 앱만 따른다. .NET·Electron·Win32 앱은 실제 폴더를 쓴다
@@ -259,47 +264,36 @@ export class TryOuts {
     const log = createWriteStream(path.join(dir, `app-${Date.now()}.log`));
     log.on('error', () => {});
     log.write(`$ ${command}\n`);
+    if (launcher.problem) log.write(`[작업 개체 없이 띄웁니다: ${launcher.problem}]\n`);
     const env = cleanEnv(process.env, { APPDATA: path.join(appData, 'Roaming'), LOCALAPPDATA: path.join(appData, 'Local') });
     const since = Date.now();
-    const child =
-      process.platform === 'win32'
-        ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${command}"`], { cwd: run.worktreePath!, env, windowsHide: true, windowsVerbatimArguments: true })
-        : spawn('/bin/sh', ['-c', command], { cwd: run.worktreePath!, env, detached: true });
-    child.stdout?.on('data', (d: Buffer) => log.writable && log.write(d));
-    child.stderr?.on('data', (d: Buffer) => log.writable && log.write(d));
-    child.stdin?.end();
-    // 자손을 기록해 둔다: 띄우고 바로 끝나는 명령(start "", 실행기)이 남긴 앱도 끌 때 찾는다
-    const watch = child.pid !== undefined ? new DescendantWatch(child.pid, since, { firstMs: 1_000, everyMs: 3_000 }) : undefined;
-    this.#rememberPid(run.id, child.pid, since);
+    const app = spawnAppCommand(command, { cwd: run.worktreePath!, env, launcher: launcher.exe });
+    app.child.stdout?.on('data', (d: Buffer) => log.writable && log.write(d));
+    app.child.stderr?.on('data', (d: Buffer) => log.writable && log.write(d));
+    // 작업 개체 없이 띄웠으면 (도우미를 준비하지 못함) 자손을 기록해 둔다: cmd가 띄우고 바로 끝나는 명령(start "")이 남긴 앱도 끌 때 찾는다.
+    // 중간 실행기가 첫 기록 전에 끝나면 찾지 못한다
+    const watch = !app.job && process.platform === 'win32' && app.pid !== undefined ? new DescendantWatch(app.pid, since, { firstMs: 1_000, everyMs: 3_000 }) : undefined;
+    this.#rememberPid(run.id, app.pid, since);
     const pollMs = this.#o.pollMs ?? 3_000;
-    let exited = false;
     let poll: ReturnType<typeof setTimeout> | undefined;
     const openApps = async () => ((await watch?.alive()) ?? []).filter((p) => !CONSOLE_HOST.test(p.name));
-    const ended = new Promise<void>((resolve) => {
-      child.once('error', (err) => {
-        exited = true;
-        resolve();
-        if (!e.stopping) void this.#finish(e, { status: 'failed', reason: 'failed', note: err.message });
-      });
-      child.once('exit', (code) => {
-        exited = true;
-        resolve();
+    const ended = app.exited.then((x) => {
+      if (e.stopping) return;
+      if (x.error) return void this.#finish(e, { status: 'failed', reason: 'failed', note: x.error });
+      const closed = x.code ? `앱이 끝났습니다 (종료 코드 ${x.code})` : '앱을 닫았습니다';
+      // 작업 개체면 이미 띄운 앱이 모두 닫혔다. 아니면 명령이 끝나도 띄운 앱이 남아 있는 동안 켜진 것으로 본다
+      const check = async (): Promise<void> => {
         if (e.stopping) return;
-        const closed = code ? `앱이 끝났습니다 (종료 코드 ${code})` : '앱을 닫았습니다';
-        // 명령이 끝나도 띄운 앱이 남아 있으면 (실행기형 명령) 그 앱이 모두 닫힐 때까지 켜진 것으로 본다
-        const check = async (): Promise<void> => {
-          if (e.stopping) return;
-          const rest = await openApps();
-          if (e.stopping) return;
-          if (!rest.length) return void this.#finish(e, { status: 'stopped', reason: 'exited', note: closed });
-          poll = setTimeout(() => void check(), pollMs);
-        };
-        void check();
-      });
+        const rest = await openApps();
+        if (e.stopping) return;
+        if (!rest.length) return void this.#finish(e, { status: 'stopped', reason: 'exited', note: closed });
+        poll = setTimeout(() => void check(), pollMs);
+      };
+      void check();
     });
     e.teardown = async () => {
       clearTimeout(poll);
-      if (!exited && child.pid !== undefined) await killTree(child.pid);
+      await app.stop();
       await watch?.reap();
       await Promise.race([ended, sleep(5_000)]);
       await new Promise<void>((r) => log.end('\n[직접 써 보기 끝]\n', () => r()));
