@@ -9,19 +9,28 @@ export const GUILD_AGENT_ENV = 'HQ_GUILD_AGENT';
 
 /** 데스크톱 앱이 살아 있다는 표시 (설정 키). 앱이 몇 초마다 고쳐 쓴다 */
 export const DESKTOP_ALIVE_KEY = 'desktop.alive';
-/** 이보다 오래 고쳐 쓰지 않았으면 앱이 꺼진 것으로 본다 */
-export const DESKTOP_ALIVE_STALE_MS = 15_000;
+/**
+ * 이보다 오래 고쳐 쓰지 않았으면 앱이 꺼진 것으로 본다. 앱의 git 호출은 동기라 큰 저장소의 worktree 만들기·머지가
+ * 그동안 표시를 멈추게 하므로 넉넉히 (정상 종료면 바로 지운다)
+ */
+export const DESKTOP_ALIVE_STALE_MS = 45_000;
 /** 붙인 뒤 이만큼 지나서 맡는다. `hq run`은 의뢰를 만들자마자 스스로 잡으므로 그 사이에 끼어들지 않게 */
 export const ADOPT_MIN_AGE_MS = 2_000;
+/** 앱이 열려 있는데 아무도 진행하지 않은 채 이만큼 지나면 멈춘 것으로 본다 (맡기까지 보통 5초 안) */
+export const STALL_AFTER_MS = 20_000;
+/** 다른 프로세스(hq run 등)의 소유권 heartbeat가 이보다 새로우면 그쪽이 진행 중 (엔진의 LEASE_STALE_MS와 같게) */
+const OWNER_FRESH_MS = 30_000;
 
 export interface DesktopAlive {
   pid: number;
   /** 마지막으로 고쳐 쓴 시각 (ms) */
   at: number;
+  /** 앱이 진행 중이거나 차례를 기다리게 둔 의뢰 (사용 한도 휴식 중 포함) */
+  holding?: string[];
 }
 
-export function markDesktopAlive(store: Store, pid: number, now = Date.now()): void {
-  store.setSetting(DESKTOP_ALIVE_KEY, { pid, at: now } satisfies DesktopAlive);
+export function markDesktopAlive(store: Store, pid: number, now = Date.now(), holding: readonly string[] = []): void {
+  store.setSetting(DESKTOP_ALIVE_KEY, { pid, at: now, holding: [...holding] } satisfies DesktopAlive);
 }
 
 /** 앱이 열려 있으면 그 표시, 아니면 null */
@@ -44,6 +53,18 @@ export function gateRound(run: Run, gate: GateKind): number {
   return gate === 'design' ? run.designRound : gate === 'final' ? run.verifyRound : run.implAttempt;
 }
 
+/**
+ * 사람이 봐야 하는 멈춤. key는 같은 멈춤인지 가린다 (hq wait --after로 이미 알린 멈춤을 건너뛸 때)
+ * - gate: 결재를 기다림 (아직 결정 전)
+ * - paused: 사용 한도로 쉬는데 재개 시각을 몰라 앱에서 재개해야 함
+ * - app_closed: 앱이 닫혀 있고 다른 프로세스도 진행하지 않음 (앱을 열어야 이어 감)
+ * - stalled: 앱은 열려 있는데 이 의뢰를 아무도 진행하지 않음 (시작 실패 등. 앱의 기록을 봐야 함)
+ */
+export interface RunStop {
+  kind: 'gate' | 'paused' | 'app_closed' | 'stalled';
+  key: string;
+}
+
 /** 붙인 쪽(에이전트)에게 줄 요약 */
 export interface RunBrief {
   id: string;
@@ -53,13 +74,17 @@ export interface RunBrief {
   reason: string | null;
   /** 결재를 기다리는 중이면 그 결재 */
   gate: GateKind | null;
-  /** 결재를 기다리던 중 길드장이 결정했고 아직 반영 전 */
+  /** 결재를 기다리던 중 길드장이 결정했고 아직 반영 전 (반영하는 동안 포함) */
   decided: boolean;
-  /** 이 결재 대기를 가리키는 표시 (결재·회차·지금까지 결정 수). 같은 결재를 다시 기다리는지 알 때 (hq wait --until next) */
-  gateKey: string | null;
+  /** 사람이 봐야 하는 멈춤 (없으면 진행 중이거나 끝남) */
+  stop: RunStop | null;
   finished: boolean;
+  /** 앱이 열려 있음 */
+  appRunning: boolean;
   /** 아무 프로세스도 잡지 않은 채 접수만 됨 (앱이 꺼져 있으면 여기서 멈춤) */
   waitingForApp: boolean;
+  /** 사용 한도로 쉬는 중이면 재개 시각 (ms, 모르면 null) */
+  pausedUntil: number | null;
   branch: string | null;
   baseCommit: string | null;
   lastAppCommit: string | null;
@@ -72,15 +97,33 @@ export interface RunBrief {
   report: { round: number; verdict: string; pass: number; fail: number; blocked: number } | null;
 }
 
-export function runBrief(store: Store, run: Run): RunBrief {
+export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
   const gate = gateOf(run.status) ?? null;
+  const finished = isTerminal(run.status);
   const last = store
     .listStages(run.id)
     .filter((s) => s.kind === 'verify' && s.output && typeof s.output === 'object')
     .at(-1);
   const rep = last?.output as { round?: number; verdict?: string; results?: { verdict?: string }[] } | undefined;
   const count = (v: string) => (rep?.results ?? []).filter((x) => x.verdict === v).length;
-  const decisions = gate ? (['design', 'final', 'escalation'] as const).reduce((n, g) => n + store.decisionsOf(run.id, g).length, 0) : 0;
+
+  // 결정했는지: 남은 결정이 있거나, 마지막 결재 대기 뒤에 결정 기록이 있음.
+  // 엔진은 결정을 먼저 소비하고(기록을 남기고) git 작업 뒤에 상태를 옮기므로, 그 사이도 결정한 것으로 본다
+  const gateEvents = gate ? store.eventsOfType(run.id, ['gate.waiting', 'gate.decided']) : [];
+  const lastWait = gateEvents.findLast((e) => e.event.type === 'gate.waiting');
+  const lastDecided = gateEvents.findLast((e) => e.event.type === 'gate.decided');
+  const decided = gate ? store.pendingDecision(run.id, gate, gateRound(run, gate)) !== undefined || (!!lastWait && !!lastDecided && lastDecided.id > lastWait.id) : false;
+
+  const alive = desktopAlive(store, now);
+  const ownerFresh = run.ownerPid !== null && run.heartbeatAt !== null && now - run.heartbeatAt < OWNER_FRESH_MS;
+  const quietFor = now - Math.max(Date.parse(run.updatedAt), run.heartbeatAt ?? 0);
+  let stop: RunStop | null = null;
+  if (finished) stop = null;
+  else if (gate && !decided) stop = { kind: 'gate', key: `gate:${gate}:${lastWait?.id ?? `r${gateRound(run, gate)}`}` };
+  else if (run.status === 'paused_usage_limit' && !run.pausedUntil) stop = { kind: 'paused', key: `paused:${run.updatedAt}` };
+  else if (!alive && !ownerFresh) stop = { kind: 'app_closed', key: 'app_closed' };
+  else if (alive && !ownerFresh && !(alive.holding ?? []).includes(run.id) && quietFor >= STALL_AFTER_MS) stop = { kind: 'stalled', key: `stalled:${run.status}:${run.updatedAt}` };
+
   return {
     id: run.id,
     projectId: run.projectId,
@@ -88,14 +131,16 @@ export function runBrief(store: Store, run: Run): RunBrief {
     status: run.status,
     reason: run.statusReason,
     gate,
-    decided: gate ? store.pendingDecision(run.id, gate, gateRound(run, gate)) !== undefined : false,
-    gateKey: gate ? `${gate}:${gateRound(run, gate)}:${decisions}` : null,
-    finished: isTerminal(run.status),
+    decided,
+    stop,
+    finished,
+    appRunning: alive !== null,
     waitingForApp: run.status === 'queued' && run.ownerPid === null,
+    pausedUntil: run.status === 'paused_usage_limit' ? run.pausedUntil : null,
     branch: run.branch,
     baseCommit: run.baseCommit,
     lastAppCommit: run.lastAppCommit,
-    worktreePath: isTerminal(run.status) ? null : run.worktreePath,
+    worktreePath: finished ? null : run.worktreePath,
     prUrl: run.prUrl,
     step: run.step,
     stepCount: run.stepCount,

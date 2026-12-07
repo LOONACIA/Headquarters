@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // hq: Headquarters 개발용 CLI (개발 단계 ②). 최종 데스크톱 앱은 같은 엔진(@hq/core)을 쓴다.
 import { readFileSync } from 'node:fs';
-import { appDataRoot } from '@hq/core';
+import path from 'node:path';
+import { appDataRoot, GUILD_AGENT_ENV } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
 import { cancelCommand } from './commands/cancel.js';
 import { appCommand } from './commands/app.js';
@@ -57,12 +58,23 @@ function help(): string {
     '공통 옵션:',
     '  -h, --help     도움말 (hq <명령> --help: 명령별 도움말)',
     '  -v, --version  버전',
+    '  --home <폴더>  앱 데이터 폴더 (명령 앞에: hq --home <폴더> status). HQ_HOME과 같음',
     '',
     `앱 데이터: ${appDataRoot()}  (HQ_HOME 환경 변수로 바꿀 수 있음)`,
   ].join('\n');
 }
 
+/** HQ 길드원(HQ가 띄운 에이전트) 안에서 쓸 수 있는 명령: 읽기만. 의뢰를 붙이거나 진행·결재·취소하는 명령은 막는다 */
+const GUILD_ALLOWED = new Set(['status', 'list', 'log', 'usage', 'wait', 'doctor']);
+
 async function main(argv: string[]): Promise<number> {
+  // 명령 앞의 --home: 스킬이 설치한 쪽(앱)과 같은 앱 데이터를 보게
+  if (argv[0] === '--home') {
+    const home = argv[1];
+    if (!home) throw new CliError('--home에 폴더를 주세요');
+    process.env.HQ_HOME = path.resolve(home);
+    argv = argv.slice(2);
+  }
   const [command, ...rest] = argv;
   if (!command || command === '-h' || command === '--help') {
     console.log(help());
@@ -77,6 +89,10 @@ async function main(argv: string[]): Promise<number> {
   if (!known) {
     console.error(`알 수 없는 명령: ${command}\n\n${help()}`);
     return 2;
+  }
+  const role = process.env[GUILD_AGENT_ENV];
+  if (role && !GUILD_ALLOWED.has(command)) {
+    throw new CliError(`HQ 길드원(${role} 역할) 안에서는 hq ${command}를 쓸 수 없습니다. 읽기 명령만 됩니다: ${[...GUILD_ALLOWED].join(', ')}`);
   }
   if (!known.run) {
     console.error(`아직 구현되지 않은 명령입니다: ${command} (${known.milestone ?? '?'})`);

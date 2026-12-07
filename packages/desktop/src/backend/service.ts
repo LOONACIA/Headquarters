@@ -283,8 +283,6 @@ export class HqService {
   }
 
   #handoffs: ReturnType<typeof setInterval> | undefined;
-  /** 이번에 열린 동안 맡은 의뢰 (시작에 실패해 접수 상태로 남아도 몇 초마다 다시 맡지 않게. 다시 열면 이어 가기가 맡음) */
-  #adopted = new Set<string>();
 
   /**
    * 앱 밖(hq submit, 다른 에이전트)에서 붙인 의뢰를 몇 초마다 찾아 맡고, 앱이 살아 있다는 표시를 고쳐 쓴다.
@@ -294,10 +292,11 @@ export class HqService {
     if (this.#handoffs) return;
     const tick = () => {
       try {
-        markDesktopAlive(this.#o.store, process.pid);
+        // 진행 중인 의뢰도 함께 적는다 (hq wait가 '앱은 열렸는데 아무도 진행하지 않음'을 가리게)
+        markDesktopAlive(this.#o.store, process.pid, Date.now(), this.driver.held());
         for (const run of runsToAdopt(this.#o.store)) {
-          if (this.#adopted.has(run.id) || this.driver.state(run.id)) continue;
-          this.#adopted.add(run.id);
+          // 이번에 열린 동안 맡은 적이 있는 의뢰는 다시 맡지 않는다 (시작에 실패해 접수 상태로 남아도. 다시 열면 이어 가기가 맡음)
+          if (this.driver.seen(run.id)) continue;
           this.driver.ensure(run.id);
           this.#o.push({ type: 'log', level: 'info', message: `밖에서 붙인 의뢰를 맡았습니다: ${goalHeadline(run.goal)} (${run.id})` });
         }

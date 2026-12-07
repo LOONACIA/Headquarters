@@ -21,17 +21,21 @@ export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 의뢰가 결재를 기다리거나(--until gate) 끝날 때까지(--until end) 기다렸다가 요약을 출력합니다.
 결재는 하지 않습니다. ID를 생략하면 끝나지 않은 가장 최근 실행입니다.
 
+사람이 봐야 하는 멈춤(stop)에서도 돌아옵니다: 결재 대기(gate), 사용 한도로 멈췄는데 재개 시각을 모름(paused),
+앱이 닫혀 진행하지 않음(app_closed), 앱은 열렸는데 아무도 진행하지 않음(stalled).
+
 옵션:
   --until <gate|next|end>
-                      gate(기본): 결재 대기·길드장 호출·끝 중 먼저 오는 것 (지금 결재를 기다리는 중이면 바로)
-                      next: 지금 기다리는 결재는 건너뛰고(길드장이 앱에서 결정한 뒤) 다음 결재나 끝
-                      end: 끝날 때까지 (최종 결재도 지나서)
+                      gate(기본): 끝, 또는 멈춤 중 먼저 오는 것 (지금 멈춰 있으면 바로)
+                      next: 지금의 멈춤은 건너뛰고(길드장이 앱에서 결정한 뒤) 다음 멈춤이나 끝
+                      end: 끝, 또는 결재가 아닌 멈춤 (최종 결재도 지나서)
                       이미 결정했지만 아직 반영 전인 결재는 어느 쪽이든 기다림
+  --after <멈춤 표시> 이 멈춤(전에 받은 stop.key)은 건너뜀. 시간 초과 뒤 다시 불러도 기준이 같게 (에이전트용)
   --timeout <초>      이만큼만 기다림 (주지 않으면 끝없이). 넘으면 요약을 출력하고 종료 코드 3.
                       0이면 기다리지 않고 지금 상태만
   --json              요약을 JSON으로
 
-종료 코드: 0 도달, 3 시간 초과(아직 진행 중), 1 오류`;
+종료 코드: 0 도달, 3 시간 초과(아직 진행 중), 2 잘못된 인자나 없는 의뢰, 1 그 밖의 오류`;
 
 const POLL_MS = 2_000;
 
@@ -80,20 +84,21 @@ export async function submitCommand(argv: string[]): Promise<number> {
 
 export type Until = 'gate' | 'next' | 'end';
 
-/** 기다림이 끝나는 상태인지. skip: --until next에서 건너뛸 결재(기다리기 시작할 때 기다리던 것) */
-export function reached(b: RunBrief, until: Until, skip: string | null = null): boolean {
+/**
+ * 기다림이 끝나는 상태인지. after: 이미 알린 멈춤의 key (같은 멈춤이면 계속 기다림).
+ * gate·next: 끝, 또는 사람이 봐야 하는 멈춤(결재·재개 필요·앱 닫힘·진행 멈춤). end: 끝, 또는 결재가 아닌 멈춤
+ */
+export function reached(b: RunBrief, until: Until, after: string | null = null): boolean {
   if (b.finished) return true;
-  if (until === 'end') return false;
-  // 결재를 기다리는 중이고 아직 결정하지 않은 것. 길드장 호출도 결재로 본다
-  if (b.gate === null || b.decided) return false;
-  return until === 'gate' || b.gateKey !== skip;
+  if (!b.stop || b.stop.key === after) return false;
+  return until === 'end' ? b.stop.kind !== 'gate' : true;
 }
 
 export async function waitCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { until: { type: 'string' }, timeout: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { until: { type: 'string' }, after: { type: 'string' }, timeout: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) {
     console.log(WAIT_HELP);
@@ -101,6 +106,7 @@ export async function waitCommand(argv: string[]): Promise<number> {
   }
   const until = (values.until ?? 'gate') as Until;
   if (until !== 'gate' && until !== 'next' && until !== 'end') throw new CliError('--until은 gate, next, end 중 하나');
+  if (until === 'next' && values.after !== undefined) throw new CliError('--until next와 --after는 함께 쓰지 않습니다 (--after가 건너뛸 멈춤을 정함)');
   const timeoutSec = values.timeout === undefined ? 0 : Number(values.timeout);
   if (!Number.isFinite(timeoutSec) || timeoutSec < 0) throw new CliError('--timeout은 0 이상의 초');
   const ctx = openContext();
@@ -108,18 +114,14 @@ export async function waitCommand(argv: string[]): Promise<number> {
     const id = resolveRun(ctx.store, positionals[0]).id;
     const deadline = values.timeout === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeoutSec * 1000;
     let brief = runBrief(ctx.store, ctx.store.getRun(id) as Run);
-    const skip = until === 'next' && !brief.decided ? brief.gateKey : null;
-    let warnedApp = false;
-    while (!reached(brief, until, skip) && Date.now() < deadline) {
-      if (!values.json && !warnedApp && brief.waitingForApp && !desktopAlive(ctx.store)) {
-        console.error('앱이 열려 있지 않아 의뢰가 시작되지 않습니다. 앱을 열면 진행합니다.');
-        warnedApp = true;
-      }
+    // next: 지금의 멈춤을 건너뜀 (사람이 직접 쓸 때 편하게). 에이전트는 마지막으로 알린 멈춤을 --after로 넘긴다
+    const after = values.after ?? (until === 'next' ? (brief.stop?.key ?? null) : null);
+    while (!reached(brief, until, after) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, Math.min(POLL_MS, Math.max(0, deadline - Date.now()))));
       brief = runBrief(ctx.store, ctx.store.getRun(id) as Run);
     }
-    const ok = reached(brief, until, skip);
-    if (values.json) console.log(JSON.stringify({ ...brief, reached: ok, appRunning: desktopAlive(ctx.store) !== null }, null, 2));
+    const ok = reached(brief, until, after);
+    if (values.json) console.log(JSON.stringify({ ...brief, reached: ok }, null, 2));
     else printBrief(brief);
     return ok ? 0 : 3;
   } finally {
@@ -128,11 +130,19 @@ export async function waitCommand(argv: string[]): Promise<number> {
 }
 
 const GATE_TEXT = { design: '설계 결재를 기다림 (앱에서)', final: '최종 결재를 기다림 (앱에서)', escalation: '길드장 호출 (앱에서 정해야 함)' } as const;
+const STOP_TEXT = {
+  paused: '사용 한도로 멈춤 · 재개 시각을 몰라 앱에서 재개해야 함',
+  app_closed: '앱이 닫혀 있어 진행하지 않음 (hq app으로 열면 이어 감)',
+  stalled: '앱은 열려 있지만 이 의뢰를 아무도 진행하지 않음 (앱의 기록을 확인)',
+} as const;
 
 function printBrief(b: RunBrief): void {
   const lines = [`의뢰 ${b.id} · ${STATUS_LABEL[b.status]}${b.reason ? ` — ${b.reason}` : ''}`];
   if (b.gate) lines.push(b.decided ? '결재함 · 반영 중' : GATE_TEXT[b.gate]);
-  if (b.waitingForApp) lines.push('앱이 맡기를 기다림');
+  if (b.stop && b.stop.kind !== 'gate') lines.push(STOP_TEXT[b.stop.kind]);
+  else if (b.waitingForApp) lines.push('앱이 맡기를 기다림');
+  if (b.pausedUntil) lines.push(`사용 한도로 쉬는 중 · ${new Date(b.pausedUntil).toLocaleString()}쯤 스스로 재개`);
+  if (b.stop) lines.push(`멈춤 표시: ${b.stop.key} (계속 기다리려면 --after에 넘김)`);
   if (b.branch) lines.push(`브랜치: ${b.branch}${b.baseCommit ? ` (base ${b.baseCommit.slice(0, 7)}${b.lastAppCommit ? ` → ${b.lastAppCommit.slice(0, 7)}` : ''})` : ''}`);
   if (b.worktreePath) lines.push(`작업 사본: ${b.worktreePath}`);
   if (b.report) lines.push(`마지막 감정: ${b.report.round}회차 ${b.report.verdict} · 합격 ${b.report.pass} · 불합격 ${b.report.fail} · 감정 불가 ${b.report.blocked}`);

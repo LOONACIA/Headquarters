@@ -2,7 +2,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appPaths, GUILD_AGENT_ENV, markDesktopAlive, parseProjectConfig, Store, type RunBrief } from '@hq/core';
+import { appPaths, gitRaw, GUILD_AGENT_ENV, markDesktopAlive, parseProjectConfig, Store, type RunBrief } from '@hq/core';
+import { mainRepoRoot, resolveProject } from '../src/context.js';
 import { makeTempRepo, type TempRepo } from '@hq/core/testing';
 import { reached, submitCommand, waitCommand } from '../src/commands/handoff.js';
 import { appCommand, appEnv } from '../src/commands/app.js';
@@ -61,6 +62,14 @@ describe('hq submit', () => {
     expect(withStore((s) => s.listRuns())).toEqual([]);
   });
 
+  it('연결된 작업 사본(git worktree) 안이면 원래 저장소의 거래처로 찾는다', () => {
+    const wt = path.join(t.root, '작업 사본');
+    gitRaw(t.repo, ['worktree', 'add', '-q', '-b', 'side', wt]);
+    expect(withStore((s) => resolveProject(s, undefined, wt, { strict: true }).id)).toBe('sample');
+    expect(mainRepoRoot(wt)?.toLowerCase()).toBe(path.resolve(t.repo).toLowerCase());
+    expect(mainRepoRoot(t.repo)?.toLowerCase()).toBe(path.resolve(t.repo).toLowerCase());
+  });
+
   it('HQ 길드원 안에서는 거절한다 (길드원이 의뢰를 또 붙이지 않게)', async () => {
     process.env[GUILD_AGENT_ENV] = 'implement';
     await expect(submitCommand(['--project', 'sample', '의뢰'])).rejects.toThrow(/길드원\(implement\) 안에서는/);
@@ -68,51 +77,68 @@ describe('hq submit', () => {
   });
 });
 
+type Waited = RunBrief & { reached: boolean };
+/** 앱이 진행해 결재에 닿은 것처럼: 상태를 옮기고 결재 대기 기록을 남긴다 (엔진의 #move처럼) */
+const toGate = (id: string, status: 'awaiting_design_approval' | 'awaiting_final_approval', gate: 'design' | 'final') =>
+  withStore((s) => {
+    s.updateRun(id, { status });
+    s.insertEvent(id, { type: 'gate.waiting', gate, round: 1 });
+  });
+
 describe('hq wait', () => {
-  it('--timeout 0은 지금 상태만 (아직이면 종료 코드 3), 결재에 닿으면 0', async () => {
+  it('앱이 닫혀 있으면 바로 돌아와 알림(app_closed). 열려 있으면 --timeout 0은 지금 상태만(3), 결재에 닿으면 0', async () => {
     await submitCommand(['--project', 'sample', '--json', '의뢰']);
     const { id } = lastJson<{ id: string }>();
-    expect(await waitCommand([id, '--timeout', '0', '--json'])).toBe(3);
-    expect(lastJson<RunBrief & { reached: boolean }>()).toMatchObject({ id, reached: false, waitingForApp: true, appRunning: false });
+    expect(await waitCommand([id, '--timeout', '0', '--json'])).toBe(0);
+    expect(lastJson<Waited>()).toMatchObject({ id, reached: true, waitingForApp: true, appRunning: false, stop: { kind: 'app_closed' } });
 
-    // 앱이 진행해 설계 결재에 닿은 것처럼
-    withStore((s) => s.updateRun(id, { status: 'awaiting_design_approval' }));
+    withStore((s) => markDesktopAlive(s, 1234));
+    expect(await waitCommand([id, '--timeout', '0', '--json'])).toBe(3);
+    expect(lastJson<Waited>()).toMatchObject({ reached: false, waitingForApp: true, appRunning: true, stop: null });
+
+    toGate(id, 'awaiting_design_approval', 'design');
     expect(await waitCommand([id, '--timeout', '5', '--json'])).toBe(0);
-    expect(lastJson<RunBrief & { reached: boolean }>()).toMatchObject({ reached: true, gate: 'design', decided: false });
+    expect(lastJson<Waited>()).toMatchObject({ reached: true, gate: 'design', decided: false, stop: { kind: 'gate' } });
     // 끝날 때까지는 결재를 지나 기다린다
     expect(await waitCommand([id, '--until', 'end', '--timeout', '0', '--json'])).toBe(3);
     // next: 지금 기다리는 설계 결재는 건너뛴다
     expect(await waitCommand([id, '--until', 'next', '--timeout', '1', '--json'])).toBe(3);
-    expect(lastJson<RunBrief & { reached: boolean }>()).toMatchObject({ reached: false, gate: 'design' });
+    expect(lastJson<Waited>()).toMatchObject({ reached: false, gate: 'design' });
+    await expect(waitCommand([id, '--until', 'next', '--after', 'x'])).rejects.toThrow(/함께 쓰지 않습니다/);
   });
 
-  it('--until next: 길드장이 앱에서 결정한 뒤 다음 결재(같은 설계 결재의 다음 회차 포함)에서 멈춘다', async () => {
+  it('--after: 알린 멈춤은 건너뛰고, 그 사이 온 다음 결재에서 멈춘다 (시간 초과 뒤 다시 불러도 같은 기준)', async () => {
+    withStore((s) => markDesktopAlive(s, 1234));
     await submitCommand(['--project', 'sample', '--json', '의뢰']);
     const { id } = lastJson<{ id: string }>();
-    withStore((s) => s.updateRun(id, { status: 'awaiting_design_approval', designRound: 1 }));
-    const waiting = waitCommand([id, '--until', 'next', '--timeout', '20', '--json']);
+    toGate(id, 'awaiting_design_approval', 'design');
+    await waitCommand([id, '--timeout', '0', '--json']);
+    const designKey = lastJson<Waited>().stop?.key as string;
+    expect(designKey).toMatch(/^gate:design:/);
+
+    const waiting = waitCommand([id, '--after', designKey, '--timeout', '20', '--json']);
     await new Promise((r) => setTimeout(r, 500));
-    // 앱에서 수정 요청 → 다시 설계 → 설계 결재 2회차 (사이 상태를 거치지 않은 것처럼 바로)
-    withStore((s) => {
-      s.insertDecision(id, 'design', 1, { action: 'revise', feedback: '고쳐 주세요' });
-      s.updateRun(id, { designRound: 2 });
-    });
+    // 길드장이 앱에서 승인 → (구현·감정) → 최종 결재
+    withStore((s) => s.insertEvent(id, { type: 'gate.decided', gate: 'design', round: 1, action: 'approve' }));
+    toGate(id, 'awaiting_final_approval', 'final');
     expect(await waiting).toBe(0);
-    expect(lastJson<RunBrief & { reached: boolean }>()).toMatchObject({ reached: true, gate: 'design', decided: false });
+    expect(lastJson<Waited>()).toMatchObject({ reached: true, gate: 'final', stop: { kind: 'gate' } });
+    // 시간 초과로 다시 부르는 사이에 최종 결재가 왔어도, 같은 --after면 바로 알린다 (예전 --until next는 건너뛰었음)
+    expect(await waitCommand([id, '--after', designKey, '--timeout', '1', '--json'])).toBe(0);
+    expect(lastJson<Waited>()).toMatchObject({ gate: 'final' });
   });
 
-  it('도달 판정: 결정했지만 반영 전인 결재는 계속 기다리고, 끝나면 언제나 도달', () => {
-    const b = (x: Partial<RunBrief>) => ({ gate: null, decided: false, finished: false, gateKey: x.gate ? `${x.gate}:1:0` : null, ...x }) as RunBrief;
-    expect(reached(b({ gate: 'design' }), 'next', 'design:1:0')).toBe(false);
-    expect(reached(b({ gate: 'design', gateKey: 'design:2:1' }), 'next', 'design:1:0')).toBe(true);
-    expect(reached(b({ gate: 'final' }), 'next', null)).toBe(true);
-    expect(reached(b({ finished: true }), 'next', 'design:1:0')).toBe(true);
-    expect(reached(b({ gate: 'final' }), 'gate')).toBe(true);
-    expect(reached(b({ gate: 'final', decided: true }), 'gate')).toBe(false);
-    expect(reached(b({ gate: 'escalation' }), 'gate')).toBe(true);
-    expect(reached(b({ gate: 'final' }), 'end')).toBe(false);
-    expect(reached(b({ finished: true }), 'end')).toBe(true);
+  it('도달 판정: 끝은 언제나, 멈춤은 --after와 다를 때, end는 결재가 아닌 멈춤만', () => {
+    const b = (x: Partial<RunBrief>) => ({ finished: false, stop: null, ...x }) as RunBrief;
+    const gate = (key: string) => ({ kind: 'gate' as const, key });
     expect(reached(b({}), 'gate')).toBe(false);
+    expect(reached(b({ finished: true }), 'end', 'x')).toBe(true);
+    expect(reached(b({ stop: gate('g1') }), 'gate')).toBe(true);
+    expect(reached(b({ stop: gate('g1') }), 'gate', 'g1')).toBe(false);
+    expect(reached(b({ stop: gate('g2') }), 'next', 'g1')).toBe(true);
+    expect(reached(b({ stop: gate('g1') }), 'end')).toBe(false);
+    expect(reached(b({ stop: { kind: 'app_closed', key: 'app_closed' } }), 'end')).toBe(true);
+    expect(reached(b({ stop: { kind: 'stalled', key: 's' } }), 'gate', 's')).toBe(false);
   });
 });
 
@@ -124,9 +150,10 @@ describe('hq skill', () => {
     expect(out.at(-1)).toContain('설치하지 않음');
     expect(await skillCommand(['install', '--dir', dir])).toBe(0);
     const text = readFileSync(file, 'utf8');
-    expect(text).toContain('hq skill install로 만든 파일');
+    expect(text).toContain('<!-- hq-skill:managed');
     expect(text).not.toContain('{{HQ}}');
-    expect(text).toMatch(/HQ 명령: `node ".+\/packages\/cli\/dist\/main\.js"`/);
+    // 테스트는 HQ_HOME을 임시 폴더로 바꿔 쓰므로 명령에 --home이 붙는다 (설치한 쪽과 같은 앱 데이터를 보게)
+    expect(text).toMatch(/HQ 명령: `node ".+\/packages\/cli\/dist\/main\.js" --home ".+hq-home"`/);
     expect(await skillCommand(['status', '--dir', dir])).toBe(0);
     expect(out.at(-1)).toContain('설치됨 (최신)');
     expect(await skillCommand(['install', '--dir', dir])).toBe(0);

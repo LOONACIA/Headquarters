@@ -75,6 +75,10 @@ export function resolveProject(store: Store, id: string | undefined, cwd = proce
   if (isGitRepo(cwd)) {
     const p = store.findProjectByRepo(normalizeRepoPath(repoRoot(cwd)));
     if (p) return p;
+    // 연결된 작업 사본(git worktree) 안이면 원래 저장소로 찾는다 (Claude Code·Orca의 worktree 세션에서도)
+    const main = mainRepoRoot(cwd);
+    const q = main && store.findProjectByRepo(normalizeRepoPath(main));
+    if (q) return q;
   }
   const all = store.listProjects();
   if (o.strict) throw new CliError(`현재 폴더(${cwd})의 저장소가 HQ 거래처로 등록되어 있지 않습니다. 앱의 "거래처 등록"으로 등록하거나 --project로 지정하세요 (hq project list)`);
@@ -84,6 +88,14 @@ export function resolveProject(store: Store, id: string | undefined, cwd = proce
       ? '등록된 프로젝트가 없습니다. 대상 저장소에서 hq project add를 실행하세요'
       : `현재 폴더가 등록된 프로젝트가 아닙니다. --project로 지정하세요: ${all.map((p) => p.id).join(', ')}`,
   );
+}
+
+/** 연결된 작업 사본이면 원래 저장소 폴더 (공유 .git 폴더의 부모). 아니거나 알 수 없으면 null */
+export function mainRepoRoot(cwd: string): string | null {
+  const r = gitRaw(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (r.code !== 0) return null;
+  const common = r.stdout.trim();
+  return path.basename(common) === '.git' ? path.resolve(path.dirname(common)) : null;
 }
 
 export function normalizeRepoPath(p: string): string {

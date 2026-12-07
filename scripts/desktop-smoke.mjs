@@ -404,7 +404,7 @@ lint=node -e "process.exit(0)"`);
   await page.click('#hq-skill-uninstall');
   const skillMissing = (await skillAt('missing')) && JSON.stringify(await skillButtons()) === '[true,false]' && !existsSync(skillFile);
   await page.click('#hq-skill-install');
-  const skillInstalled = (await skillAt('current')) && JSON.stringify(await skillButtons()) === '[false,true]' && existsSync(skillFile) && readFileSync(skillFile, 'utf8').includes('hq skill install로 만든 파일');
+  const skillInstalled = (await skillAt('current')) && JSON.stringify(await skillButtons()) === '[false,true]' && existsSync(skillFile) && readFileSync(skillFile, 'utf8').includes('<!-- hq-skill:managed');
   await page.locator('#hq-skill').scrollIntoViewIfNeeded();
   await shot(page, 'guild-skill');
   await page.click('#hq-skill-uninstall');

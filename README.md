@@ -58,10 +58,10 @@ npm run hq -- skill uninstall        # 제거 (이 앱이 설치한 것만)
 스킬이 쓰는 명령입니다. 직접 써도 됩니다.
 
 - `hq submit [--goal-file <파일>] [--json] "<의뢰>"`: 현재 폴더의 저장소(등록된 거래처)에 의뢰를 붙이기만 합니다. 앱이 몇 초 안에 맡습니다 (닫혀 있으면 열 때).
-- `hq wait [ID] [--until gate|next|end] [--timeout <초>] [--json]`: 결재를 기다리게 되거나(`next`는 지금 결재 다음의 결재) 끝날 때까지 기다렸다가 요약을 출력합니다. 시간을 넘기면 종료 코드 3.
+- `hq wait [ID] [--after <멈춤 표시>] [--until gate|next|end] [--timeout <초>] [--json]`: 끝나거나 사람이 봐야 하는 멈춤(결재 대기, 재개가 필요한 휴식, 앱 닫힘, 아무도 진행하지 않음)이 올 때까지 기다렸다가 요약을 출력합니다. `--after`는 이미 알린 멈춤을 건너뜁니다. 시간을 넘기면 종료 코드 3.
 - `hq app`: 앱을 엽니다 (이미 열려 있으면 창을 앞으로). 앱이 닫혀 있으면 스킬이 사용자에게 열지 묻고 이 명령으로 엽니다.
 
-HQ가 띄운 길드원에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그 안에서는 `hq submit`이 거절합니다 (길드원이 의뢰를 또 붙이지 않게).
+HQ가 띄운 길드원에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그 안에서는 hq가 읽기 명령(status, list, log, usage, wait, doctor)만 받습니다 (길드원이 의뢰를 또 붙이거나 결재 없이 진행하지 않게).
 자세한 내용: [docs/hq-skill.md](docs/hq-skill.md)
 
 ## 점검

@@ -21,6 +21,8 @@ export interface DriverOptions {
 export class Driver {
   readonly #active = new Map<string, AbortController>();
   readonly #queue: string[] = [];
+  /** 이번에 열린 동안 한 번이라도 맡은 실행 (밖에서 붙인 의뢰 맡기가 같은 실행을 다시 맡지 않게) */
+  readonly #seen = new Set<string>();
   readonly #idle = new Set<() => void>();
   #limit: number;
 
@@ -42,8 +44,19 @@ export class Driver {
     return this.#active.has(runId) ? 'running' : this.#queue.includes(runId) ? 'queued' : null;
   }
 
+  /** 진행 중이거나 차례를 기다리는 실행 (사용 한도 휴식 중은 진행 중에 듦) */
+  held(): string[] {
+    return [...this.#active.keys(), ...this.#queue];
+  }
+
+  /** 이번에 열린 동안 맡은 적이 있는지 */
+  seen(runId: string): boolean {
+    return this.#seen.has(runId);
+  }
+
   /** 실행을 진행 목록에 넣는다 (이미 있으면 그대로) */
   ensure(runId: string): void {
+    this.#seen.add(runId);
     if (this.#active.has(runId) || this.#queue.includes(runId)) return;
     this.#queue.push(runId);
     this.options.onChange(runId, 'queued');

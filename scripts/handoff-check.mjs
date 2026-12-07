@@ -73,7 +73,11 @@ try {
 
   // 길드원 안에서는 거절
   const guild = await hq(['submit', '--json', '의뢰'], { HQ_GUILD_AGENT: 'implement' });
-  check('길드원 안에서 submit 거절', guild.code !== 0 && guild.err.includes('길드원(implement)'), `코드 ${guild.code}`);
+  check('길드원 안에서 submit 거절', guild.code !== 0 && guild.err.includes('길드원(implement'), `코드 ${guild.code}`);
+  // 길드원 안에서는 읽기 명령만 (결재 없이 머지까지 가는 hq run 같은 명령도 막음)
+  const guildRun = await hq(['run', '--auto-approve-design', '--auto-final', 'merge', '의뢰'], { HQ_GUILD_AGENT: 'implement' });
+  const guildList = await hq(['list'], { HQ_GUILD_AGENT: 'implement' });
+  check('길드원 안에서는 읽기 명령만 (run 거절, list 됨)', guildRun.code !== 0 && guildRun.err.includes('읽기 명령만') && guildList.code === 0, `run ${guildRun.code} · list ${guildList.code}`);
 
   writeFileSync(path.join(root, 'goal.txt'), '안내 파일을 하나 만들어 줘.\n끝 기준: 파일이 있음');
   const t0 = Date.now();
@@ -91,10 +95,11 @@ try {
   check('앱 목록에 보임', JSON.stringify(list).includes(s.id));
 
   // 사람 대신 앱에서 결재
-  // 설계 결재를 기다리는 중에 --until next로 기다리기 시작 → 앱에서 승인 → 최종 결재에서 멈춤
+  // 스킬처럼: 알린 설계 결재의 stop.key를 --after로 넘겨 기다리기 시작 → 앱에서 승인 → 최종 결재에서 멈춤
+  const designKey = b1.stop?.key;
   const same = await hq(['wait', s.id, '--until', 'next', '--timeout', '3', '--json']);
   check('wait --until next: 지금 결재는 건너뜀 (승인 전엔 시간 초과)', same.code === 3 && JSON.parse(same.out).gate === 'design');
-  const nextWait = hq(['wait', s.id, '--until', 'next', '--timeout', '60', '--json']);
+  const nextWait = hq(['wait', s.id, '--after', designKey, '--timeout', '60', '--json']);
   await sleep(2500);
   await call('runs.decide', { runId: s.id, gate: 'design', decision: { action: 'approve' } });
   const w2 = await nextWait;
@@ -116,8 +121,8 @@ try {
   check('앱을 닫으면 appRunning false', JSON.parse(w4.out).appRunning === false);
   const sub2 = await hq(['submit', '--json', '닫힌 뒤 의뢰']);
   check('앱이 닫혀 있으면 submit이 알림', JSON.parse(sub2.out).appRunning === false);
-  const w5 = await hq(['wait', JSON.parse(sub2.out).id, '--timeout', '3']);
-  check('닫힌 채 wait: 시간 초과 코드 3, 앱을 열라는 안내', w5.code === 3 && w5.err.includes('앱이 열려 있지 않아'), w5.out.trim().replaceAll('\n', ' | '));
+  const w5 = await hq(['wait', JSON.parse(sub2.out).id, '--timeout', '30']);
+  check('닫힌 채 wait: 기다리지 않고 바로 "앱이 닫혀 있음"으로 돌아옴', w5.code === 0 && w5.out.includes('앱이 닫혀 있어'), w5.out.trim().replaceAll('\n', ' | '));
 } catch (e) {
   check('예외 없음', false, String(e?.stack ?? e));
 } finally {

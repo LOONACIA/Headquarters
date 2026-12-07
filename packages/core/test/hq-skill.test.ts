@@ -26,6 +26,20 @@ describe('Claude Code 스킬 hq', () => {
     expect(() => renderHqSkill('머리 없음', 'node x')).toThrow(/머리/);
   });
 
+  it('hq 명령: 경로의 $는 작은따옴표로 (셸이 변수로 풀지 않게), 대체 패턴도 그대로, 앱 데이터 폴더는 --home', () => {
+    expect(hqCommandFor('C:\\a$b\\main.js')).toBe("node 'C:/a$b/main.js'");
+    expect(renderHqSkill('---\nname: hq\n---\n{{HQ}}\n', "node 'C:/x$&y/main.js'")).toContain("node 'C:/x$&y/main.js'");
+    expect(hqCommandFor('C:\\hq\\main.js', 'D:\\data')).toBe('node "C:/hq/main.js" --home "D:/data"');
+  });
+
+  it('표시의 고정된 앞부분으로 알아본다 (설명 글이 바뀐 이전 설치도 "이전 것")', () => {
+    const dir = tempDir();
+    const wanted = renderHqSkill('---\nname: hq\n---\n본문\n', 'node "a.js"');
+    mkdirSync(path.join(dir, 'hq'), { recursive: true });
+    writeFileSync(path.join(dir, 'hq', 'SKILL.md'), '---\nname: hq\n---\n<!-- hq-skill:managed · 예전 설명 -->\n본문\n');
+    expect(hqSkillStatus(dir, wanted).state).toBe('outdated');
+  });
+
   it('스킬 폴더: CLAUDE_CONFIG_DIR가 있으면 그 아래, 없으면 ~/.claude 아래', () => {
     expect(defaultSkillsDir({ CLAUDE_CONFIG_DIR: 'C:\\cfg' })).toBe(path.join(path.resolve('C:\\cfg'), 'skills'));
     expect(defaultSkillsDir({})).toBe(path.join(os.homedir(), '.claude', 'skills'));

@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 설치한 파일에 남기는 표시 (남의 hq 스킬을 덮어쓰거나 지우지 않게) */
-export const HQ_SKILL_MARK = '<!-- hq skill install로 만든 파일. 고치려면 Headquarters의 packages/cli/skill/SKILL.md를 고치고 다시 설치 -->';
+/** 설치한 파일에 남기는 표시 (남의 hq 스킬을 덮어쓰거나 지우지 않게). 알아보는 데는 앞의 고정된 부분만 쓴다: 설명 글을 고쳐도 이전 설치를 알아보게 */
+export const HQ_SKILL_MANAGED = 'hq-skill:managed';
+export const HQ_SKILL_MARK = `<!-- ${HQ_SKILL_MANAGED} · hq skill install(또는 앱의 길드 설정)로 만든 파일. 고치려면 Headquarters의 packages/cli/skill/SKILL.md를 고치고 다시 설치 -->`;
 
 export type HqSkillState = 'missing' | 'current' | 'outdated' | 'foreign';
 
@@ -27,13 +28,21 @@ export function defaultSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude'), 'skills');
 }
 
-/** 셸(Git Bash, PowerShell) 어디서나 쓸 수 있게 슬래시로 */
-export function hqCommandFor(mainJs: string): string {
-  return `node "${path.resolve(mainJs).replaceAll('\\', '/')}"`;
+/**
+ * 셸(Git Bash, PowerShell) 어디서나 쓸 수 있게 슬래시로. 경로에 $가 있으면 두 셸 모두 큰따옴표 안에서 변수로 풀므로 작은따옴표로.
+ * home: 앱 데이터 폴더가 기본과 다르면 붙인다 (설치한 쪽과 같은 저장소를 보게)
+ */
+export function hqCommandFor(mainJs: string, home?: string): string {
+  const quote = (p: string) => {
+    const s = path.resolve(p).replaceAll('\\', '/');
+    return s.includes('$') && !s.includes("'") ? `'${s}'` : `"${s}"`;
+  };
+  return `node ${quote(mainJs)}${home ? ` --home ${quote(home)}` : ''}`;
 }
 
 export function renderHqSkill(template: string, hqCommand: string): string {
-  const body = template.replaceAll('{{HQ}}', hqCommand);
+  // 함수로 바꾼다: 문자열로 주면 $&, $' 같은 대체 패턴을 풀어 버린다
+  const body = template.replaceAll('{{HQ}}', () => hqCommand);
   // 머리(frontmatter) 바로 뒤에 표시
   const end = body.indexOf('\n---', 4);
   if (!body.startsWith('---') || end < 0) throw new Error('스킬 글의 머리(---)를 찾지 못했습니다');
@@ -41,10 +50,12 @@ export function renderHqSkill(template: string, hqCommand: string): string {
   return `${body.slice(0, cut)}${HQ_SKILL_MARK}\n${body.slice(cut)}`;
 }
 
-/** 이 컴퓨터에 설치할 스킬 글. hq가 빌드되지 않았으면 오류 */
-export function currentHqSkill(source = hqSkillSource()): string {
-  if (!existsSync(source.mainJs)) throw new Error(`hq가 빌드되지 않았습니다: ${source.mainJs} (npm run build)`);
-  return renderHqSkill(readFileSync(source.template, 'utf8'), hqCommandFor(source.mainJs));
+/**
+ * 이 컴퓨터에 설치할 스킬 글. HQ_HOME(앱 데이터 폴더)을 바꿔 쓰는 중이면 명령에 --home을 붙인다.
+ * 빌드 여부는 보지 않는다: CLI는 dist에서 돌고 앱도 같은 빌드로 열리므로 (테스트는 소스에서 돌아 dist가 없을 수 있음)
+ */
+export function currentHqSkill(source = hqSkillSource(), env: NodeJS.ProcessEnv = process.env): string {
+  return renderHqSkill(readFileSync(source.template, 'utf8'), hqCommandFor(source.mainJs, env.HQ_HOME ? path.resolve(env.HQ_HOME) : undefined));
 }
 
 const skillFile = (skillsDir: string) => path.join(path.resolve(skillsDir), 'hq', 'SKILL.md');
@@ -54,7 +65,7 @@ export function hqSkillStatus(skillsDir: string, wanted: string): HqSkillStatus 
   const file = skillFile(skillsDir);
   if (!existsSync(file)) return { state: 'missing', file };
   const text = readFileSync(file, 'utf8');
-  if (!text.includes(HQ_SKILL_MARK)) return { state: 'foreign', file };
+  if (!text.includes(`<!-- ${HQ_SKILL_MANAGED}`)) return { state: 'foreign', file };
   return { state: text === wanted ? 'current' : 'outdated', file };
 }
 
