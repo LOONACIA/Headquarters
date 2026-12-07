@@ -62,19 +62,21 @@ d8b910d(진행 줄)을 새 에이전트에게 내 결론 없이 보여 주고 �
 
 ### ③ 의뢰 상세 나누기 (끝, 별도 브랜치 `refactor/split-panels`)
 
+커밋 번호는 브랜치를 main 위로 옮기며 바뀌어서 브랜치의 커밋은 제목 앞부분으로 적는다.
+
 | 커밋 | 내용 |
 |---|---|
-| `a325702` | 1084줄 `panels.ts`를 `panels/` 여섯 개(common, head, gates, tryout, report, tabs)로. 다른 모듈이 쓰는 이름 다섯 개에 export |
-| `2907b74` | 나눌 때 쓴 스크립트 `scripts/split-module.mjs` (머리 주석에 panels 명세) |
+| 의뢰 상세 나누기 | 1084줄 `panels.ts`를 `panels/` 여섯 개(common, head, gates, tryout, report, tabs)로. 다른 모듈이 쓰는 이름 다섯 개에 export |
+| 나누기 스크립트 | 나눌 때 쓴 스크립트 `scripts/split-module.mjs` (머리 주석에 panels 명세) |
 
 판단
-- **브랜치로 둔 까닭**: feat/guild-crowd가 `panels.ts`를 16줄 고치고 있다. 그쪽이 먼저 들어가면 이 커밋의 충돌을 푸는 것보다 `a325702`를 버리고 스크립트로 다시 나누는 편이 쉽고 안전하다. 그래서 스크립트를 브랜치에 남겼다(원본에 다시 돌리면 `a325702`와 바이트까지 같다).
+- **브랜치로 둔 까닭**: feat/guild-crowd가 `panels.ts`를 16줄 고치고 있다. 그쪽이 먼저 들어가면 이 커밋의 충돌을 푸는 것보다 "의뢰 상세 나누기" 커밋를 버리고 스크립트로 다시 나누는 편이 쉽고 안전하다. 그래서 스크립트를 브랜치에 남겼다(원본에 다시 돌리면 "의뢰 상세 나누기" 커밋와 바이트까지 같다).
 - `main.ts`(1002줄)는 나누지 않았다. guild-crowd가 76줄을 고치고 있고, 상태(`state`)와 이벤트 처리가 얽혀 있어 줄 범위로 옮기기만 해서는 나뉘지 않는다.
 
 확인: 본문 비교(997줄 같음, 다른 것은 구분 주석 5줄이 파일 머리 주석 6줄로 바뀐 것), `tsc -b`, 화면 tsc, `check:desktop` 111/111.
 합치기: `git merge --ff-only refactor/split-panels`(main이 그대로면) 또는 guild-crowd 뒤에 스크립트로 다시.
 
-### ④ 화면 점검 다이어트 (끝, 별도 브랜치 `refactor/smoke-diet`, `559e483`)
+### ④ 화면 점검 다이어트 (끝, 별도 브랜치 `refactor/smoke-diet`, 커밋 "화면 점검 다이어트")
 
 `scripts/desktop-smoke.mjs`의 확인 111개를 42개로, 908줄을 479줄로 줄였다. AGENTS.md의 "화면 점검에는 중요한 사용자 흐름만 둔다, 이미 있는 세부 항목은 손댈 때 정리한다"를 한 번에 적용했다.
 
@@ -175,9 +177,9 @@ PR로 납품한 의뢰는 PR을 만든 뒤 앱이 따라가지 않아, 머지됐
 
 | 커밋 | 내용 |
 |---|---|
-| `97f4e90` | 엔진 `engine/pr-follow.ts`, 실행에 `pr_state`·`pr_state_at`·`pr_checked_at`(마이그레이션), 서비스의 1분 주기 확인과 `runs.followPr`, 상세의 상태 칩과 "다시 확인", 장부 "· PR 머지", CSV `prUrl,prState`, `hq status`·`hq log`, 설계 9절, README |
-| `504f6ad` | 검토 반영 (아래 표) |
-| `3a7e699` | 재검토 반영 (⑦) |
+| PR 따라가기 | 엔진 `engine/pr-follow.ts`, 실행에 `pr_state`·`pr_state_at`·`pr_checked_at`(마이그레이션), 서비스의 1분 주기 확인과 `runs.followPr`, 상세의 상태 칩과 "다시 확인", 장부 "· PR 머지", CSV `prUrl,prState`, `hq status`·`hq log`, 설계 9절, README |
+| PR 따라가기 검토 반영 | 아래 표 |
+| PR 따라가기 재검토 반영 | ⑦ |
 
 판단
 - **간격**: 끝난 지 하루 안이면 10분, 30일 안이면 2시간, 그 뒤로는 사람이 "다시 확인"을 누를 때만. PR이 많아도 gh를 자주 부르지 않게. 머지·닫힘은 끝난 상태로 보고 더 보지 않는다(닫은 PR을 다시 여는 것은 따라가지 않음).
@@ -206,8 +208,8 @@ PR로 납품한 의뢰는 PR을 만든 뒤 앱이 따라가지 않아, 머지됐
 
 | 커밋 | 내용 |
 |---|---|
-| `4dcd9d8` | `core/win-job.ts`: C# 도우미를 처음 한 번 `csc.exe`로 `%TEMP%\hq-job`에 컴파일하고, 명령을 작업 개체(닫히면 안의 프로세스를 모두 끔) 안에서 띄움. 도우미는 작업 개체가 빌 때 끝나고, 표준 입력이 닫히면(끄기 또는 백엔드가 죽음) 모두 끈 뒤 끝남. 직접 써 보기와 앱 창 찍기가 이것을 씀. 쓸 수 없으면 옛 방식으로 띄우고 로그에 까닭 |
-| `9ee49b6` | 검토 반영 (아래 표) |
+| 직접 써 보기·앱 창 찍기 | `core/win-job.ts`: C# 도우미를 처음 한 번 `csc.exe`로 `%TEMP%\hq-job`에 컴파일하고, 명령을 작업 개체(닫히면 안의 프로세스를 모두 끔) 안에서 띄움. 도우미는 작업 개체가 빌 때 끝나고, 표준 입력이 닫히면(끄기 또는 백엔드가 죽음) 모두 끈 뒤 끝남. 직접 써 보기와 앱 창 찍기가 이것을 씀. 쓸 수 없으면 옛 방식으로 띄우고 로그에 까닭 |
+| 작업 개체 검토 반영 | 아래 표 |
 
 판단 (하위 에이전트)
 - 명령 글과 작업 개체 이름은 인자가 아니라 환경 변수로 넘기고 도우미가 앱에 넘기기 전에 지운다(따옴표를 다시 짜는 위험을 없앰).
@@ -226,18 +228,18 @@ PR로 납품한 의뢰는 PR을 만든 뒤 앱이 따라가지 않아, 머지됐
 확인
 - 하위 에이전트: 실행기 재현 전후(써 보기가 앱이 살아 있는 동안 `running`, 끈 뒤 8ms에 앱이 끝나고 폴더가 재시도 없이 지워짐), 백엔드 Node만 강제로 죽여도 도우미와 앱이 1초 안에 끝남, 테스트 420개.
 - 검토자: 따옴표·한글·공백·`&`·`%USERNAME%`가 든 명령의 인자가 두 경로에서 같음, 한글·공백 TEMP에서 컴파일, 6개 프로세스가 동시에 처음 컴파일, 헤드리스 Chrome의 자식 6개가 모두 작업 개체 안에 있고 47ms에 끝남.
-- 내가: 이 커밋(main 위로 옮기기 전 `f646432`)을 따로 꺼내 `check:desktop` 111/111. 화면 점검의 데스크톱 앱 의뢰가 진짜 창(샘플 WinForms)을 작업 개체로 띄워 찍었고(466×313), 직접 써 보기로 띄웠다가 멈췄다. 검토 반영 뒤 테스트 420개, `typecheck:test`.
+- 내가: 본체 커밋(검토 반영 전)을 따로 꺼내 `check:desktop` 111/111. 화면 점검의 데스크톱 앱 의뢰가 진짜 창(샘플 WinForms)을 작업 개체로 띄워 찍었고(466×313), 직접 써 보기로 띄웠다가 멈췄다. 검토 반영 뒤 테스트 420개, `typecheck:test`.
 - 아직 못 본 것: 진짜 Squirrel 앱(`Update.exe`)과 Electron 앱의 창 찍기.
 
 합치기: `git merge --ff-only feat/launcher-job`(main 위에 얹어 둠).
 
 ### ⑦ 검토 반영을 다시 보기 (끝)
 
-검토를 반영한 커밋 셋(`a8067fc`, `504f6ad`, `9ee49b6`)을 또 다른 새 에이전트에게 보게 했다. 검토 반영이 새 문제를 만들었는지 보려고.
+검토를 반영한 커밋 셋(main `a8067fc`, PR 따라가기 검토 반영, 작업 개체 검토 반영)을 또 다른 새 에이전트에게 보게 했다. 검토 반영이 새 문제를 만들었는지 보려고.
 
 - `a8067fc`(진행 줄): 지적 없음. 검토자가 가짜 길드원으로 진짜 엔진을 돌려 다섯 흐름(한 번 합치고 통과, 합친 코드가 검사에 실패해 구현으로, 충돌, 나눈 단계, 세 번 합침)의 기록을 만들고 이벤트마다 진행 줄 계산을 엔진의 사실과 맞춰 봤다. 어긋남 0건.
-- `9ee49b6`(작업 개체): 지적 없음. 실패 중에 겹친 호출은 같은 결과를 받고, 61초 뒤 겹친 세 호출은 새 준비 하나를 함께 받음.
-- `504f6ad`(PR 따라가기): 하 2건, 둘 다 504f6ad가 만든 것. 고침 → `3a7e699`.
+- 작업 개체 검토 반영: 지적 없음. 실패 중에 겹친 호출은 같은 결과를 받고, 61초 뒤 겹친 세 호출은 새 준비 하나를 함께 받음.
+- PR 따라가기 검토 반영: 하 2건, 둘 다 그 커밋이 만든 것. 고침 → "PR 따라가기 재검토 반영".
 
 | 지적 | 재현 | 고친 것 |
 |---|---|---|
@@ -272,7 +274,7 @@ main (로컬만, push 안 함): `d8b910d` → `a8067fc` 진행 줄 검토 반영
 
 짝마다 합쳐 본 충돌 (`git merge-tree`, guild-crowd는 커밋된 것만)
 - 서로 충돌 없음: pr-follow + launcher-job, pr-follow + smoke-diet, launcher-job + split-panels, launcher-job + smoke-diet, smoke-diet + split-panels.
-- **pr-follow + split-panels**: `panels.ts`. pr-follow가 머리에 PR 줄을 더했다. pr-follow를 먼저 합치고 split-panels는 `a325702`를 버린 뒤 `scripts/split-module.mjs`로 다시 나누는 것을 권한다(머리 범위의 줄 번호만 바뀜).
+- **pr-follow + split-panels**: `panels.ts`. pr-follow가 머리에 PR 줄을 더했다. pr-follow를 먼저 합치고 split-panels는 "의뢰 상세 나누기" 커밋를 버린 뒤 `scripts/split-module.mjs`로 다시 나누는 것을 권한다(머리 범위의 줄 번호만 바뀜).
 - **guild-crowd + main**: `progress-view.ts` 한 줄. guild-crowd가 `agentName(l.agent, o.detail.run.id)`로 바꾼 줄을 이번 밤 `a8067fc`가 휴식 시각(`resumeAt`)으로 고쳤다. 둘 다 살리면 된다: `const who = l ? agentName(l.agent, o.detail.run.id) : '길드원';`과 `${resumeAt(l.resetAt, o.now)}에 다시 시작합니다`.
 - **guild-crowd + split-panels / smoke-diet**: `panels.ts`, `desktop-smoke.mjs`. guild-crowd를 먼저 합친다면 split은 스크립트로 다시, smoke-diet는 guild-crowd가 고친 확인 10줄이 지운 범위에 드는지 보고 푼다.
 
