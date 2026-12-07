@@ -3,8 +3,9 @@
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, clock, describeStored, statusTone, waitedText } from '../shared/labels.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
-import { nextWaiting, windowTitle, type WaitingGate } from '../shared/attention.js';
-import type { Push, RunDetail, RunSummary, TryOutState } from '../shared/rpc.js';
+import { windowTitle } from '../shared/attention.js';
+import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
+import type { Push, RunDetail, RunSummary, TryOutState } from '@hq/service/protocol';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';

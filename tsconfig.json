@@ -4,6 +4,7 @@
     { "path": "packages/core" },
     { "path": "packages/adapters" },
     { "path": "packages/cli" },
+    { "path": "packages/service" },
     { "path": "packages/desktop" }
   ]
 }

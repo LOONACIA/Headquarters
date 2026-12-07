@@ -1,6 +1,6 @@
 // 변경 탭: git diff 출력을 파일별로 나누기
 import { describe, expect, it } from 'vitest';
-import { parseDiff, startsFolded, unquotePath } from '../src/shared/diff.js';
+import { parseDiff, startsFolded, unquotePath } from '../src/protocol/diff.js';
 
 const SAMPLE = [
   ' src/a.ts      | 3 ++-',

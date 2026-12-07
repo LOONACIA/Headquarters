@@ -1,7 +1,7 @@
 // 장부: 결재·휴식 대기 시간, 합계, CSV
 import { describe, expect, it } from 'vitest';
 import type { HqEvent, StoredEvent } from '@hq/core';
-import { isFirstTry, ledgerCsv, ledgerTotals, mainMergeCounts, waitTimes, type LedgerRow } from '../src/shared/ledger.js';
+import { isFirstTry, ledgerCsv, ledgerTotals, mainMergeCounts, waitTimes, type LedgerRow } from '../src/protocol/ledger.js';
 
 const ev = (ts: number, event: HqEvent): StoredEvent => ({ id: ts, runId: 'r', ts, event });
 

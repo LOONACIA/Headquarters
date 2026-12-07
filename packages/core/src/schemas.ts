@@ -1,7 +1,7 @@
 // 에이전트 구조화 출력과 프로젝트 설정 스키마 (설계 5.3, 5.4, 7.1절).
 // zod로 검증하고, 같은 정의를 JSON Schema로 바꿔 각 CLI에 넘긴다.
 import { z } from 'zod';
-import { AGENT_IDS } from './agent.js';
+import { AGENT_IDS, DEFAULT_AGENT_ROLES } from './agent.js';
 import { BRANCH_PREFIX_MAX, BRANCH_PREFIX_RE, namingProblem, type BranchNaming } from './branch-name.js';
 
 // ---------- 설계 (Claude) ----------
@@ -166,7 +166,7 @@ export const ProjectConfigSchema = z.object({
   desktopApp: DesktopAppSchema.nullable().default(null),
   roles: z
     .object({ design: AgentIdSchema, implement: AgentIdSchema, verify: AgentIdSchema })
-    .default({ design: 'claude-code', implement: 'codex', verify: 'antigravity' }),
+    .default({ ...DEFAULT_AGENT_ROLES }),
   /** 지정하지 않으면 CLI 기본 모델. agy는 기본 gemini-4-neon-medium */
   models: z.partialRecord(AgentIdSchema, z.string()).default({}),
   maxImplRetries: z.number().int().min(0).max(10).default(3),

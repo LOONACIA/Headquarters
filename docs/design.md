@@ -535,12 +535,22 @@ agy 브라우저 서브에이전트는 검증 품질이 좋았지만, agy 프로
 
 ```
 packages/
-  core/       파이프라인 엔진: 상태 머신, 라우팅, 무결성 검사, git/worktree, 저장 (Electron에 의존하지 않음)
+  core/       파이프라인 엔진: 상태 머신, 라우팅, 무결성 검사, git/worktree, 저장, 진행(driveRun), 직접 써 보기,
+              프로젝트 등록 검사 (Electron에 의존하지 않음)
   adapters/   claude-code / codex / antigravity 어댑터와 이벤트 정규화
+  service/    화면과 무관한 앱 서비스: 메서드 호출과 알림(JSON). server.js로 띄우면 stdin/stdout JSON 줄로 주고받는다.
+              protocol/은 그 형식과 순수 함수 (브라우저 번들에도 들어감)
   cli/        개발용 CLI: hq project add, hq run, hq status ... (단계 ②)
-  desktop/    Electron 앱 (단계 ③)
+  desktop/    Electron 앱, 길드 본부 화면 (단계 ③). 서비스 서버를 띄우고 그 위에 화면만 둔다
 spikes/       기술 검증 스크립트와 결과 기록 (단계 ①)
 ```
+
+화면과 엔진의 경계 (2026-12-07): 화면을 새 컨셉으로 갈아끼워도 core·adapters·service는 고치지 않는다.
+
+- 엔진과 서비스가 내보내는 글(오류, 로그, 이벤트 설명, 커밋 제목, 프롬프트)은 엔진 용어(프로젝트, 목표, 실행, 명세, 검증, 취소, 사람)로 쓴다. 화면 세계관 낱말(길드, 거래처, 감정, 철회 등)은 화면에만 있다.
+- 화면이 자기 말로 바꿔야 하는 것은 코드로 준다: 직접 써 보기가 꺼진 까닭(`TryOutState.reason`), 알림거리(`Notice`: 결재 대기, 완료, 실패). 글은 화면이 짓는다.
+- 규칙은 엔진 한 곳에 둔다: 진행(사용 한도 쉬기·재개 포함), 결재·취소 전에 직접 써 보기 끄기, 프로젝트 등록·설정 검사, 역할 배정. 화면은 저장 전에 미리 보여 줄 때도 엔진의 것(`@hq/core/agents`)을 쓴다.
+- `packages/core/test/boundary.test.ts`가 이 경계를 지킨다 (import 방향, 세계관 낱말, 브라우저용 규약의 의존).
 
 ## 13. 가설 검증 (개발 단계 ②, 끝남)
 

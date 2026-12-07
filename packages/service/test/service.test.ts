@@ -1,14 +1,13 @@
-// 데스크톱 백엔드 서비스: 화면이 부르는 RPC를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1).
+// 앱 서비스: 화면이 부르는 메서드를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1). 화면(장면 모델)은 데스크톱 테스트가 본다.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { CODEX_SANDBOX_SETTING_KEY, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 import { appPaths, desktopAlive, Engine, gitRaw, Store } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
-import { createFakeAgents } from '../src/backend/fake-agents.js';
-import { HqService } from '../src/backend/service.js';
-import type { Push } from '../src/shared/rpc.js';
-import { buildScene, initialScene } from '../src/shared/scene.js';
+import { createFakeAgents } from '../src/fake-agents.js';
+import { HqService } from '../src/service.js';
+import type { Push } from '../src/protocol/rpc.js';
 
 beforeAll(() => {
   process.env.HQ_FAKE_DELAY_MS = '0';
@@ -51,7 +50,7 @@ async function addProject(service: HqService, repo: string) {
   return service.call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
 }
 
-describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
+describe('앱 서비스', { timeout: 60_000 }, () => {
   it('등록 → 설계 결재 → 최종 결재 → 머지 (진행기가 게이트까지 진행)', async () => {
     const { t, service, pushes, events } = setup();
     const info = await service.call('app.info', {});
@@ -107,12 +106,9 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     // 머지 커밋 제목은 설계 담당(가짜)이 정한 것
     expect(gitRaw(t.repo, ['log', '--merges', '--format=%s']).stdout.trim()).toBe('feat: 가짜 의뢰 처리');
 
-    // 저장된 이벤트로 장면을 복원하면 모두 주점에서 축하한다
+    // 저장된 이벤트는 알림으로 보낸 것과 같다 (화면이 다시 열어도 같은 기록으로 복원한다)
     const stored = await service.call('runs.events', { runId: run.id });
     expect(stored.length).toBe(events(run.id).length);
-    const scene = buildScene(initialScene({ runId: run.id }), stored);
-    expect(scene.status).toBe('done');
-    expect(Object.values(scene.agents).every((a) => a.room === 'vault' && a.pose === 'celebrating')).toBe(true);
     const list = await service.call('runs.list', {});
     expect(list.map((r) => r.run.id)).toEqual([run.id]);
   });
@@ -147,7 +143,7 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     for (let i = 0; i < 100 && service.driver.state(run.id) === null && store.getRun(run.id)?.status === 'queued'; i++) await new Promise((r) => setTimeout(r, 100));
     await service.driver.whenIdle();
     expect(store.getRun(run.id)?.status).toBe('awaiting_design_approval');
-    expect(pushes.some((p) => p.type === 'log' && p.message.includes(`밖에서 붙인 의뢰를 맡았습니다`) && p.message.includes(run.id))).toBe(true);
+    expect(pushes.some((p) => p.type === 'log' && p.message.includes(`밖에서 만든 실행을 맡았습니다`) && p.message.includes(run.id))).toBe(true);
     // 앱이 맡아 진행한 의뢰는 다시 맡지 않는다 (결재를 기다리는 동안)
     await new Promise((r) => setTimeout(r, 300));
     expect(service.driver.state(run.id)).toBeNull();
@@ -323,9 +319,9 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     // 서로 기다리지 않는다: 동시 진행 수(1)만큼씩 차례로 설계까지 가고, 모두 같은 base에서 갈라진다
     expect([a?.status, b?.status, c?.status]).toEqual(['awaiting_design_approval', 'awaiting_design_approval', 'awaiting_design_approval']);
     expect(new Set([a?.baseCommit, b?.baseCommit, c?.baseCommit]).size).toBe(1);
-    await expect(service.call('runs.createMany', { projectId: project.id, goals: [' ', ''] })).rejects.toThrow(/붙일 의뢰가 없습니다/);
+    await expect(service.call('runs.createMany', { projectId: project.id, goals: [' ', ''] })).rejects.toThrow(/만들 목표가 없습니다/);
     await expect(service.call('runs.createMany', { projectId: project.id, goals: Array.from({ length: 21 }, (_, i) => `의뢰 ${i}`) })).rejects.toThrow(/20건까지/);
-    await expect(service.call('runs.createMany', { projectId: 'nope', goals: ['x'] })).rejects.toThrow(/없는 거래처/);
+    await expect(service.call('runs.createMany', { projectId: 'nope', goals: ['x'] })).rejects.toThrow(/없는 프로젝트/);
   });
 
   it('장부: 의뢰마다 결과·회차·결재 수·시간 (오래된 것부터)', async () => {
@@ -407,8 +403,8 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     await expect(service.call('nope.method' as never, {} as never)).rejects.toThrow(/알 수 없는 메서드/);
   });
 
-  it('가짜 상황 [휴식]: 사용 한도에 걸리면 여관에서 쉬다가 진행기가 스스로 이어 간다', async () => {
-    const { t, service, events, pushes } = setup();
+  it('가짜 상황 [휴식]: 사용 한도에 걸리면 쉬다가 진행기가 스스로 이어 간다', async () => {
+    const { t, service, events } = setup();
     const project = await addProject(service, t.repo);
     const run = await service.call('runs.create', { projectId: project.id, goal: '[휴식] 쉬었다가 해 줘' });
     await service.driver.whenIdle();
@@ -418,10 +414,6 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     const ev = events(run.id);
     expect(ev.some((e) => e.type === 'limit.paused' && e.agent === 'codex')).toBe(true);
     expect(ev.some((e) => e.type === 'limit.resumed')).toBe(true);
-    // 장면: 쉬는 동안 도른은 여관에 있었다
-    const stored = pushes.flatMap((p) => (p.type === 'event' && p.event.runId === run.id ? [p.event] : []));
-    const paused = stored.findIndex((e) => e.event.type === 'limit.paused');
-    expect(buildScene(initialScene({ runId: run.id }), stored.slice(0, paused + 1)).agents['codex']).toMatchObject({ room: 'inn', pose: 'resting' });
   });
 
   it('가짜 상황 [호출]: 오류가 두 번이면 길드장 호출, "같은 단계 다시"로 이어 간다', async () => {

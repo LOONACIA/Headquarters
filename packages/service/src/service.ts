@@ -29,10 +29,10 @@ import {
   type Store,
   type StoredEvent,
 } from '@hq/core';
-import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
-import { finishNotice, gateNotice, sameWaiting, type WaitingGate } from '../shared/attention.js';
-import { goalHeadline, MAX_GOALS } from '../shared/goals.js';
-import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
+import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from './protocol/rpc.js';
+import { sameWaiting, type Notice, type WaitingGate } from './protocol/attention.js';
+import { goalHeadline, MAX_GOALS } from './protocol/goals.js';
+import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from './protocol/ledger.js';
 import { diffArtifact } from './diff-artifact.js';
 import { Driver } from './driver.js';
 import { UsageTracker } from './usage.js';
@@ -178,9 +178,9 @@ export class HqService {
       },
       'runs.createMany': ({ projectId, goals }) => {
         const list = (goals ?? []).map((g) => g.trim()).filter(Boolean);
-        if (list.length === 0) throw new Error('붙일 의뢰가 없습니다');
-        if (list.length > MAX_GOALS) throw new Error(`한 번에 ${MAX_GOALS}건까지 붙일 수 있습니다 (${list.length}건)`);
-        if (!o.store.getProject(projectId)) throw new Error(`없는 거래처입니다: ${projectId}`);
+        if (list.length === 0) throw new Error('만들 목표가 없습니다');
+        if (list.length > MAX_GOALS) throw new Error(`한 번에 ${MAX_GOALS}건까지 만들 수 있습니다 (${list.length}건)`);
+        if (!o.store.getProject(projectId)) throw new Error(`없는 프로젝트입니다: ${projectId}`);
         const runs = list.map((goal) => this.engine.createRun(projectId, goal));
         for (const run of runs) this.driver.ensure(run.id);
         return runs;
@@ -282,7 +282,7 @@ export class HqService {
           // 이번에 열린 동안 맡은 적이 있는 의뢰는 다시 맡지 않는다 (시작에 실패해 접수 상태로 남아도. 다시 열면 이어 가기가 맡음)
           if (this.driver.seen(run.id)) continue;
           this.driver.ensure(run.id);
-          this.#o.push({ type: 'log', level: 'info', message: `밖에서 붙인 의뢰를 맡았습니다: ${goalHeadline(run.goal)} (${run.id})` });
+          this.#o.push({ type: 'log', level: 'info', message: `밖에서 만든 실행을 맡았습니다: ${goalHeadline(run.goal)} (${run.id})` });
         }
       } catch {
         // 저장소가 잠깐 잠김 등: 다음 차례에 다시
@@ -336,16 +336,16 @@ export class HqService {
     this.#o.push({ type: 'attention', waiting: next });
   }
 
-  /** 결재·상태가 바뀌면 결재 대기 목록을 다시 알리고, 결재 시작과 완료·실패는 Windows 알림 글을 보낸다 */
+  /** 결재·상태가 바뀌면 결재 대기 목록을 다시 알리고, 결재 시작과 완료·실패는 알림거리(Notice)로 보낸다 (글은 화면이 짓는다) */
   #onAttentionEvent(runId: string, e: StoredEvent['event']): void {
     if (e.type !== 'gate.waiting' && e.type !== 'gate.decided' && e.type !== 'run.status') return;
     this.#publishAttention();
     const title = () => goalHeadline(this.#o.store.getRun(runId)?.goal ?? runId);
-    if (e.type === 'gate.waiting') this.#o.push({ type: 'notice', notice: gateNotice(runId, e.gate, title(), e.reason) });
-    else if (e.type === 'run.status') {
-      const n = finishNotice(runId, e.status, title(), e.reason);
-      if (n) this.#o.push({ type: 'notice', notice: n });
-    }
+    const reason = 'reason' in e && e.reason ? { reason: e.reason } : {};
+    let notice: Notice | null = null;
+    if (e.type === 'gate.waiting') notice = { kind: 'gate', runId, gate: e.gate, title: title(), ...reason };
+    else if (e.type === 'run.status' && (e.status === 'done' || e.status === 'failed')) notice = { kind: e.status, runId, title: title(), ...reason };
+    if (notice) this.#o.push({ type: 'notice', notice });
   }
 
   #summary(run: Run): RunSummary {

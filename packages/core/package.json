@@ -13,6 +13,10 @@
       "types": "./dist/branch-name.d.ts",
       "default": "./dist/branch-name.js"
     },
+    "./agents": {
+      "types": "./dist/agent.d.ts",
+      "default": "./dist/agent.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"

@@ -1,4 +1,5 @@
 // 어댑터 인터페이스 (설계 4.1절). 구현은 @hq/adapters에 있고, 엔진은 이 타입만 안다.
+// 화면 번들도 '@hq/core/agents'로 이 파일을 가져온다 (역할 배정 규칙을 화면에 따로 두지 않게): 아무것도 import하지 않는다.
 
 /** 기본 어댑터 ID. 어느 역할에 어느 에이전트를 쓸지는 프로젝트 설정으로 정한다. */
 export const AGENT_IDS = ['claude-code', 'codex', 'antigravity'] as const;
@@ -10,7 +11,10 @@ export const DEFAULT_AGENT_MODELS: Readonly<Partial<Record<AgentId, string>>> = 
 /** 작업 사본에 쓸 수 있는 에이전트. agy 어댑터는 읽기 전용만 지원해서 구현을 맡지 못한다 */
 export const WRITE_AGENTS: readonly AgentId[] = Object.freeze(['claude-code', 'codex'] as const);
 
-/** 저장할 수 없는 역할 배정이면 그 까닭 (CLI·데스크톱이 설정을 저장할 때 본다) */
+/** 프로젝트 설정에서 역할을 정하지 않았을 때 */
+export const DEFAULT_AGENT_ROLES: Readonly<{ design: AgentId; implement: AgentId; verify: AgentId }> = Object.freeze({ design: 'claude-code', implement: 'codex', verify: 'antigravity' });
+
+/** 저장할 수 없는 역할 배정이면 그 까닭 (프로젝트 등록·설정 바꾸기가 본다. 화면은 저장 전에 미리 보여 줄 때 쓴다) */
 export function rolesProblem(roles: { implement: string }): string | null {
   return (WRITE_AGENTS as readonly string[]).includes(roles.implement) ? null : `${roles.implement}는 읽기 전용으로만 일해서 구현을 맡지 못합니다`;
 }

@@ -1,7 +1,7 @@
 // 대화 상자: 새 의뢰, 거래처(프로젝트) 등록과 설정 고치기.
 import type { HqSkillStatus, Project, ProjectConfig, Run } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
-import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft, RunSummary } from '../shared/rpc.js';
+import type { CodexSandboxSetting, CodexSandboxView, ProjectDraft, RunSummary } from '@hq/service/protocol';
 import { api } from './api.js';
 import { branchNamingForm } from './branch-form.js';
 import { errorText, h, replace } from './dom.js';
@@ -9,9 +9,9 @@ import { icon } from './pixel/view.js';
 import { agentName } from './skin.js';
 import { AGENTS, DEFAULT_MODELS, DEFAULT_ROLES, isDefaultRoles, isTestedRoles, rolesProblem, TESTED_ROLES, WRITERS, type Roles } from '../shared/agents.js';
 import { setUsage, usageTable } from './usage-view.js';
-import { goalHeadline, MAX_GOALS, splitGoals } from '../shared/goals.js';
+import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { STATUS_TEXT, duration, statusTone } from '../shared/labels.js';
-import { isFirstTry, ledgerCsv, ledgerTotals, type LedgerRow } from '../shared/ledger.js';
+import { isFirstTry, ledgerCsv, ledgerTotals, type LedgerRow } from '@hq/service/protocol';
 
 type Toast = (level: 'info' | 'warn' | 'error', message: string) => void;
 

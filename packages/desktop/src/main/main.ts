@@ -2,8 +2,8 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
-import { trayTooltip, type WaitingGate } from '../shared/attention.js';
-import type { MethodName, Push } from '../shared/rpc.js';
+import { noticeText, trayTooltip } from '../shared/attention.js';
+import type { MethodName, Push, WaitingGate } from '@hq/service/protocol';
 import { Backend } from './backend.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +39,7 @@ function notify(p: Push): void {
   // 결재가 생기면 작업 표시줄 단추도 깜빡인다 (창을 열면 멈춤)
   if (notice.kind === 'gate') win?.flashFrame(true);
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: notice.title, body: notice.body, silent: notice.kind !== 'gate' });
+  const n = new Notification({ ...noticeText(notice), silent: notice.kind !== 'gate' });
   n.on('click', () => {
     win?.show();
     win?.focus();

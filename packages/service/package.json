@@ -1,0 +1,25 @@
+{
+  "name": "@hq/service",
+  "version": "0.0.0",
+  "private": true,
+  "description": "화면과 무관한 앱 서비스: 엔진·어댑터를 메서드 호출과 알림(JSON)으로 내놓는다. 어떤 화면(데스크톱, 웹, 스크립트)이든 이것만 부르면 된다.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol/index.d.ts",
+      "default": "./dist/protocol/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    }
+  },
+  "dependencies": {
+    "@hq/adapters": "*",
+    "@hq/core": "*"
+  }
+}

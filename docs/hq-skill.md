@@ -21,7 +21,7 @@
 | `packages/cli/src/commands/handoff.ts` (새 파일) | `hq submit`, `hq wait` |
 | `packages/cli/src/commands/skill.ts`, `packages/cli/skill/SKILL.md` (새 파일) | `hq skill install`: 스킬 글의 `{{HQ}}` 자리에 이 컴퓨터의 hq 명령(절대 경로)을 넣어 설치 |
 | `packages/cli/src/context.ts` | `resolveProject`에 `strict`: 현재 폴더가 등록된 거래처가 아니면 거래처가 하나뿐이어도 고르지 않음 (submit만 씀) |
-| `packages/desktop/src/backend/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만). 닫을 때 표시를 지움 |
+| `packages/service/src/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만). 닫을 때 표시를 지움 |
 | `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
 | `packages/core/src/hq-skill.ts` (새 파일), 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀), 길드 설정의 "Claude Code 스킬" 칸 |
 | `packages/cli/src/commands/app.ts` (새 파일) | `hq app`: 앱을 열거나 열린 창을 앞으로 |

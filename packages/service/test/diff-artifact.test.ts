@@ -4,8 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { gitRaw } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
-import { diffArtifact } from '../src/backend/diff-artifact.js';
-import { completeTruncated, parseDiff, parseListing } from '../src/shared/diff.js';
+import { diffArtifact } from '../src/diff-artifact.js';
+import { completeTruncated, parseDiff, parseListing } from '../src/protocol/diff.js';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

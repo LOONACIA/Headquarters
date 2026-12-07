@@ -1,6 +1,6 @@
 // 변경 탭의 diff: 기준 커밋과 마지막 앱 커밋 사이. 화면이 파일별로 나누므로 모양을 고정해서 뽑는다.
 import { gitRaw } from '@hq/core';
-import { parseListing, type ListedFile } from '../shared/diff.js';
+import { parseListing, type ListedFile } from './protocol/diff.js';
 
 /** diff 미리보기 최대 크기 */
 export const DIFF_MAX_BYTES = 400_000;

@@ -29,7 +29,7 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? '통과' : '실패'} · ${name}${extra ? ` — ${extra}` : ''}`);
 };
 
-const backend = spawn(process.execPath, [path.join(HQ, 'packages/desktop/dist/backend/server.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+const backend = spawn(process.execPath, [path.join(HQ, 'packages/service/dist/server.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
 let stderr = '';
 backend.stderr.on('data', (d) => (stderr += d));
 const pushes = [];
@@ -88,7 +88,7 @@ try {
   const w1 = await hq(['wait', s.id, '--timeout', '60', '--json']);
   const b1 = JSON.parse(w1.out);
   check('wait: 설계 결재에서 멈춤', w1.code === 0 && b1.gate === 'design' && b1.decided === false && b1.reached === true, `${((Date.now() - t0) / 1000).toFixed(1)}초 · ${b1.status}`);
-  check('앱이 맡았다는 기록', pushes.some((p) => p.type === 'log' && p.message.includes('밖에서 붙인 의뢰를 맡았습니다') && p.message.includes(s.id)));
+  check('앱이 맡았다는 기록', pushes.some((p) => p.type === 'log' && p.message.includes('밖에서 만든 실행을 맡았습니다') && p.message.includes(s.id)));
   check('앱 화면에 진행 알림(driver)', pushes.some((p) => p.type === 'driver' && p.runId === s.id && p.driving === 'running'));
   check('앱 화면에 결재 알림(notice)', pushes.some((p) => p.type === 'notice' && JSON.stringify(p).includes(s.id)));
   const list = await call('runs.list', {});

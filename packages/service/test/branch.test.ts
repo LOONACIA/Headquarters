@@ -2,8 +2,8 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { appPaths, git, Store } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
-import { createFakeAgents } from '../src/backend/fake-agents.js';
-import { HqService } from '../src/backend/service.js';
+import { createFakeAgents } from '../src/fake-agents.js';
+import { HqService } from '../src/service.js';
 
 beforeAll(() => {
   process.env.HQ_FAKE_DELAY_MS = '0';

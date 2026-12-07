@@ -9,7 +9,10 @@ export default defineConfig({
     alias: [
       { find: /^@hq\/core$/, replacement: here('./packages/core/src/index.ts') },
       { find: /^@hq\/core\/testing$/, replacement: here('./packages/core/src/testing/index.ts') },
+      { find: /^@hq\/core\/agents$/, replacement: here('./packages/core/src/agent.ts') },
       { find: /^@hq\/adapters$/, replacement: here('./packages/adapters/src/index.ts') },
+      { find: /^@hq\/service$/, replacement: here('./packages/service/src/index.ts') },
+      { find: /^@hq\/service\/protocol$/, replacement: here('./packages/service/src/protocol/index.ts') },
     ],
   },
   test: {

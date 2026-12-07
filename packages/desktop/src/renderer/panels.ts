@@ -3,8 +3,8 @@ import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/cor
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, tryOutNote, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepsOfStages } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
-import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
-import type { Decision, RunDetail, RunSummary, TryOutState } from '../shared/rpc.js';
+import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '@hq/service/protocol';
+import type { Decision, RunDetail, RunSummary, TryOutState } from '@hq/service/protocol';
 import { api } from './api.js';
 import { ask } from './dialogs.js';
 import { errorText, h, replace, type Child } from './dom.js';

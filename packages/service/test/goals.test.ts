@@ -1,6 +1,6 @@
 // 새 의뢰 창: "---" 줄로 의뢰 여러 건을 나눈다
 import { describe, expect, it } from 'vitest';
-import { goalHeadline, splitGoals } from '../src/shared/goals.js';
+import { goalHeadline, splitGoals } from '../src/protocol/goals.js';
 
 describe('의뢰 나누기', () => {
   it('"---"만 있는 줄로 나누고, 빈 의뢰는 버린다', () => {

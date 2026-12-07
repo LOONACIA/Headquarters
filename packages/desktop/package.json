@@ -2,7 +2,7 @@
   "name": "@hq/desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "Headquarters 데스크톱 앱 (길드 본부). 엔진은 시스템 Node의 백엔드 프로세스에서 돈다.",
+  "description": "Headquarters 데스크톱 앱 (길드 본부). 엔진은 시스템 Node에서 도는 서비스 서버(@hq/service)에서 돈다.",
   "type": "module",
   "main": "dist/main/main.js",
   "scripts": {
@@ -13,8 +13,8 @@
     "preview:hq": "vite --config vite.config.ts --open /hq-preview.html"
   },
   "dependencies": {
-    "@hq/adapters": "*",
-    "@hq/core": "*"
+    "@hq/core": "*",
+    "@hq/service": "*"
   },
   "devDependencies": {
     "electron": "^45.6.1",

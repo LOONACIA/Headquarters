@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/renderer", "src/shared/labels.ts", "src/shared/scene.ts", "src/shared/rpc.ts"]
+  "include": ["src/renderer", "src/shared/labels.ts", "src/shared/scene.ts"]
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// 데스크톱 백엔드: 시스템 Node에서 돌며 stdin/stdout JSON 줄로 주 프로세스와 주고받는다.
+// 서비스 서버: 시스템 Node에서 돌며 stdin/stdout JSON 줄로 화면 쪽(데스크톱 주 프로세스 등)과 주고받는다.
 // 표준 출력은 프로토콜 전용이다. 다른 출력(console.log 등)은 표준 오류로 보낸다.
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters } from '@hq/adapters';
 import { appPaths, Store } from '@hq/core';
-import type { MethodName, WireIn, WireOut } from '../shared/rpc.js';
+import type { MethodName, WireIn, WireOut } from './protocol/rpc.js';
 import { createFakeAgents } from './fake-agents.js';
 import { HqService } from './service.js';
 
@@ -15,7 +15,9 @@ console.info = toErr;
 console.warn = toErr;
 
 const send = (m: WireOut) => process.stdout.write(`${JSON.stringify(m)}\n`);
-const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+// 앱 버전은 띄운 쪽이 알려 준다 (없으면 이 패키지 버전)
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+const version = process.env.HQ_APP_VERSION || pkg.version;
 
 const paths = appPaths();
 const store = Store.open(paths.db);
@@ -27,7 +29,7 @@ const service = new HqService({
   paths,
   adapters: codexSandbox ? createAdapters({ codex: { sandbox: codexSandbox }, agy: { appHome: paths.agentHome('agy') } }) : createFakeAgents(),
   ...(codexSandbox ? { codexSandbox } : {}),
-  version: pkg.version,
+  version,
   fakeAgents: fake,
   push: (push) => send({ push }),
 });
@@ -76,7 +78,7 @@ void (codexSandbox?.status() ?? Promise.resolve())
   .then(() => {
     if (closing) return;
     const resumed = service.resumeUnfinished();
-    if (resumed.length) send({ push: { type: 'log', level: 'info', message: `끝나지 않은 의뢰 ${resumed.length}건을 이어 갑니다: ${resumed.join(', ')}` } });
+    if (resumed.length) send({ push: { type: 'log', level: 'info', message: `끝나지 않은 실행 ${resumed.length}건을 이어 갑니다: ${resumed.join(', ')}` } });
     // 밖(hq submit)에서 붙인 의뢰 맡기
     service.watchHandoffs();
   });

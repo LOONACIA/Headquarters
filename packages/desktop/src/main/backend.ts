@@ -1,8 +1,9 @@
-// 백엔드 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
+// 서비스 서버 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { MethodName, Params, Push, Result, WireOut } from '../shared/rpc.js';
+import type { MethodName, Params, Push, Result, WireOut } from '@hq/service/protocol';
 
 export interface BackendOptions {
   /** 시스템 node 실행 파일 (기본: PATH의 node) */
@@ -21,8 +22,10 @@ export class Backend {
   #exited = false;
 
   constructor(o: BackendOptions) {
-    const entry = fileURLToPath(new URL('../backend/server.js', import.meta.url));
-    this.#proc = spawn(o.node ?? process.env.HQ_NODE ?? 'node', [entry], { env: o.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    // 서비스 서버 (화면과 무관한 @hq/service). 앱 버전을 알려 준다
+    const entry = fileURLToPath(import.meta.resolve('@hq/service/server'));
+    const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    this.#proc = spawn(o.node ?? process.env.HQ_NODE ?? 'node', [entry], { env: { ...(o.env ?? process.env), HQ_APP_VERSION: version }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let markReady: () => void = () => {};
     let markFailed: (e: Error) => void = () => {};
     this.ready = new Promise((resolve, reject) => {

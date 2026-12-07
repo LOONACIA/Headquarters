@@ -2,10 +2,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appPaths, Store, type SubscriptionUsage } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
-import { createFakeAgents } from '../src/backend/fake-agents.js';
-import { HqService } from '../src/backend/service.js';
-import { UsageTracker } from '../src/backend/usage.js';
-import type { Push } from '../src/shared/rpc.js';
+import { createFakeAgents } from '../src/fake-agents.js';
+import { HqService } from '../src/service.js';
+import { UsageTracker } from '../src/usage.js';
+import type { Push } from '../src/protocol/rpc.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {

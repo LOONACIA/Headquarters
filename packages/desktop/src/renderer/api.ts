@@ -1,5 +1,5 @@
 // preload가 노출한 window.hq를 타입이 있는 호출로 감싼다.
-import type { MethodName, Params, Push, Result } from '../shared/rpc.js';
+import type { MethodName, Params, Push, Result } from '@hq/service/protocol';
 
 interface HqBridge {
   call(method: string, params: unknown): Promise<unknown>;

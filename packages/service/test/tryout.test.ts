@@ -5,9 +5,9 @@ import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { acquireDevServerPort, appPaths, Engine, portInUse, Store, TryOuts } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
-import { createFakeAgents } from '../src/backend/fake-agents.js';
-import { HqService } from '../src/backend/service.js';
-import type { Push, TryOutState } from '../src/shared/rpc.js';
+import { createFakeAgents } from '../src/fake-agents.js';
+import { HqService } from '../src/service.js';
+import type { Push, TryOutState } from '../src/protocol/rpc.js';
 
 beforeAll(() => {
   process.env.HQ_FAKE_DELAY_MS = '0';
