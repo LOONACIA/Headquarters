@@ -9,25 +9,19 @@ import {
   hqSkillStatus,
   installHqSkill,
   uninstallHqSkill,
-  defaultBranch,
   desktopAlive,
   markDesktopAlive,
   runsToAdopt,
   detectUserName,
   Engine,
-  formatZodError,
   gateOf,
-  gitRaw,
-  isGitRepo,
+  inspectRepo,
   isTerminal,
-  PROJECT_ID_PATTERN,
-  ProjectConfigSchema,
-  projectIdFrom,
   readSpec,
+  registerProject,
   removeProject,
-  removeRunWorktree,
-  repoRoot,
   runMetrics,
+  updateProjectSettings,
   suggestProjectConfig,
   type AgentAdapter,
   type AppPaths,
@@ -37,12 +31,10 @@ import {
 } from '@hq/core';
 import type { CodexSandboxView, Decision, GateView, MethodName, Methods, Params, Push, Result, RunSummary } from '../shared/rpc.js';
 import { finishNotice, gateNotice, sameWaiting, type WaitingGate } from '../shared/attention.js';
-import { rolesProblem } from '../shared/agents.js';
 import { goalHeadline, MAX_GOALS } from '../shared/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from '../shared/ledger.js';
 import { diffArtifact } from './diff-artifact.js';
 import { Driver } from './driver.js';
-import { TryOuts } from './tryout.js';
 import { UsageTracker } from './usage.js';
 
 export interface ServiceOptions {
@@ -79,14 +71,7 @@ export class HqService {
   readonly engine: Engine;
   readonly driver: Driver;
   readonly usage: UsageTracker;
-  readonly tryOuts: TryOuts;
   readonly #o: ServiceOptions;
-  /** 결재·철회를 처리하는 중인 의뢰 (그동안 직접 써 보기를 띄우지 않는다) */
-  readonly #deciding = new Set<string>();
-  /** 시작할 때 지난번 백엔드가 남긴 써 보기 프로세스 정리 */
-  readonly #tryOutRecovery: Promise<unknown>;
-  /** 다른 프로세스(CLI)에서 결재·철회했는지 보는 타이머 */
-  readonly #tryOutWatch: ReturnType<typeof setInterval>;
   /** 시작할 때 정해 준 동시 진행 제한 (테스트용). 설정에서 바꾸면 그때부터는 설정을 따른다 */
   #concurrencyOverride: number | null | undefined;
   readonly #handlers: { [M in MethodName]: Handler<M> };
@@ -95,16 +80,9 @@ export class HqService {
     this.#o = o;
     this.#concurrencyOverride = o.concurrency;
     this.engine = new Engine({ store: o.store, paths: o.paths, adapters: o.adapters, ...o.engine });
-    this.tryOuts = new TryOuts({ logDir: (runId) => path.join(o.paths.run(runId).root, 'try-out'), onChange: (state) => o.push({ type: 'tryout', state }) });
-    this.#tryOutRecovery = this.tryOuts.recover(o.store.listRuns({ limit: 500 }).map((r) => r.id)).catch(() => 0);
-    // 같은 앱 안의 결재·철회는 먼저 끄고, 상태 이벤트로도 끈다. 다른 프로세스(CLI)에서 한 것은 이벤트가 오지 않아 몇 초마다 본다
-    this.#tryOutWatch = setInterval(() => {
-      for (const id of this.tryOuts.liveRuns()) {
-        const run = o.store.getRun(id);
-        if (!run || gateOf(run.status) !== 'final' || (!this.#deciding.has(id) && this.engine.decidedGate(id))) void this.#leaveFinal(id, '다른 곳에서 결재하거나 철회해서 껐습니다');
-      }
-    }, 3_000);
-    this.#tryOutWatch.unref?.();
+    // 직접 써 보기는 엔진이 맡는다 (결재·취소 전에 끄기, 최종 결재를 떠나면 끄기, 다른 프로세스의 결재 보기)
+    this.engine.onTryOut((state) => o.push({ type: 'tryout', state }));
+    void this.engine.recoverTryOuts();
     this.usage = new UsageTracker({ adapters: o.adapters, onChange: (usage) => o.push({ type: 'usage', usage }), ...o.usage });
     // 길드원이 일한 단계가 끝나면 그 길드원의 사용량을 다시 읽는다 (stage.ended에는 길드원이 없어 시작 때 기억해 둔다)
     const stageAgents = new Map<string, string>();
@@ -112,11 +90,6 @@ export class HqService {
       o.push({ type: 'event', event });
       const e = event.event;
       this.#onAttentionEvent(event.runId, e);
-      // 최종 결재를 떠나면 직접 써 보기를 끈다. 다시 최종 결재로 오면 지난 회차의 끈 이유를 지운다
-      if (e.type === 'run.status') {
-        if (gateOf(e.status) !== 'final') void this.#leaveFinal(event.runId, '최종 결재를 떠나 껐습니다');
-        else this.tryOuts.forget(event.runId);
-      }
       if (e.type !== 'stage.started' && e.type !== 'stage.ended') return;
       const key = `${event.runId}|${e.stage}|${e.round}`;
       if (e.type === 'stage.started') {
@@ -178,7 +151,7 @@ export class HqService {
         return sandboxView(await o.codexSandbox.status());
       },
       'projects.list': () => o.store.listProjects(),
-      'projects.inspect': ({ path: dir }) => this.#inspect(dir),
+      'projects.inspect': ({ path: dir }) => inspectRepo(o.store, dir),
       'projects.suggest': async ({ repoPath }) => {
         const adapter = o.adapters['claude-code'];
         if (!adapter) return { ok: false, error: 'Claude Code 어댑터가 없습니다' };
@@ -186,27 +159,8 @@ export class HqService {
         const r = await suggestProjectConfig({ adapter, repo: repoPath, logDir });
         return r.ok ? { ok: true, suggestion: r.suggestion } : { ok: false, error: r.error };
       },
-      'projects.add': ({ repoPath, id, config }) => {
-        const draft = this.#inspect(repoPath);
-        if (draft.existing) throw new Error(`이미 등록된 저장소입니다: ${draft.existing}`);
-        if (!PROJECT_ID_PATTERN.test(id)) throw new Error(`프로젝트 ID는 영어 소문자, 숫자, -만 (32자 이내): ${id}`);
-        if (o.store.getProject(id)) throw new Error(`이미 있는 프로젝트 ID입니다: ${id}`);
-        const parsed = ProjectConfigSchema.safeParse(config ?? {});
-        if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
-        const roles = rolesProblem(parsed.data.roles);
-        if (roles) throw new Error(`역할 배정: ${roles}`);
-        return o.store.insertProject({ id, name: draft.name, repoPath: draft.repoPath, defaultBranch: draft.defaultBranch, config: parsed.data });
-      },
-      'projects.update': ({ id, config }) => {
-        const cur = o.store.getProject(id);
-        if (!cur) throw new Error(`없는 거래처입니다: ${id}`);
-        const patch = config && typeof config === 'object' ? (config as Record<string, unknown>) : {};
-        const parsed = ProjectConfigSchema.safeParse({ ...cur.config, ...patch });
-        if (!parsed.success) throw new Error(`설정이 올바르지 않습니다: ${formatZodError(parsed.error)}`);
-        const roles = rolesProblem(parsed.data.roles);
-        if (roles) throw new Error(`역할 배정: ${roles}`);
-        return o.store.updateProject(id, { config: parsed.data });
-      },
+      'projects.add': ({ repoPath, id, config }) => registerProject(o.store, { repoPath, id, config }),
+      'projects.update': ({ id, config }) => updateProjectSettings(o.store, id, { config }),
       'projects.remove': ({ id }) => {
         const r = removeProject(o.store, o.paths, id);
         return { runs: r.runs, worktrees: r.worktrees, warnings: r.warnings };
@@ -214,7 +168,7 @@ export class HqService {
       'runs.list': ({ projectId, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
       'runs.get': ({ runId }) => {
         const run = this.#run(runId);
-        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.tryOuts.get(run.id) };
+        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id) };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
       'runs.create': ({ projectId, goal }) => {
@@ -234,42 +188,17 @@ export class HqService {
       'runs.decide': async (p) => {
         const run = this.#run(p.runId);
         const d = p as Params<'runs.decide'> & Decision;
-        // 결재하면 엔진이 작업 폴더를 머지·정리하거나 다시 구현한다. 그 전에 그 폴더에서 띄운 것을 끈다.
-        // 받지 못할 결재(이미 결재함, 고칠 점 없이 고쳐 오게 하기)는 엔진이 거절하도록 끄지 않고 넘긴다
-        const accepted = gateOf(run.status) === d.gate && !this.engine.decidedGate(run.id) && !(d.decision.action === 'rework' && !('feedback' in d.decision && d.decision.feedback.trim()));
-        this.#deciding.add(run.id);
-        try {
-          await this.#tryOutRecovery;
-          if (accepted) await this.tryOuts.stop(run.id, '결재해서 껐습니다');
-          this.engine.submitDecision(run.id, d.gate, d.decision);
-        } finally {
-          this.#deciding.delete(run.id);
-        }
+        // 엔진이 받을 수 있는 결재인지 보고, 그 실행의 직접 써 보기를 끈 뒤 저장한다
+        await this.engine.decide(run.id, d.gate, d.decision);
         this.driver.ensure(run.id);
         this.#publishAttention();
         return { ok: true };
       },
       'runs.attention': () => (this.#waiting = this.#attention()),
-      'runs.cancel': async ({ runId }) => {
-        const run = this.#run(runId);
-        this.#deciding.add(run.id);
-        try {
-          await this.#tryOutRecovery;
-          await this.tryOuts.stop(run.id, '철회해서 껐습니다');
-          return this.engine.requestCancel(run.id);
-        } finally {
-          this.#deciding.delete(run.id);
-        }
-      },
-      'runs.tryOut': async ({ runId }) => {
-        const run = this.#run(runId);
-        await this.#tryOutRecovery;
-        // 결재를 처리하는 동안 띄우면 머지·정리할 작업 폴더를 다시 붙잡는다
-        if (this.#deciding.has(run.id) || this.engine.decidedGate(run.id)) throw new Error('결재를 처리하는 중이라 띄우지 않습니다');
-        return this.tryOuts.start(this.#o.store.getRun(run.id) ?? run);
-      },
+      'runs.cancel': ({ runId }) => this.engine.cancel(this.#run(runId).id),
+      'runs.tryOut': ({ runId }) => this.engine.startTryOut(this.#run(runId).id),
       'runs.stopTryOut': async ({ runId }) => {
-        await this.tryOuts.stop(this.#run(runId).id, '길드장이 껐습니다');
+        await this.engine.stopTryOut(this.#run(runId).id);
         return { ok: true };
       },
       'runs.resume': ({ runId }) => {
@@ -368,8 +297,7 @@ export class HqService {
     if (this.#handoffs) clearInterval(this.#handoffs);
     // 앱이 꺼졌다고 바로 알 수 있게 (hq submit이 "앱이 열려 있지 않음"을 알림)
     if (desktopAlive(this.#o.store)?.pid === process.pid) this.#o.store.setSetting(DESKTOP_ALIVE_KEY, null);
-    clearInterval(this.#tryOutWatch);
-    await this.tryOuts.stopAll();
+    await this.engine.closeTryOuts();
     this.usage.stop();
     await this.driver.stopAll();
   }
@@ -378,22 +306,6 @@ export class HqService {
   #concurrency(): number | null {
     if (this.#concurrencyOverride !== undefined) return this.#concurrencyOverride;
     return this.#o.store.getSetting<number | null>(CONCURRENCY_KEY) ?? null;
-  }
-
-  /** 최종 결재를 떠난 의뢰: 써 보기를 끄고, 엔진이 결재를 처리하며 지우지 못한 작업 폴더(써 보기가 붙잡고 있었음)를 다시 지운다 */
-  async #leaveFinal(runId: string, note: string): Promise<void> {
-    if (!this.tryOuts.get(runId)) return;
-    await this.tryOuts.stop(runId, note);
-    const run = this.#o.store.getRun(runId);
-    if (!run?.worktreePath || (run.status !== 'done' && run.status !== 'cancelled') || !existsSync(run.worktreePath)) return;
-    const project = this.#o.store.getProject(run.projectId);
-    if (!project) return;
-    const r = removeRunWorktree(project.repoPath, run.worktreePath, this.#o.paths.worktrees);
-    this.engine.emit(run.id, {
-      type: 'log',
-      level: r.ok ? 'info' : 'warn',
-      message: r.ok ? `직접 써 보기를 끈 뒤 남아 있던 작업 폴더를 지웠습니다: ${run.worktreePath}` : `직접 써 보기를 끈 뒤에도 작업 폴더를 지우지 못했습니다 (${r.error ?? '까닭 모름'}): ${run.worktreePath}`,
-    });
   }
 
   #run(runId: string): Run {
@@ -441,19 +353,6 @@ export class HqService {
     return { run, gate: decided ? null : (gateOf(run.status) ?? null), driving: this.driver.state(run.id), ...(decided ? { decided } : {}) };
   }
 
-  #inspect(dir: string) {
-    const abs = path.resolve(dir);
-    if (!existsSync(abs) || !isGitRepo(abs)) throw new Error(`git 저장소가 아닙니다: ${abs}`);
-    const repoPath = path.resolve(repoRoot(abs));
-    const existing = this.#o.store.findProjectByRepo(repoPath)?.id ?? null;
-    return {
-      repoPath,
-      id: projectIdFrom(repoPath, (x) => this.#o.store.getProject(x) !== undefined),
-      name: path.basename(repoPath),
-      defaultBranch: defaultBranch(repoPath),
-      existing,
-    };
-  }
 
   #gateView(run: Run): GateView | null {
     if (this.engine.decidedGate(run.id)) return null;

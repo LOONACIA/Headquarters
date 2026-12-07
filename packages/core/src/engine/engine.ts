@@ -60,6 +60,8 @@ import { runShellCommand } from '../shell.js';
 import { riskyFiles } from '../risky.js';
 import type { EscalationInfo, ImplementInput, Run, RunPatch, Stage, StageInput, StepProgress, Store } from '../store.js';
 import { criteriaOfStep, firstChangedStep, stepCountOf, stepOf, stepProblem } from '../steps.js';
+import { removeRunWorktree } from '../prune.js';
+import { TryOuts, type TryOutReason, type TryOutState } from '../tryout.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
 import {
   designPrompt,
@@ -234,6 +236,8 @@ export interface EngineDeps {
   pr?: PrDriver;
   /** 데스크톱 앱 첫 화면 찍기 (기본: Windows PrintWindow) */
   appWindow?: AppWindowDriver;
+  /** 직접 써 보기 시간 (테스트용): 저절로 끄는 시간, 띄운 앱이 닫혔는지 보는 간격, 다른 프로세스의 결재를 보는 간격 */
+  tryOut?: { maxMs?: number; pollMs?: number; watchMs?: number };
 }
 
 /** 다른 프로세스의 heartbeat가 이보다 오래되면 죽은 것으로 본다 */
@@ -412,6 +416,14 @@ export class Engine {
   readonly #listeners = new Set<(e: StoredEvent) => void>();
   /** 활동 이벤트 묶기: 에이전트별 마지막 발행 */
   readonly #lastActivity = new Map<string, { activity: string; at: number }>();
+  /** 직접 써 보기 (최종 결재 동안 작업 폴더에서 띄운 개발 서버·앱). 엔진이 결재·취소를 반영하기 전에 끈다 */
+  readonly tryOuts: TryOuts;
+  readonly #tryOutListeners = new Set<(state: TryOutState) => void>();
+  /** 결재·취소를 처리하는 중인 실행 (그동안 써 보기를 띄우지 않는다) */
+  readonly #deciding = new Set<string>();
+  #tryOutRecovery: Promise<unknown> = Promise.resolve();
+  #tryOutWatch: ReturnType<typeof setInterval> | undefined;
+  readonly #tryOutWatchMs: number;
 
   constructor(deps: EngineDeps) {
     this.store = deps.store;
@@ -424,6 +436,28 @@ export class Engine {
     this.#e2e = deps.e2e ?? new ChromeE2e();
     this.#appWindow = deps.appWindow ?? windowsAppCapture;
     this.#pr = deps.pr ?? new GhCli();
+    const t = deps.tryOut ?? {};
+    this.#tryOutWatchMs = t.watchMs ?? 3_000;
+    this.tryOuts = new TryOuts({
+      logDir: (runId) => path.join(this.paths.run(runId).root, 'try-out'),
+      onChange: (state) => {
+        for (const l of this.#tryOutListeners) {
+          try {
+            l(state);
+          } catch {
+            // 화면 쪽 오류가 엔진을 멈추지 않게 한다
+          }
+        }
+      },
+      ...(t.maxMs !== undefined ? { maxMs: t.maxMs } : {}),
+      ...(t.pollMs !== undefined ? { pollMs: t.pollMs } : {}),
+    });
+    // 최종 결재를 떠나면 써 보기를 끈다. 다시 최종 결재로 오면 지난 회차의 끈 이유를 지운다
+    this.onEvent(({ runId, event: e }) => {
+      if (e.type !== 'run.status') return;
+      if (gateOf(e.status) === 'final') this.tryOuts.forget(runId);
+      else void this.#leaveFinal(runId, 'left', '최종 결재를 떠나 껐습니다');
+    });
   }
 
   // ---------- 이벤트 ----------
@@ -484,6 +518,13 @@ export class Engine {
   /** 게이트 결정을 저장한다. 실제 반영은 다음 advance()에서 한다 */
   submitDecision(runId: string, gate: GateKind, decision: GateDecision): void {
     const run = this.#mustRun(runId);
+    this.#checkDecision(run, gate, decision);
+    this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
+  }
+
+  /** 받을 수 없는 결정이면 던진다 */
+  #checkDecision(run: Run, gate: GateKind, decision: GateDecision): void {
+    const runId = run.id;
     const expected = gateOf(run.status);
     if (expected !== gate) throw new Error(`지금은 ${gate} 결정을 받을 수 없습니다 (상태: ${run.status})`);
     if (gate === 'escalation') {
@@ -497,7 +538,115 @@ export class Engine {
     }
     // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
     if (this.store.pendingDecision(runId, gate, this.#gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 실행의 차례가 오면 그 결재대로 이어 갑니다');
-    this.store.insertDecision(runId, gate, this.#gateRound(run, gate), decision);
+  }
+
+  /**
+   * 결재를 받는다 (화면용). 받을 수 있는 결정이면 그 실행의 직접 써 보기를 먼저 끄고 저장한다.
+   * 결재를 반영하면 작업 폴더를 머지·정리하거나 다시 구현하는데, 켜 둔 프로세스가 폴더를 붙잡으면 Windows에서 지우지 못한다.
+   * submitDecision을 바로 불러도 advance()가 반영하기 전에 끄지만, 이것은 결재하는 즉시 끈다 (진행 차례를 기다리는 동안에도)
+   */
+  async decide(runId: string, gate: GateKind, decision: GateDecision): Promise<void> {
+    await this.#tryOutRecovery;
+    this.#checkDecision(this.#mustRun(runId), gate, decision);
+    this.#deciding.add(runId);
+    try {
+      await this.tryOuts.stop(runId, 'decided', '결재해서 껐습니다');
+      this.submitDecision(runId, gate, decision);
+    } finally {
+      this.#deciding.delete(runId);
+    }
+  }
+
+  /** 취소한다 (화면용). 그 실행의 직접 써 보기를 먼저 끈 뒤 requestCancel */
+  async cancel(runId: string): Promise<CancelResult> {
+    await this.#tryOutRecovery;
+    this.#mustRun(runId);
+    this.#deciding.add(runId);
+    try {
+      await this.tryOuts.stop(runId, 'cancelled', '취소해서 껐습니다');
+      return this.requestCancel(runId);
+    } finally {
+      this.#deciding.delete(runId);
+    }
+  }
+
+  // ---------- 직접 써 보기 (최종 결재 동안 작업 폴더에서 띄운 개발 서버·앱) ----------
+  onTryOut(listener: (state: TryOutState) => void): () => void {
+    this.#tryOutListeners.add(listener);
+    return () => this.#tryOutListeners.delete(listener);
+  }
+
+  tryOut(runId: string): TryOutState | null {
+    return this.tryOuts.get(runId);
+  }
+
+  /** 띄운다. 최종 결재를 기다리고, 아직 결재하지 않은 실행만 */
+  async startTryOut(runId: string): Promise<TryOutState> {
+    await this.#tryOutRecovery;
+    const run = this.#mustRun(runId);
+    // 결재를 처리하는 동안 띄우면 머지·정리할 작업 폴더를 다시 붙잡는다
+    if (this.#deciding.has(runId) || this.decidedGate(runId)) throw new Error('결재를 처리하는 중이라 띄우지 않습니다');
+    const state = this.tryOuts.start(run);
+    this.#watchTryOuts();
+    return state;
+  }
+
+  stopTryOut(runId: string): Promise<void> {
+    return this.tryOuts.stop(runId, 'manual', '껐습니다');
+  }
+
+  /** 앱을 열 때: 지난번 앱이 비정상으로 끝나 남은 써 보기 프로세스를 정리한다. 그동안 써 보기·결재·취소는 기다린다 */
+  recoverTryOuts(): Promise<number> {
+    const p = this.tryOuts.recover(this.store.listRuns({ limit: 500 }).map((r) => r.id)).catch(() => 0);
+    this.#tryOutRecovery = p;
+    return p;
+  }
+
+  /** 앱을 끌 때 */
+  async closeTryOuts(): Promise<void> {
+    clearInterval(this.#tryOutWatch);
+    this.#tryOutWatch = undefined;
+    await this.tryOuts.stopAll();
+  }
+
+  /** 다른 프로세스(CLI)에서 결재·취소한 것은 이벤트가 오지 않아 켜 둔 동안 몇 초마다 본다 */
+  #watchTryOuts(): void {
+    if (this.#tryOutWatch) return;
+    this.#tryOutWatch = setInterval(() => {
+      const live = this.tryOuts.liveRuns();
+      if (!live.length) {
+        clearInterval(this.#tryOutWatch);
+        this.#tryOutWatch = undefined;
+        return;
+      }
+      for (const id of live) {
+        const run = this.store.getRun(id);
+        if (!run || gateOf(run.status) !== 'final' || (!this.#deciding.has(id) && this.decidedGate(id))) void this.#leaveFinal(id, 'elsewhere', '다른 곳에서 결재하거나 취소해서 껐습니다');
+      }
+    }, this.#tryOutWatchMs);
+    this.#tryOutWatch.unref?.();
+  }
+
+  /** 최종 결재를 떠난 실행: 써 보기를 끄고, 결재를 반영하며 지우지 못한 작업 폴더(써 보기가 붙잡고 있었음)를 다시 지운다 */
+  async #leaveFinal(runId: string, reason: TryOutReason, note: string): Promise<void> {
+    if (!this.tryOuts.get(runId)) return;
+    await this.tryOuts.stop(runId, reason, note);
+    const run = this.store.getRun(runId);
+    if (!run?.worktreePath || (run.status !== 'done' && run.status !== 'cancelled') || !existsSync(run.worktreePath)) return;
+    const project = this.store.getProject(run.projectId);
+    if (!project) return;
+    const r = removeRunWorktree(project.repoPath, run.worktreePath, this.paths.worktrees);
+    this.emit(run.id, {
+      type: 'log',
+      level: r.ok ? 'info' : 'warn',
+      message: r.ok ? `직접 써 보기를 끈 뒤 남아 있던 작업 폴더를 지웠습니다: ${run.worktreePath}` : `직접 써 보기를 끈 뒤에도 작업 폴더를 지우지 못했습니다 (${r.error ?? '까닭 모름'}): ${run.worktreePath}`,
+    });
+  }
+
+  /** 결재를 반영하거나 취소하기 전: 이 프로세스에서 켜 둔 써 보기를 끈다 (작업 폴더를 붙잡지 않게) */
+  async #releaseTryOut(run: Run): Promise<void> {
+    if (!this.tryOuts.get(run.id)) return;
+    if (run.cancelRequestedAt || gateOf(run.status) !== 'final' || this.decidedGate(run.id)) await this.tryOuts.stop(run.id, 'decided', '결재를 반영하려고 껐습니다');
   }
 
   /** 결재는 했지만 아직 반영되지 않은 결정 (다른 의뢰가 진행 중이라 차례를 기다리는 동안) */
@@ -531,7 +680,11 @@ export class Engine {
     try {
       this.#cleanupStale(runId);
       for (;;) {
-        const run = this.#mustRun(runId);
+        let run = this.#mustRun(runId);
+        if (this.tryOuts.get(runId)) {
+          await this.#releaseTryOut(run);
+          run = this.#mustRun(runId);
+        }
         if (run.cancelRequestedAt && !isTerminal(run.status)) return this.#cancel(run, CANCEL_REASON);
         if (inner.signal.aborted) return { runId, status: run.status, interrupted: true };
         const stop = await this.#step(run, inner.signal);

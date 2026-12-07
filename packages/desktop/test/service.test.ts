@@ -379,7 +379,7 @@ describe('데스크톱 백엔드', { timeout: 60_000 }, () => {
     expect((await service.call('projects.list', {}))[0]?.config.completion).toBe('pr');
     expect((await service.call('runs.get', { runId: before.id })).run.config.completion).toBe('merge');
     await expect(service.call('projects.update', { id: project.id, config: { maxImplRetries: 99 } })).rejects.toThrow(/올바르지 않습니다/);
-    await expect(service.call('projects.update', { id: 'nope', config: {} })).rejects.toThrow(/없는 거래처/);
+    await expect(service.call('projects.update', { id: 'nope', config: {} })).rejects.toThrow(/없는 프로젝트/);
 
     // 고급 칸: 역할 배정·모델·시간 제한 (P13 다시 봄)
     const adv = await service.call('projects.update', {

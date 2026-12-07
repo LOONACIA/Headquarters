@@ -5,19 +5,20 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import {
-  defaultBranch,
+  checkProjectConfig,
   describeNaming,
-  formatZodError,
+  inspectRepo,
   isGitRepo,
   portInUse,
-  PROJECT_ID_PATTERN,
-  ProjectConfigSchema,
+  ProjectInputError,
   projectIdFrom,
+  projectIdProblem,
   projectRemovalBlockers,
+  registerProject,
   removeProject,
   repoRoot,
-  rolesProblem,
   suggestProjectConfig,
+  updateProjectSettings,
   type AgentEvent,
   type Project,
   type ProjectConfig,
@@ -105,13 +106,13 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
     },
   });
   if (!values['dev-server'] !== !values['dev-url']) throw new CliError('--dev-server와 --dev-url은 함께 지정하세요');
-  const dir = path.resolve(positionals[0] ?? process.cwd());
-  if (!isGitRepo(dir)) throw new CliError(`git 저장소가 아닙니다: ${dir}`);
-  const repo = normalizeRepoPath(repoRoot(dir));
-  const existing = store.findProjectByRepo(repo);
-  if (existing) throw new CliError(`이미 등록된 저장소입니다: ${existing.id} (hq project edit ${existing.id})`);
-  const id = values.id ?? projectIdFrom(repo, (x) => store.getProject(x) !== undefined);
-  if (!PROJECT_ID_PATTERN.test(id)) throw new CliError(`프로젝트 ID는 영어 소문자, 숫자, -만 (32자 이내): ${id}`);
+  // 검사 규칙은 엔진의 것 (앱과 같다). 제안을 받기 전에 저장소와 ID를 먼저 본다
+  const draft = asCli(() => inspectRepo(store, positionals[0] ?? process.cwd()));
+  if (draft.existing) throw new CliError(`이미 등록된 저장소입니다: ${draft.existing} (hq project edit ${draft.existing})`);
+  const repo = draft.repoPath;
+  const id = values.id ?? draft.id;
+  const idProblem = projectIdProblem(store, id);
+  if (idProblem) throw new CliError(idProblem);
   const completion = values.completion ? { completion: values.completion } : {};
 
   let config: ProjectConfig;
@@ -138,7 +139,7 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
     config = parseConfig({ ...picked, ...completion });
   }
 
-  const project = store.insertProject({ id, name: path.basename(repo), repoPath: repo, defaultBranch: values['default-branch'] ?? defaultBranch(repo), config });
+  const project = asCli(() => registerProject(store, { repoPath: repo, id, ...(values['default-branch'] ? { defaultBranch: values['default-branch'] } : {}), config }));
   console.log(`\n프로젝트 ${project.id}를 등록했습니다.\n`);
   printProject(project);
   if (config.checks.length === 0) console.log('\n! 정해진 검사가 없습니다. 검사 없이는 검증자가 코드만 읽고 판정합니다 (hq project edit로 추가).');
@@ -243,11 +244,17 @@ function editConfig(appRoot: string, id: string, config: PartialConfig): Partial
 }
 
 function parseConfig(v: unknown): ProjectConfig {
-  const r = ProjectConfigSchema.safeParse(v);
-  if (!r.success) throw new CliError(`설정이 올바르지 않습니다: ${formatZodError(r.error)}`);
-  const roles = rolesProblem(r.data.roles);
-  if (roles) throw new CliError(`역할 배정: ${roles}`);
-  return r.data;
+  return asCli(() => checkProjectConfig(v));
+}
+
+/** 엔진이 받은 값을 거절하면(ProjectInputError) 그 글 그대로 CLI 오류로 */
+function asCli<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof ProjectInputError) throw new CliError(e.message);
+    throw e;
+  }
 }
 
 export interface ProjectListItem {
@@ -355,8 +362,8 @@ function edit(store: Store, appRoot: string, id: string | undefined): number {
     }
     try {
       const { defaultBranch: branch, ...rest } = JSON.parse(text) as { defaultBranch?: string } & Record<string, unknown>;
-      const config = parseConfig(rest);
-      const updated = store.updateProject(p.id, { config, ...(branch ? { defaultBranch: branch } : {}) });
+      // 편집기에 보여 준 설정 전체를 받으므로 통째로 바꾼다 (지운 항목은 기본값)
+      const updated = asCli(() => updateProjectSettings(store, p.id, { config: rest, ...(branch ? { defaultBranch: branch } : {}) }, 'replace'));
       console.log('저장했습니다. 이미 시작한 실행에는 적용되지 않습니다.\n');
       printProject(updated);
       return 0;

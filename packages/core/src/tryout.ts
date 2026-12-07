@@ -1,17 +1,45 @@
-// 직접 써 보기: 최종 결재를 기다리는 의뢰의 작업 폴더(worktree)에서 거래처의 개발 서버나 데스크톱 앱을 띄운다.
+// 직접 써 보기: 최종 결재를 기다리는 실행의 작업 폴더(worktree)에서 프로젝트의 개발 서버나 데스크톱 앱을 띄운다.
 // - 작업 폴더는 설치 명령까지 끝난 채로 최종 결재 동안 남아 있다. 결재하면 엔진이 그 폴더를 머지·정리하므로,
-//   결재·철회 전에 반드시 끈다 (Windows에서는 켜 둔 프로세스가 폴더를 붙잡아 지우지 못한다).
+//   결재·취소 전에 반드시 끈다 (Windows에서는 켜 둔 프로세스가 폴더를 붙잡아 지우지 못한다). 이 규칙은 엔진이 지킨다(Engine.decide·cancel·advance).
 // - 끄기는 한 번만 시작하고, 누가 다시 불러도 같은 일이 끝나기를 기다린다. 끄는 동안에는 다시 띄우지 않는다.
-// - 개발 서버는 엔진의 감정과 같은 포트 차례(acquireDevServerPort)를 쓴다. 써 보는 동안 같은 주소의 감정은 기다린다.
+// - 개발 서버는 엔진의 검증과 같은 포트 차례(acquireDevServerPort)를 쓴다. 써 보는 동안 같은 주소의 검증은 기다린다.
 //   그래서 오래 잊고 두지 않게 정해진 시간이 지나면 저절로 끄고, 서버가 스스로 끝나도 바로 차례를 돌려준다.
-// - 띄운 프로세스의 pid를 의뢰 폴더에 적어 두고 끄면 지운다. 백엔드가 비정상으로 끝나 남은 것은 다음에 시작할 때 정리한다.
+// - 띄운 프로세스의 pid를 실행 폴더에 적어 두고 끄면 지운다. 앱이 비정상으로 끝나 남은 것은 다음에 시작할 때 정리한다.
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { acquireDevServerPort, cleanEnv, DescendantWatch, descendantsOf, gateOf, killTree, listProcesses, startDevServer, type ProcInfo, type Run } from '@hq/core';
-import type { TryOutState } from '../shared/rpc.js';
+import { acquireDevServerPort, startDevServer } from './e2e/devserver.js';
+import { gateOf } from './engine/machine.js';
+import { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
+import { cleanEnv, killTree } from './proc.js';
+import type { Run } from './store.js';
 
 export const TRY_OUT_MAX_MS = 30 * 60_000;
+
+/** 직접 써 보기 상태: 최종 결재를 기다리는 실행의 작업 폴더에서 띄운 개발 서버(web)나 데스크톱 앱(app) */
+export interface TryOutState {
+  runId: string;
+  kind: 'web' | 'app';
+  status: 'starting' | 'running' | 'stopped' | 'failed';
+  /** 개발 서버 주소 (web) */
+  url: string | null;
+  startedAt: string;
+  /** 이때 저절로 끈다 */
+  stopsAt: string;
+  /** 꺼진 까닭 (켜져 있거나 띄우는 중이면 null). 화면은 이것으로 자기 말을 고르고, 없는 말은 note를 보여 준다 */
+  reason: TryOutReason | null;
+  /** 기다리는 이유, 끈 이유, 실패 이유 (엔진 용어로 쓴 설명. 종료 코드나 오류 내용이 들어 있다) */
+  note: string | null;
+  /** 상태 순번 (클수록 새 것). 화면은 늦게 온 옛 상태로 새 상태를 덮지 않는다 */
+  rev: number;
+}
+
+/**
+ * 꺼진 까닭: manual 사람이 끔, decided 결재해서, cancelled 취소해서, left 최종 결재를 떠나서,
+ * elsewhere 다른 프로세스에서 결재·취소해서, expired 정해진 시간이 지나서, exited 띄운 것이 스스로 끝나서(닫음),
+ * failed 띄우지 못했거나 오류로 끝나서, shutdown 앱을 꺼서
+ */
+export type TryOutReason = 'manual' | 'decided' | 'cancelled' | 'left' | 'elsewhere' | 'expired' | 'exited' | 'failed' | 'shutdown';
 
 interface Entry {
   state: TryOutState;
@@ -27,7 +55,7 @@ interface Entry {
 }
 
 export interface TryOutsOptions {
-  /** 의뢰마다 출력 기록·pid 기록을 둘 폴더 */
+  /** 실행마다 출력 기록·pid 기록을 둘 폴더 */
   logDir: (runId: string) => string;
   onChange: (state: TryOutState) => void;
   maxMs?: number;
@@ -47,7 +75,7 @@ interface PidRecord {
   since: number;
 }
 
-/** 이 의뢰를 무엇으로 써 볼 수 있는지 (거래처 설정의 개발 서버, 없으면 데스크톱 앱) */
+/** 이 실행을 무엇으로 써 볼 수 있는지 (프로젝트 설정의 개발 서버, 없으면 데스크톱 앱) */
 export function tryOutKind(run: Run): TryOutState['kind'] | null {
   return run.config.devServer ? 'web' : run.config.desktopApp ? 'app' : null;
 }
@@ -66,46 +94,46 @@ export class TryOuts {
     return this.#entries.get(runId)?.state ?? null;
   }
 
-  /** 띄우는 중이거나 켜져 있는 의뢰 */
+  /** 띄우는 중이거나 켜져 있는 실행 */
   liveRuns(): string[] {
     return [...this.#entries].filter(([, e]) => live(e.state) && !e.stopping).map(([id]) => id);
   }
 
   start(run: Run): TryOutState {
-    if (gateOf(run.status) !== 'final') throw new Error('최종 결재를 기다리는 의뢰만 직접 써 볼 수 있습니다');
+    if (gateOf(run.status) !== 'final') throw new Error('최종 결재를 기다리는 실행만 직접 써 볼 수 있습니다');
     const kind = tryOutKind(run);
-    if (!kind) throw new Error('거래처 설정에 개발 서버나 데스크톱 앱 명령이 없습니다');
-    if (!run.worktreePath || !existsSync(run.worktreePath)) throw new Error('이 의뢰의 작업 폴더가 없습니다');
+    if (!kind) throw new Error('프로젝트 설정에 개발 서버나 데스크톱 앱 명령이 없습니다');
+    if (!run.worktreePath || !existsSync(run.worktreePath)) throw new Error('이 실행의 작업 폴더가 없습니다');
     const cur = this.#entries.get(run.id);
     if (cur && live(cur.state) && !cur.stopping) return cur.state;
     if (cur?.stopping && !cur.settled) throw new Error('앞서 띄운 것을 끄는 중입니다. 잠시 뒤에 다시 누르세요');
     const now = Date.now();
     const maxMs = this.#o.maxMs ?? TRY_OUT_MAX_MS;
     const entry: Entry = {
-      state: { runId: run.id, kind, status: 'starting', url: run.config.devServer?.url ?? null, startedAt: new Date(now).toISOString(), stopsAt: new Date(now + maxMs).toISOString(), note: null, rev: ++this.#rev },
+      state: { runId: run.id, kind, status: 'starting', url: run.config.devServer?.url ?? null, startedAt: new Date(now).toISOString(), stopsAt: new Date(now + maxMs).toISOString(), note: null, reason: null, rev: ++this.#rev },
       abort: new AbortController(),
       launching: Promise.resolve(),
       settled: false,
     };
     this.#entries.set(run.id, entry);
-    entry.timer = setTimeout(() => void this.#finish(entry, { status: 'stopped', note: `${Math.round(maxMs / 60_000)}분이 지나 저절로 껐습니다` }), maxMs);
+    entry.timer = setTimeout(() => void this.#finish(entry, { status: 'stopped', reason: 'expired', note: `${Math.round(maxMs / 60_000)}분이 지나 저절로 껐습니다` }), maxMs);
     entry.launching = (kind === 'web' ? this.#web(run, entry) : this.#app(run, entry)).catch((err: unknown) => {
       // 띄우는 코드가 던진 예외 (기록 폴더를 만들지 못함 등)
-      void this.#finish(entry, { status: 'failed', note: message(err) });
+      void this.#finish(entry, { status: 'failed', reason: 'failed', note: message(err) });
     });
     this.#o.onChange(entry.state);
     return entry.state;
   }
 
   /** 끈다. 이미 끄는 중이면 그 일을 기다린다 (돌아오면 작업 폴더를 붙잡은 프로세스가 없다) */
-  stop(runId: string, note: string | null = null): Promise<void> {
+  stop(runId: string, reason: TryOutReason = 'manual', note: string | null = null): Promise<void> {
     const e = this.#entries.get(runId);
     if (!e) return Promise.resolve();
-    return this.#finish(e, { status: 'stopped', note });
+    return this.#finish(e, { status: 'stopped', reason, note });
   }
 
   async stopAll(): Promise<void> {
-    await Promise.all([...this.#entries.values()].map((e) => this.#finish(e, { status: 'stopped', note: null })));
+    await Promise.all([...this.#entries.values()].map((e) => this.#finish(e, { status: 'stopped', reason: 'shutdown', note: null })));
   }
 
   /** 새 최종 결재: 지난 회차의 끈 이유·실패 이유를 지운다 (켜져 있으면 그대로) */
@@ -113,12 +141,12 @@ export class TryOuts {
     const e = this.#entries.get(runId);
     if (!e || (live(e.state) && !e.stopping)) return;
     void (e.stopping ?? Promise.resolve()).then(() => {
-      if (this.#entries.get(runId) === e && !live(e.state) && (e.state.note !== null || e.state.status === 'failed')) this.#set(e, { status: 'stopped', note: null });
+      if (this.#entries.get(runId) === e && !live(e.state) && (e.state.note !== null || e.state.status === 'failed')) this.#set(e, { status: 'stopped', reason: null, note: null });
     });
   }
 
   /**
-   * 백엔드가 비정상으로 끝나 남은 써 보기 프로세스를 정리한다 (pid 기록이 남은 의뢰).
+   * 앱이 비정상으로 끝나 남은 써 보기 프로세스를 정리한다 (pid 기록이 남은 실행).
    * 띄운 시각보다 먼저 시작한 프로세스는 같은 pid를 다시 받은 남의 프로세스로 보고 건드리지 않는다. 정리한 수를 돌려준다
    */
   async recover(runIds: Iterable<string>): Promise<number> {
@@ -187,7 +215,7 @@ export class TryOuts {
     const signal = e.abort.signal;
     let release: (() => void) | undefined;
     try {
-      release = await acquireDevServerPort(dev.url, { signal, onWait: () => this.#set(e, { note: '같은 주소의 개발 서버를 다른 의뢰의 감정이 쓰고 있어 끝나기를 기다립니다' }) });
+      release = await acquireDevServerPort(dev.url, { signal, onWait: () => this.#set(e, { note: '같은 주소의 개발 서버를 다른 실행의 검증이 쓰고 있어 끝나기를 기다립니다' }) });
       const dir = this.#o.logDir(run.id);
       mkdirSync(dir, { recursive: true });
       const since = Date.now();
@@ -207,23 +235,23 @@ export class TryOuts {
       };
       this.#rememberPid(run.id, server.pid, since);
       if (signal.aborted) return;
-      this.#set(e, { status: 'running', note: null });
-      // 서버가 스스로 끝나면 (오류, 길드장이 콘솔을 닫음) 켜진 것으로 두지 않고 포트 차례를 바로 돌려준다
+      this.#set(e, { status: 'running', reason: null, note: null });
+      // 서버가 스스로 끝나면 (오류, 사람이 콘솔을 닫음) 켜진 것으로 두지 않고 포트 차례를 바로 돌려준다
       void server.exited.then((x) => {
         const why = `개발 서버가 끝났습니다 (종료 코드 ${x.code ?? '없음'}${x.error ? `, ${x.error}` : ''})`;
-        if (!e.stopping) void this.#finish(e, { status: x.code ? 'failed' : 'stopped', note: why });
+        if (!e.stopping) void this.#finish(e, { status: x.code ? 'failed' : 'stopped', reason: x.code ? 'failed' : 'exited', note: why });
       });
     } catch (err) {
       release?.();
       if (signal.aborted) return;
-      void this.#finish(e, { status: 'failed', note: message(err) });
+      void this.#finish(e, { status: 'failed', reason: 'failed', note: message(err) });
     }
   }
 
   async #app(run: Run, e: Entry): Promise<void> {
     const command = run.config.desktopApp!.command;
     const dir = this.#o.logDir(run.id);
-    // 앱 자료 폴더 환경 변수는 이 의뢰 전용 폴더로 (엔진의 앱 창 찍기와 같다). 바뀐 코드가 길드장의 실제 자료를 고치지 않게.
+    // 앱 자료 폴더 환경 변수는 이 실행 전용 폴더로 (엔진의 앱 창 찍기와 같다). 바뀐 코드가 사람의 실제 자료를 고치지 않게.
     // 이 환경 변수를 직접 읽는 앱만 따른다. .NET·Electron·Win32 앱은 실제 폴더를 쓴다
     const appData = path.join(dir, 'appdata');
     mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
@@ -251,7 +279,7 @@ export class TryOuts {
       child.once('error', (err) => {
         exited = true;
         resolve();
-        if (!e.stopping) void this.#finish(e, { status: 'failed', note: err.message });
+        if (!e.stopping) void this.#finish(e, { status: 'failed', reason: 'failed', note: err.message });
       });
       child.once('exit', (code) => {
         exited = true;
@@ -263,7 +291,7 @@ export class TryOuts {
           if (e.stopping) return;
           const rest = await openApps();
           if (e.stopping) return;
-          if (!rest.length) return void this.#finish(e, { status: 'stopped', note: closed });
+          if (!rest.length) return void this.#finish(e, { status: 'stopped', reason: 'exited', note: closed });
           poll = setTimeout(() => void check(), pollMs);
         };
         void check();
@@ -276,6 +304,6 @@ export class TryOuts {
       await Promise.race([ended, sleep(5_000)]);
       await new Promise<void>((r) => log.end('\n[직접 써 보기 끝]\n', () => r()));
     };
-    if (live(e.state) && !e.stopping) this.#set(e, { status: 'running', note: null });
+    if (live(e.state) && !e.stopping) this.#set(e, { status: 'running', reason: null, note: null });
   }
 }

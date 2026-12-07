@@ -1,5 +1,5 @@
 // 화면 문구 (길드 본부 용어, ui-concept 2절). 화면 번들에 엔진 코드가 들어가지 않게 여기 따로 둔다.
-import type { ArtifactKind, EscalationAction, GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from '@hq/core';
+import type { ArtifactKind, EscalationAction, GateKind, HqEvent, RunStatus, StageKind, StoredEvent, TryOutReason, TryOutState } from '@hq/core';
 
 export const STATUS_TEXT: Record<RunStatus, string> = {
   queued: '의뢰 접수',
@@ -119,6 +119,19 @@ export const ESCALATION_ACTION_TEXT: Record<EscalationAction, { label: string; h
   retry_stage: { label: '같은 단계 다시', hint: '오류가 난 단계를 처음부터 다시 합니다' },
   cancel: { label: '의뢰 철회', hint: '의뢰를 철회합니다 (브랜치는 남김)' },
 };
+
+/** 직접 써 보기가 꺼진 까닭 (엔진의 까닭 코드 → 길드 말). 없는 까닭은 엔진의 설명(종료 코드, 오류)을 그대로 보여 준다 */
+export const TRY_OUT_REASON_TEXT: Partial<Record<TryOutReason, string>> = {
+  manual: '길드장이 껐습니다',
+  decided: '결재해서 껐습니다',
+  cancelled: '철회해서 껐습니다',
+  left: '최종 결재를 떠나 껐습니다',
+  elsewhere: '다른 곳에서 결재하거나 철회해서 껐습니다',
+};
+
+export function tryOutNote(s: Pick<TryOutState, 'reason' | 'note'>): string | null {
+  return (s.reason ? TRY_OUT_REASON_TEXT[s.reason] : undefined) ?? s.note;
+}
 
 export const ESCALATION_KIND_TEXT: Record<string, string> = {
   stage_error: '단계 오류가 반복됨',

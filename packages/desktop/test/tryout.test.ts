@@ -3,11 +3,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { acquireDevServerPort, appPaths, Engine, portInUse, Store } from '@hq/core';
+import { acquireDevServerPort, appPaths, Engine, portInUse, Store, TryOuts } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/backend/fake-agents.js';
 import { HqService } from '../src/backend/service.js';
-import { TryOuts } from '../src/backend/tryout.js';
 import type { Push, TryOutState } from '../src/shared/rpc.js';
 
 beforeAll(() => {
@@ -114,7 +113,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     await until((s) => s.status === 'running');
     await service.call('runs.stopTryOut', { runId: run.id });
     expect(await portInUse(url)).toBe(false);
-    expect((await service.call('runs.get', { runId: run.id })).tryOut).toMatchObject({ status: 'stopped', note: '길드장이 껐습니다' });
+    expect((await service.call('runs.get', { runId: run.id })).tryOut).toMatchObject({ status: 'stopped', reason: 'manual' });
 
     // 다시 띄울 수 있다
     await service.call('runs.tryOut', { runId: run.id });
@@ -122,7 +121,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     await service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'cancel' } });
     expect(await portInUse(url)).toBe(false);
     await service.driver.whenIdle();
-    await expect(service.call('runs.tryOut', { runId: run.id })).rejects.toThrow(/최종 결재를 기다리는 의뢰만/);
+    await expect(service.call('runs.tryOut', { runId: run.id })).rejects.toThrow(/최종 결재를 기다리는 실행만/);
   });
 
   it('띄우는 중에 결재해도 서버가 남지 않는다', async () => {
@@ -185,7 +184,7 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
     const deciding = service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'merge' } });
     await expect(service.call('runs.tryOut', { runId: run.id })).rejects.toThrow(/결재를 처리하는 중/);
     await deciding;
-    await expect(service.call('runs.tryOut', { runId: run.id })).rejects.toThrow(/결재를 처리하는 중|최종 결재를 기다리는 의뢰만/);
+    await expect(service.call('runs.tryOut', { runId: run.id })).rejects.toThrow(/결재를 처리하는 중|최종 결재를 기다리는 실행만/);
     await service.driver.whenIdle();
     expect(await portInUse(url)).toBe(false);
     expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('done');

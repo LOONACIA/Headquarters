@@ -21,6 +21,8 @@ import type {
   Stage,
   StoredEvent,
   SubscriptionUsage,
+  TryOutState,
+  ProjectDraft,
 } from '@hq/core';
 import type { Notice, WaitingGate } from './attention.js';
 import type { LedgerRow } from './ledger.js';
@@ -66,32 +68,13 @@ export interface RunDetail extends RunSummary {
   tryOut: TryOutState | null;
 }
 
-/** 직접 써 보기: 최종 결재를 기다리는 의뢰의 작업 폴더에서 띄운 개발 서버(web)나 데스크톱 앱(app) */
-export interface TryOutState {
-  runId: string;
-  kind: 'web' | 'app';
-  status: 'starting' | 'running' | 'stopped' | 'failed';
-  /** 개발 서버 주소 (web) */
-  url: string | null;
-  startedAt: string;
-  /** 이때 저절로 끈다 */
-  stopsAt: string;
-  /** 기다리는 이유, 끈 이유, 실패 이유 */
-  note: string | null;
-  /** 상태 순번 (클수록 새 것). 화면은 늦게 온 옛 상태로 새 상태를 덮지 않는다 */
-  rev: number;
-}
+/** 직접 써 보기 상태 (엔진의 것 그대로) */
+export type { TryOutState };
 
 export type Decision = { gate: 'design'; decision: DesignDecision } | { gate: 'final'; decision: FinalDecision } | { gate: 'escalation'; decision: EscalationDecision };
 
-export interface ProjectDraft {
-  repoPath: string;
-  id: string;
-  name: string;
-  defaultBranch: string;
-  /** 이미 등록된 프로젝트 ID */
-  existing: string | null;
-}
+/** 저장소 폴더를 보고 정한 등록 값 (엔진의 것 그대로) */
+export type { ProjectDraft };
 
 export interface AgentStatus {
   agent: string;

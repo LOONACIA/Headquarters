@@ -1,7 +1,7 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepsOfStages } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, tryOutNote, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepsOfStages } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
 import type { Decision, RunDetail, RunSummary, TryOutState } from '../shared/rpc.js';
@@ -437,7 +437,7 @@ function tryOutBox(d: RunDetail, ctx: PanelCtx): HTMLElement | null {
       !live
         ? [
             h('p', { class: 'hint' }, `이 의뢰의 작업 폴더에서 ${web ? `개발 서버(${web.url})를 띄워 브라우저로 엽니다` : '앱을 띄웁니다 (APPDATA 환경 변수는 이 의뢰 전용 폴더로)'}. 결재하거나 30분이 지나면 저절로 끕니다.`),
-            s?.status === 'failed' ? h('p', { class: 'try-note bad' }, `띄우지 못했습니다: ${s.note ?? ''}`) : s?.note ? h('p', { class: 'try-note' }, s.note) : null,
+            s?.status === 'failed' ? h('p', { class: 'try-note bad' }, `띄우지 못했습니다: ${s.note ?? ''}`) : s && tryOutNote(s) ? h('p', { class: 'try-note' }, tryOutNote(s)) : null,
             h('div', { class: 'buttons' }, start),
           ]
         : s.status === 'starting'
