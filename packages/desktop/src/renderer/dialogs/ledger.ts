@@ -23,7 +23,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
   }
   const t = ledgerTotals(rows);
   // 길드가 일을 마친 의뢰 (PR이 아직 머지되지 않았거나 돌려보낸 것도): 재작업·기준 합격은 길드 일의 품질이라 이것으로 센다
-  const finished = t.done + t.reviewing + t.returned;
+  const finished = t.done + t.reviewing + t.delivered + t.returned;
   const look = (r: LedgerRow) => lookOf(r.status, r.prOutcome);
   const save = h('button', { class: 'btn', type: 'button', disabled: rows.length === 0 }, icon('folder'), 'CSV로 저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
@@ -31,7 +31,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
   const summary = h(
     'div',
     { class: 'ledger-summary' },
-    h('p', null, h('b', null, `의뢰 ${t.runs}건`), ` — 완료 ${t.done}${t.returned ? ` · 돌려보냄 ${t.returned}` : ''}${t.reviewing ? ` · 검수 중 ${t.reviewing}` : ''} · 철회 ${t.cancelled}${t.failed ? ` · 실패 ${t.failed}` : ''}${t.open ? ` · 진행 중 ${t.open}` : ''}`),
+    h('p', null, h('b', null, `의뢰 ${t.runs}건`), ` — 완료 ${t.done}${t.returned ? ` · 돌려보냄 ${t.returned}` : ''}${t.reviewing ? ` · 검수 중 ${t.reviewing}` : ''}${t.delivered ? ` · 납품함 ${t.delivered}` : ''} · 철회 ${t.cancelled}${t.failed ? ` · 실패 ${t.failed}` : ''}${t.open ? ` · 진행 중 ${t.open}` : ''}`),
     h('p', null, `재작업 없이 합격 ${t.firstTry}/${finished}건 · 끝낸 의뢰의 기준 ${t.criteriaPass}/${t.criteriaTotal} 합격`),
     h('p', null, `길드원이 일한 시간 ${duration(t.activeMs)} · 결재 기다림 ${duration(t.gateWaitMs)}${t.restMs ? ` · 여관 휴식 ${duration(t.restMs)}` : ''}`),
     h('p', null, `길드장 결재 ${t.decisions}번${t.escalations ? ` (호출 응답 ${t.escalations}번)` : ''} · 알려 준 비용 ${money(t.costUsd)} (Claude만)`),

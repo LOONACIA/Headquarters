@@ -43,8 +43,10 @@ export interface LedgerTotals {
   runs: number;
   /** 완료: 머지한 의뢰와 PR이 머지된 의뢰 */
   done: number;
-  /** PR로 납품했고 의뢰인이 아직 머지하지 않음 (따라가는 기간이 지난 것도) */
+  /** PR로 납품했고 의뢰인이 아직 머지하지 않음 (게시판의 "의뢰인 검수 중") */
   reviewing: number;
+  /** PR이 열린 채로 따라가는 기간(30일)이 지나 저절로 확인하지 않음 (게시판의 "납품함", 끝난 의뢰 묶음) */
+  delivered: number;
   /** PR로 납품했는데 의뢰인이 머지하지 않고 닫음 */
   returned: number;
   cancelled: number;
@@ -124,10 +126,11 @@ export function waitTimes(events: readonly StoredEvent[], now: number): { gateWa
 export const LEDGER_EVENT_TYPES = ['gate.waiting', 'gate.decided', 'limit.paused', 'limit.resumed', 'run.status'] as const;
 
 export function ledgerTotals(rows: readonly LedgerRow[]): LedgerTotals {
-  const t: LedgerTotals = { runs: rows.length, done: 0, reviewing: 0, returned: 0, cancelled: 0, failed: 0, open: 0, firstTry: 0, criteriaPass: 0, criteriaTotal: 0, decisions: 0, escalations: 0, activeMs: 0, gateWaitMs: 0, restMs: 0, costUsd: null };
+  const t: LedgerTotals = { runs: rows.length, done: 0, reviewing: 0, delivered: 0, returned: 0, cancelled: 0, failed: 0, open: 0, firstTry: 0, criteriaPass: 0, criteriaTotal: 0, decisions: 0, escalations: 0, activeMs: 0, gateWaitMs: 0, restMs: 0, costUsd: null };
   for (const r of rows) {
     if (r.prOutcome === 'returned') t.returned++;
-    else if (r.prOutcome === 'reviewing' || r.prOutcome === 'unwatched') t.reviewing++;
+    else if (r.prOutcome === 'reviewing') t.reviewing++;
+    else if (r.prOutcome === 'unwatched') t.delivered++;
     else if (r.status === 'done') t.done++;
     else if (r.status === 'cancelled') t.cancelled++;
     else if (r.status === 'failed') t.failed++;
