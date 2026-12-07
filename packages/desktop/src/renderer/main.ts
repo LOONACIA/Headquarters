@@ -47,6 +47,8 @@ const state = {
   typical: new Map<string, { times: TypicalTimes; at: number }>(),
   /** 거래처마다 보통 시간을 읽은 차례. 읽는 사이에 낡으면 늦게 온 옛 값을 버린다 */
   typicalRev: new Map<string, number>(),
+  /** 보통 시간을 읽는 중인 거래처와 그 차례 */
+  typicalLoading: new Map<string, number>(),
 };
 
 /** 오른쪽 패널의 한 칸으로 스크롤하고 깜빡인다 */
@@ -747,23 +749,30 @@ function loadTypical(projectId: string): void {
   const had = state.typical.get(projectId);
   if (had && Date.now() - had.at < 600_000) return;
   const rev = state.typicalRev.get(projectId) ?? 0;
+  state.typicalLoading.set(projectId, rev);
+  const done = () => {
+    if (state.typicalLoading.get(projectId) === rev) state.typicalLoading.delete(projectId);
+  };
   void api.call('projects.typicalTimes', { projectId }).then(
     (times) => {
+      done();
       if ((state.typicalRev.get(projectId) ?? 0) !== rev) return;
       state.typical.set(projectId, { times, at: Date.now() });
       if (state.detail?.run.projectId === projectId) renderProgress();
     },
-    () => {}, // 못 읽으면 보통 시간 없이 보인다
+    done, // 못 읽으면 보통 시간 없이 보인다
   );
 }
 
 /**
  * 거래처의 의뢰가 끝나 보통 시간이 바뀌었을 수 있다: 다시 읽을 때까지 지금 값을 보이고, 그 거래처를 보고 있으면 바로 읽는다.
- * 제 의뢰가 모자라 모든 거래처로 센 거래처(scope all)도 이 의뢰를 셈에 넣으므로 함께
+ * 제 의뢰가 모자라 모든 거래처로 센 거래처(scope all)도 이 의뢰를 셈에 넣으므로 함께.
+ * 끝난 의뢰의 거래처를 모르면(게시판 필터 밖의 의뢰) 모두. 처음 읽는 중인 거래처는 어느 쪽으로 셀지 아직 모르니 함께
  */
-function staleTypical(projectId: string): void {
-  for (const [id, had] of state.typical) if (id !== projectId && had.times.scope === 'all') staleOne(id);
-  staleOne(projectId);
+function staleTypical(projectId: string | null): void {
+  for (const [id, had] of state.typical) if (id !== projectId && (projectId === null || had.times.scope === 'all')) staleOne(id);
+  for (const id of [...state.typicalLoading.keys()]) if (id !== projectId && !state.typical.has(id)) staleOne(id);
+  if (projectId !== null) staleOne(projectId);
 }
 
 function staleOne(projectId: string): void {
@@ -1080,7 +1089,7 @@ function onEvent(se: StoredEvent): void {
   const summary = state.runs.find((x) => x.run.id === se.runId);
   hall.event(se, summary);
   // 의뢰가 끝나면 그 거래처의 보통 시간을 다음에 다시 읽는다
-  if (se.event.type === 'run.status' && se.event.status === 'done' && summary) staleTypical(summary.run.projectId);
+  if (se.event.type === 'run.status' && se.event.status === 'done') staleTypical(summary?.run.projectId ?? null);
   if (!summary) scheduleList();
   else if (se.event.type === 'run.status') {
     summary.run = { ...summary.run, status: se.event.status, statusReason: se.event.reason ?? null };

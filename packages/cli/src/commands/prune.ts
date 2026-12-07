@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { isTerminal, LEASE_STALE_MS, planPrune, removeRunWorktree, STATUS_LABEL } from '@hq/core';
 import { CliError, openContext } from '../context.js';
-import { padDisplay } from './doctor.js';
+import { displayWidth, padDisplay } from './doctor.js';
 
 export const PRUNE_HELP = `사용법: hq prune [--project <ID>] [--yes]
 
@@ -48,8 +48,10 @@ export async function pruneCommand(argv: string[]): Promise<number> {
       leaseStaleMs: LEASE_STALE_MS,
     });
     console.log(targets.length ? `정리할 worktree ${targets.length}개:` : '정리할 worktree가 없습니다.');
+    const projectWidth = Math.max(10, ...targets.map(({ run }) => displayWidth(run.projectId)));
+    const statusWidth = Math.max(...targets.map(({ run }) => displayWidth(STATUS_LABEL[run.status])));
     for (const { run, worktreePath } of targets) {
-      console.log(`  ${run.id}  ${padDisplay(run.projectId, 10)}  ${padDisplay(STATUS_LABEL[run.status], 20)}  ${worktreePath}`);
+      console.log(`  ${run.id}  ${padDisplay(run.projectId, projectWidth)}  ${padDisplay(STATUS_LABEL[run.status], statusWidth)}  ${worktreePath}`);
     }
     if (skipped.length) {
       console.log(`건너뜀 ${skipped.length}개:`);

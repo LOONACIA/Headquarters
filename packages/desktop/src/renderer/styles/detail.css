@@ -1035,11 +1035,6 @@ tr.st-running td {
   border: 1px solid rgba(0, 0, 0, 0.2);
   padding: 3px 6px;
 }
-/* 칸 안의 긴 경로·코드(/admin/pass-products/:id/sale)는 접어서 표가 탭 폭에 들게 (한글 낱말은 끊지 않음) */
-.md td code,
-.md th code {
-  overflow-wrap: anywhere;
-}
 .md blockquote {
   border-left: 4px solid #b79a6a;
   margin: 6px 0;

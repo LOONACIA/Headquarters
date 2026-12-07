@@ -12,7 +12,7 @@ export function inline(text: string): Child[] {
     const i = m.index ?? 0;
     if (i > last) out.push(text.slice(last, i));
     const t = m[0];
-    if (m[1]) out.push(h('code', null, t.slice(1, -1)));
+    if (m[1]) out.push(code(t.slice(1, -1)));
     else if (m[2]) out.push(h('strong', null, inline(t.slice(2, -2))));
     else if (m[3]) {
       const lm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t);
@@ -28,6 +28,12 @@ export function inline(text: string): Child[] {
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
+}
+
+/** 인라인 코드: 긴 경로(/admin/pass-products/:id/sale)는 "/" 뒤에서만 줄을 바꿀 수 있게 (낱말 가운데서는 끊지 않음) */
+function code(text: string): HTMLElement {
+  const parts = text.split(/(?<=[^\s/]\/)(?=[^/])/);
+  return h('code', null, ...parts.flatMap((p, i) => (i ? [h('wbr'), p] : [p])));
 }
 
 function cells(line: string): string[] {
