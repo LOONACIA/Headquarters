@@ -58,7 +58,7 @@ Object.assign(LOOK, {
   // 마을 사람: 푸른 옷, 땋지 않은 긴 머리
   'visitor-villager': { robe: '#5f78a8', trim: '#eee4cf', belt: '#eee4cf', boots: '#4a3a30', hair: '#2f2a3a', hairStyle: 'long', iris: '#3a3a5a' },
 } satisfies Record<(typeof VISITORS)[number], Look>);
-// 둘째 파티부터의 길드원 (pixel/sprites.ts의 같은 이름과 같은 색). 직무 표시는 직무마다 같다:
+// 명단 둘째부터의 길드원 (pixel/sprites.ts의 같은 이름과 같은 색). 직무 표시는 직무마다 같다:
 // 전략가는 깃펜, 대장장이는 머리띠와 앞치마, 감정사는 외눈 안경과 금빛 단
 Object.assign(LOOK, {
   'design#1': { robe: '#e07a3a', trim: '#f6e6c4', belt: '#f6e6c4', boots: '#4a2f2a', hair: '#2c2433', hairStyle: 'bob', iris: '#5a3a2a', quill: true },

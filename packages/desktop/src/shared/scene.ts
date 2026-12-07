@@ -43,7 +43,7 @@ export interface MemberScene {
   detail: string | null;
   /** 말풍선 (마지막 메시지) */
   message: { text: string; ts: number } | null;
-  /** 이 실행에서 한 번이라도 일하거나 자리를 옮겼는지 (본부 화면이 둘째 파티부터는 이때부터 그린다) */
+  /** 이 실행에서 한 번이라도 일하거나 자리를 옮겼는지 (본부 화면이 엘린·도른·미라가 아닌 길드원은 이때부터 그린다) */
   joined: boolean;
 }
 

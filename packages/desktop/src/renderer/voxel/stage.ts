@@ -167,7 +167,7 @@ export class VoxelStage {
 
   /**
    * 길드원을 일터의 index째 자리로 보낸다. animate면 길을 따라 걸어가고, 아니면 바로 선다.
-   * 처음 나오는 길드원은 enter면 정문으로 들어와 걸어간다 (둘째 파티부터 의뢰를 맡을 때)
+   * 처음 나오는 길드원은 enter면 정문으로 들어와 걸어간다 (엘린·도른·미라가 아닌 길드원이 의뢰를 맡을 때)
    */
   place(id: string, look: string, duty: Duty, room: RoomId, index: number, pose: Pose, animate: boolean, now: number, enter = false): void {
     const spot = spotOf(room, index);

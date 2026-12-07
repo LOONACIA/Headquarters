@@ -226,7 +226,7 @@ const FALLBACK: CharDef = {
   noEdge: ['trim|*'],
 };
 
-// ---------- 둘째 파티부터의 길드원 ----------
+// ---------- 명단 둘째부터의 길드원 (세나, 카이, 노엘 …) ----------
 // 동시에 진행하는 의뢰마다 파티를 꾸린다 (shared/crowd.ts). 머리 모양은 위 넷(긴 머리, 삐죽 머리, 단발, 짧은 머리)을
 // 다시 쓰고 색과 장신구를 바꾼다. 직무 표시는 집안마다 같다: 전략가는 깃펜, 대장장이는 머리띠와 앞치마, 감정사는 외눈 안경
 
@@ -748,7 +748,7 @@ export const CHARACTER_COLOR: Record<string, string> = {
   verify: '#7f5fc9',
   'guild-master': '#a8343a',
 };
-// 둘째 파티부터의 길드원도 이름표는 직무 색이다: 어느 직무의 길드원인지 색으로 안다
+// 명단 둘째부터의 길드원도 이름표는 직무 색이다: 어느 직무의 길드원인지 색으로 안다
 for (const id of KNOWN_CHARACTERS) {
   const family = id.split('#')[0]!;
   if (!CHARACTER_COLOR[id] && CHARACTER_COLOR[family]) CHARACTER_COLOR[id] = CHARACTER_COLOR[family];

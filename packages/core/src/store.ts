@@ -159,6 +159,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN pr_checked_at TEXT;
   ALTER TABLE runs ADD COLUMN pr_check_error TEXT;
   `,
+  // 의뢰를 맡은 길드원 (화면이 쓰는 꾸밈 값, 엔진은 읽지 않는다): 직무마다 길드원 키
+  `
+  ALTER TABLE runs ADD COLUMN crew_json TEXT NOT NULL DEFAULT '{}';
+  `,
 ];
 
 /** 만든 PR의 상태 (GitHub의 OPEN·MERGED·CLOSED) */
@@ -260,6 +264,8 @@ export interface Run {
   config: ProjectConfig;
   /** 이 의뢰에서 사용 한도에 걸린 에이전트와 풀리는 시각 (ms, 모르면 null). 넘겨받을 에이전트를 고를 때 뺀다. 시각을 모르는 것은 쉬었다 재개하면 지운다 */
   limitedAgents: Record<string, number | null>;
+  /** 이 의뢰를 맡은 길드원 (길드장이 고르거나 화면이 쉬는 길드원으로 채움). 엔진은 읽지 않는다 */
+  crew: RunCrew;
   escalation: EscalationInfo | null;
   stageInput: StageInput;
   /** blocked 재검증을 한 구현 회차 (이번 구현에 대해 한 번만) */
@@ -289,6 +295,25 @@ export interface Run {
   createdAt: string;
   updatedAt: string;
   finishedAt: string | null;
+}
+
+/**
+ * 의뢰를 맡은 길드원: 직무마다 길드원 키 (design: 엘린, design#1: 세나 …, 그림과 이름은 화면이 안다).
+ * 길드원은 꾸밈이라 일하는 에이전트와 상관없다. 고르지 않은 직무는 비어 있다
+ */
+export type RunCrew = Partial<Record<CrewDuty, string>>;
+type CrewDuty = 'design' | 'implement' | 'verify';
+const CREW_DUTIES: readonly CrewDuty[] = ['design', 'implement', 'verify'];
+
+/** 저장할 수 있는 길드원 구성만 남긴다: 직무 키와 그 직무의 길드원 키 ("design", "design#1" … "design#99") */
+export function parseCrew(v: unknown): RunCrew {
+  const out: RunCrew = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const d of CREW_DUTIES) {
+    const m = (v as Record<string, unknown>)[d];
+    if (typeof m === 'string' && new RegExp(`^${d}(#[1-9][0-9]?)?$`).test(m)) out[d] = m;
+  }
+  return out;
 }
 
 export type StageStatus = 'running' | 'succeeded' | 'failed' | 'interrupted';
@@ -382,8 +407,9 @@ const RUN_COLUMNS: Record<string, string> = {
   steps: 'steps_json',
   config: 'config_json',
   limitedAgents: 'limited_agents_json',
+  crew: 'crew_json',
 };
-const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps', 'config', 'limitedAgents']);
+const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps', 'config', 'limitedAgents', 'crew']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
 
 const nowIso = () => new Date().toISOString();
@@ -416,6 +442,7 @@ function toRun(r: Row): Run {
     setupExcludes: (parse(r.setup_excludes_json) as string[] | null) ?? [],
     config: parseProjectConfig(parse(r.config_json)),
     limitedAgents: (parse(r.limited_agents_json) as Record<string, number | null> | null) ?? {},
+    crew: parseCrew(parse(r.crew_json)),
     escalation: (parse(r.escalation_json) as EscalationInfo | null) ?? null,
     stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
     reverifiedAttempt: r.reverified_attempt as number,
@@ -585,11 +612,11 @@ export class Store {
     })();
   }
 
-  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig }): Run {
+  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew }): Run {
     const t = nowIso();
     this.db
-      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), t, t);
+      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), t, t);
     return this.getRun(r.id) as Run;
   }
 

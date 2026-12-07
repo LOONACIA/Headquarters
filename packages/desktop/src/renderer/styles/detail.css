@@ -20,7 +20,7 @@
 .welcome .crew-msg {
   margin-top: 6px;
 }
-/* 첫 화면 길드원 판: 파티마다 세 길드원(직무)과 맡은 의뢰. 이름 아래는 일하는 에이전트 */
+/* 첫 화면 길드원 판: 일하는 파티(의뢰마다 세 길드원, 이름 아래는 일하는 에이전트)와 직무별 명단 */
 .board-hint {
   margin: -4px 0 6px;
 }
@@ -53,12 +53,6 @@
   align-items: center;
   min-width: 0;
 }
-.party-head > b,
-.party-card.idle > b {
-  font-family: var(--px);
-  color: var(--gold);
-  white-space: nowrap;
-}
 .party-goal {
   min-width: 0;
   overflow: hidden;
@@ -87,16 +81,50 @@
   color: var(--agent-color);
   text-shadow: 2px 2px 0 var(--edge);
 }
-/* 쉬는 파티는 한 줄 */
-.party-card.idle {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-  padding: 4px 10px;
-  font-size: 12.5px;
-}
-.party-card.idle > b {
+.board-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: normal;
   color: var(--muted);
+}
+/* 명단: 직무마다 한 줄, 일하거나 골라 둔 길드원은 흐리게 */
+.guild-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.roster-row {
+  display: grid;
+  grid-template-columns: 52px repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+}
+.roster-duty {
+  font-size: 12px;
+  color: var(--muted);
+}
+.roster-member {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.roster-member > span {
+  font-family: var(--px);
+  font-size: 13px;
+  color: var(--agent-color);
+  text-shadow: 2px 2px 0 var(--edge);
+  white-space: nowrap;
+}
+.roster-avatar {
+  height: 34px;
+  overflow: hidden;
+}
+.roster-avatar .crew-sprite {
+  margin-top: -6px;
+}
+.roster-member.busy {
+  opacity: 0.35;
 }
 /* 일하는 에이전트 표식 (길드원 판, 길드원 카드) */
 .agent-mark {

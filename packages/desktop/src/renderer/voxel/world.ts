@@ -201,7 +201,7 @@ export function route(from: RoomId, fromSpot: Spot | null, to: RoomId, end: Spot
   return [...toAisle(AREAS[from], fromSpot), ...toAisle(AREAS[to], end).reverse(), [end.x, end.y]];
 }
 
-/** 정문 안쪽: 둘째 파티부터의 길드원이 의뢰를 맡으면 여기로 들어오고, 끝나면 여기로 나간다 */
+/** 정문 안쪽: 엘린·도른·미라가 아닌 길드원이 의뢰를 맡으면 여기로 들어오고, 끝나면 여기로 나간다 */
 export const DOOR: [number, number] = [228, AISLE_Y];
 
 /** 정문에서 일터의 자리까지 (첫 점이 정문 다음 점) */

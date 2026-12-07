@@ -3,7 +3,7 @@
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, agentText, clock, describeStored, runLook, waitedText } from '../shared/labels.js';
 import { AGENTS } from '../shared/agents.js';
-import { characterOf, dutyOfLook, PARTIES } from '../shared/crowd.js';
+import { characterOf, dutyOfLook, rosterIndex, ROSTER } from '../shared/crowd.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
 import { windowTitle } from '../shared/attention.js';
 import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
@@ -12,12 +12,12 @@ import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, nextDuties, reduceScen
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
-import { Hall, type PartyRow } from './hall.js';
+import { Hall, type BusyMembers, type PartyRow } from './hall.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
 import { CharacterSprite, icon } from './pixel/view.js';
 import { progressView } from './progress-view.js';
-import { memberOf, namesFor, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
+import { memberOf, namesFor, POSE_ICON, POSE_TEXT, rememberCrew, skinOf } from './skin.js';
 import { setUsage, usageSlot } from './usage-view.js';
 import './style.css';
 
@@ -175,7 +175,7 @@ function layout(): void {
       h(
         'div',
         { class: 'side-tools' },
-        h('button', { class: 'btn primary', id: 'new-run', title: '새 의뢰 (Ctrl+N)', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r), toast) }, icon('pin'), '새 의뢰'),
+        h('button', { class: 'btn primary', id: 'new-run', title: '새 의뢰 (Ctrl+N)', onclick: () => openNewRun(state.projects, state.filter || null, (r) => void afterCreate(r), toast, { busy: () => hall.busy() }) }, icon('pin'), '새 의뢰'),
         h('button', { class: 'btn', id: 'add-project', onclick: () => openAddProject((p) => void afterAddProject(p), toast) }, icon('castle'), '거래처 등록'),
       ),
       h(
@@ -328,7 +328,7 @@ const ctx: PanelCtx = {
   toast,
   refresh: () => scheduleDetail(0),
   select: (runId) => void select(runId),
-  repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, { goal: run.goal }),
+  repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, { goal: run.goal, busy: () => hall.busy() }),
   openAgents: () => void openAgentsCheck(toast),
   editProject: (projectId) => void editProject(projectId),
   decided: (runId) => {
@@ -489,6 +489,7 @@ async function loadProjects(): Promise<void> {
 
 async function loadRuns(): Promise<void> {
   state.runs = await api.call('runs.list', { ...(state.filter ? { projectId: state.filter } : {}), limit: 200 });
+  for (const s of state.runs) rememberCrew(s.run);
   // 필터를 건 목록이 비어도 다른 거래처에 의뢰가 있으면 처음 쓰는 길드장이 아니다
   if (state.runs.length) state.anyRun = true;
   else if (!state.filter) state.anyRun = false;
@@ -558,7 +559,7 @@ function renderHead(): void {
         h('p', null, '의뢰를 붙이면 길드원들이 처리합니다.'),
         h('div', { class: 'welcome-steps' }),
         h('h4', { class: 'crew-title' }, '길드원'),
-        h('p', { class: 'hint board-hint' }, '의뢰마다 전략가·대장장이·감정사 한 파티가 맡습니다. 이름표 옆은 그 길드원이 일할 때 쓰는 에이전트입니다.'),
+        h('p', { class: 'hint board-hint' }, '의뢰마다 전략가·대장장이·감정사 한 명씩 파티를 꾸립니다. 새 의뢰에서 고르지 않으면 쉬는 길드원이 명단 앞 순서대로 맡습니다.'),
         h('div', { class: 'party-board' }),
         h('h4', { class: 'crew-title' }, '구독 사용량'),
         h(
@@ -596,20 +597,30 @@ function renderHead(): void {
   }
 }
 
-/** 첫 화면 길드원 판: 파티마다 세 길드원과 맡은 의뢰. 홀이 바뀔 때마다 부르지만 보이는 것이 같으면 다시 그리지 않는다 */
+/** 첫 화면 길드원 판: 일하는 파티(의뢰마다 세 길드원)와 직무별 명단. 홀이 바뀔 때마다 부르지만 보이는 것이 같으면 다시 그리지 않는다 */
 let boardKey = '';
 function renderBoard(): void {
   const el = els.head.querySelector<HTMLElement>('.party-board');
   if (!el) return;
-  const { rows, others } = hall.parties(PARTIES);
+  const rows = hall.parties();
+  const busy = hall.busy();
   const key = JSON.stringify([
-    rows.map((r) => (r.run ? [r.run.runId, r.run.goal, r.run.scene.status, r.run.scene.roles, DUTIES.map((d) => r.run!.scene.members[d].pose)] : null)),
-    others,
+    rows.map((r) => [r.runId, r.goal, r.crew, r.scene.status, r.scene.roles, DUTIES.map((d) => r.scene.members[d].pose)]),
+    [...busy].map(([m, b]) => [m, b.goal, b.queued]),
     state.projects.map((p) => p.name),
   ]);
   if (key === boardKey) return;
   boardKey = key;
-  replace(el, rows.map(partyCard), others ? h('p', { class: 'hint' }, `그 밖에 ${others}건은 견습생들이 맡고 있습니다.`) : null);
+  // 명단보다 많은 의뢰가 한 직무를 함께 쓰면 견습생이 맡는다 (명단에는 없다)
+  const apprentices = rows.reduce((n, r) => n + DUTIES.filter((d) => rosterIndex(r.crew[d]) >= ROSTER).length, 0);
+  replace(
+    el,
+    rows.length ? h('h5', { class: 'board-sub' }, `일하는 파티 ${rows.length}`) : null,
+    rows.map(partyCard),
+    h('h5', { class: 'board-sub' }, '명단'),
+    roster(busy),
+    apprentices ? h('p', { class: 'hint' }, `견습생 ${apprentices}명도 일하고 있습니다 (명단의 길드원이 모두 바쁠 때 맡음).`) : null,
+  );
 }
 
 /** 파티 카드의 상태: 장면이 아는 상태와 PR 결과로 (게시판 카드와 같은 글과 색) */
@@ -618,67 +629,81 @@ function sceneBadge(sc: SceneState): HTMLElement {
   return h('span', { class: `badge tone-${look.tone}`, title: look.hint ?? null }, look.text);
 }
 
-/**
- * 파티 하나: 맡은 의뢰가 있으면 그 의뢰와 세 길드원(이름표 옆은 일하는 에이전트), 쉬면 한 줄.
- * 첫 파티는 쉬어도 그림을 보인다 (처음 여는 길드장에게 길드원을 소개)
- */
+/** 일하는 파티 하나: 맡은 의뢰(상태, 목표)와 세 길드원(이름 아래는 일하는 에이전트). 누르면 그 의뢰를 고른다 */
 function partyCard(row: PartyRow): HTMLElement {
-  const run = row.run;
-  const project = run ? state.projects.find((p) => p.id === run.projectId) : undefined;
-  const open = run
-    ? {
-        role: 'button',
-        tabindex: 0,
-        title: `${project ? `${project.name} · ` : ''}${run.goal}\n누르면 이 의뢰를 봅니다`,
-        onclick: () => void select(run.runId),
-        onkeydown: (e: KeyboardEvent) => {
-          if (e.key !== 'Enter' && e.key !== ' ') return;
-          e.preventDefault();
-          void select(run.runId);
-        },
-        onmouseenter: () => hall.setHover(run.runId),
-        onmouseleave: () => hall.setHover(null),
-      }
-    : {};
-  const names = DUTIES.map((d) => skinOf(characterOf(d, row.party)).name).join(' · ');
-  if (!run && row.party > 0)
-    return h('div', { class: 'party-card idle', dataset: { party: String(row.party) } }, h('b', null, `파티 ${row.party + 1}`), h('span', null, names), h('span', { class: 'hint' }, '쉬는 중'));
+  const project = state.projects.find((p) => p.id === row.projectId);
+  const pick = () => void select(row.runId);
   return h(
     'div',
-    { class: `party-card${run ? ' busy' : ' idle-first'}`, dataset: { party: String(row.party), ...(run ? { run: run.runId } : {}) }, ...open },
-    h(
-      'div',
-      { class: 'party-head' },
-      h('b', null, `파티 ${row.party + 1}`),
-      run ? sceneBadge(run.scene) : h('span', { class: 'hint' }, '쉬는 중'),
-      run ? h('span', { class: 'party-goal' }, shortGoal(run.goal)) : null,
-    ),
+    {
+      class: 'party-card busy',
+      dataset: { run: row.runId },
+      role: 'button',
+      tabindex: 0,
+      title: `${project ? `${project.name} · ` : ''}${row.goal}\n누르면 이 의뢰를 봅니다`,
+      onclick: pick,
+      onkeydown: (e: KeyboardEvent) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        pick();
+      },
+      onmouseenter: () => hall.setHover(row.runId),
+      onmouseleave: () => hall.setHover(null),
+    },
+    h('div', { class: 'party-head' }, sceneBadge(row.scene), h('span', { class: 'party-goal' }, shortGoal(row.goal))),
     h(
       'div',
       { class: 'party-members' },
       DUTIES.map((duty) => {
-        const look = characterOf(duty, row.party);
+        const look = row.crew[duty];
         const skin = skinOf(look);
-        const m = run?.scene.members[duty];
+        const m = row.scene.members[duty];
         return h(
           'div',
-          { class: `party-member pose-${m?.pose ?? 'idle'}`, dataset: { duty, look }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}${m ? `\n${agentText(m.agent)}로 일함 · ${POSE_TEXT[m.pose]}` : ''}` },
-          h('div', { class: 'crew-avatar' }, boardSprite(look, m?.pose ?? 'idle').el),
+          { class: `party-member pose-${m.pose}`, dataset: { duty, look }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}\n${agentText(m.agent)}로 일함 · ${POSE_TEXT[m.pose]}` },
+          h('div', { class: 'crew-avatar' }, boardSprite(look, m.pose).el),
           h('b', null, skin.name),
-          m ? h('span', { class: 'agent-mark' }, agentText(m.agent)) : h('span', { class: 'hint' }, AGENT_DUTY_TEXT[duty]),
+          h('span', { class: 'agent-mark' }, agentText(m.agent)),
         );
       }),
     ),
   );
 }
 
+/** 직무별 명단: 일하거나 순서를 기다리는 의뢰가 골라 둔 길드원은 흐리게 (마우스를 올리면 그 의뢰) */
+function roster(busy: BusyMembers): HTMLElement {
+  return h(
+    'div',
+    { class: 'guild-roster' },
+    DUTIES.map((duty) =>
+      h(
+        'div',
+        { class: 'roster-row', dataset: { duty } },
+        h('span', { class: 'roster-duty' }, AGENT_DUTY_TEXT[duty]),
+        Array.from({ length: ROSTER }, (_, n) => {
+          const look = characterOf(duty, n);
+          const skin = skinOf(look);
+          const b = busy.get(look);
+          const doing = b ? (b.queued ? `순서를 기다리는 의뢰에 골라 둠: ${shortGoal(b.goal)}` : `일하는 중: ${shortGoal(b.goal)}`) : '쉬는 중';
+          return h(
+            'div',
+            { class: `roster-member${b ? ' busy' : ''}`, dataset: { look }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}\n${doing}` },
+            h('div', { class: 'roster-avatar' }, rosterSprite(look).el),
+            h('span', null, skin.name),
+          );
+        }),
+      ),
+    ),
+  );
+}
+
 /** 길드원 그림: 다시 그릴 때마다 새로 만들지 않고 같은 캔버스를 옮긴다. 길드원 판과 길드원 카드는 함께 보이지 않지만 칸이 달라 따로 둔다 */
 const crewSprites = new Map<string, CharacterSprite>();
-function sprite(key: string, look: string, pose: Pose): CharacterSprite {
+function sprite(key: string, look: string, pose: Pose, scale?: number): CharacterSprite {
   let sp = crewSprites.get(key);
   if (!sp) {
     const duty = dutyOfLook(look);
-    sp = new CharacterSprite(look, duty ? [duty] : [], 'crew-sprite');
+    sp = new CharacterSprite(look, duty ? [duty] : [], 'crew-sprite', scale);
     crewSprites.set(key, sp);
   }
   sp.set(pose);
@@ -686,6 +711,8 @@ function sprite(key: string, look: string, pose: Pose): CharacterSprite {
 }
 const crewSprite = (look: string, pose: Pose) => sprite(`crew|${look}`, look, pose);
 const boardSprite = (look: string, pose: Pose) => sprite(`board|${look}`, look, pose);
+// 명단은 작게 (1배)
+const rosterSprite = (look: string) => sprite(`roster|${look}`, look, 'idle', 1);
 
 function renderProgress(): void {
   const d = state.detail;
@@ -737,7 +764,7 @@ function renderCrew(): void {
     els.crew,
     h('h4', { class: 'crew-title' }, '길드원'),
     DUTIES.map((duty) => {
-      // 이 의뢰를 맡은 파티의 그 직무 길드원 (둘째 파티부터는 새 길드원). 호출은 그 직무의 것, 구독 사용량은 일하는 에이전트의 것
+      // 이 의뢰를 맡은 파티의 그 직무 길드원 (길드장이 고르거나 쉬는 길드원이 맡음). 호출은 그 직무의 것, 구독 사용량은 일하는 에이전트의 것
       const a = sc.members[duty];
       const look = memberOf(duty, d.run.id);
       const skin = skinOf(look);
@@ -846,6 +873,7 @@ async function select(runId: string | null): Promise<void> {
     const d = await api.call('runs.get', { runId });
     if (state.selected !== runId) return;
     if (loading === load) loading = null;
+    rememberCrew(d.run);
     state.detail = withLatestTryOut(d);
     logEvents = events;
     const r = d.run;

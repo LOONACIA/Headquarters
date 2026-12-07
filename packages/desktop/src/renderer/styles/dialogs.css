@@ -146,6 +146,74 @@
   height: 70px;
   overflow: hidden;
 }
+/* 새 의뢰 창의 파티 고르기: 직무마다 "자동"과 명단 넷 */
+.crew-pick summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+.crew-pick summary .hint {
+  font-weight: normal;
+}
+.crew-pick[open] summary {
+  margin-bottom: 6px;
+}
+.pick-row {
+  display: grid;
+  grid-template-columns: 64px repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.pick-duty {
+  align-self: center;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pick-chip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 2px 0 3px;
+  border: 2px solid var(--line);
+  background: #16101a;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.pick-chip > span:last-child {
+  font-family: var(--px);
+  color: var(--agent-color, var(--text));
+  white-space: nowrap;
+}
+.pick-chip.auto {
+  justify-content: center;
+}
+.pick-chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.pick-chip:has(input:checked) {
+  border-color: var(--gold);
+  background: #2e2436;
+}
+.pick-chip:has(input:focus-visible) {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+.pick-chip.busy {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.pick-avatar {
+  height: 34px;
+  overflow: hidden;
+}
+.pick-avatar .crew-sprite {
+  margin-top: -6px;
+}
 .crew-sprite {
   display: block;
   margin-top: -12px;

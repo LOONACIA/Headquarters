@@ -2,7 +2,7 @@
 // 길드원은 오리지널 캐릭터다. 회사 로고·마스코트나 기존 작품의 캐릭터를 흉내 내지 않는다 (ui-concept 3, 9절).
 // 길드원은 직무다(엘린은 늘 전략가). 어느 에이전트가 그 길드원의 손으로 일하는지는 거래처의 역할 배정과 사용 한도에 따라 바뀐다.
 import type { ArtifactKind } from '@hq/core';
-import { characterOf, dutyOfLook } from '../shared/crowd.js';
+import { characterOf, dutyOfLook, type CrewPick } from '../shared/crowd.js';
 import { agentText, AGENT_DUTY_TEXT, type Names } from '../shared/labels.js';
 import { dutyOf, type Duty, type DutyContext, type Pose } from '../shared/scene.js';
 import type { IconName } from './pixel/icons.js';
@@ -15,14 +15,14 @@ export interface CharacterSkin {
   color: string;
 }
 
-/** 파티 0: 직무마다 한 명 */
+/** 명단 첫 사람: 직무마다 한 명 (늘 홀에 있다) */
 export const CHARACTERS: Record<Duty, CharacterSkin> = {
   design: { name: '엘린', bio: '차분한 전략가. 지도를 펴 놓고 의뢰서를 꼼꼼히 쓴다.', color: CHARACTER_COLOR.design as string },
   implement: { name: '도른', bio: '말수 적은 대장장이. 망치 소리로 대답한다.', color: CHARACTER_COLOR.implement as string },
   verify: { name: '미라', bio: '깐깐한 감정사. 외눈 안경 너머로 하나하나 확인한다.', color: CHARACTER_COLOR.verify as string },
 };
 
-/** 둘째 파티부터의 길드원 (shared/crowd.ts). 이름표 색은 직무 색이다 */
+/** 명단 둘째부터의 길드원 (shared/crowd.ts). 이름표 색은 직무 색이다 */
 export const PARTY_MEMBERS: Record<string, CharacterSkin> = {
   'design#1': { name: '세나', bio: '말이 빠른 전략가. 지도 귀퉁이까지 메모로 채운다.', color: CHARACTER_COLOR.design as string },
   'design#2': { name: '오렌', bio: '젊은 전략가. 갈림길마다 두 길을 함께 그려 온다.', color: CHARACTER_COLOR.design as string },
@@ -37,22 +37,43 @@ export const PARTY_MEMBERS: Record<string, CharacterSkin> = {
 
 const FALLBACK: CharacterSkin = { name: '길드원', bio: '새로 들어온 길드원', color: '#8c8c99' };
 
-/** 그림·이름 키(직무, 또는 둘째 파티부터 "직무#파티")의 스킨 */
+/** 그림·이름 키(직무, 또는 명단 둘째부터 "직무#n")의 스킨 */
 export function skinOf(character: string): CharacterSkin {
   const known = (CHARACTERS as Record<string, CharacterSkin>)[character] ?? PARTY_MEMBERS[character];
   if (known) return known;
-  // 그림이 있는 파티보다 많은 의뢰가 동시에 돌 때: 직무 색의 견습생
+  // 한 직무를 명단보다 많은 의뢰가 함께 쓸 때: 직무 색의 견습생
   const duty = dutyOfLook(character);
   if (duty) return { name: '견습생', bio: `${CHARACTERS[duty].name}에게 일을 배우는 견습 ${AGENT_DUTY_TEXT[duty]}`, color: CHARACTERS[duty].color };
   return { ...FALLBACK, name: character };
 }
 
-/** 의뢰마다 맡은 파티 (본부 화면이 정한다). 모르는 의뢰는 파티 0 */
-export const PARTY = new Map<string, number>();
+/** 의뢰마다 맡은 파티: 의뢰 기록의 crew, 홀에 나온 의뢰는 본부 화면이 빈 직무까지 채운 것 */
+export const CREW = new Map<string, CrewPick>();
 
-/** 그 의뢰에서 이 직무를 맡은 길드원의 그림·이름 키 */
+/** 의뢰 기록의 파티를 기억한다. 본부 화면이 채운 직무는 덮어쓰지 않는다 */
+export function rememberCrew(run: { id: string; crew: CrewPick }): void {
+  if (!Object.keys(run.crew).length) return;
+  CREW.set(run.id, { ...run.crew, ...CREW.get(run.id) });
+}
+
+// 의뢰 기록에 파티를 남기기 전(2026-12-08)에는 화면 저장소에 파티 번호만 남겼다: 그 의뢰들의 이름을 맞추려고 읽기만 한다
+const LEGACY_PARTY = new Map<string, number>();
+try {
+  for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem('hq.parties') ?? '{}') as Record<string, number>)) if (Number.isInteger(v) && v > 0) LEGACY_PARTY.set(k, v);
+} catch {
+  // 망가진 기록은 버린다
+}
+
+/** 예전 파티 번호로 정한 파티 (없으면 빈 것) */
+export function legacyCrew(runId: string): CrewPick {
+  const p = LEGACY_PARTY.get(runId);
+  return p ? { design: characterOf('design', p), implement: characterOf('implement', p), verify: characterOf('verify', p) } : {};
+}
+
+/** 그 의뢰에서 이 직무를 맡은 길드원의 그림·이름 키 (모르면 엘린·도른·미라) */
 export function memberOf(duty: Duty, runId?: string | null): string {
-  return characterOf(duty, runId ? (PARTY.get(runId) ?? 0) : 0);
+  if (!runId) return duty;
+  return CREW.get(runId)?.[duty] ?? legacyCrew(runId)[duty] ?? duty;
 }
 
 /** 그 의뢰에서 이 직무를 맡은 길드원 이름 */

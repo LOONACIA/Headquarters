@@ -17,6 +17,7 @@ import {
   gateOf,
   inspectRepo,
   isTerminal,
+  parseCrew,
   prOutcome,
   readSpec,
   registerProject,
@@ -176,8 +177,8 @@ export class HqService {
         return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id) };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
-      'runs.create': ({ projectId, goal }) => {
-        const run = this.engine.createRun(projectId, goal);
+      'runs.create': ({ projectId, goal, crew }) => {
+        const run = this.engine.createRun(projectId, goal, parseCrew(crew));
         this.driver.ensure(run.id);
         return run;
       },
@@ -190,6 +191,8 @@ export class HqService {
         for (const run of runs) this.driver.ensure(run.id);
         return runs;
       },
+      // 본부 화면이 고르지 않은 직무를 쉬는 길드원으로 채울 때 (의뢰가 홀에 나올 때 한 번)
+      'runs.setCrew': ({ runId, crew }) => o.store.updateRun(this.#run(runId).id, { crew: parseCrew(crew) }),
       'runs.decide': async (p) => {
         const run = this.#run(p.runId);
         const d = p as Params<'runs.decide'> & Decision;

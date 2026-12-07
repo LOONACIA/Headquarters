@@ -225,7 +225,7 @@ export class HqView {
     this.#dyn.visitor!.textContent = text.length > 60 ? `${text.slice(0, 58)}…` : text;
   }
 
-  /** 의뢰 하나만 그린다 (본부 미리보기 페이지): 그 장면의 길드원 모두를 파티 0으로 */
+  /** 의뢰 하나만 그린다 (본부 미리보기 페이지): 엘린·도른·미라가 그 의뢰를 맡는다 */
   reset(scene: SceneState): void {
     this.cancelFlights();
     this.show(single(scene), scene, 0, false);
@@ -253,13 +253,13 @@ export class HqView {
     const keep = new Set<string>();
     for (const m of crowd.members) {
       keep.add(m.look);
-      this.#stage.place(m.look, m.look, m.duty, m.room, m.index, m.pose, animate, now, m.party > 0 && !wasHidden.has(m.look));
+      this.#stage.place(m.look, m.look, m.duty, m.room, m.index, m.pose, animate, now, m.rank > 0 && !wasHidden.has(m.look));
       this.#stage.setDim(m.look, m.dim);
       this.#agentEl(m);
     }
     for (const id of this.#stage.ids()) {
       if (keep.has(id)) continue;
-      // 둘째 파티부터의 길드원은 정문으로 나간다 (겹층은 무대에서 사라질 때 지운다)
+      // 엘린·도른·미라가 아닌 길드원은 의뢰가 끝나면 정문으로 나간다 (겹층은 무대에서 사라질 때 지운다)
       if (animate && !hidden.has(id)) this.#stage.leave(id, now);
       else this.#stage.remove(id);
     }
@@ -519,11 +519,11 @@ export class HqView {
   }
 }
 
-/** 의뢰 하나의 장면을 무리로 (미리보기 페이지): 길드원 모두를 그 의뢰의 파티 0으로 */
+/** 의뢰 하나의 장면을 무리로 (미리보기 페이지): 엘린·도른·미라가 그 의뢰를 맡는다 */
 function single(scene: SceneState): Crowd {
   const runId = scene.runId ?? 'preview';
   const members = scene.members;
   const joined = { ...scene, members: { design: { ...members.design, joined: true }, implement: { ...members.implement, joined: true }, verify: { ...members.verify, joined: true } } };
-  return layoutCrowd([{ runId, projectId: '', createdAt: '', scene: joined }], new Map([[runId, 0]]), null);
+  return layoutCrowd([{ runId, projectId: '', createdAt: '', scene: joined }], new Map(), null);
 }
 

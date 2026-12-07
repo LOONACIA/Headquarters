@@ -2,8 +2,12 @@
 import type { Project, Run } from '@hq/core';
 import { api } from '../api.js';
 import { errorText, h, replace } from '../dom.js';
-import { icon } from '../pixel/view.js';
-import { agentText } from '../../shared/labels.js';
+import { CharacterSprite, icon } from '../pixel/view.js';
+import { characterOf, ROSTER, type CrewPick } from '../../shared/crowd.js';
+import { DUTIES, type Duty } from '../../shared/scene.js';
+import type { BusyMembers } from '../hall.js';
+import { skinOf } from '../skin.js';
+import { AGENT_DUTY_TEXT, agentText } from '../../shared/labels.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { type Toast, modal } from './modal.js';
 
@@ -18,8 +22,57 @@ function readDraft(): { projectId: string; goal: string } | null {
   }
 }
 
-/** 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal: 처음 채울 내용 (다시 붙이기) */
-export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string } = {}): void {
+/**
+ * 새 의뢰 창의 파티 고르기: 직무마다 "자동" 또는 명단의 길드원 하나. 일하거나 순서를 기다리는 의뢰가 골라 둔 길드원은 고를 수 없다.
+ * 고르지 않은 직무는 의뢰가 홀에 나올 때 쉬는 길드원이 명단 앞 순서대로 맡는다 (renderer/hall.ts)
+ */
+function crewPicker(busy: BusyMembers): { el: HTMLDetailsElement; picks: () => CrewPick } {
+  const picks: CrewPick = {};
+  const chosen = h('span', { class: 'hint' });
+  const show = () =>
+    replace(chosen, Object.keys(picks).length ? DUTIES.map((d) => (picks[d] ? skinOf(picks[d]).name : '자동')).join(' · ') : '자동: 쉬는 길드원이 명단 앞 순서대로');
+  show();
+  const chip = (duty: Duty, look: string | null) => {
+    const b = look ? busy.get(look) : undefined;
+    const skin = look ? skinOf(look) : null;
+    const input = h('input', { type: 'radio', name: `crew-${duty}`, value: look ?? '', checked: !look, disabled: !!b }) as HTMLInputElement;
+    input.onchange = () => {
+      if (look) picks[duty] = look;
+      else delete picks[duty];
+      show();
+    };
+    const title = skin ? `${skin.name}: ${skin.bio}${b ? `\n${b.queued ? '순서를 기다리는 의뢰에 골라 둠' : '일하는 중'}: ${goalHeadline(b.goal)}` : ''}` : '쉬는 길드원 중 명단 앞 사람';
+    return h(
+      'label',
+      { class: `pick-chip${b ? ' busy' : ''}${look ? '' : ' auto'}`, dataset: look ? { look } : {}, title, ...(skin ? { style: `--agent-color:${skin.color}` } : {}) },
+      input,
+      look ? h('span', { class: 'pick-avatar' }, new CharacterSprite(look, [duty], 'crew-sprite', 1).el) : null,
+      h('span', null, skin ? skin.name : '자동'),
+    );
+  };
+  const el = h(
+    'details',
+    { class: 'crew-pick' },
+    h('summary', null, h('span', null, '파티 '), chosen),
+    DUTIES.map((duty) =>
+      h(
+        'div',
+        { class: 'pick-row', dataset: { duty } },
+        h('span', { class: 'pick-duty' }, AGENT_DUTY_TEXT[duty]),
+        chip(duty, null),
+        Array.from({ length: ROSTER }, (_, n) => chip(duty, characterOf(duty, n))),
+      ),
+    ),
+    h('small', { class: 'hint' }, '누가 맡든 일은 거래처 설정의 역할 배정대로 에이전트가 합니다. 흐린 길드원은 다른 의뢰를 맡고 있습니다.'),
+  ) as HTMLDetailsElement;
+  return { el, picks: () => ({ ...picks }) };
+}
+
+/**
+ * 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal: 처음 채울 내용 (다시 붙이기).
+ * o.busy: 지금 고를 수 없는 길드원 (있으면 파티를 고르는 칸을 보인다)
+ */
+export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string; busy?: () => BusyMembers } = {}): void {
   if (!projects.length) {
     toast('warn', '먼저 거래처(대상 저장소)를 등록하세요');
     return;
@@ -49,6 +102,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       )
     : null;
   const many = h('div', { class: 'many-goals' });
+  const crew = o.busy ? crewPicker(o.busy()) : null;
   const info = h('p', { class: 'hint' });
   const showRoles = () => {
     const p = projects.find((x) => x.id === select.value);
@@ -68,11 +122,13 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       many,
       list.length > 1
         ? [
-            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로 접수해 함께 진행합니다. 앞 의뢰의 결과가 필요한 의뢰는 앞 의뢰가 머지된 뒤에 붙이세요.`),
+            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로 접수해 함께 진행합니다. 앞 의뢰의 결과가 필요한 의뢰는 앞 의뢰가 머지된 뒤에 붙이세요. 파티는 쉬는 길드원이 명단 앞 순서대로 맡습니다.`),
             h('ol', { class: 'goal-list' }, list.map((g) => h('li', null, goalHeadline(g)))),
           ]
         : h('p', { class: 'hint' }, '여러 의뢰를 한 번에 붙이려면 의뢰 사이에 --- 만 있는 줄을 넣으세요. Ctrl+Enter로 바로 붙입니다.'),
     );
+    // 여러 건을 붙일 때는 파티를 고르지 않는다 (한 길드원은 한 의뢰만)
+    if (crew) crew.el.hidden = list.length > 1;
   };
   goal.oninput = () => (showMany(), saveDraft());
   // 글을 다 쓰고 손을 떼지 않고 붙이기 (Enter만으로는 줄바꿈)
@@ -84,7 +140,11 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   };
   showMany();
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
-  const dlg = modal('새 의뢰', h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal), restored, many), h('div', { class: 'buttons' }, submit, close));
+  const dlg = modal(
+    '새 의뢰',
+    h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal), restored, many, crew?.el ?? null),
+    h('div', { class: 'buttons' }, submit, close),
+  );
   close.onclick = () => dlg.close();
   submit.onclick = async () => {
     const list = goals();
@@ -94,7 +154,11 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     }
     submit.disabled = true;
     try {
-      const runs = list.length === 1 ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string })] : await api.call('runs.createMany', { projectId: select.value, goals: list });
+      const picked = crew?.picks() ?? {};
+      const runs =
+        list.length === 1
+          ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string, ...(Object.keys(picked).length ? { crew: picked } : {}) })]
+          : await api.call('runs.createMany', { projectId: select.value, goals: list });
       const first = runs[0] as Run;
       if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
       dlg.close();

@@ -73,6 +73,7 @@ queued → designing → awaiting_design_approval → implementing → checking
 - `design_returns`: 설계로 되돌아간 횟수. 최대 1회.
 - `verify_round`: 검증 회차. `report-<N>.json`의 N이며, blocked 재검증도 한 회차로 센다.
 - `step`, `step_count`, `steps_json`: 단계로 나눈 의뢰(3.3절)의 지금 단계, 단계 수, 단계마다의 시작 커밋과 합격 회차. 나누지 않은 의뢰는 1, 1, `[]`이다.
+- `crew_json`: 의뢰를 맡은 길드원(직무마다 길드원 키, 예 `{"design":"design#1"}`). 화면이 쓰는 꾸밈 값이라 엔진은 읽지 않는다. 길드장이 새 의뢰에서 고르거나(`runs.create`의 `crew`), 의뢰가 홀에 나올 때 화면이 쉬는 길드원으로 채운다(`runs.setCrew`, ui-concept 3절).
 - 중단, 사용 한도, 인프라 오류(개발 서버가 뜨지 않음 등)는 어떤 횟수도 차감하지 않는다. 인프라 오류는 같은 단계를 1회 자동으로 다시 하고, 또 실패하면 사람에게 넘긴다.
 
 ### 3.2 라우팅 규칙

@@ -1,13 +1,14 @@
 // 본부 홀: 진행 중인 모든 의뢰(모든 거래처)의 장면을 들고 길드원 무리를 그린다 (shared/crowd.ts).
-// 의뢰마다 파티를 정해 기억하고(localStorage, 끝난 의뢰도 기록에서 이름을 맞추게), 무엇을 또렷하게 그릴지 고른다:
-// 마우스를 올린 의뢰 > 고른 의뢰 > 거래처 필터. 홀에 없는(끝난, 차례를 기다리는) 의뢰는 고르거나 올려도 흐리게 하지 않는다.
+// 의뢰가 홀에 나오면 길드장이 고르지 않은 직무를 쉬는 길드원으로 채워 의뢰 기록에 남기고(runs.setCrew, 의뢰 도중에 바뀌지 않게),
+// 무엇을 또렷하게 그릴지 고른다: 마우스를 올린 의뢰 > 고른 의뢰 > 거래처 필터.
+// 홀에 없는(끝난, 차례를 기다리는) 의뢰는 고르거나 올려도 흐리게 하지 않는다.
 import type { RunStatus, StoredEvent } from '@hq/core';
 import type { RunSummary } from '@hq/service/protocol';
-import { assignParties, layoutCrowd, type Focus } from '../shared/crowd.js';
-import { buildScene, initialScene, reduceScene, type Handoff, type SceneState } from '../shared/scene.js';
+import { assignCrews, layoutCrowd, type Crew, type CrewPick, type Focus } from '../shared/crowd.js';
+import { buildScene, DUTIES, initialScene, reduceScene, type Handoff, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import type { HqView } from './hq-view.js';
-import { PARTY } from './skin.js';
+import { CREW, legacyCrew } from './skin.js';
 
 /** 홀에 나와 있는 의뢰의 상태. 접수만 하고 차례를 기다리는 의뢰와 끝난 의뢰는 빠진다 (끝나면 잠깐 주점에서 축하한다) */
 export const STAGE_STATUSES: readonly RunStatus[] = [
@@ -26,13 +27,13 @@ const ON_STAGE = new Set<RunStatus>(STAGE_STATUSES);
 const CELEBRATE_MS = 60_000;
 /** 게시판 카드나 길드원에 마우스를 올리고 이만큼 머물러야 그 의뢰를 또렷하게 (훑을 때 깜빡이지 않게) */
 const HOVER_MS = 140;
-const PARTY_KEY = 'hq.parties';
-const KEEP_PARTIES = 300;
 
 interface Entry {
   projectId: string;
   createdAt: string;
   goal: string;
+  /** 의뢰 기록에 남은 파티 (채우기 전에는 길드장이 고른 직무만) */
+  crew: CrewPick;
   /** 기록을 불러오는 동안은 null (그동안 온 이벤트는 early에) */
   scene: SceneState | null;
   early: StoredEvent[];
@@ -49,21 +50,24 @@ export interface HallContext {
   waiting: number;
 }
 
-/** 첫 화면 길드원 판의 한 줄: 파티와 그 파티가 맡은 의뢰 (없으면 쉬는 중) */
+/** 첫 화면 길드원 판의 파티 하나: 홀에 나온 의뢰와 그 파티 */
 export interface PartyRow {
-  party: number;
-  run: { runId: string; projectId: string; goal: string; scene: SceneState } | null;
+  runId: string;
+  projectId: string;
+  goal: string;
+  scene: SceneState;
+  crew: Crew;
 }
 
-// 지난번에 정한 파티 (앱을 다시 열어도 의뢰 도중에 길드원이 바뀌지 않게)
-try {
-  for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(PARTY_KEY) ?? '{}') as Record<string, number>)) if (Number.isInteger(v) && v >= 0) PARTY.set(k, v);
-} catch {
-  // 망가진 기록은 버린다
-}
+/** 일하거나 의뢰를 기다리는 길드원: 그 의뢰. queued면 순서를 기다리는 의뢰가 골라 둔 길드원 */
+export type BusyMembers = ReadonlyMap<string, { runId: string; goal: string; queued: boolean }>;
 
 export class Hall {
   readonly #runs = new Map<string, Entry>();
+  /** 순서를 기다리는 의뢰 (홀에 나오기 전). 길드장이 고른 길드원은 다른 의뢰가 채워 가지 않게 잡아 둔다 */
+  #queued = new Map<string, { goal: string; crew: CrewPick }>();
+  /** 홀에 나온 의뢰마다 파티 */
+  #crews = new Map<string, Crew>();
   readonly #view: HqView;
   readonly #ctx: () => HallContext;
   #hover: string | null = null;
@@ -83,7 +87,7 @@ export class Hall {
 
   /** 홀에 나와 있는 의뢰를 백엔드에서 다시 읽는다 */
   async refresh(): Promise<void> {
-    const list = await api.call('runs.list', { statuses: [...STAGE_STATUSES], limit: 100 });
+    const [list] = await Promise.all([api.call('runs.list', { statuses: [...STAGE_STATUSES], limit: 100 }), this.#loadQueued()]);
     const ids = new Set(list.map((s) => s.run.id));
     for (const s of list) if (!this.#runs.has(s.run.id)) this.#add(s);
     for (const [id, e] of this.#runs) if (!ids.has(id) && !e.leaveTimer) this.#runs.delete(id);
@@ -92,9 +96,17 @@ export class Hall {
     this.render();
   }
 
+  /** 순서를 기다리는 의뢰를 다시 읽는다 (새 의뢰를 붙이거나 홀에 나올 때) */
+  async #loadQueued(): Promise<void> {
+    const list = await api.call('runs.list', { statuses: ['queued'], limit: 200 });
+    this.#queued = new Map(list.map((s) => [s.run.id, { goal: s.run.goal, crew: s.run.crew }]));
+  }
+
   #add(s: RunSummary): void {
     const r = s.run;
-    const e: Entry = { projectId: r.projectId, createdAt: r.createdAt, goal: r.goal, scene: null, early: [] };
+    this.#queued.delete(r.id);
+    const crew = Object.keys(r.crew).length ? r.crew : legacyCrew(r.id);
+    const e: Entry = { projectId: r.projectId, createdAt: r.createdAt, goal: r.goal, crew, scene: null, early: [] };
     this.#runs.set(r.id, e);
     void api.call('runs.events', { runId: r.id }).then(
       (events) => {
@@ -119,6 +131,11 @@ export class Hall {
     }
     if (se.event.type === 'run.status') {
       const status = se.event.status;
+      if (status === 'queued' && !e)
+        void this.#loadQueued().then(
+          () => this.render(),
+          () => {},
+        );
       if (ON_STAGE.has(status) && !e) {
         if (summary) {
           this.#add({ ...summary, run: { ...summary.run, status } });
@@ -129,6 +146,7 @@ export class Hall {
         clearTimeout(e.leaveTimer);
         e.leaveTimer = setTimeout(() => this.#remove(se.runId), CELEBRATE_MS);
       } else if (e && !ON_STAGE.has(status)) this.#remove(se.runId);
+      else if (!e && !ON_STAGE.has(status) && status !== 'queued' && this.#queued.delete(se.runId)) this.render();
     }
     if (e || se.event.type === 'run.status') this.render();
   }
@@ -142,34 +160,42 @@ export class Hall {
     this.render();
   }
 
-  /** 파티를 정하고 기억한다 */
+  /** 파티를 정하고, 새로 채운 직무는 의뢰 기록에 남긴다 */
   #assign(): void {
-    const next = assignParties(
-      PARTY,
-      [...this.#runs].map(([runId, e]) => ({ runId, createdAt: e.createdAt })),
+    const reserved = new Set([...this.#queued.values()].flatMap((q) => Object.values(q.crew)));
+    this.#crews = assignCrews(
+      [...this.#runs].map(([runId, e]) => ({ runId, createdAt: e.createdAt, crew: e.crew })),
+      reserved,
     );
-    for (const [id, p] of next) {
-      PARTY.delete(id);
-      PARTY.set(id, p);
+    for (const [runId, crew] of this.#crews) {
+      CREW.set(runId, crew);
+      const e = this.#runs.get(runId);
+      if (!e || DUTIES.every((d) => e.crew[d] === crew[d])) continue;
+      e.crew = crew;
+      void api.call('runs.setCrew', { runId, crew }).catch(() => {}); // 못 남기면 다음에 홀을 다시 읽을 때 같은 규칙으로 다시 채운다
     }
-    while (PARTY.size > KEEP_PARTIES) PARTY.delete(PARTY.keys().next().value!);
-    localStorage.setItem(PARTY_KEY, JSON.stringify(Object.fromEntries(PARTY)));
   }
 
-  /**
-   * 파티마다 맡은 의뢰 (그림이 있는 파티는 모두, 쉬는 파티 포함). others: 그림이 있는 파티보다 많아 견습생이 맡은 의뢰 수.
-   * 장면을 아직 읽지 않은 의뢰는 빠진다
-   */
-  parties(slots: number): { rows: PartyRow[]; others: number } {
-    const rows: PartyRow[] = Array.from({ length: slots }, (_, party) => ({ party, run: null }));
-    let others = 0;
-    for (const [runId, e] of this.#runs) {
-      if (!e.scene) continue;
-      const party = PARTY.get(runId) ?? 0;
-      if (party < slots) rows[party]!.run = { runId, projectId: e.projectId, goal: e.goal, scene: e.scene };
-      else others++;
+  /** 홀에 나온 의뢰의 파티 (접수 순서, 장면을 아직 읽지 않은 의뢰는 빠짐) */
+  parties(): PartyRow[] {
+    return [...this.#runs]
+      .flatMap(([runId, e]) => {
+        const crew = this.#crews.get(runId);
+        return e.scene && crew ? [{ runId, projectId: e.projectId, goal: e.goal, scene: e.scene, crew, createdAt: e.createdAt }] : [];
+      })
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.runId.localeCompare(b.runId))
+      .map(({ createdAt: _, ...row }) => row);
+  }
+
+  /** 지금 고를 수 없는 길드원: 홀에 나온 의뢰의 파티와 순서를 기다리는 의뢰가 골라 둔 길드원 */
+  busy(): BusyMembers {
+    const out = new Map<string, { runId: string; goal: string; queued: boolean }>();
+    for (const [runId, crew] of this.#crews) {
+      const e = this.#runs.get(runId);
+      if (e) for (const m of Object.values(crew)) out.set(m, { runId, goal: e.goal, queued: false });
     }
-    return { rows, others };
+    for (const [runId, q] of this.#queued) for (const m of Object.values(q.crew)) if (!out.has(m)) out.set(m, { runId, goal: q.goal, queued: true });
+    return out;
   }
 
   /** 홀에 나와 있는 의뢰인지 */
@@ -209,7 +235,7 @@ export class Hall {
     const run = hover ?? on(c.selected);
     const focus: Focus = run ? { runId: run } : c.filter ? { projectId: c.filter } : null;
     const runs = [...this.#runs].flatMap(([runId, e]) => (e.scene ? [{ runId, projectId: e.projectId, createdAt: e.createdAt, scene: e.scene }] : []));
-    const crowd = layoutCrowd(runs, PARTY, focus);
+    const crowd = layoutCrowd(runs, this.#crews, focus);
     // 소품: 마우스를 올린 의뢰, 없으면 고른 의뢰
     const props = hover ? this.#runs.get(hover)!.scene : c.selectedScene;
     this.#view.show(crowd, props, c.waiting, this.#settled);

@@ -300,7 +300,7 @@ try {
   await shot(page, 'final-drift');
 
   // 같은 파일을 main에서 다르게 고침 → 머지를 누르면 기본 브랜치를 합치다 충돌 → 대장장이가 두 쪽을 살려 해결 → 시험·감정 → 최종 결재로 돌아옴.
-  // 대장장이 이름은 그 의뢰를 맡은 파티의 것이다 (다른 의뢰와 함께 돌면 도른 대신 둘째 파티의 대장장이). 오른쪽 길드원 카드에서 읽는다
+  // 대장장이 이름은 그 의뢰를 맡은 파티의 것이다 (다른 의뢰와 함께 돌면 도른 대신 쉬는 대장장이). 오른쪽 길드원 카드에서 읽는다
   writeFileSync(path.join(t.repo, 'hq-fake.md'), '# 가짜 구현\n\n사용자가 main에서 고친 줄\n');
   gitRaw(t.repo, ['commit', '-q', '-am', '사용자가 같은 파일을 고침']);
   await page.click('.run-card:has-text("hq-fake.md를 만들어")');
