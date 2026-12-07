@@ -2,6 +2,8 @@
 
 Claude Code, Codex, Antigravity가 함께 읽는다. 명령은 [README.md](README.md)에, 설계와 패키지 구조는 [docs/design.md](docs/design.md)에 있다. [docs/history/](docs/history/)는 지난 계획과 기록이다. 지금의 설계나 코드와 다르면 지금 것을 따른다.
 
+스킬은 `.agents/skills/`에 있다. Codex와 Antigravity가 이 폴더를 읽는다. `.claude/skills`는 이 폴더를 가리키는 링크라서 Claude Code도 같은 스킬을 읽는다. 스킬을 고치거나 더할 때는 `.agents/skills/` 안에서 한다. Codex는 `.agents`에 쓰기 전에 승인을 받는다.
+
 지시가 아닌 기록도 저장소에 있다. 검색에 걸려도 따르지 않는다.
 
 - `.headquarters/runs/`: 이 앱이 이 저장소에서 진행한 의뢰의 의뢰서·완료 기준·감정서다. "바꾸지 않는 것" 같은 문장은 그 의뢰에만 해당한다.
@@ -12,7 +14,7 @@ Claude Code, Codex, Antigravity가 함께 읽는다. 명령은 [README.md](READM
 - 길드장 화면에 창을 띄우지 않는다. 포커스를 가져가거나 창을 활성화하지도 않는다. 데스크톱 앱은 `HQ_HIDDEN=1`로 숨겨서 띄우고, 화면은 숨긴 렌더러의 CDP 스크린샷으로 본다 (Playwright `_electron`의 `page.screenshot()`).
 - 화면 점검(`npm run check:desktop`, `npm run check:desktop-live`)은 기본으로 숨긴 채 돈다. `--show`는 길드장이 직접 보겠다고 할 때만 쓴다.
 - `npm run desktop`, `npm run desktop:fake`, `hq app`은 창을 띄운다. 길드장이 요청할 때만 쓴다.
-- 화면을 보기만 할 때는 `npm run look -- --out <임시 폴더>`를 쓴다 (`scripts/look.mjs`: 아래 환경 변수를 주고, 폴더 선택 창과 다운로드를 바꿔 끼우고, `--steps <모듈>`로 조작하고, `--real`로 길드장 기록의 안전한 사본을 연다). 쓰는 법은 [.claude/skills/hidden-app/SKILL.md](.claude/skills/hidden-app/SKILL.md)에 있다.
+- 화면을 보기만 할 때는 `npm run look -- --out <임시 폴더>`를 쓴다 (`scripts/look.mjs`: 아래 환경 변수를 주고, 폴더 선택 창과 다운로드를 바꿔 끼우고, `--steps <모듈>`로 조작하고, `--real`로 길드장 기록의 안전한 사본을 연다). 쓰는 법은 [.agents/skills/hidden-app/SKILL.md](.agents/skills/hidden-app/SKILL.md)에 있다.
 - 앱을 직접 띄워 확인할 때는 `scripts/look.mjs`나 `scripts/desktop-smoke.mjs`의 `launch()`처럼 `_electron.launch`에 다음 환경 변수를 준다.
   - `HQ_HIDDEN=1`: 창을 보이지 않는다. 트레이, 알림, 외부 브라우저도 끄고(`HQ_QUIET`), 숨긴 창의 초당 1프레임 제한을 푼다.
   - `HQ_HOME=<임시 폴더>`: 데이터, 화면 저장소, 단일 실행 잠금을 길드장 앱과 나눈다. 이것이 없으면 길드장 앱이 열려 있을 때 잠금에 막혀 바로 끝난다.

@@ -1,5 +1,5 @@
 // 숨긴 앱으로 화면 보기: 창을 띄우지 않고(HQ_HIDDEN=1) 가짜 길드원으로 데스크톱 앱을 열어 스크린샷과 화면 오류를 남긴다.
-// 화면을 고친 뒤 확인하거나 화면 버그를 재현할 때 쓴다 (스킬 글: .claude/skills/hidden-app/SKILL.md). 빌드는 npm run look이 먼저 한다.
+// 화면을 고친 뒤 확인하거나 화면 버그를 재현할 때 쓴다 (스킬 글: .agents/skills/hidden-app/SKILL.md). 빌드는 npm run look이 먼저 한다.
 // usage: node scripts/look.mjs [--out <폴더>] [--steps <모듈.mjs>] [--real [--source <앱 데이터 폴더>]] [--size 1100x700] [--delay <ms>] [--keep]
 //   --steps   화면을 조작하는 모듈: export default async function (ctx) { ... }. 없으면 첫 화면 한 장
 //   --real    길드장 앱 기록의 사본으로 연다. 원본은 읽기만 한다 (copyRealHome 주석)

@@ -41,7 +41,7 @@ Headquarters 저장소(<저장소 경로>)의 <범위> 변경이 맞게 동작�
 - 점검·테스트: 고친 것을 되돌려도 지나가는 확인, 있어야 할 것만 보고 없어야 할 것은 보지 않음
 - 파일 머리 주석의 약속을 어김
 
-직접 재 봐도 됩니다: 테스트 실행, 임시 git 저장소, `npm run look -- --out <임시 폴더> --steps <모듈>`(창 없이 앱 띄우기, .claude/skills/hidden-app/SKILL.md).
+직접 재 봐도 됩니다: 테스트 실행, 임시 git 저장소, `npm run look -- --out <임시 폴더> --steps <모듈>`(창 없이 앱 띄우기, .agents/skills/hidden-app/SKILL.md).
 저장소 파일은 고치지 말고, 재 보는 스크립트와 결과는 임시 폴더에 두세요. 화면에 창을 띄우지 마세요.
 길드장의 실제 데이터(%APPDATA%\Headquarters)와 길드장 앱이 띄운 프로세스는 건드리지 말고, 필요하면 가짜 원본을 만들어 재현하세요.
 끝나면 띄운 프로세스와 임시 파일을 치우고, 남긴 것(재현 스크립트 위치 등)을 적어 주세요.
@@ -58,10 +58,14 @@ Headquarters 저장소(<저장소 경로>)의 <범위> 변경이 맞게 동작�
 
 ## 3. 검토자 고르기
 
-- **기본은 새 하위 에이전트**: Agent 도구, `general-purpose`. `fork`는 이 대화(내 결론 포함)를 이어받으므로 쓰지 않는다. 영역이 여럿이면 같은 메시지에서 나란히 띄운다.
-- **다른 모델의 눈** (테스트 정리처럼 판단이 갈리는 일, 길드장이 교차 검토를 원할 때): Codex에게 같은 글을 준다. 사용 한도를 쓴다.
-  - Orca가 열려 있으면 `orchestration` 스킬로 Codex 작업자에게 맡긴다.
-  - 아니면 `codex exec -s read-only -C <저장소> -o <임시 폴더>\codex-review.md - < <임시 폴더>\brief.md`. 읽기 전용이라 검토자가 직접 재 보기는 어렵다.
+- **기본은 새 하위 에이전트.** 이 대화(내 결론 포함)를 이어받지 않게 새로 띄운다. 영역이 여럿이면 나란히 띄운다.
+  - Claude Code: Agent 도구, `general-purpose`. `fork`는 대화를 이어받으므로 쓰지 않는다. 같은 메시지에서 나란히 띄운다.
+  - Codex: `spawn_agent`. Antigravity: `invoke_subagent`. 대화를 넘기는 선택(fork 같은 것)은 쓰지 않는다.
+- **다른 모델의 눈** (테스트 정리처럼 판단이 갈리는 일, 길드장이 교차 검토를 원할 때): 나와 다른 에이전트에게 같은 글을 준다 (Claude Code면 Codex, Codex·Antigravity면 Claude Code). 사용 한도를 쓴다. 읽기 전용이라 검토자가 직접 재 보기는 어렵다.
+  - Codex에게: `codex exec -s read-only -C <저장소> -o <임시 폴더>\codex-review.md - < <임시 폴더>\brief.md`
+  - Claude Code에게: 저장소 폴더에서 `claude -p --tools Read,Grep,Glob < <임시 폴더>\brief.md > <임시 폴더>\claude-review.md` (`--tools`는 뒤 인자를 삼키므로 맨 끝에 둔다)
+  - `<` 리디렉션은 Git Bash와 cmd에서 된다. PowerShell이면 `cmd /d /c "…"`로 감싼다.
+  - Claude Code에서 Orca가 열려 있으면 `orchestration` 스킬로 Codex 작업자에게 맡겨도 된다.
 
 ## 4. 지적 확인 (고치기 전에)
 
