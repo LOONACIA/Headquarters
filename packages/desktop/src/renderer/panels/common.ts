@@ -1,5 +1,5 @@
 // 의뢰 상세의 칸들이 함께 쓰는 것: 화면 쪽 일(PanelCtx), 결재하는 동안 버튼 잠그기, 상태 배지.
-import { STATUS_TEXT, statusTone } from '../../shared/labels.js';
+import { runLook } from '../../shared/labels.js';
 import type { Decision, RunDetail } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { errorText, h } from '../dom.js';
@@ -56,6 +56,8 @@ export async function decide(ctx: PanelCtx, runId: string, d: Decision) {
   return r;
 }
 
-export function statusBadge(status: RunDetail['run']['status']): HTMLElement {
-  return h('span', { class: `badge tone-${statusTone(status)}` }, STATUS_TEXT[status]);
+/** 상태 배지. PR로 납품한 완료 실행은 PR 결과(검수 중, 돌려보냄 등)로 */
+export function statusBadge(r: RunDetail['run']): HTMLElement {
+  const look = runLook(r);
+  return h('span', { class: `badge tone-${look.tone}`, title: look.hint ?? null }, look.text);
 }

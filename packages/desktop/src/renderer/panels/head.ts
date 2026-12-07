@@ -1,6 +1,6 @@
 // 의뢰 상세의 머리: 상태 칩, 제목, 사유, 회차, 철회·이어 가기·다시 붙이기.
 import type { PrState, Project } from '@hq/core';
-import { PR_STATE_TEXT, decisionText, josa, statusTone } from '../../shared/labels.js';
+import { PR_STATE_TEXT, decisionText, josa, runLook } from '../../shared/labels.js';
 import type { RunDetail, RunSummary } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { ask } from '../dialogs.js';
@@ -28,7 +28,10 @@ function decidedText(d: NonNullable<RunSummary['decided']>): string {
 export function detailHead(d: RunDetail, project: Project | undefined, ctx: PanelCtx): HTMLElement {
   const r = d.run;
   const terminal = isTerminalStatus(r.status);
-  const chips: Child[] = [statusBadge(r.status)];
+  const chips: Child[] = [statusBadge(r)];
+  // PR로 납품한 의뢰의 "PR을 만들었습니다"는 받아들여질 때까지 중립 색 (돌려보냄의 붉은색은 배지에만)
+  const look = runLook(r);
+  const reasonTone = look.outcome && look.outcome !== 'accepted' ? 'review' : look.tone;
   if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
   // 단계로 나눈 의뢰 (설계 3.3절): 진행 중이면 지금 단계, 끝났으면 단계 수
   if (r.stepCount > 1) chips.push(h('span', { class: 'chip step', title: '의뢰를 단계로 나눠 단계마다 구현·감정합니다' }, terminal ? `${r.stepCount}단계` : `단계 ${r.step}/${r.stepCount}`));
@@ -61,7 +64,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
     // 길드장 호출의 사유는 결재 패널이 쉬운 말로 풀고 원문은 접어 둔다
-    r.statusReason && !d.decided && d.gate !== 'escalation' ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
+    r.statusReason && !d.decided && d.gate !== 'escalation' ? h('p', { class: `reason tone-${reasonTone}` }, r.statusReason) : null,
     d.decided ? h('p', { class: 'reason tone-decided' }, decidedText(d.decided)) : null,
     prLine(r, ctx),
     h(

@@ -155,7 +155,13 @@ export class HqView {
 
     // 주점: 의뢰 완료 축하, 납품 요청서
     this.#dyn.done = this.#mark(
-      h('div', { class: 'done-banner' }, h('div', { class: 'done-title' }, icon('celebrating'), h('span', null, '의뢰 완료'), icon('celebrating')), (this.#dyn.pr = h('div', { class: 'pr-badge' }, icon('report'), h('span', null, '납품 요청서(PR)')))),
+      h(
+        'div',
+        { class: 'done-banner' },
+        h('div', { class: 'done-title' }, icon('celebrating'), h('span', null, '의뢰 완료'), icon('celebrating')),
+        h('div', { class: 'returned-title' }, icon('warn'), h('span', null, '돌려보냄')),
+        (this.#dyn.pr = h('div', { class: 'pr-badge' }, icon('report'), (this.#dyn.prText = h('span', null, '납품 요청서(PR)')))),
+      ),
       MARKS.celebrate,
     );
 
@@ -369,10 +375,16 @@ export class HqView {
     if (d.e2e) replace(d.e2e, sc.e2e.map((t) => h('span', { class: `pin ${t.pass ? 'pass' : 'fail'}`, title: `E2E ${t.id}: ${t.pass ? '통과' : '실패'}` }, t.id)));
     d.checking?.classList.toggle('show', sc.status === 'checking');
     const done = sc.status === 'done';
-    this.#rooms.get('vault')?.classList.toggle('celebrate', done);
-    d.done?.classList.toggle('show', done || sc.prUrl !== null);
-    d.done?.classList.toggle('finished', done);
-    d.pr?.classList.toggle('show', sc.prUrl !== null);
+    // PR로 납품했으면 의뢰인이 머지해야 의뢰 완료 (그 전에는 납품 요청서만, 닫으면 돌려보냄)
+    const pr = sc.prUrl !== null;
+    const accepted = done && (!pr || sc.prState === 'merged');
+    const returned = done && pr && sc.prState === 'closed';
+    this.#rooms.get('vault')?.classList.toggle('celebrate', accepted);
+    d.done?.classList.toggle('show', done || pr);
+    d.done?.classList.toggle('finished', accepted);
+    d.done?.classList.toggle('returned', returned);
+    d.pr?.classList.toggle('show', pr);
+    if (d.prText) d.prText.textContent = `납품 요청서(PR)${!done ? '' : sc.prState === 'merged' ? ' · 머지됨' : sc.prState === 'closed' ? ' · 닫힘' : ' · 의뢰인 검수 중'}`;
     if (d.warn) {
       replace(d.warn, sc.warnings.length ? [icon('warn'), h('span', null, sc.warnings.at(-1) ?? '')] : []);
       d.warn.classList.toggle('show', sc.warnings.length > 0);

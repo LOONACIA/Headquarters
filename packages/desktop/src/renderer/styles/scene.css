@@ -395,6 +395,22 @@
   display: flex;
   animation: hop-step 1.2s steps(2, jump-none) infinite;
 }
+.returned-title {
+  display: none;
+  gap: 8px;
+  align-items: center;
+  font-family: var(--px);
+  font-size: 24px;
+  color: var(--bad);
+  white-space: nowrap;
+  text-shadow:
+    2px 2px 0 #3a1010,
+    -2px 0 0 #3a1010,
+    0 -2px 0 #3a1010;
+}
+.done-banner.returned .returned-title {
+  display: flex;
+}
 .pr-badge {
   gap: 6px;
   align-items: center;

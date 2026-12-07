@@ -1,6 +1,6 @@
 // 장부: 거래처의 의뢰마다 결과, 회차, 결재 수, 일한 시간, 기다린 시간, 비용을 모은다.
 // 의뢰 한 건의 숫자는 엔진 기록(runMetrics)에서 오고, 여기서는 대기 시간 계산과 합계만 한다 (순수 함수).
-import type { PrState, RunStatus, Stage, StoredEvent } from '@hq/core';
+import type { PrOutcome, PrState, RunStatus, Stage, StoredEvent } from '@hq/core';
 
 export interface LedgerRow {
   runId: string;
@@ -35,15 +35,22 @@ export interface LedgerRow {
   costUsd: number | null;
   /** PR로 끝낸 의뢰의 PR 주소와 상태 (상태를 아직 확인하지 않았으면 null). PR이 없으면 null */
   pr: { url: string; state: PrState | null } | null;
+  /** PR로 납품한 완료 의뢰의 결과 (머지됨·검수 중·돌려보냄·확인 안 함, prOutcome). PR로 납품하지 않았으면 null */
+  prOutcome: PrOutcome | null;
 }
 
 export interface LedgerTotals {
   runs: number;
+  /** 완료: 머지한 의뢰와 PR이 머지된 의뢰 */
   done: number;
+  /** PR로 납품했고 의뢰인이 아직 머지하지 않음 (따라가는 기간이 지난 것도) */
+  reviewing: number;
+  /** PR로 납품했는데 의뢰인이 머지하지 않고 닫음 */
+  returned: number;
   cancelled: number;
   failed: number;
   open: number;
-  /** 완료한 의뢰 가운데 다시 구현하거나 설계로 돌아가지 않고 끝난 것 */
+  /** 길드가 끝낸 의뢰(PR이 머지되지 않았거나 돌려보낸 것도) 가운데 다시 구현하거나 설계로 돌아가지 않고 끝난 것 */
   firstTry: number;
   criteriaPass: number;
   criteriaTotal: number;
@@ -117,9 +124,11 @@ export function waitTimes(events: readonly StoredEvent[], now: number): { gateWa
 export const LEDGER_EVENT_TYPES = ['gate.waiting', 'gate.decided', 'limit.paused', 'limit.resumed', 'run.status'] as const;
 
 export function ledgerTotals(rows: readonly LedgerRow[]): LedgerTotals {
-  const t: LedgerTotals = { runs: rows.length, done: 0, cancelled: 0, failed: 0, open: 0, firstTry: 0, criteriaPass: 0, criteriaTotal: 0, decisions: 0, escalations: 0, activeMs: 0, gateWaitMs: 0, restMs: 0, costUsd: null };
+  const t: LedgerTotals = { runs: rows.length, done: 0, reviewing: 0, returned: 0, cancelled: 0, failed: 0, open: 0, firstTry: 0, criteriaPass: 0, criteriaTotal: 0, decisions: 0, escalations: 0, activeMs: 0, gateWaitMs: 0, restMs: 0, costUsd: null };
   for (const r of rows) {
-    if (r.status === 'done') t.done++;
+    if (r.prOutcome === 'returned') t.returned++;
+    else if (r.prOutcome === 'reviewing' || r.prOutcome === 'unwatched') t.reviewing++;
+    else if (r.status === 'done') t.done++;
     else if (r.status === 'cancelled') t.cancelled++;
     else if (r.status === 'failed') t.failed++;
     else t.open++;

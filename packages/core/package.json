@@ -9,6 +9,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./pr": {
+      "types": "./dist/pr-outcome.d.ts",
+      "default": "./dist/pr-outcome.js"
+    },
     "./branch": {
       "types": "./dist/branch-name.d.ts",
       "default": "./dist/branch-name.js"

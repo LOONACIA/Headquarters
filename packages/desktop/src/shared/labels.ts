@@ -1,5 +1,6 @@
 // 화면 문구 (길드 본부 용어, ui-concept 2절). 화면 번들에 엔진 코드가 들어가지 않게 여기 따로 둔다.
 import type { ArtifactKind, EscalationAction, GateKind, HqEvent, PrState, RunStatus, StageKind, StoredEvent, TryOutReason, TryOutState, VerifyReport } from '@hq/core';
+import { PR_FOLLOW_DAYS, prOutcome, type PrOutcome } from '@hq/core/pr';
 
 export const STATUS_TEXT: Record<RunStatus, string> = {
   queued: '의뢰 접수',
@@ -17,7 +18,7 @@ export const STATUS_TEXT: Record<RunStatus, string> = {
   failed: '의뢰 실패',
 };
 
-export type StatusTone = 'active' | 'gate' | 'done' | 'stopped' | 'rest';
+export type StatusTone = 'active' | 'gate' | 'done' | 'stopped' | 'rest' | 'review';
 
 export function statusTone(s: RunStatus): StatusTone {
   if (s === 'awaiting_design_approval' || s === 'awaiting_final_approval' || s === 'escalated') return 'gate';
@@ -25,6 +26,34 @@ export function statusTone(s: RunStatus): StatusTone {
   if (s === 'cancelled' || s === 'failed') return 'stopped';
   if (s === 'paused_usage_limit') return 'rest';
   return 'active';
+}
+
+/** PR로 납품한 의뢰의 결과 (의뢰 완료 대신 보인다). 머지돼야 의뢰 완료 */
+export const PR_OUTCOME_TEXT: Record<PrOutcome, string> = { accepted: '의뢰 완료', reviewing: '납품 · 검수 중', returned: '돌려보냄', unwatched: '납품함' };
+const PR_OUTCOME_TONE: Record<PrOutcome, StatusTone> = { accepted: 'done', reviewing: 'review', returned: 'stopped', unwatched: 'review' };
+const PR_OUTCOME_HINT: Record<PrOutcome, string> = {
+  accepted: '의뢰인이 납품 요청서(PR)를 머지했습니다',
+  reviewing: '납품 요청서(PR)를 냈습니다. 의뢰인이 머지하면 의뢰 완료입니다',
+  returned: '의뢰인이 납품 요청서(PR)를 머지하지 않고 닫았습니다. 작업이 반영되지 않았습니다',
+  unwatched: `납품 요청서(PR)가 ${PR_FOLLOW_DAYS}일 넘게 열려 있어 저절로 확인하지 않습니다. 상세에서 다시 확인할 수 있습니다`,
+};
+
+/** 게시판·상세·장면·장부에 보이는 결과: 실행 상태에 PR 결과를 더한 것 (PR로 납품한 완료 실행은 PR 결과로) */
+export function runLook(r: { status: RunStatus; prUrl: string | null; prState: PrState | null; finishedAt: string | null }, now = Date.now()): RunLook {
+  return lookOf(r.status, prOutcome(r, now));
+}
+
+export interface RunLook {
+  text: string;
+  tone: StatusTone;
+  outcome: PrOutcome | null;
+  hint?: string;
+}
+
+/** 실행 상태와 PR 결과(이미 가른 것, 장부 줄)로 */
+export function lookOf(status: RunStatus, outcome: PrOutcome | null): RunLook {
+  if (!outcome) return { text: STATUS_TEXT[status], tone: statusTone(status), outcome };
+  return { text: PR_OUTCOME_TEXT[outcome], tone: PR_OUTCOME_TONE[outcome], outcome, hint: PR_OUTCOME_HINT[outcome] };
 }
 
 /** 단계·호출 기록의 상태와 결과 (모르는 값은 그대로 보인다) */

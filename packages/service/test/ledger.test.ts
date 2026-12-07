@@ -26,6 +26,7 @@ const row = (o: Partial<LedgerRow>): LedgerRow => ({
   restMs: 0,
   costUsd: 0.5,
   pr: null,
+  prOutcome: null,
   ...o,
 });
 

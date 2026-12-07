@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { errorText, h } from '../dom.js';
 import { icon } from '../pixel/view.js';
 import { goalHeadline, isFirstTry, ledgerCsv, ledgerTotals, type LedgerRow } from '@hq/service/protocol';
-import { PR_STATE_SHORT, STATUS_TEXT, duration, statusTone } from '../../shared/labels.js';
+import { PR_STATE_SHORT, duration, lookOf } from '../../shared/labels.js';
 import { type Toast, modal } from './modal.js';
 
 /** 현지 날짜 YYYY-MM-DD. toISOString은 UTC라 한국 시간 오전 9시 전에는 전날이 된다 (의뢰 id도 현지 날짜를 쓴다) */
@@ -22,14 +22,17 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
     return;
   }
   const t = ledgerTotals(rows);
+  // 길드가 일을 마친 의뢰 (PR이 아직 머지되지 않았거나 돌려보낸 것도): 재작업·기준 합격은 길드 일의 품질이라 이것으로 센다
+  const finished = t.done + t.reviewing + t.returned;
+  const look = (r: LedgerRow) => lookOf(r.status, r.prOutcome);
   const save = h('button', { class: 'btn', type: 'button', disabled: rows.length === 0 }, icon('folder'), 'CSV로 저장') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const money = (v: number | null) => (v === null ? '-' : `$${v.toFixed(2)}`);
   const summary = h(
     'div',
     { class: 'ledger-summary' },
-    h('p', null, h('b', null, `의뢰 ${t.runs}건`), ` — 완료 ${t.done} · 철회 ${t.cancelled}${t.failed ? ` · 실패 ${t.failed}` : ''}${t.open ? ` · 진행 중 ${t.open}` : ''}`),
-    h('p', null, `재작업 없이 합격 ${t.firstTry}/${t.done}건 · 완료한 의뢰의 기준 ${t.criteriaPass}/${t.criteriaTotal} 합격`),
+    h('p', null, h('b', null, `의뢰 ${t.runs}건`), ` — 완료 ${t.done}${t.returned ? ` · 돌려보냄 ${t.returned}` : ''}${t.reviewing ? ` · 검수 중 ${t.reviewing}` : ''} · 철회 ${t.cancelled}${t.failed ? ` · 실패 ${t.failed}` : ''}${t.open ? ` · 진행 중 ${t.open}` : ''}`),
+    h('p', null, `재작업 없이 합격 ${t.firstTry}/${finished}건 · 끝낸 의뢰의 기준 ${t.criteriaPass}/${t.criteriaTotal} 합격`),
     h('p', null, `길드원이 일한 시간 ${duration(t.activeMs)} · 결재 기다림 ${duration(t.gateWaitMs)}${t.restMs ? ` · 여관 휴식 ${duration(t.restMs)}` : ''}`),
     h('p', null, `길드장 결재 ${t.decisions}번${t.escalations ? ` (호출 응답 ${t.escalations}번)` : ''} · 알려 준 비용 ${money(t.costUsd)} (Claude만)`),
   );
@@ -47,13 +50,13 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
             rows.map((r) =>
               h(
                 'tr',
-                { class: `ledger-row tone-${statusTone(r.status)}${isFirstTry(r) ? ' first-try' : ''}`, dataset: { run: r.runId }, title: r.goal, onclick: () => (dlg.close(), onSelect(r.runId)) },
+                { class: `ledger-row tone-${look(r).tone}${isFirstTry(r) ? ' first-try' : ''}`, dataset: { run: r.runId }, title: r.goal, onclick: () => (dlg.close(), onSelect(r.runId)) },
                 // 같은 날 붙인 의뢰가 많아 시각까지 (예: 12. 6. 10:06)
                 h('td', { class: 'mono' }, new Date(r.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })),
                 h('td', { class: 'ledger-goal' }, goalHeadline(r.goal, 40)),
                 // 모든 거래처를 볼 때만: 어느 거래처의 의뢰인지
                 project ? null : h('td', { class: 'ledger-project', title: r.project }, r.project),
-                h('td', null, STATUS_TEXT[r.status] ?? r.status, r.pr?.state ? h('small', { class: 'pr-state', title: r.pr.url }, ` · ${PR_STATE_SHORT[r.pr.state]}`) : null),
+                h('td', { title: look(r).hint ?? null }, look(r).text, r.pr?.state ? h('small', { class: 'pr-state', title: r.pr.url }, ` · ${PR_STATE_SHORT[r.pr.state]}`) : null),
                 h('td', null, r.criteria ? `${r.criteria.pass}/${r.criteria.total}` : '-'),
                 h('td', { title: `설계 ${r.designRounds}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''} · 구현 ${r.implAttempts}회 · 감정 ${r.verifyRounds}회차${r.steps > 1 ? ` (${r.steps}단계를 합한 값)` : ''}${r.mainMerges ? ` · 기본 브랜치 합침 ${r.mainMerges}번` : ''}` }, `${r.designRounds}·${r.implAttempts}·${r.verifyRounds}${r.designReturns ? ' ↩' : ''}${r.mainMerges ? ' ⇄' : ''}`),
                 h('td', null, `${r.decisions}${r.escalations ? ` (호출 ${r.escalations})` : ''}`),

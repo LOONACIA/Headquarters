@@ -38,6 +38,8 @@ const STOPPED: Partial<Record<TryOutReason, string>> = {
 
 export function noticeLine(n: Notice): string {
   if (n.kind === 'gate') return `${GATE[n.gate]} · ${n.title}${n.reason ? ` (${n.reason})` : ''}`;
+  if (n.kind === 'delivered') return `PR을 보냄 (머지되면 끝남) · ${n.title} (${n.url})`;
+  if (n.kind === 'returned') return `PR이 머지되지 않고 닫힘 · ${n.title} (${n.url})`;
   return `${n.kind === 'done' ? '끝남' : '실패'} · ${n.title}${n.reason ? ` (${n.reason})` : ''}`;
 }
 

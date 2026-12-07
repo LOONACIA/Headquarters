@@ -1,7 +1,7 @@
 // 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, clock, describeStored, statusTone, waitedText } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, clock, describeStored, runLook, waitedText } from '../shared/labels.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
 import { windowTitle } from '../shared/attention.js';
 import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
@@ -355,7 +355,7 @@ function renderList(): void {
     return h(
       'div',
       {
-        class: `run-card tone-${statusTone(r.status)}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`,
+        class: `run-card tone-${runLook(r).tone}${r.id === state.selected ? ' selected' : ''}${s.gate ? ' needs-gate' : ''}`,
         dataset: { run: r.id },
         onclick: () => void select(r.id),
         onkeydown: cardKey,
@@ -368,7 +368,7 @@ function renderList(): void {
       h(
         'div',
         { class: 'run-top' },
-        statusBadge(r.status),
+        statusBadge(r),
         s.gate ? h('span', { class: 'gate-dot', title: '결재가 필요합니다' }, icon('bell')) : null,
         s.gate ? waitAge(r.id) : null,
         s.driving === 'running' ? h('span', { class: 'spinner', title: '진행 중' }) : null,
@@ -380,12 +380,17 @@ function renderList(): void {
       h('div', { class: 'run-meta' }, h('span', { class: 'mono' }, r.id), h('span', null, project?.name ?? r.projectId)),
     );
   };
-  // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다
+  // 끝난 의뢰(완료·철회·실패)는 아래에 따로 모은다. 접어 두면 다음에도 접힌 채로 연다.
+  // PR로 납품하고 의뢰인이 아직 머지하지 않은 의뢰는 그 사이에 "의뢰인 검수 중"으로 (끝난 의뢰에 묻히지 않게, 머지되면 끝난 의뢰로)
   // 진행 중인 의뢰는 붙인 순서(처리하는 순서)로, 끝난 의뢰는 최근 것부터
   const words = searchWords(state.query);
   const hit = (s: RunSummary) => matchesSearch(words, s);
+  const now = Date.now();
+  const reviewing = (s: RunSummary) => runLook(s.run, now).outcome === 'reviewing';
   const open = state.runs.filter((s) => !FINISHED.has(s.run.status) && hit(s)).reverse();
-  const finished = state.runs.filter((s) => FINISHED.has(s.run.status) && hit(s));
+  const review = state.runs.filter((s) => reviewing(s) && hit(s));
+  const finished = state.runs.filter((s) => FINISHED.has(s.run.status) && !reviewing(s) && hit(s));
+  const reviewBox = review.length ? h('section', { class: 'run-review' }, h('p', { class: 'run-group', title: '납품 요청서(PR)를 냈고 의뢰인이 아직 머지하지 않았습니다. 머지되면 끝난 의뢰로 갑니다' }, `의뢰인 검수 중 ${review.length}건`), review.map(card)) : null;
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
   fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
   // 목록을 다시 그려도 머물던 카드(또는 "끝난 의뢰" 제목)에 그대로 머문다
@@ -393,9 +398,9 @@ function renderList(): void {
   const focused = act?.closest<HTMLElement>('.run-card')?.dataset.run ?? (act?.matches('.run-finished > summary') ? FOLD_FOCUS : undefined);
   if (words.length) {
     // 찾는 중에는 접지 않고 맞는 카드를 모두 (진행 중 먼저)
-    const n = open.length + finished.length;
-    replace(els.list, h('p', { class: 'search-note' }, n ? `찾은 의뢰 ${n}건` : `"${state.query.trim()}"에 맞는 의뢰가 없습니다`), open.map(card), finished.map(card));
-  } else replace(els.list, open.map(card), finished.length ? fold : null);
+    const n = open.length + review.length + finished.length;
+    replace(els.list, h('p', { class: 'search-note' }, n ? `찾은 의뢰 ${n}건` : `"${state.query.trim()}"에 맞는 의뢰가 없습니다`), open.map(card), review.map(card), finished.map(card));
+  } else replace(els.list, open.map(card), reviewBox, finished.length ? fold : null);
   if (focused) {
     // 스크롤은 그대로 (마우스로 누른 카드도 포커스를 가져서, 굴려 둔 게시판이 튀어 오르면 안 됨).
     // 그 카드가 접힌 "끝난 의뢰"로 들어갔으면 접힌 칸 제목으로
@@ -409,7 +414,7 @@ function renderList(): void {
 
 /** 게시판 찾기에 맞는 의뢰인지 (의뢰 내용, id, 브랜치, 거래처 이름, 상태 글씨) */
 function matchesSearch(words: readonly string[], s: RunSummary): boolean {
-  return runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, STATUS_TEXT[s.run.status]]);
+  return runMatches(words, [s.run.goal, s.run.id, s.run.branch, state.projects.find((p) => p.id === s.run.projectId)?.name, STATUS_TEXT[s.run.status], runLook(s.run).text]);
 }
 
 /** 접힌 "끝난 의뢰" 안의 카드인지. 접힌 details 속은 content-visibility로 숨어서 offsetParent로는 알 수 없고 포커스도 받지 못한다 */
@@ -480,7 +485,7 @@ function renderBanner(): void {
   const stage = sc.stage ? `${STAGE_TEXT[sc.stage.kind]}${sc.stage.round ? ` ${sc.stage.round}회차` : ''}` : '';
   replace(
     els.banner,
-    statusBadge(d.run.status),
+    statusBadge(d.run),
     h('span', { class: 'banner-goal', title: d.run.goal }, shortGoal(d.run.goal)),
     stage ? h('span', { class: 'chip' }, stage) : null,
     sc.status === 'paused_usage_limit' && sc.limit ? h('span', { class: 'chip warn' }, `${agentName(sc.limit.agent)} 휴식${sc.limit.resetAt ? ` ~${clock(sc.limit.resetAt)}` : ''}`) : null,
@@ -886,6 +891,11 @@ function onEvent(se: StoredEvent): void {
     summary.run = { ...summary.run, status: se.event.status, statusReason: se.event.reason ?? null };
     summary.gate = GATE_OF[se.event.status] ?? null;
     renderList();
+  } else if (se.event.type === 'pr.state') {
+    // 의뢰인이 머지하거나 닫음: 게시판의 결과와 묶음이 바뀐다
+    summary.run = { ...summary.run, prState: se.event.state, prStateAt: se.event.at ?? null, prCheckError: null };
+    renderList();
+    if (se.runId === state.selected) renderBanner();
   }
   if (loading && se.runId === loading.runId) {
     loading.early.push(se);
@@ -938,7 +948,8 @@ function onPush(p: Push): void {
   } else if (p.type === 'attention') {
     setWaiting(p.waiting);
   } else if (p.type === 'notice') {
-    // Windows 알림은 주 프로세스가 띄운다
+    // Windows 알림은 주 프로세스가 띄운다 (창을 보고 있지 않을 때). 돌려보낸 납품은 앱 안에서도 알린다: 끝난 의뢰를 다시 들여다보지 않아도 알게
+    if (p.notice.kind === 'returned') toast('warn', `의뢰인이 납품을 돌려보냈습니다 (PR을 머지하지 않고 닫음): ${p.notice.title}`);
   } else if (p.type === 'tryout') {
     // 의뢰를 여는 동안 온 상태도 남겨 두고, 늦게 온 옛 상태로 덮지 않는다
     const seen = tryOutSeen.get(p.state.runId);

@@ -1,6 +1,6 @@
 // 길드 본부 장면 모델: 실행 하나의 이벤트를 차례로 넣어 "누가 어느 방에서 무엇을 하는지"를 계산한다 (ui-concept 4~8절).
 // 순수 함수다. 화면은 이 모델만 보고 그린다. 처음 열 때는 DB의 이벤트를 다시 넣어 장면을 복원한다.
-import type { AgentActivity, ArtifactKind, GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from '@hq/core';
+import type { AgentActivity, ArtifactKind, GateKind, HqEvent, PrState, RunStatus, StageKind, StoredEvent } from '@hq/core';
 
 export type RoomId = 'reception' | 'strategy' | 'workshop' | 'testing' | 'appraisal' | 'office' | 'vault' | 'inn';
 
@@ -64,6 +64,8 @@ export interface SceneState {
   handoffs: Handoff[];
   warnings: string[];
   prUrl: string | null;
+  /** 의뢰인이 PR을 머지했는지·닫았는지 (pr.state 이벤트). 막 만든 PR은 null (열림과 같음) */
+  prState: PrState | null;
   lastEventId: number;
 }
 
@@ -104,6 +106,7 @@ export function initialScene(o: { runId?: string | null; roles?: SceneState['rol
     handoffs: [],
     warnings: [],
     prUrl: null,
+    prState: null,
     lastEventId: 0,
   };
 }
@@ -160,7 +163,8 @@ function applyStatus(s: SceneState, status: RunStatus): void {
       setAll(s, () => ({ room: 'vault', pose: 'idle', detail: null }));
       return;
     case 'done':
-      setAll(s, () => ({ room: 'vault', pose: 'celebrating', detail: null }));
+      // PR로 납품했으면 의뢰인이 머지할 때까지 주점에서 기다린다 (축하는 머지된 뒤)
+      setAll(s, () => ({ room: 'vault', pose: s.prUrl && s.prState !== 'merged' ? 'idle' : 'celebrating', detail: null }));
       return;
     case 'cancelled':
     case 'failed':
@@ -259,6 +263,12 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
       break;
     case 'pr.created':
       s.prUrl = e.url;
+      break;
+    case 'pr.state':
+      s.prState = e.state;
+      // 끝난 뒤에 의뢰인이 답함: 머지하면 축하, 닫으면(돌려보냄) 각자 자리로
+      if (s.status === 'done' && e.state === 'merged') setAll(s, () => ({ room: 'vault', pose: 'celebrating', detail: null }));
+      else if (s.status === 'done' && e.state === 'closed') rest(s);
       break;
     case 'integrity.violation':
       s.warnings = [...s.warnings, e.detail].slice(-5);

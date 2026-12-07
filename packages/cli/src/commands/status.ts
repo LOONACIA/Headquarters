@@ -1,9 +1,15 @@
 // hq status / hq list / hq log
 import { parseArgs } from 'node:util';
-import { gateOf, isTerminal, RUN_STATUSES, STATUS_LABEL, type Run, type RunStatus, type Store } from '@hq/core';
+import { gateOf, isTerminal, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STATUS_LABEL, type Run, type RunStatus, type Store } from '@hq/core';
 import { CliError, openContext, resolveRun } from '../context.js';
 import { clock, formatStored, PR_STATE_TEXT } from '../format.js';
 import { displayWidth, padDisplay } from './doctor.js';
+
+/** 실행 상태 이름. PR로 납품한 완료 실행은 PR 결과로 (검수 중, 돌려보냄 등) */
+const statusLabel = (run: Run, now = Date.now()) => {
+  const outcome = prOutcome(run, now);
+  return outcome ? PR_OUTCOME_LABEL[outcome] : STATUS_LABEL[run.status];
+};
 
 const secs = (ms: number | null | undefined) => (ms == null ? '' : `${(ms / 1000).toFixed(1)}초`);
 
@@ -53,7 +59,7 @@ function printStatus(store: Store, run: Run): void {
   const lines: string[] = [
     `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ' · 단독 실행 (걷어낸 비교 실험의 기록)' : ''}`,
     `의뢰: ${run.goal}`,
-    `상태: ${STATUS_LABEL[run.status]}${run.stepCount > 1 ? ` · 단계 ${run.step}/${run.stepCount}` : ''}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
+    `상태: ${statusLabel(run)}${run.stepCount > 1 ? ` · 단계 ${run.step}/${run.stepCount}` : ''}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
   ];
   if (run.branch) lines.push(`브랜치: ${run.branch}  기록: ${run.runDir}`);
   if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
@@ -141,12 +147,13 @@ export async function listCommand(argv: string[]): Promise<number> {
       console.log(statuses ? '조건에 맞는 실행이 없습니다.' : '실행이 없습니다.');
       return 0;
     }
+    const now = Date.now();
     for (const r of runs) {
       const t = new Date(r.updatedAt);
       const when = `${t.getMonth() + 1}/${t.getDate()} ${clock(t.getTime()).slice(0, 5)}`;
       // 단계로 나눈 의뢰는 진행 중일 때 "단계 2/3" (설계 3.3절)
       const tag = r.kind === 'solo' ? '[단독] ' : r.stepCount > 1 && !isTerminal(r.status) ? `[${r.step}/${r.stepCount}] ` : '';
-      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(STATUS_LABEL[r.status], 20)} ${when.padStart(11)}  ${tag}${truncate(r.goal, 50 - tag.length)}`);
+      console.log(`${r.id}  ${padDisplay(r.projectId, 10)} ${padDisplay(statusLabel(r, now), 20)} ${when.padStart(11)}  ${tag}${truncate(r.goal, 50 - tag.length)}`);
     }
     return 0;
   } finally {

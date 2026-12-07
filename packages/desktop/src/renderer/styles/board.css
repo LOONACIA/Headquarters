@@ -184,6 +184,21 @@ dialog {
 .run-finished .run-card + .run-card {
   margin-top: 8px;
 }
+/* PR로 납품하고 의뢰인이 검수 중인 의뢰 (진행 중과 끝난 의뢰 사이) */
+.run-review > .run-group {
+  width: max-content;
+  margin: 4px 0 8px;
+  padding: 2px 8px 3px;
+  font-family: var(--px);
+  font-size: 12px;
+  color: #fbeccb;
+  background: var(--wood-d);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+}
+.run-review .run-card + .run-card {
+  margin-top: 8px;
+}
 .run-card {
   background: var(--parch);
   color: var(--ink);

@@ -69,9 +69,9 @@ describe('엔진과 화면의 경계', () => {
     expect(badImports).toEqual([]);
   });
 
-  it('화면 번들이 가져오는 엔진 하위 경로(@hq/core/agents, @hq/core/branch)는 아무것도 가져오지 않는다', () => {
+  it('화면 번들이 가져오는 엔진 하위 경로(@hq/core/agents, @hq/core/branch, @hq/core/pr)는 아무것도 가져오지 않는다', () => {
     const pkg = JSON.parse(readFileSync(path.join(root, 'packages/core/package.json'), 'utf8')) as { exports: Record<string, { default: string }> };
-    const files = ['./agents', './branch'].map((k) => path.join(root, 'packages/core/src', path.basename(pkg.exports[k]!.default).replace(/\.js$/, '.ts')));
+    const files = ['./agents', './branch', './pr'].map((k) => path.join(root, 'packages/core/src', path.basename(pkg.exports[k]!.default).replace(/\.js$/, '.ts')));
     const bad = files.flatMap((f) => moduleStatements(readFileSync(f, 'utf8')).map(({ spec }) => `${path.relative(root, f)}: ${spec}`));
     expect(bad).toEqual([]);
   });

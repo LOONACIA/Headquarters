@@ -39,7 +39,7 @@ function send(p: Push): void {
   win?.webContents.send('hq:push', p);
 }
 
-/** 결재 시작, 의뢰 완료·실패: 창을 보고 있지 않을 때만 Windows 알림. 누르면 그 의뢰를 연다 */
+/** 결재 시작, 의뢰 완료·실패·납품, PR을 돌려보냄: 창을 보고 있지 않을 때만 Windows 알림. 누르면 그 의뢰를 연다 */
 function notify(p: Push): void {
   if (p.type !== 'notice') return;
   if (QUIET || win?.isFocused()) return;
@@ -47,7 +47,8 @@ function notify(p: Push): void {
   // 결재가 생기면 작업 표시줄 단추도 깜빡인다 (창을 열면 멈춤)
   if (notice.kind === 'gate') win?.flashFrame(true);
   if (!Notification.isSupported()) return;
-  const n = new Notification({ ...noticeText(notice), silent: notice.kind !== 'gate' });
+  // 소리는 길드장이 할 일이 생겼을 때만 (결재, 돌려보낸 납품)
+  const n = new Notification({ ...noticeText(notice), silent: notice.kind !== 'gate' && notice.kind !== 'returned' });
   n.on('click', () => {
     win?.show();
     win?.focus();

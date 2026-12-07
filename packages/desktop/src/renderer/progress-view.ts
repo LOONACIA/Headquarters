@@ -2,7 +2,7 @@
 // 시간 글씨는 20초마다 다시 그린다 (main.ts)
 import type { StoredEvent } from '@hq/core';
 import type { RunDetail, TypicalTimes, WaitingGate } from '@hq/service/protocol';
-import { clock } from '../shared/labels.js';
+import { clock, runLook } from '../shared/labels.js';
 import { minutes, phaseTimes, PROGRESS_STEPS, progressOf, syncingAfterApproval, type ProgressStepId } from '../shared/progress.js';
 import type { SceneState } from '../shared/scene.js';
 import { h } from './dom.js';
@@ -59,8 +59,12 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
       const who = l ? agentName(l.agent) : '길드원';
       return { text: `${who} 휴식 · ${l?.resetAt ? `${resumeAt(l.resetAt, o.now)}에 다시 시작합니다` : '길드장이 이어 가기를 눌러야 다시 시작합니다'}` };
     }
-    case 'done':
+    case 'done': {
+      // PR로 납품한 의뢰는 머지돼야 완료: 그 전에는 납품까지 걸린 시간
+      const look = runLook(r, o.now);
+      if (look.outcome && look.outcome !== 'accepted') return { text: `${look.text} · ${took < 60_000 ? '접수하고 1분 안에 납품' : `접수부터 납품까지 ${minutes(took)}`}` };
       return { text: took < 60_000 ? '완료 · 접수하고 1분 안에 끝남' : `완료 · 접수부터 끝까지 ${minutes(took)}` };
+    }
     case 'cancelled':
     case 'failed':
       return { text: `${r.status === 'cancelled' ? '철회' : '실패'} · ${took < 60_000 ? '접수하고 1분 안에' : `접수하고 ${minutes(took)} 뒤`}` };

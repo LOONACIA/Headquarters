@@ -17,6 +17,7 @@ import {
   gateOf,
   inspectRepo,
   isTerminal,
+  prOutcome,
   readSpec,
   registerProject,
   removeProject,
@@ -247,6 +248,7 @@ export class HqService {
             ...waitTimes(o.store.eventsOfType(run.id, LEDGER_EVENT_TYPES), now),
             costUsd: known.length ? known.reduce((n, a) => n + (a.costUsd ?? 0), 0) : null,
             pr: run.prUrl ? { url: run.prUrl, state: run.prState } : null,
+            prOutcome: prOutcome(run, now),
           };
         });
       },
@@ -390,15 +392,23 @@ export class HqService {
     this.#o.push({ type: 'attention', waiting: next });
   }
 
-  /** 결재·상태가 바뀌면 결재 대기 목록을 다시 알리고, 결재 시작과 완료·실패는 알림거리(Notice)로 보낸다 (글은 화면이 짓는다) */
+  /** 결재·상태가 바뀌면 결재 대기 목록을 다시 알리고, 결재 시작과 완료·실패·납품, PR을 돌려보냄은 알림거리(Notice)로 보낸다 (글은 화면이 짓는다) */
   #onAttentionEvent(runId: string, e: StoredEvent['event']): void {
+    if (e.type === 'pr.state') {
+      if (e.state === 'closed') this.#o.push({ type: 'notice', notice: { kind: 'returned', runId, title: goalHeadline(this.#o.store.getRun(runId)?.goal ?? runId), url: e.url } });
+      return;
+    }
     if (e.type !== 'gate.waiting' && e.type !== 'gate.decided' && e.type !== 'run.status') return;
     this.#publishAttention();
     const title = () => goalHeadline(this.#o.store.getRun(runId)?.goal ?? runId);
     const reason = 'reason' in e && e.reason ? { reason: e.reason } : {};
     let notice: Notice | null = null;
     if (e.type === 'gate.waiting') notice = { kind: 'gate', runId, gate: e.gate, title: title(), ...reason };
-    else if (e.type === 'run.status' && (e.status === 'done' || e.status === 'failed')) notice = { kind: e.status, runId, title: title(), ...reason };
+    else if (e.type === 'run.status' && (e.status === 'done' || e.status === 'failed')) {
+      // PR로 납품했으면 아직 완료가 아니다 (의뢰인이 머지해야 반영됨)
+      const prUrl = e.status === 'done' ? this.#o.store.getRun(runId)?.prUrl : null;
+      notice = prUrl ? { kind: 'delivered', runId, title: title(), url: prUrl } : { kind: e.status, runId, title: title(), ...reason };
+    }
     if (notice) this.#o.push({ type: 'notice', notice });
   }
 

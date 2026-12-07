@@ -9,19 +9,12 @@
 //   머지·닫힘이면 그대로 두고(끝난 상태) 아직 열림이면 이쪽이 읽은 것으로 다시 해 본다. 이벤트는 바꾼 쪽만 낸다.
 import { existsSync } from 'node:fs';
 import os from 'node:os';
+import { prCheckInterval } from '../pr-outcome.js';
 import type { PrState, Run } from '../store.js';
 import type { EngineCore } from './core.js';
 import { errMessage, isAbort } from './util.js';
 
 export const PR_FOLLOW_TIMEOUT_MS = 30_000;
-const HOUR = 3600_000;
-
-/** 저절로 확인하는 간격 (ms). 끝난 지 하루 안이면 10분, 30일 안이면 2시간, 그 뒤로는 null (사람이 부를 때만) */
-export function prCheckInterval(finishedAt: string | null, now: number): number | null {
-  const age = finishedAt ? now - Date.parse(finishedAt) : 0;
-  if (!(age < 30 * 24 * HOUR)) return null;
-  return age < 24 * HOUR ? 10 * 60_000 : 2 * HOUR;
-}
 
 export interface PrFollowResult {
   runId: string;

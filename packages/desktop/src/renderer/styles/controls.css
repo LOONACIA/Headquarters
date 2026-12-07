@@ -316,6 +316,9 @@ textarea.input {
 .tone-rest {
   --tone: var(--rest);
 }
+.tone-review {
+  --tone: var(--muted);
+}
 .badge[class*='tone-'] {
   background: var(--tone);
   color: #1c1218;
