@@ -443,7 +443,7 @@ export class Engine {
       this.store.endAttempt(a.id, { outcome: 'interrupted', error: '이전 프로세스가 끝나지 않은 채 남음', durationMs: Math.max(0, this.#core.now() - Date.parse(a.startedAt)) });
     }
     const running = this.store.listStages(runId).filter((s) => s.status === 'running');
-    for (const s of running) this.store.endStage(s.id, 'interrupted', 'interrupted', { detail: '이전 hq 프로세스가 중단됨' });
+    for (const s of running) this.store.endStage(s, 'interrupted', 'interrupted', { detail: '이전 hq 프로세스가 중단됨' });
     if (running.length || killed.length) {
       this.#core.log(runId, 'warn', `이전 프로세스가 남긴 단계 ${running.length}개를 중단 처리했습니다${killed.length ? `, 에이전트 프로세스 ${killed.join(', ')} 종료` : ''}`);
     }

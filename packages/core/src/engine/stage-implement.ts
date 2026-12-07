@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { commitAllVerified, commitHooks, commitMerge, currentBranch, filesWithConflictMarkers, git, gitRaw, headCommit, isAncestor, mergeInProgress, mergeTree, removeUntracked, statusLines } from '../git.js';
-import { ImplementOutputSchema } from '../schemas.js';
+import { type ImplementOutput, ImplementOutputSchema } from '../schemas.js';
 import { runShellCommand } from '../shell.js';
 import type { ImplementInput, Run, Stage } from '../store.js';
 import { stepCountOf } from '../steps.js';
@@ -96,8 +96,8 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
 async function afterImplement(
   core: EngineCore,
   runId: string,
-  stage: Stage,
-  data: Record<string, unknown> & { commitTitle: string; commitBody: string },
+  stage: Stage<'implement'>,
+  data: ImplementOutput,
   sessionId: string | undefined,
   sync: { target: string; conflicts: string[] } | undefined,
   signal: AbortSignal | undefined,

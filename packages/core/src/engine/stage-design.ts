@@ -36,7 +36,7 @@ export function prepareStage(core: EngineCore, run: Run): AdvanceResult | undefi
   } catch (e) {
     return core.stageFailed(run, stage, oneLine(errMessage(e), 500));
   }
-  core.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base } });
+  core.store.endStage(stage, 'succeeded', 'ok', { output: { worktree, base } });
   core.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
   core.move(run, 'designing', { worktreePath: worktree, baseCommit: base, lastAppCommit: base, designRound: Math.max(run.designRound, 1) });
   return undefined;
@@ -45,7 +45,7 @@ export function prepareStage(core: EngineCore, run: Run): AdvanceResult | undefi
 export async function designStage(core: EngineCore, run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
   const round = run.designRound;
   const stage = core.startStage(run, 'design', round, 'design');
-  const previous = round > 1 ? (core.store.lastSucceededStage(run.id, 'design', round - 1)?.output as DesignOutput | undefined) : undefined;
+  const previous = round > 1 ? core.store.lastSucceededStage(run.id, 'design', round - 1)?.output : undefined;
   const last = round > 1 ? lastDecision(core, run.id, 'design', round - 1) : undefined;
   const revise = last?.action === 'revise' ? last : undefined;
   // 검증의 스펙 결함이나 길드장 메모로 다시 설계할 때 (승인할 때까지 유지)
@@ -175,7 +175,7 @@ export function checkBranch(core: EngineCore, runId: string, name: string): stri
 }
 
 function approveDesign(core: EngineCore, run: Run, slugOverride: string | undefined, branchOverride: string | undefined): AdvanceResult | undefined {
-  const design = core.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
+  const design = core.store.lastSucceededStage(run.id, 'design', run.designRound)?.output;
   if (!design) return core.escalate(run, '승인할 설계 출력이 없습니다', 'stage_error');
   const wt = core.worktree(run);
   let { branch, runDir, slug } = run;
@@ -248,9 +248,9 @@ function approveDesign(core: EngineCore, run: Run, slugOverride: string | undefi
 /** 설계 결재에 보여 줄 설계. 2회차부터는 직전 회차 설계도 준다 (무엇이 바뀌었는지 보여 주려고) */
 export function designForGate(core: EngineCore, runId: string): { round: number; design: DesignOutput; previous?: DesignOutput; branch: DesignGateBranch; lock?: DesignGateLock } | undefined {
   const run = core.mustRun(runId);
-  const design = core.store.lastSucceededStage(runId, 'design', run.designRound)?.output as DesignOutput | undefined;
+  const design = core.store.lastSucceededStage(runId, 'design', run.designRound)?.output;
   if (!design) return undefined;
-  const previous = run.designRound > 1 ? (core.store.lastSucceededStage(runId, 'design', run.designRound - 1)?.output as DesignOutput | undefined) : undefined;
+  const previous = run.designRound > 1 ? core.store.lastSucceededStage(runId, 'design', run.designRound - 1)?.output : undefined;
   // 브랜치를 이미 만들었으면(구현 뒤 설계 복귀) 그 이름 그대로
   const branch = run.branch ? { name: run.branch, fixed: true } : { name: suggestBranch(core, run, design, design.slug), fixed: false };
   const lock = designLock(core, run, design);

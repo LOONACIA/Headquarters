@@ -33,7 +33,7 @@ function readTail(file: string, bytes: number): string {
 function hookFailureOf(core: EngineCore, run: Run, round: number): CommitHookFailure | undefined {
   const last = core.store.lastStage(run.id, 'implement');
   if (!last || last.round !== round || last.status !== 'succeeded') return undefined;
-  return (last.output as { hook?: CommitHookFailure } | null)?.hook;
+  return last.output?.hook;
 }
 
 function baselineKey(run: Run): [string, string, string] {
@@ -135,7 +135,7 @@ export async function checksStage(core: EngineCore, run: Run, signal: AbortSigna
     if (v.warning) core.log(run.id, 'warn', `검사 ${c.name}: ${v.warning}`);
   }
   const failed = results.filter((r) => !r.passed);
-  core.store.endStage(stage.id, failed.length ? 'failed' : 'succeeded', failed.length ? 'fail' : 'pass', { output: results });
+  core.store.endStage(stage, failed.length ? 'failed' : 'succeeded', failed.length ? 'fail' : 'pass', { output: results });
   core.emit(run.id, { type: 'stage.ended', stage: 'checks', round, outcome: failed.length ? 'fail' : 'pass' });
   const sync = run.stageInput.sync;
   if (sync?.direct) {

@@ -7,6 +7,7 @@ import type { AppWindowDriver } from '../e2e/window.js';
 import type { AppPaths } from '../paths.js';
 import type { Criterion, StepPlan, VerifyOutput, VerifyResult } from '../schemas.js';
 import type { EscalationInfo, Store } from '../store.js';
+import type { VerifyReport } from '../stage-output.js';
 import type { PrDriver } from './pr.js';
 
 // ---------- 게이트 결정 ----------
@@ -37,7 +38,8 @@ export interface FinalGateInfo {
   conflicts: string[] | null;
   commits: number;
   stat: string;
-  report: unknown;
+  /** 마지막 감정서. 아직 감정하지 않았으면 null */
+  report: VerifyReport | null;
   risky: string[];
   completion: 'merge' | 'pr';
   remote: string | null;
@@ -56,7 +58,7 @@ export interface StepGateInfo {
   /** 합격한 단계 */
   passed: boolean;
   round: number | null;
-  report: unknown;
+  report: VerifyReport | null;
 }
 
 /** 설계 결재: 단계로 나눈 의뢰에서 합격한 단계가 있을 때(설계 복귀) 승인하면 어디부터 다시 하는지 */

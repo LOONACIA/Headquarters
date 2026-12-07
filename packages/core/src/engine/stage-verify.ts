@@ -2,11 +2,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { commitPaths, diffForReview, headCommit } from '../git.js';
-import type { CheckVerdict } from '../checks.js';
 import { cleanEnv } from '../proc.js';
 import type { Criterion } from '../schemas.js';
 import { collectArtifacts } from './artifacts.js';
 import type { Run, Stage } from '../store.js';
+import type { ArtifactsReport, VerifyReport } from '../stage-output.js';
 import { stepCountOf, stepOf } from '../steps.js';
 import type { AppWindowContext, VerifyPromptInput } from './prompts.js';
 import { countVerdicts, normalizeResults, route, type RouteDecision } from './route.js';
@@ -22,7 +22,7 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
   const wt = core.worktree(run);
   const spec = core.approvedSpec(run);
   const checksOfAttempt = core.store.lastSucceededStage(run.id, 'checks', run.implAttempt);
-  const checks = (checksOfAttempt?.output as CheckVerdict[] | undefined) ?? [];
+  const checks = checksOfAttempt?.output ?? [];
   const artifacts = checksOfAttempt ? collectArtifacts(core.paths.run(run.id).artifacts(checksOfAttempt.id)) : null;
   const previouslyBlocked = run.stageInput.verify?.blocked ?? [];
   // 최종 결재에서 고쳐 오게 한 요청: 감정사가 명세 밖 변경으로 오해하지 않게, 요청대로 고쳐졌는지도 보게
@@ -63,7 +63,7 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
   const results = normalizeResults(judged, v.data.results);
   const counts = countVerdicts(results);
   const implStage = core.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
-  const implIntegrity = (implStage?.output as { integrity?: { protectedFilesModified: boolean } } | undefined)?.integrity;
+  const implIntegrity = implStage?.output?.integrity;
   const decision: RouteDecision = route({
     checksPassed: checks.every((c) => c.passed),
     results,
@@ -73,7 +73,7 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
     implRetries: run.implRetries,
     maxImplRetries: run.config.maxImplRetries,
   });
-  const report = {
+  const report: VerifyReport = {
     runId: run.id,
     round,
     attempt: run.implAttempt,
@@ -157,7 +157,7 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
 }
 
 /** 감정서의 산출물 (결재 화면이 그림을 연다). 경로는 의뢰 폴더 기준 */
-function artifactsReport(core: EngineCore, run: Run, a: NonNullable<ReturnType<typeof collectArtifacts>>) {
+function artifactsReport(core: EngineCore, run: Run, a: NonNullable<ReturnType<typeof collectArtifacts>>): ArtifactsReport {
   const root = core.paths.run(run.id).root;
   const rel = (f: string) => path.relative(root, f).replaceAll('\\', '/');
   return {
@@ -185,7 +185,7 @@ function priorE2eTests(core: EngineCore, run: Run, criteria: readonly Criterion[
   const byId = new Map<string, { id: string; code: string }>();
   for (const p of core.stepProgress(run).slice(0, run.step - 1)) {
     if (p.passedRound === null) continue;
-    const report = core.store.lastSucceededStage(run.id, 'verify', p.passedRound)?.output as { e2e?: { tests?: { id: string; pass: boolean }[] } } | undefined;
+    const report = core.store.lastSucceededStage(run.id, 'verify', p.passedRound)?.output;
     const passed = new Set((report?.e2e?.tests ?? []).filter((t) => t.pass).map((t) => t.id));
     const file = path.join(core.paths.run(run.id).e2e(p.passedRound), 'tests.json');
     if (!passed.size || !existsSync(file)) continue;

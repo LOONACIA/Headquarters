@@ -1,5 +1,5 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
-import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
+import type { Criterion, EscalationAction, Project, VerifyReport, VerifyResult } from '@hq/core';
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
 import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, tryOutNote, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepsOfStages } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
@@ -523,7 +523,7 @@ function implNotesBox(info: FinalInfo, implementer: string): HTMLElement | null 
  * 나눈 의뢰는 단계마다 마지막 감정서의 메모 */
 function verifierNotesBox(info: FinalInfo, feedback: HTMLTextAreaElement, changed: () => void): HTMLElement | null {
   const sources = info.steps ? info.steps.map((s) => ({ step: s.step as number | null, report: s.report })) : [{ step: null, report: info.report }];
-  const notes = sources.map((s) => ({ step: s.step, text: ((s.report ?? {}) as ReportLike).notes?.trim() ?? '' })).filter((n) => n.text);
+  const notes = sources.map((s) => ({ step: s.step, text: s.report?.notes?.trim() ?? '' })).filter((n) => n.text);
   if (!notes.length) return null;
   return h(
     'div',
@@ -614,31 +614,8 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
 
 // ---------------------------------------------------------------- 감정서
 
-interface ReportLike {
-  round?: number;
-  /** 단계로 나눈 의뢰만: 이 감정이 판정한 단계 */
-  step?: number;
-  verdict?: string;
-  kind?: string;
-  agent?: string;
-  checks?: { name: string; command?: string; exitCode: number | null; newFailures: string[]; baselineFailed?: boolean; knownFailures?: string[]; warning?: string }[];
-  results?: VerifyResult[];
-  /** 데스크톱 앱 첫 화면 (감정 전에 앱이 띄워 찍음) */
-  window?: { command: string; screenshot?: string; title?: string; width?: number; height?: number; blank?: boolean; error?: string };
-  /** 정해진 검사가 산출물 폴더에 남긴 파일 (감정사도 같은 그림을 봄) */
-  artifacts?: { dir: string; images: { file: string; name: string; bytes: number }[]; moreImages?: number; tooLarge?: string[]; others?: string[] };
-  e2e?: {
-    url?: string;
-    tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number; consoleErrorTexts?: string[] }[];
-    missing?: string[];
-    notes?: string;
-    /** 앞 단계에서 합격한 E2E를 앱이 다시 돌린 결과 */
-    prior?: { id: string; pass: boolean; error: string | null; screenshot: string | null }[];
-  };
-  notes?: string;
-  verifier?: { agent: string; model: string | null };
-  next?: string;
-}
+/** 감정서(VerifyReport). 저장소의 report-N.json에서 읽은 것은 예전 판일 수 있어 칸마다 없을 수 있다고 본다 */
+type ReportLike = Partial<VerifyReport>;
 
 const VERDICT_TEXT: Record<string, string> = { pass: '합격', fail: '불합격', blocked: '감정 불가' };
 const DEFECT_TEXT: Record<string, string> = { implementation: '구현 결함', spec: '의뢰서 결함', none: '' };
@@ -801,7 +778,7 @@ function priorE2eBox(prior: NonNullable<NonNullable<ReportLike['e2e']>['prior']>
 /** 데스크톱 앱 첫 화면: 감정사가 본 것과 같은 그림. 결재 패널에서도 펼쳐 둔다 (화면 결함은 길드장이 한눈에 봐야 함) */
 function appWindowBox(w: ReportLike['window'], runId: string): HTMLElement | null {
   if (!w) return null;
-  if (!w.screenshot) {
+  if (!('screenshot' in w)) {
     return h(
       'details',
       { class: 'app-window failed', open: true },

@@ -5,7 +5,7 @@ import { readSpec } from './engine/util.js';
 import { countVerdicts } from './engine/route.js';
 import type { RunStatus, StageKind } from './events.js';
 import type { VerifyResult } from './schemas.js';
-import type { Run, Store } from './store.js';
+import type { Run, Stage, Store } from './store.js';
 
 /** 실행 시간에서 뺄 단계: 기준선(캐시를 쓰는지가 실행마다 다름), 완료(머지·PR) */
 const EXCLUDED_STAGES: readonly StageKind[] = ['baseline', 'complete'];
@@ -72,9 +72,9 @@ function approvedSpec(store: Store, run: Run): ApprovedSpec | null {
 }
 
 /** 단계로 나눈 의뢰 (설계 3.3절): 단계마다 감정이 따로라서 기준마다 가장 나중 판정을 모은다 */
-function steppedScore(verifies: readonly { output: unknown }[], spec: ApprovedSpec | null): CriteriaScore | null {
+function steppedScore(verifies: readonly Stage<'verify'>[], spec: ApprovedSpec | null): CriteriaScore | null {
   const latest = new Map<string, VerifyResult>();
-  for (const s of verifies) for (const r of (s.output as { results?: VerifyResult[] } | null)?.results ?? []) latest.set(r.id, r);
+  for (const s of verifies) for (const r of s.output?.results ?? []) latest.set(r.id, r);
   if (!latest.size) return null;
   const ids = spec ? spec.criteria.map((c) => c.id) : [...latest.keys()];
   return { total: ids.length, ...countVerdicts(ids.flatMap((id) => latest.get(id) ?? [])) };
@@ -83,8 +83,8 @@ function steppedScore(verifies: readonly { output: unknown }[], spec: ApprovedSp
 export function runMetrics(store: Store, run: Run): RunMetrics {
   const stages = store.listStages(run.id);
   const spec = approvedSpec(store, run);
-  const verifies = stages.filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0);
-  const results = (verifies.at(-1)?.output as { results?: VerifyResult[] } | undefined)?.results;
+  const verifies = stages.filter((s) => s.kind === 'verify').filter((s) => s.status === 'succeeded' && s.round > 0);
+  const results = verifies.at(-1)?.output?.results;
   const criteria = run.stepCount > 1 ? steppedScore(verifies, spec) : results ? { total: results.length, ...countVerdicts(results) } : null;
   const lastChecks = [...stages].reverse().find((s) => s.kind === 'checks' && (s.status === 'succeeded' || s.status === 'failed'));
   const checksPassed = run.config.checks.length === 0 || !lastChecks ? null : lastChecks.status === 'succeeded';

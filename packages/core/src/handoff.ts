@@ -112,9 +112,10 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
   const finished = isTerminal(run.status);
   const last = store
     .listStages(run.id)
-    .filter((s) => s.kind === 'verify' && s.output && typeof s.output === 'object')
+    .filter((s) => s.kind === 'verify')
+    .filter((s) => s.output)
     .at(-1);
-  const rep = last?.output as { round?: number; verdict?: string; results?: { verdict?: string }[] } | undefined;
+  const rep = last?.output;
   const count = (v: string) => (rep?.results ?? []).filter((x) => x.verdict === v).length;
 
   // 결정했는지: 남은 결정이 있거나, 마지막 결재 대기 뒤에 결정 기록이 있음.

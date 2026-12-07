@@ -1,7 +1,6 @@
 // 단계의 커밋 정리와 되감기 (2026-12-07 결정): 단계를 마칠 때 구현 커밋 하나와 기록 커밋 하나로 묶고, 처음부터 다시 할 때 구현 시작점으로 되감는다.
 import { existsSync } from 'node:fs';
 import { commitTree, git, gitRaw, headCommit, isAncestor, removeUntracked, treeOf, treeWithEntry } from '../git.js';
-import type { ImplementOutput } from '../schemas.js';
 import type { Run, StepProgress } from '../store.js';
 import { commitBody, commitTitle } from '../commit-message.js';
 import { oneLine } from './util.js';
@@ -62,9 +61,10 @@ function stepRecordMessage(core: EngineCore, run: Run, wt: string, from: string,
 function lastImplementMessage(core: EngineCore, run: Run): string {
   const last = core.store
     .listStages(run.id)
-    .filter((s) => s.kind === 'implement' && s.status === 'succeeded')
+    .filter((s) => s.kind === 'implement')
+    .filter((s) => s.status === 'succeeded')
     .at(-1);
-  const out = (last?.output ?? null) as Partial<ImplementOutput> | null;
+  const out = last?.output;
   return core.commitMessage(run, { title: commitTitle(out?.commitTitle ?? '') || core.commitStyle(run).title, body: commitBody(out?.commitBody ?? ''), roles: ['implement'] });
 }
 

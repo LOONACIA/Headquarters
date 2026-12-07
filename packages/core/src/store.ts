@@ -6,6 +6,7 @@ import type { AgentUsage } from './agent.js';
 import type { CheckOutcome, CheckVerdict } from './checks.js';
 import type { GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from './events.js';
 import { parseProjectConfig, type ProjectConfig, type VerifyResult } from './schemas.js';
+import type { StageOutputs } from './stage-output.js';
 
 const MIGRATIONS: string[] = [
   `
@@ -274,18 +275,24 @@ export interface Run {
 
 export type StageStatus = 'running' | 'succeeded' | 'failed' | 'interrupted';
 
-export interface Stage {
+interface StageRecord<K extends StageKind> {
   id: number;
   runId: string;
-  kind: StageKind;
+  kind: K;
   round: number;
   status: StageStatus;
   outcome: string | null;
   detail: string | null;
-  output: unknown;
+  /** 단계가 남긴 출력 (모양은 stage-output.ts의 표). 성공하지 못한 단계는 대개 null */
+  output: StageOutputs[K] | null;
   startedAt: string;
   endedAt: string | null;
 }
+
+/** 단계 기록. kind로 좁히면 output의 모양이 정해진다 */
+export type Stage<K extends StageKind = StageKind> = { [P in K]: StageRecord<P> }[K];
+/** 성공한 단계: 출력이 늘 있다 */
+export type SucceededStage<K extends StageKind = StageKind> = { [P in K]: StageRecord<P> & { status: 'succeeded'; output: StageOutputs[P] } }[K];
 
 export interface Attempt {
   id: number;
@@ -420,6 +427,7 @@ function toProject(r: Row): Project {
   };
 }
 
+/** DB의 JSON 출력을 믿는 유일한 곳: 쓸 때 kind에 맞는 모양만 받으므로(endStage) 읽을 때도 그 모양으로 본다 */
 function toStage(r: Row): Stage {
   return {
     id: r.id as number,
@@ -432,7 +440,7 @@ function toStage(r: Row): Stage {
     output: parse(r.output_json),
     startedAt: r.started_at as string,
     endedAt: (r.ended_at as string | null) ?? null,
-  };
+  } as Stage;
 }
 
 function toAttempt(r: Row): Attempt {
@@ -624,9 +632,9 @@ export class Store {
   }
 
   // ---------- stages ----------
-  startStage(runId: string, kind: StageKind, round: number): Stage {
+  startStage<K extends StageKind>(runId: string, kind: K, round: number): Stage<K> {
     const r = this.db.prepare('INSERT INTO stages (run_id, kind, round, status, started_at) VALUES (?, ?, ?, ?, ?)').run(runId, kind, round, 'running', nowIso());
-    return this.getStage(Number(r.lastInsertRowid)) as Stage;
+    return this.getStage(Number(r.lastInsertRowid)) as Stage<K>;
   }
 
   getStage(id: number): Stage | undefined {
@@ -634,10 +642,11 @@ export class Store {
     return r && toStage(r);
   }
 
-  endStage(id: number, status: Exclude<StageStatus, 'running'>, outcome: string, options: { output?: unknown; detail?: string } = {}): void {
+  /** output은 단계 종류(kind)에 맞는 모양만 받는다 (stage-output.ts) */
+  endStage<K extends StageKind>(stage: { id: number; kind: K }, status: Exclude<StageStatus, 'running'>, outcome: string, options: { output?: StageOutputs[K]; detail?: string } = {}): void {
     this.db
       .prepare('UPDATE stages SET status = ?, outcome = ?, detail = ?, output_json = ?, ended_at = ? WHERE id = ?')
-      .run(status, outcome, options.detail ?? null, json(options.output), nowIso(), id);
+      .run(status, outcome, options.detail ?? null, json(options.output), nowIso(), stage.id);
   }
 
   listStages(runId: string): Stage[] {
@@ -645,13 +654,13 @@ export class Store {
   }
 
   /** 가장 최근에 성공한 단계 */
-  lastSucceededStage(runId: string, kind: StageKind, round?: number): Stage | undefined {
+  lastSucceededStage<K extends StageKind>(runId: string, kind: K, round?: number): SucceededStage<K> | undefined {
     const r = (
       round === undefined
         ? this.db.prepare("SELECT * FROM stages WHERE run_id = ? AND kind = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1").get(runId, kind)
         : this.db.prepare("SELECT * FROM stages WHERE run_id = ? AND kind = ? AND round = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1").get(runId, kind, round)
     ) as Row | undefined;
-    return r && toStage(r);
+    return r && (toStage(r) as SucceededStage<K>);
   }
 
   /** 같은 단계·회차에서 오류로 끝난 횟수 (afterId 이후만) */
@@ -662,13 +671,13 @@ export class Store {
     return r.n as number;
   }
 
-  lastStage(runId: string, kind?: StageKind): Stage | undefined {
+  lastStage<K extends StageKind = StageKind>(runId: string, kind?: K): Stage<K> | undefined {
     const r = (
       kind
         ? this.db.prepare('SELECT * FROM stages WHERE run_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(runId, kind)
         : this.db.prepare('SELECT * FROM stages WHERE run_id = ? ORDER BY id DESC LIMIT 1').get(runId)
     ) as Row | undefined;
-    return r && toStage(r);
+    return r && (toStage(r) as Stage<K>);
   }
 
   // ---------- 앱 설정 ----------

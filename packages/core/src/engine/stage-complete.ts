@@ -2,8 +2,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { commitCount, currentBranch, git, gitAsync, gitRaw, headCommit, isAncestor, mergeInProgress, statusLines, unmergedPaths } from '../git.js';
-import type { CheckVerdict } from '../checks.js';
-import { type Criterion, type DesignOutput, ImplementOutputSchema, type StepPlan, type VerifyResult } from '../schemas.js';
+import { type Criterion, ImplementOutputSchema, type StepPlan, type VerifyResult } from '../schemas.js';
 import { riskyFiles } from '../risky.js';
 import type { Run, Stage } from '../store.js';
 import { githubRepoOf, prBody } from './pr.js';
@@ -73,7 +72,7 @@ async function completePr(core: EngineCore, run: Run, signal: AbortSignal | unde
   const branch = run.branch as string;
   const stage = core.startStage(run, 'complete', 0);
   const blocked = (reason: string): AdvanceResult => {
-    core.store.endStage(stage.id, 'failed', 'blocked', { detail: reason });
+    core.store.endStage(stage, 'failed', 'blocked', { detail: reason });
     core.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'blocked', detail: reason });
     const next = core.move(run, 'awaiting_final_approval', {}, reason);
     return { runId: run.id, status: next.status, gate: 'final', reason };
@@ -125,7 +124,7 @@ function implementSubjects(core: EngineCore, run: Run, repo: string): string[] {
   const wanted = new Set([
     ...run.steps.flatMap((p) => (p.commit ? [p.commit] : [])),
     ...core.store.listStages(run.id).flatMap((s) => {
-      const c = s.kind === 'implement' && s.status === 'succeeded' ? (s.output as { commit?: unknown } | null)?.commit : undefined;
+      const c = s.kind === 'implement' && s.status === 'succeeded' ? s.output?.commit : undefined;
       return typeof c === 'string' ? [c] : [];
     }),
   ]);
@@ -145,8 +144,8 @@ function implementSubjects(core: EngineCore, run: Run, repo: string): string[] {
 /** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
 function prContent(core: EngineCore, run: Run): { title: string; bodyFile: string } {
   const runDir = run.runDir as string;
-  const design = core.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as DesignOutput | undefined;
-  const checks = (core.store.lastSucceededStage(run.id, 'checks')?.output as CheckVerdict[] | undefined) ?? [];
+  const design = core.store.lastSucceededStage(run.id, 'design', run.designRound)?.output;
+  const checks = core.store.lastSucceededStage(run.id, 'checks')?.output ?? [];
   const body = prBody({
     goal: run.goal,
     runId: run.id,
@@ -177,7 +176,7 @@ function completeMerge(core: EngineCore, run: Run): AdvanceResult | undefined {
       current !== project.defaultBranch
         ? `저장소가 기본 브랜치(${project.defaultBranch})가 아니라 ${current ?? '(detached)'}에 있어 머지하지 않았습니다`
         : `저장소에 커밋하지 않은 변경이 있어 머지하지 않았습니다 (${dirty.length}개)`;
-    core.store.endStage(stage.id, 'failed', 'blocked', { detail: reason });
+    core.store.endStage(stage, 'failed', 'blocked', { detail: reason });
     core.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'blocked', detail: reason });
     const next = core.move(run, 'awaiting_final_approval', {}, reason);
     return { runId: run.id, status: next.status, gate: 'final', reason };
@@ -195,7 +194,7 @@ function completeMerge(core: EngineCore, run: Run): AdvanceResult | undefined {
   if (merge.code !== 0) {
     gitRaw(repo, ['merge', '--abort']);
     const reason = `머지 실패: ${oneLine(merge.stdout + merge.stderr, 300)}`;
-    core.store.endStage(stage.id, 'failed', 'conflict', { detail: reason });
+    core.store.endStage(stage, 'failed', 'conflict', { detail: reason });
     core.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'conflict', detail: reason });
     return core.escalate(run, reason, 'merge');
   }
@@ -213,12 +212,12 @@ function completeMerge(core: EngineCore, run: Run): AdvanceResult | undefined {
  * - 충돌 없이 합쳐지면 검사만 다시 (통과하면 머지로 돌아옴)
  * - 충돌하면 구현 담당에게 맡기고, 검사와 감정을 다시 거쳐 최종 결재로
  */
-function syncDefault(core: EngineCore, run: Run, stage: Stage, defaultBranch: string): AdvanceResult | undefined | 'current' {
+function syncDefault(core: EngineCore, run: Run, stage: Stage<'complete'>, defaultBranch: string): AdvanceResult | undefined | 'current' {
   const wt = core.worktree(run);
   const target = gitRaw(wt, ['rev-parse', '--verify', '-q', `refs/heads/${defaultBranch}^{commit}`]).stdout.trim();
   if (!target || isAncestor(wt, target, 'HEAD')) return 'current';
   const fail = (reason: string): AdvanceResult => {
-    core.store.endStage(stage.id, 'failed', 'conflict', { detail: reason });
+    core.store.endStage(stage, 'failed', 'conflict', { detail: reason });
     core.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'conflict', detail: reason });
     return core.escalate(run, reason, 'merge');
   };
@@ -242,7 +241,7 @@ function syncDefault(core: EngineCore, run: Run, stage: Stage, defaultBranch: st
     return fail(`기본 브랜치(${defaultBranch})를 합치지 못했습니다: ${oneLine(m.stdout + m.stderr, 300)}`);
   }
   core.store.tx(() => {
-    core.store.endStage(stage.id, 'succeeded', 'sync-conflict', { output: { target, behind, commits, conflicts } });
+    core.store.endStage(stage, 'succeeded', 'sync-conflict', { output: { target, behind, commits, conflicts } });
     core.emit(run.id, { type: 'stage.ended', stage: 'complete', round: 0, outcome: 'sync-conflict', detail: conflicts.join(', ') });
     core.move(
       run,
@@ -272,7 +271,7 @@ export function finalGateInfo(core: EngineCore, runId: string): FinalGateInfo {
   const head = headCommit(wt);
   const files = git(wt, 'diff', '--name-only', `${base}..HEAD`).split('\n').filter(Boolean);
   const risky = riskyFiles(files);
-  const report = core.store.lastSucceededStage(runId, 'verify')?.output;
+  const report = core.store.lastSucceededStage(runId, 'verify')?.output ?? null;
   const project = core.mustProject(run.projectId);
   const remote = gitRaw(project.repoPath, ['remote', 'get-url', PR_REMOTE]);
   const drift = baseDrift(project.repoPath, project.defaultBranch, head);
@@ -304,11 +303,11 @@ function stepReports(core: EngineCore, run: Run): StepGateInfo[] {
     // 의뢰서를 읽지 못하면 이름 없이
   }
   const progress = core.stepProgress(run);
-  const verifies = core.store.listStages(run.id).filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0);
+  const verifies = core.store.listStages(run.id).filter((s) => s.kind === 'verify').filter((s) => s.status === 'succeeded' && s.round > 0);
   return Array.from({ length: run.stepCount }, (_, i) => {
     const step = i + 1;
     const passedRound = progress[i]?.passedRound ?? null;
-    const last = step === run.step ? verifies.filter((s) => ((s.output as { step?: number } | null)?.step ?? 1) === step).at(-1) : undefined;
+    const last = step === run.step ? verifies.filter((s) => (s.output?.step ?? 1) === step).at(-1) : undefined;
     const round = passedRound ?? last?.round ?? null;
     const report = round === null ? null : (core.store.lastSucceededStage(run.id, 'verify', round)?.output ?? null);
     return { step, name: plan[i]?.name ?? `단계 ${step}`, goal: plan[i]?.goal ?? '', passed: passedRound !== null, round, report };
@@ -320,7 +319,7 @@ function latestResults(core: EngineCore, run: Run, criteria: readonly Criterion[
   const latest = new Map<string, VerifyResult>();
   for (const s of core.store.listStages(run.id)) {
     if (s.kind !== 'verify' || s.status !== 'succeeded' || s.round === 0) continue;
-    for (const r of (s.output as { results?: VerifyResult[] } | null)?.results ?? []) latest.set(r.id, r);
+    for (const r of s.output?.results ?? []) latest.set(r.id, r);
   }
   return criteria.flatMap((c) => {
     const r = latest.get(c.id);

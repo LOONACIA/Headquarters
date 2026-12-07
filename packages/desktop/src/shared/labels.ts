@@ -1,5 +1,5 @@
 // 화면 문구 (길드 본부 용어, ui-concept 2절). 화면 번들에 엔진 코드가 들어가지 않게 여기 따로 둔다.
-import type { ArtifactKind, EscalationAction, GateKind, HqEvent, RunStatus, StageKind, StoredEvent, TryOutReason, TryOutState } from '@hq/core';
+import type { ArtifactKind, EscalationAction, GateKind, HqEvent, RunStatus, StageKind, StoredEvent, TryOutReason, TryOutState, VerifyReport } from '@hq/core';
 
 export const STATUS_TEXT: Record<RunStatus, string> = {
   queued: '의뢰 접수',
@@ -83,7 +83,8 @@ export function stepsOfStages(stages: readonly { kind: string; output?: unknown 
     const s = stages[i]!;
     if (s.kind === 'design') pending = null;
     else if (s.kind === 'verify') {
-      const step = (s.output as { step?: unknown } | null | undefined)?.step;
+      // 입력은 테스트도 넘기기 쉽게 느슨하다. 읽는 칸은 감정서 타입에 묶는다 (이름이 바뀌면 컴파일 오류)
+      const step: unknown = (s.output as Partial<Pick<VerifyReport, 'step'>> | null | undefined)?.step;
       // 감정서가 없는 줄(오류로 끝남)은 같은 단계의 뒤 감정을 따른다
       if (typeof step === 'number') pending = step;
       out[i] = pending;

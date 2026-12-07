@@ -1,8 +1,6 @@
 // 사람에게 넘긴 실행 (설계 3.2절 끝): 고를 수 있는 행동, 호출 화면에 보여 줄 것, 고른 행동 반영.
 import { existsSync } from 'node:fs';
 import { commitAll } from '../git.js';
-import type { CheckVerdict } from '../checks.js';
-import type { ImplementOutput } from '../schemas.js';
 import type { ImplementInput, Run } from '../store.js';
 import { commitBody, commitTitle } from '../commit-message.js';
 import type { AdvanceResult, EscalationAction, EscalationDecision, EscalationGateInfo } from './types.js';
@@ -32,7 +30,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
       return undefined;
     }
     case 'retry_implement': {
-      const failedChecks = lastChecks?.round === run.implAttempt && lastChecks.status === 'failed' ? ((lastChecks.output as CheckVerdict[]).filter((c) => !c.passed)) : [];
+      const failedChecks = lastChecks?.round === run.implAttempt && lastChecks.status === 'failed' ? (lastChecks.output ?? []).filter((c) => !c.passed) : [];
       const implement: ImplementInput = failedChecks.length
         ? { kind: 'checks', checks: failedChecks }
         : // 사람이 시킨 재시도: fail 항목은 결함 종류와 상관없이 넘긴다. blocked는 넘기지 않는다 (설계 6절)
@@ -41,7 +39,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
       return undefined;
     }
     case 'restart_step': {
-      const failedChecks = lastChecks?.round === run.implAttempt && lastChecks.status === 'failed' ? (lastChecks.output as CheckVerdict[]).filter((c) => !c.passed) : [];
+      const failedChecks = lastChecks?.round === run.implAttempt && lastChecks.status === 'failed' ? (lastChecks.output ?? []).filter((c) => !c.passed) : [];
       const failures = failedChecks.length ? [] : (report?.results ?? []).filter((x) => x.verdict === 'fail');
       const restarted = restartStep(core, run);
       const stepped = run.stepCount > 1;
@@ -96,7 +94,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
  */
 function commitHookRejected(core: EngineCore, run: Run): void {
   const last = core.store.lastStage(run.id, 'implement');
-  const out = last?.status === 'succeeded' && last.round === run.implAttempt ? (last.output as ({ hook?: unknown } & Partial<ImplementOutput>) | null) : null;
+  const out = last?.status === 'succeeded' && last.round === run.implAttempt ? last.output : null;
   if (!out?.hook || !run.worktreePath || !existsSync(run.worktreePath)) return;
   const message = core.commitMessage(run, { title: commitTitle(out.commitTitle ?? '') || core.commitStyle(run).title, body: commitBody(out.commitBody ?? ''), roles: ['implement'] });
   const commit = commitAll(run.worktreePath, message, { exclude: run.setupExcludes });
@@ -111,7 +109,7 @@ export function escalationForGate(core: EngineCore, runId: string): EscalationGa
   const lastChecks = core.store.lastStage(run.id, 'checks');
   const checks =
     lastChecks?.round === run.implAttempt && lastChecks.status === 'failed'
-      ? (lastChecks.output as CheckVerdict[]).filter((c) => !c.passed).map((c) => ({ name: c.name, exitCode: c.exitCode, newFailures: c.newFailures, logFile: c.logFile }))
+      ? (lastChecks.output ?? []).filter((c) => !c.passed).map((c) => ({ name: c.name, exitCode: c.exitCode, newFailures: c.newFailures, logFile: c.logFile }))
       : [];
   const report = core.lastReport(run);
   return {

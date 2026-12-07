@@ -14,6 +14,7 @@ import { type AppWindowDriver, windowsAppCapture } from '../e2e/window.js';
 import type { AppPaths } from '../paths.js';
 import { agentJsonSchema, type Criterion, formatZodError, type VerifyResult } from '../schemas.js';
 import type { EscalationInfo, Run, RunPatch, Stage, StepProgress, Store } from '../store.js';
+import type { StageOutputs } from '../stage-output.js';
 import { criteriaOfStep, stepCountOf } from '../steps.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
 import { handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings, OWNER_USAGE_CAP, parseLimitHandover, stillLimited } from './limit-handover.js';
@@ -132,7 +133,7 @@ export class EngineCore {
 
   /** 단계가 실패했을 때: 1회 자동 재시도, 또 실패하면 사람에게 */
   stageFailed(run: Run, stage: Stage, message: string, kind: EscalationInfo['kind'] = 'stage_error'): AdvanceResult | undefined {
-    this.store.endStage(stage.id, 'failed', 'error', { detail: message });
+    this.store.endStage(stage, 'failed', 'error', { detail: message });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'error', detail: message });
     const failures = this.store.countStageErrors(run.id, stage.kind, stage.round, run.stageFloor);
     if (failures < MAX_STAGE_FAILURES) {
@@ -143,7 +144,7 @@ export class EngineCore {
   }
 
   interrupted(run: Run, stage: Stage): AdvanceResult {
-    this.store.endStage(stage.id, 'interrupted', 'interrupted');
+    this.store.endStage(stage, 'interrupted', 'interrupted');
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'interrupted' });
     return { runId: run.id, status: run.status, interrupted: true };
   }
@@ -153,7 +154,7 @@ export class EngineCore {
    * 넘길 길드원이 없거나 길드 설정에서 껐으면 재개 시각까지 쉰다
    */
   async limitReached(run: Run, stage: Stage, limit: { resetAt?: number; detail: string; agent: string; role: EngineRole }): Promise<AdvanceResult | undefined> {
-    this.store.endStage(stage.id, 'failed', 'limit', { detail: limit.detail });
+    this.store.endStage(stage, 'failed', 'limit', { detail: limit.detail });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'limit', detail: limit.detail });
     // 이미 지난 재개 시각으로 자동 재개하면 곧바로 다시 막혀 되풀이된다. 그때는 사람이 재개한다
     const resetAt = limit.resetAt && limit.resetAt > this.now() ? limit.resetAt : undefined;
@@ -245,7 +246,7 @@ export class EngineCore {
   // ---------- 커밋 메시지 (결정 47) ----------
   /** 이 의뢰의 커밋 형식: 설계 담당이 정한 것. 없으면(이 기능 전의 의뢰, 규칙에 맞지 않는 답) 기본 형식과 spec 첫 제목 */
   commitStyle(run: Run): CommitStyle {
-    const out = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output as { commit?: CommitStyle | null; specMarkdown?: string } | undefined;
+    const out = this.store.lastSucceededStage(run.id, 'design', run.designRound)?.output;
     return out?.commit ?? defaultCommitStyle(prTitle(out?.specMarkdown ?? null, run.goal));
   }
 
@@ -263,7 +264,7 @@ export class EngineCore {
 
   lastReport(run: Run): { results: VerifyResult[]; round: number } | undefined {
     const st = this.store.lastSucceededStage(run.id, 'verify');
-    return st && st.round > 0 ? { results: (st.output as { results: VerifyResult[] }).results, round: st.round } : undefined;
+    return st && st.round > 0 ? { results: st.output.results, round: st.round } : undefined;
   }
 
   // ---------- 에이전트 실행 ----------
@@ -280,15 +281,16 @@ export class EngineCore {
     return worked.length ? [...new Set(worked)] : [this.agentFor(run, role)];
   }
 
-  startStage(run: Run, kind: StageKind, round: number, role?: EngineRole): Stage {
+  startStage<K extends StageKind>(run: Run, kind: K, round: number, role?: EngineRole): Stage<K> {
     const stage = this.store.startStage(run.id, kind, round);
     const agent = role ? this.agentFor(run, role) : undefined;
     this.emit(run.id, { type: 'stage.started', stage: kind, round, ...(role ? { role } : {}), ...(agent ? { agent } : {}) });
     return stage;
   }
 
-  endStage(run: Run, stage: Stage, outcome: string, output: unknown): void {
-    this.store.endStage(stage.id, 'succeeded', outcome, { output });
+  /** 성공으로 끝냄. output은 단계 종류에 맞는 모양만 받는다 (stage-output.ts) */
+  endStage<K extends StageKind>(run: Run, stage: { id: number; kind: K; round: number }, outcome: string, output: StageOutputs[K]): void {
+    this.store.endStage(stage, 'succeeded', outcome, { output });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome });
   }
 
