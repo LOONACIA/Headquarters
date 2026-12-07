@@ -1,7 +1,7 @@
 // hq run / hq resume: 파이프라인을 게이트, 일시정지, 종료 상태까지 진행한다 (②계획 M2).
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { LeaseError, STATUS_LABEL, type Engine, type Run } from '@hq/core';
+import { driveRun, LeaseError, STATUS_LABEL, type DriveStop, type Engine, type Run } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun, type Context } from '../context.js';
 import { formatStored } from '../format.js';
 import { handleGate, type GateIO, type GateOptions } from '../gates.js';
@@ -104,8 +104,8 @@ export interface DriveOptions {
 }
 
 /**
- * advance → 게이트면 묻고 → 다시 advance.
- * 사용 한도는 재개 시각까지 기다렸다가 이어 간다 (설계 11절).
+ * 엔진의 driveRun으로 진행하고, 게이트면 터미널로 묻고 다시 진행한다.
+ * 사용 한도 자동 재개 같은 진행 규칙은 driveRun에 있다 (데스크톱 진행기와 같음).
  * 종료, 재개 시각을 모르는 일시정지, 중단, '나중에'에서 돌아온다.
  */
 export async function drive(ctx: Pick<Context, 'store'>, engine: Engine, runId: string, gates: GateOptions, json: boolean, options: DriveOptions = {}): Promise<number> {
@@ -128,60 +128,55 @@ export async function drive(ctx: Pick<Context, 'store'>, engine: Engine, runId: 
   process.on('SIGINT', onSigint);
   try {
     for (;;) {
-      let r;
+      let stop: DriveStop;
       try {
-        r = await engine.advance(runId, { signal: controller.signal });
+        stop = await driveRun(engine, runId, {
+          signal: controller.signal,
+          ...(options.resumeMarginMs !== undefined ? { resumeMarginMs: options.resumeMarginMs } : {}),
+          onWaitResume: (_run, resumeAt) =>
+            console.log(`\n사용 한도로 멈췄습니다. ${new Date(resumeAt).toLocaleString()}에 자동으로 이어 갑니다 (Ctrl+C: 그만 기다리기, 나중에 hq resume ${runId})`),
+        });
       } catch (e) {
         if (e instanceof LeaseError) throw new CliError(e.message, 1);
         throw e;
       }
-      const run = ctx.store.getRun(runId) as Run;
-      if (r.interrupted) {
-        console.log(`\n중단했습니다. 이어 가려면: hq resume ${runId}`);
+      if (stop.kind === 'interrupted') {
+        console.log(stop.waiting ? `\n기다리기를 그만두었습니다. 이어 가려면: hq resume ${runId}` : `\n중단했습니다. 이어 가려면: hq resume ${runId}`);
         return 130;
       }
-      if (r.gate) {
-        // 게이트에서 묻는 동안에는 Ctrl+C를 readline이 받는다.
-        // 그사이 다른 곳에서 상태가 바뀌면(hq cancel) 묻기를 그만두고 다시 advance한다.
-        process.off('SIGINT', onSigint);
-        const changed = new AbortController();
-        const watch = setInterval(() => {
-          if (ctx.store.getRun(runId)?.status !== run.status) changed.abort();
-        }, 1_000);
-        let answer: Awaited<ReturnType<typeof handleGate>> = 'later';
-        try {
-          answer = await handleGate(engine, run, r.gate, gates, options.gateIO, changed.signal);
-        } catch (e) {
-          if (!changed.signal.aborted) throw e;
-        } finally {
-          clearInterval(watch);
-          process.on('SIGINT', onSigint);
-        }
-        if (changed.signal.aborted) {
-          console.log('\n다른 곳에서 실행 상태가 바뀌었습니다.');
-          continue;
-        }
-        if (answer === 'later') {
-          console.log(`\n게이트에서 멈췄습니다. 이어 가려면: hq resume ${runId}`);
-          return 3;
-        }
+      if (stop.kind === 'paused') {
+        console.log(`\n사용 한도로 멈췄습니다. 재개 시각을 몰라 자동으로 이어 가지 않습니다. 한도가 풀리면: hq resume ${runId}`);
+        return 3;
+      }
+      if (stop.kind === 'ended') {
+        printSummary(stop.run);
+        return stop.run.status === 'done' ? 0 : 1;
+      }
+      const { run, gate } = stop;
+      // 게이트에서 묻는 동안에는 Ctrl+C를 readline이 받는다.
+      // 그사이 다른 곳에서 상태가 바뀌면(hq cancel) 묻기를 그만두고 다시 진행한다.
+      process.off('SIGINT', onSigint);
+      const changed = new AbortController();
+      const watch = setInterval(() => {
+        if (ctx.store.getRun(runId)?.status !== run.status) changed.abort();
+      }, 1_000);
+      let answer: Awaited<ReturnType<typeof handleGate>> = 'later';
+      try {
+        answer = await handleGate(engine, run, gate, gates, options.gateIO, changed.signal);
+      } catch (e) {
+        if (!changed.signal.aborted) throw e;
+      } finally {
+        clearInterval(watch);
+        process.on('SIGINT', onSigint);
+      }
+      if (changed.signal.aborted) {
+        console.log('\n다른 곳에서 실행 상태가 바뀌었습니다.');
         continue;
       }
-      if (run.status === 'paused_usage_limit') {
-        if (!run.pausedUntil) {
-          console.log(`\n사용 한도로 멈췄습니다. 재개 시각을 몰라 자동으로 이어 가지 않습니다. 한도가 풀리면: hq resume ${runId}`);
-          return 3;
-        }
-        console.log(`\n사용 한도로 멈췄습니다. ${new Date(run.pausedUntil).toLocaleString()}에 자동으로 이어 갑니다 (Ctrl+C: 그만 기다리기, 나중에 hq resume ${runId})`);
-        const w = await engine.waitForResume(runId, { signal: controller.signal, ...(options.resumeMarginMs !== undefined ? { marginMs: options.resumeMarginMs } : {}) });
-        if (w === 'aborted') {
-          console.log(`\n기다리기를 그만두었습니다. 이어 가려면: hq resume ${runId}`);
-          return 130;
-        }
-        continue;
+      if (answer === 'later') {
+        console.log(`\n게이트에서 멈췄습니다. 이어 가려면: hq resume ${runId}`);
+        return 3;
       }
-      printSummary(run);
-      return run.status === 'done' ? 0 : 1;
     }
   } finally {
     off();

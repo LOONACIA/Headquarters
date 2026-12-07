@@ -57,6 +57,7 @@ export {
   type FinalGateInfo,
   type GateDecision,
 } from './engine/engine.js';
+export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
 export { checksConfigHash, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';

@@ -30,7 +30,7 @@ packages/desktop/
   - better-sqlite3는 네이티브 모듈이라 Electron과 Node의 ABI가 다르다. 백엔드를 따로 띄우면 다시 빌드할 필요가 없다.
   - 에이전트, 검사, E2E 러너가 이미 시스템 Node를 쓴다.
   - 화면이 멈춰도 엔진이 영향을 받지 않는다.
-- **진행기(driver)는 백엔드에 있다.** CLI의 `drive`와 같은 규칙을 따른다.
+- **진행기(driver)는 백엔드에 있다.** 의뢰 하나를 진행하는 규칙은 엔진의 `driveRun`(`packages/core/src/engine/drive.ts`)이고, CLI의 `drive`도 같은 함수를 쓴다. 진행기는 그 위에서 여러 의뢰의 차례(동시 진행 제한, 대기열)만 맡는다.
   - advance하다 게이트를 만나면 화면의 결정을 기다린다. 결정이 오면 `submitDecision` 뒤에 다시 advance한다.
   - 사용 한도로 멈추면 재개 시각에 자동으로 이어 간다.
   - 앱을 다시 열면 끝나지 않은 실행을 찾아 이어 간다. 진행 중인 실행은 lease로 지킨다.

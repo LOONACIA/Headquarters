@@ -1,11 +1,12 @@
-// 실행 진행기: 개발용 CLI의 drive와 같은 규칙으로 실행을 게이트, 종료, 중단까지 진행한다.
+// 실행 진행기: 화면 앱에서 의뢰 여러 건의 진행 차례를 맡는다.
+// 의뢰 하나를 진행하는 규칙은 엔진의 driveRun이다 (개발용 CLI의 hq run/resume과 같음).
 // - 게이트에 닿으면 멈추고 화면의 결정을 기다린다 (결정이 오면 다시 ensure).
 // - 사용 한도로 멈추면 재개 시각까지 기다렸다가 이어 간다 (시각을 모르면 멈춤).
 // - 동시에 진행하는 실행 수는 기본으로 제한이 없고, 설정에서 제한할 수 있다 (에이전트 사용 한도를 아낄 때).
 //   제한을 넘는 실행은 순서를 기다린다. 결재를 기다리는 실행은 자리를 차지하지 않는다.
 //   같은 거래처의 의뢰도 서로 기다리지 않는다: 각자 시작할 때의 최신 기본 브랜치에서 갈라지고,
 //   합칠 때의 충돌은 최종 결재(기본 브랜치 변화 표시)와 머지 단계에서 다룬다.
-import { LeaseError, type Engine, type Store } from '@hq/core';
+import { driveRun, LeaseError, type Engine } from '@hq/core';
 
 export type DrivingState = 'running' | 'queued' | null;
 
@@ -28,7 +29,6 @@ export class Driver {
 
   constructor(
     private readonly engine: Engine,
-    private readonly store: Store,
     private readonly options: DriverOptions,
   ) {
     this.#limit = options.concurrency ?? Number.POSITIVE_INFINITY;
@@ -102,21 +102,13 @@ export class Driver {
     this.#idle.clear();
   }
 
+  /** 결재, 끝, 중단, 재개 시각을 모르는 사용 한도에서 멈춘다. 결재는 결정이 오면 다시 ensure */
   async #loop(runId: string, signal: AbortSignal): Promise<void> {
-    for (;;) {
-      let r;
-      try {
-        r = await this.engine.advance(runId, { signal });
-      } catch (e) {
-        if (e instanceof LeaseError) this.options.log('warn', `${runId}: 다른 프로세스가 진행 중이라 이어 가지 않습니다 (${e.message})`);
-        else this.options.log('error', `${runId}: 진행 중 오류 — ${e instanceof Error ? e.message : String(e)}`);
-        return;
-      }
-      if (r.interrupted || r.gate) return;
-      const run = this.store.getRun(runId);
-      if (run?.status !== 'paused_usage_limit' || !run.pausedUntil) return;
-      const w = await this.engine.waitForResume(runId, { signal, ...(this.options.resumeMarginMs !== undefined ? { marginMs: this.options.resumeMarginMs } : {}) });
-      if (w === 'aborted' || w === 'manual') return;
+    try {
+      await driveRun(this.engine, runId, { signal, ...(this.options.resumeMarginMs !== undefined ? { resumeMarginMs: this.options.resumeMarginMs } : {}) });
+    } catch (e) {
+      if (e instanceof LeaseError) this.options.log('warn', `${runId}: 다른 프로세스가 진행 중이라 이어 가지 않습니다 (${e.message})`);
+      else this.options.log('error', `${runId}: 진행 중 오류 — ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 }

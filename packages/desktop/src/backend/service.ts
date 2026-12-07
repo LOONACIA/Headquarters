@@ -128,7 +128,7 @@ export class HqService {
       if (agent) this.usage.afterStage(agent);
     });
     this.usage.start();
-    this.driver = new Driver(this.engine, o.store, {
+    this.driver = new Driver(this.engine, {
       concurrency: this.#concurrency(),
       onChange: (runId, driving) => o.push({ type: 'driver', runId, driving }),
       log: (level, message) => o.push({ type: 'log', level, message }),
