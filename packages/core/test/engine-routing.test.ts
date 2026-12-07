@@ -134,6 +134,24 @@ describe('검증 결과 라우팅', () => {
     expect((await h.engine.advance(id)).status).toBe('done');
   }, 90_000);
 
+  it('통과하지 못한 채 최종 결재로 보낸 구현을 고쳐 오게 하면, 검사와 검증을 통과했다고 말하지 않는다', async () => {
+    const h = harness({ verify: () => verdicts(res('AC-1', 'fail', 'implementation', 'itemCount가 음수를 처리하지 않음'), res('AC-2', 'pass')) }, { maxImplRetries: 1 });
+    const id = await toImplement(h);
+    expect(await h.engine.advance(id)).toMatchObject({ gate: 'escalation' });
+    h.engine.submitDecision(id, 'escalation', { action: 'final' });
+    expect(await h.engine.advance(id)).toMatchObject({ gate: 'final' });
+    expect(h.store.getRun(id)?.stageInput.finalUnpassed).toBe(true);
+
+    h.engine.submitDecision(id, 'final', { action: 'rework', feedback: '음수는 0으로 세 주세요' });
+    await h.engine.advance(id);
+    const rework = retrySection(h.codex.requests[2]?.prompt);
+    expect(rework).toContain('## 고쳐야 할 문제: 사람의 수정 요청');
+    expect(rework).toContain('정해진 검사나 검증을 통과하지 못한 채 최종 결재로 넘어온 구현입니다');
+    expect(rework).not.toContain('통과했지만');
+    // 새 검증 결과가 나오면 표시는 지운다 (또 실패해 다시 보내면 그때 다시 단다)
+    expect(h.store.getRun(id)?.stageInput.finalUnpassed).toBeUndefined();
+  }, 90_000);
+
   it('스펙 결함이면 설계로 돌아가고, 다시 승인하면 Codex 새 스레드로 구현한다', async () => {
     const h = harness({
       design: (_req, call) => ({ structured: call === 1 ? DESIGN : ({ ...DESIGN, specMarkdown: '# 고친 명세\n' } satisfies DesignOutput) }),

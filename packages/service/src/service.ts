@@ -21,6 +21,7 @@ import {
   registerProject,
   removeProject,
   runMetrics,
+  syncedBase,
   updateProjectSettings,
   suggestProjectConfig,
   type AgentAdapter,
@@ -408,7 +409,8 @@ export class HqService {
       }
       case 'diff': {
         if (!run.baseCommit || !run.lastAppCommit) return null;
-        return diffArtifact(project.repoPath, run.baseCommit, run.lastAppCommit);
+        // 머지하려고 기본 브랜치를 합쳤으면 그 뒤부터 (합쳐 들어온 남의 변경은 빼고)
+        return diffArtifact(project.repoPath, syncedBase(project.repoPath, run.baseCommit, run.lastAppCommit), run.lastAppCommit);
       }
     }
   }

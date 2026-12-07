@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { git, gitRaw, type AgentRunRequest } from '@hq/core';
+import { git, gitRaw, syncedBase, type AgentRunRequest } from '@hq/core';
 import { harness, IMPLEMENTED, implementItemCount, summarize, type Harness } from './harness.js';
 
 const SYNC_PROMPT = '기본 브랜치(main)와 합치기';
@@ -76,6 +76,10 @@ describe('머지할 때 기본 브랜치 합치기', () => {
     expect(git(repo, 'log', '-1', '--format=%B', branchHead)).toBe(`chore(hq): main 합치기\n\nHeadquarters-Run: ${id}`);
     expect(git(repo, 'rev-list', '--parents', '-n', '1', branchHead).split(' ')[2]).toBe(target);
     expect(git(repo, 'status', '--porcelain')).toBe('');
+    // 이 의뢰가 바꾼 것을 볼 기준은 합친 main 커밋 (머지한 뒤에도). 처음 base부터 보면 메모가 섞인다
+    const done = h.store.getRun(id);
+    expect(syncedBase(repo, done?.baseCommit as string, done?.lastAppCommit as string)).toBe(target);
+    expect(git(repo, 'diff', '--name-only', target, done?.lastAppCommit as string)).not.toContain('NOTES.md');
   }, 60_000);
 
   it('충돌하면 구현 담당이 두 쪽을 살려 해결하고, 검사와 감정을 다시 거쳐 최종 결재로 돌아온다', async () => {
@@ -106,6 +110,10 @@ describe('머지할 때 기본 브랜치 합치기', () => {
     expect(sync?.prompt).toContain(SYNC_PROMPT);
     expect(sync?.prompt).toContain('- src/cart.js');
     expect(sync?.prompt).toContain('할인 추가');
+    // 이번 커밋이 합치기 커밋으로 그대로 남는다고 알린다 (처음 구현에는 하나로 합친다고)
+    expect(h.codex.requests[0]?.prompt).toContain('그동안 쌓인 커밋을 구현 커밋 하나로 합치고');
+    expect(sync?.prompt).toContain('기본 브랜치를 합친 뒤라서, 앱이 커밋을 하나로 합치지 않고 이번 커밋을 그대로 남깁니다');
+    expect(sync?.prompt).not.toContain('그동안 쌓인 커밋을 구현 커밋 하나로 합치고');
     // 다른 의뢰의 기록은 보호 파일 위반이 아니다
     expect(h.events.filter((e) => e.type === 'integrity.violation')).toEqual([]);
 
@@ -154,6 +162,8 @@ describe('머지할 때 기본 브랜치 합치기', () => {
       'start:implement',
     ]);
     expect(h.codex.requests[1]?.prompt).toContain('합친 코드에서 정해진 검사가 실패했습니다');
+    // 앱이 이미 합치기 커밋을 만들었으니 이번 커밋도 정리되지 않고 남는다
+    expect(h.codex.requests[1]?.prompt).toContain('앱이 커밋을 하나로 합치지 않고 이번 커밋을 그대로 남깁니다');
     expect(h.store.getRun(id)?.implRetries).toBe(0);
     expect(h.engine.finalGateInfo(id).synced).toMatchObject({ behind: 1, conflicts: [] });
     h.engine.submitDecision(id, 'final', { action: 'merge' });
@@ -200,5 +210,7 @@ describe('머지할 때 기본 브랜치 합치기', () => {
     expect(gitRaw(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).code).not.toBe(0);
     expect(git(wt, 'status', '--porcelain')).toBe('');
     expect(h.engine.finalGateInfo(id)).toMatchObject({ behind: 1, conflicts: ['src/cart.js'], synced: null });
+    // 머지 단계에서 넘어왔으니 감정까지 통과한 구현 그대로다 (고쳐 오게 하면 통과했다고 알림)
+    expect(h.store.getRun(id)?.stageInput.finalUnpassed).toBeUndefined();
   }, 60_000);
 });

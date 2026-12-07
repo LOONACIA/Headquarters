@@ -214,8 +214,8 @@ export type RetryInput =
   | { kind: 'verify'; failures: readonly VerifyResult[] }
   /** 머지하려고 기본 브랜치를 합침: 충돌 파일이나, 합친 코드에서 실패한 검사 */
   | { kind: 'sync'; defaultBranch: string; commits: readonly string[]; conflicts: readonly string[]; checks: readonly RetryCheck[] }
-  /** 사람이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
-  | { kind: 'feedback'; feedback: string }
+  /** 사람이 최종 결재에서 결과를 보고 고쳐 달라고 함. unpassed: 검사나 검증을 통과하지 못한 채 최종 결재로 보낸 구현 */
+  | { kind: 'feedback'; feedback: string; unpassed?: boolean }
   /** 사람이 단계를 처음부터 다시 시킴: 앞선 시도가 막힌 곳(검사 실패나 불합격 항목)과 메모 */
   | { kind: 'restart'; feedback: string; checks: readonly RetryCheck[]; failures: readonly VerifyResult[] };
 
@@ -243,18 +243,26 @@ export interface ImplementPromptInput {
   commitGuide: string;
   /** 앱이 커밋할 때 돌아갈 저장소의 커밋 훅 (pre-commit 등). 없으면 빈 배열 */
   commitHooks?: readonly string[];
+  /**
+   * 단계를 마칠 때 커밋을 하나로 합치지 않음: 이번이 기본 브랜치 합치기이거나, 이 단계에 이미 합친 커밋이 있음.
+   * 이번 커밋(충돌을 풀었으면 합치기 커밋)이 받은 제목 그대로 남는다
+   */
+  commitsKept?: boolean;
   /** 단계로 나눈 의뢰: 이번에 할 단계 (설계 3.3절). 없으면 나누지 않은 의뢰 */
   step?: StepContext;
 }
 
 /** 앱이 구현을 커밋할 때 쓸 제목·본문의 형식 */
-function commitSection(guide: string, hooks: readonly string[] = []): string {
+function commitSection(guide: string, hooks: readonly string[] = [], kept = false): string {
   const hookNote = hooks.length
     ? `\n앱이 커밋할 때 이 저장소의 커밋 훅(${hooks.join(', ')})이 돌아갑니다. 훅이 막으면 커밋하지 않고 훅 출력을 돌려 다시 맡깁니다. 저장소의 포맷·린트·커밋 메시지 규칙을 지키세요. 훅 파일과 훅 설정은 바꾸지 마세요.\n`
     : '';
+  const squash = kept
+    ? '이번에는 기본 브랜치를 합친 뒤라서, 앱이 커밋을 하나로 합치지 않고 이번 커밋을 그대로 남깁니다. 그래서 이 단계 전체가 아니라 이번에 바꾼 것을 나타내게 쓰세요. 기본 브랜치와 합치며 충돌을 풀었다면 무엇을 어떻게 맞췄는지 쓰세요.'
+    : '단계(나누지 않은 의뢰는 구현)가 끝나면 앱이 그동안 쌓인 커밋을 구현 커밋 하나로 합치고 마지막에 받은 제목과 본문을 씁니다. 그래서 고쳐 오라고 다시 맡겨졌을 때도 이번에 고친 것만이 아니라 이 단계에서 바꾼 것 전체를 나타내게 쓰세요.';
   return `## 커밋 형식
 
-커밋은 앱이 합니다. 앱이 쓸 커밋 제목과 본문을 최종 응답의 commitTitle, commitBody에 적어 주세요. 단계(나누지 않은 의뢰는 구현)가 끝나면 앱이 그동안 쌓인 커밋을 구현 커밋 하나로 합치고 마지막에 받은 제목과 본문을 씁니다. 그래서 고쳐 오라고 다시 맡겨졌을 때도 이번에 고친 것만이 아니라 이 단계에서 바꾼 것 전체를 나타내게 쓰세요. 형식 안내:
+커밋은 앱이 합니다. 앱이 쓸 커밋 제목과 본문을 최종 응답의 commitTitle, commitBody에 적어 주세요. ${squash} 형식 안내:
 
 ${guide.trim()}
 ${hookNote}
@@ -380,9 +388,12 @@ ${memo}${checks}${failures}${none}`;
 function retrySection(retry: RetryInput): string {
   if (retry.kind === 'sync') return syncSection(retry);
   if (retry.kind === 'feedback') {
+    const state = retry.unpassed
+      ? '정해진 검사나 검증을 통과하지 못한 채 최종 결재로 넘어온 구현입니다. 의뢰한 사람이 결과를 직접 보고 아래를 고쳐 달라고 했습니다. 고친 뒤 앱이 정해진 검사와 검증을 다시 돌립니다.'
+      : '정해진 검사와 검증은 통과했지만, 의뢰한 사람이 결과를 직접 보고 아래를 고쳐 달라고 했습니다.';
     return `## 고쳐야 할 문제: 사람의 수정 요청
 
-정해진 검사와 검증은 통과했지만, 의뢰한 사람이 결과를 직접 보고 아래를 고쳐 달라고 했습니다. 요청을 그대로 반영하세요. 요청이 명세와 어긋나면 요청을 따르고 그 점을 concerns에 적으세요. 고친 동작에 맞게 테스트도 고치거나 더하세요.
+${state} 요청을 그대로 반영하세요. 요청이 명세와 어긋나면 요청을 따르고 그 점을 concerns에 적으세요. 고친 동작에 맞게 테스트도 고치거나 더하세요.
 
 ${retry.feedback
   .trim()
@@ -451,7 +462,7 @@ ${i.specMarkdown.trim()}
 
 ${step ? steppedCriteria(i.criteria, step.n) : criteriaList(i.criteria)}
 
-${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide, i.commitHooks)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide, i.commitHooks, i.commitsKept)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
@@ -610,9 +621,16 @@ const VERDICT_RULES = `- 완료 기준마다 결과를 하나씩 내세요. 모�
 - test 기준: 기준을 실제로 검증하는 테스트가 있는지, 정해진 검사가 통과했는지 확인하세요.
 - review 기준: 코드를 읽고 판단하세요.`;
 
+/**
+ * 검증 담당의 손: 쓰기는 어느 에이전트든 막혀 있지만 명령은 다르다.
+ * Claude(읽기 도구만)와 Antigravity(명령 거부)는 명령이 막히고, Codex는 읽기 전용 샌드박스에서 명령이 돌며 파일도 명령으로 읽는다.
+ * 그래서 "명령이 막혀 있다"고 하지 않고, 앱이 돌리는 것(검사·빌드·서버)만 돌리지 말라고 한다
+ */
+const VERIFY_HANDS_OFF = '**파일을 수정하지 마세요** (쓰기는 막혀 있습니다). 정해진 검사·빌드·테스트·개발 서버는 앱이 돌리니 명령으로 실행하지 마세요.';
+
 export function verifyPrompt(i: VerifyPromptInput): string {
   return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 구현이 완료 기준을 만족하는지 판정하세요.
-**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
+${VERIFY_HANDS_OFF} 필요하면 현재 폴더의 파일을 읽어 확인하세요.
 ${PROGRESS_LANGUAGE}
 
 ${verifyContext(i)}
@@ -638,7 +656,7 @@ export function verifyE2eWritePrompt(i: VerifyE2eWriteInput): string {
   return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 검증은 두 단계로 합니다.
 1. 지금: 모든 완료 기준을 검토하고, e2e 기준마다 브라우저 테스트 코드를 작성합니다.
 2. 다음: 앱이 테스트를 실행한 결과(스크린샷 포함)를 이 대화에 이어서 주면, 그때 기준별로 판정합니다.
-**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다). 필요하면 현재 폴더의 파일을 읽어 확인하세요.
+${VERIFY_HANDS_OFF} 필요하면 현재 폴더의 파일을 읽어 확인하세요.
 앱이 ${i.url} 에 이 구현의 개발 서버를 띄워 두었습니다. 브라우저나 URL 도구는 쓰지 말고, 아래 "첫 화면 DOM"과 저장소 코드로 화면 구조를 파악하세요.
 ${PROGRESS_LANGUAGE}
 
@@ -692,7 +710,7 @@ export interface VerifyE2eJudgeInput {
 export function verifyE2eJudgePrompt(i: VerifyE2eJudgeInput): string {
   const head = i.standalone
     ? `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했고, 검증자가 쓴 E2E 테스트를 앱이 실행했습니다. 기준별로 판정하세요.
-**파일을 수정하거나 명령을 실행하지 마세요** (막혀 있습니다).
+${VERIFY_HANDS_OFF}
 
 ${verifyContext(i.standalone.context)}
 ## 검증자가 쓴 E2E 테스트

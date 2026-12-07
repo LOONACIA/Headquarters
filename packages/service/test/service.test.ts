@@ -1,9 +1,9 @@
 // 앱 서비스: 화면이 부르는 메서드를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1). 화면(장면 모델)은 데스크톱 테스트가 본다.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { CODEX_SANDBOX_SETTING_KEY, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
-import { appPaths, desktopAlive, Engine, gitRaw, Store } from '@hq/core';
+import { appPaths, desktopAlive, Engine, gitRaw, runBrief, Store, type Run } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/fake-agents.js';
 import { HqService } from '../src/service.js';
@@ -111,6 +111,33 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(stored.length).toBe(events(run.id).length);
     const list = await service.call('runs.list', {});
     expect(list.map((r) => r.run.id)).toEqual([run.id]);
+  });
+
+  it('머지하려고 기본 브랜치를 합친 의뢰: 변경 탭과 넘기기 요약의 diffBase에는 합쳐 들어온 남의 변경이 섞이지 않는다', async () => {
+    const { t, store, service } = setup();
+    const project = await addProject(service, t.repo);
+    const run = await service.call('runs.create', { projectId: project.id, goal: '가짜 파일을 만들어 줘' });
+    await service.driver.whenIdle();
+    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
+    await service.driver.whenIdle();
+    // 그사이 다른 작업이 main에 들어옴 → 머지할 때 먼저 합친다 (충돌 없음)
+    writeFileSync(path.join(t.repo, 'OTHER.md'), '다른 작업\n');
+    gitRaw(t.repo, ['add', 'OTHER.md']);
+    gitRaw(t.repo, ['commit', '-q', '-m', '다른 작업']);
+    const other = gitRaw(t.repo, ['rev-parse', 'HEAD']).stdout.trim();
+    await service.call('runs.decide', { runId: run.id, gate: 'final', decision: { action: 'merge' } });
+    await service.driver.whenIdle();
+    const done = store.getRun(run.id);
+    expect(done?.status).toBe('done');
+    // 처음 base부터 보면 다른 작업이 끼어 있다
+    expect(gitRaw(t.repo, ['diff', '--name-only', done?.baseCommit as string, done?.lastAppCommit as string]).stdout).toContain('OTHER.md');
+
+    const diff = await service.call('runs.artifact', { runId: run.id, kind: 'diff' });
+    expect(diff?.text).toContain('+# 가짜 구현');
+    expect(diff?.text).not.toContain('OTHER.md');
+    const brief = runBrief(store, done as Run);
+    expect(brief.diffBase).toBe(other);
+    expect(gitRaw(t.repo, ['log', '--format=%s', `${brief.diffBase}..${brief.lastAppCommit}`]).stdout).not.toContain('다른 작업');
   });
 
   it('수정 요청은 다시 설계하고, 철회하면 cancelled', async () => {

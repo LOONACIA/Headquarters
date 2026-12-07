@@ -34,6 +34,7 @@ import {
   removeWorktree,
   showFileAt,
   statusLines,
+  syncedBase,
   treeOf,
   treeWithEntry,
   unmergedPaths,
@@ -1201,6 +1202,8 @@ export class Engine {
       ...(run.config.devServer && this.#stepCriteria(run, spec).some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
       commitGuide: this.#commitStyle(run).guide,
       commitHooks: commitHooks(this.#worktree(run)),
+      // 기본 브랜치를 합쳤으면 단계를 마칠 때 커밋을 정리하지 않는다 (#squashStep). 받은 제목이 그대로 남으니 이번 것만 쓰게
+      ...(sync || this.#stepHasMerge(run) ? { commitsKept: true } : {}),
       // 단계로 나눈 의뢰: 의뢰서 전체와 "이번에는 단계 k만" (설계 3.3절)
       ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
     });
@@ -1281,7 +1284,7 @@ export class Engine {
 
   #retryInput(input: Exclude<ImplementInput, { kind: 'respec' }>, run: Run): RetryInput {
     if (input.kind === 'sync') return { kind: 'sync', defaultBranch: this.#mustProject(run.projectId).defaultBranch, commits: input.commits, conflicts: input.conflicts, checks: input.checks };
-    if (input.kind === 'feedback') return { kind: 'feedback', feedback: input.feedback };
+    if (input.kind === 'feedback') return { kind: 'feedback', feedback: input.feedback, ...(input.unpassed ? { unpassed: true } : {}) };
     if (input.kind === 'restart') return { kind: 'restart', feedback: input.feedback, checks: input.checks, failures: input.failures };
     return input.kind === 'checks' ? { kind: 'checks', checks: input.checks } : { kind: 'verify', failures: input.failures };
   }
@@ -1578,7 +1581,8 @@ export class Engine {
     source: { kind: 'checks'; checks: CheckVerdict[] } | { kind: 'verify'; results: VerifyResult[]; reportPath: string },
   ): AdvanceResult | undefined {
     const roles = run.config.roles;
-    const { verify: _v, ...rest } = run.stageInput;
+    // 새 검사·검증 결과가 나왔으니 "통과하지 못한 채 최종 게이트로 보냄" 표시는 지운다 (다시 보내면 그때 다시 단다)
+    const { verify: _v, finalUnpassed: _u, ...rest } = run.stageInput;
     switch (decision.action) {
       case 'final': {
         const ref = source.kind === 'verify' ? { ref: source.reportPath } : {};
@@ -1951,11 +1955,15 @@ export class Engine {
     if (d.action === 'rework') {
       // 머지하려고 기본 브랜치를 합치던 중이었으면 그 합치기는 접는다 (고친 뒤 머지할 때 다시 합친다)
       this.#abortSync(run);
-      const { sync: _s, complete: _c, verify: _v, ...rest } = run.stageInput;
+      const { sync: _s, complete: _c, verify: _v, finalUnpassed, ...rest } = run.stageInput;
       this.#move(
         run,
         'implementing',
-        { implRetries: run.implRetries + 1, stageFloor: this.store.lastStage(run.id)?.id ?? 0, stageInput: { ...rest, implement: { kind: 'feedback', feedback: d.feedback.trim() } } },
+        {
+          implRetries: run.implRetries + 1,
+          stageFloor: this.store.lastStage(run.id)?.id ?? 0,
+          stageInput: { ...rest, implement: { kind: 'feedback', feedback: d.feedback.trim(), ...(finalUnpassed ? { unpassed: true } : {}) } },
+        },
         '최종 결재에서 수정을 요청함',
       );
       return undefined;
@@ -2262,7 +2270,9 @@ export class Engine {
         const { sync: _s, ...kept } = rest;
         // 단계로 나눈 의뢰를 중간 단계에서 보내면 뒤 단계는 구현하지 않은 상태다 (일부 납품 기능은 두지 않음, 설계 3.3절)
         const left = run.step < run.stepCount ? `, 단계 ${run.step}/${run.stepCount}에서 멈춰 뒤 단계는 구현하지 않음` : '';
-        this.#move(run, 'awaiting_final_approval', { ...tidy, stageInput: kept }, `사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태${left})`);
+        // 검사·검증에서 넘어왔으면 통과하지 못한 구현이다 (머지 실패에서 넘어왔으면 통과한 구현 그대로)
+        const unpassed = run.escalation?.kind === 'checks' || run.escalation?.kind === 'verify';
+        this.#move(run, 'awaiting_final_approval', { ...tidy, stageInput: { ...kept, ...(unpassed ? { finalUnpassed: true as const } : {}) } }, `사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태${left})`);
         return undefined;
       }
     }
@@ -2292,6 +2302,15 @@ export class Engine {
     if (!start || !isAncestor(wt, start, 'HEAD')) return undefined;
     const merges = gitRaw(wt, ['rev-list', '--merges', '-n', '1', `${start}..HEAD`]);
     return merges.code === 0 && merges.stdout.trim() === '' ? { wt, start } : undefined;
+  }
+
+  /** 이 단계를 시작한 뒤 기본 브랜치를 합친 커밋이 있는지 (있으면 #rewindableStart가 막아 단계를 마칠 때 커밋을 정리하지 않는다) */
+  #stepHasMerge(run: Run): boolean {
+    const wt = run.worktreePath;
+    const from = this.#stepProgress(run)[run.step - 1]?.base ?? run.baseCommit;
+    if (!wt || !existsSync(wt) || !from) return false;
+    const merges = gitRaw(wt, ['rev-list', '--merges', '-n', '1', `${from}..HEAD`]);
+    return merges.code === 0 && merges.stdout.trim() !== '';
   }
 
   #canRestartStep(run: Run): boolean {
@@ -2777,14 +2796,9 @@ export class Engine {
     return concerns.length || unfinished.length ? { round: stage.round, concerns, unfinished } : null;
   }
 
-  /** 변경을 보여 줄 기준: 기본 브랜치와 만나는 지점 (기본 브랜치를 합쳤으면 합친 커밋). 그보다 앞이면 처음 base */
+  /** 변경을 보여 줄 기준: 기본 브랜치를 합쳤으면 마지막으로 합친 기본 브랜치 커밋, 아니면 처음 base (앱 변경 탭과 같은 규칙) */
   #diffBase(run: Run): string {
-    const base = run.baseCommit as string;
-    const wt = this.#worktree(run);
-    const project = this.#mustProject(run.projectId);
-    const mb = gitRaw(wt, ['merge-base', 'HEAD', `refs/heads/${project.defaultBranch}`]);
-    const point = mb.code === 0 ? mb.stdout.trim() : '';
-    return point && point !== base && isAncestor(wt, base, point) ? point : base;
+    return syncedBase(this.#worktree(run), run.baseCommit as string, 'HEAD');
   }
 
 }

@@ -175,8 +175,8 @@ export type ImplementInput =
   | { kind: 'respec' }
   /** 머지하려고 기본 브랜치를 합치다 충돌했거나, 합친 코드가 검사에 실패함. 구현 재시도 수에는 넣지 않는다 */
   | { kind: 'sync'; target: string; commits: string[]; conflicts: string[]; checks: CheckVerdict[] }
-  /** 검사와 감정은 통과했지만 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
-  | { kind: 'feedback'; feedback: string }
+  /** 사람이 최종 게이트에서 결과를 보고 고쳐 달라고 함. unpassed: 검사나 검증을 통과하지 못한 채 최종 게이트로 보낸 구현이었음 */
+  | { kind: 'feedback'; feedback: string; unpassed?: boolean }
   /** 길드장이 단계를 처음부터 다시 시킴: 앱이 그 단계의 구현을 되돌렸고, 새 세션에 앞선 시도가 막힌 곳과 메모를 준다 */
   | { kind: 'restart'; feedback: string; checks: CheckVerdict[]; failures: VerifyResult[] };
 
@@ -208,6 +208,8 @@ export interface StageInput {
    * direct: 충돌 없이 합쳐 검사만 다시 하고 통과하면 바로 머지한다. false면 구현 담당이 손댔으므로 감정을 거쳐 최종 결재로
    */
   sync?: { target: string; behind: number; commits: string[]; conflicts: string[]; direct: boolean };
+  /** 사람이 검사나 검증을 통과하지 못한 채 최종 게이트로 보냄 (고쳐 달라는 요청에 알림). 검증에 합격하거나 다시 구현하면 지운다 */
+  finalUnpassed?: true;
 }
 
 export interface Run {

@@ -1,7 +1,9 @@
 // 앱 밖에서 의뢰 넘기기: 다른 에이전트(예: 길드장의 Claude Code 세션)가 `hq submit`으로 의뢰를 붙이면
 // 열려 있는 데스크톱 앱이 맡아 진행하고, 결재는 길드장이 앱에서 한다. 붙인 쪽은 `hq wait`로 결과를 본다.
+import { existsSync } from 'node:fs';
 import type { GateKind } from './events.js';
 import { gateOf, isTerminal } from './engine/machine.js';
+import { syncedBase } from './git.js';
 import type { Run, Store } from './store.js';
 
 /** 길드원(HQ가 띄운 에이전트) 프로세스에 붙이는 표시. 값은 역할. 길드원이 HQ에 의뢰를 또 붙이지 않게 막는 데 쓴다 */
@@ -88,6 +90,8 @@ export interface RunBrief {
   branch: string | null;
   baseCommit: string | null;
   lastAppCommit: string | null;
+  /** 이 의뢰가 바꾼 것을 볼 기준: 머지하려고 기본 브랜치를 합쳤으면 마지막으로 합친 커밋, 아니면 baseCommit (`diffBase..lastAppCommit`) */
+  diffBase: string | null;
   worktreePath: string | null;
   prUrl: string | null;
   step: number;
@@ -95,6 +99,12 @@ export interface RunBrief {
   escalation: Run['escalation'];
   /** 마지막 감정 */
   report: { round: number; verdict: string; pass: number; fail: number; blocked: number } | null;
+}
+
+function diffBaseOf(store: Store, run: Run): string | null {
+  if (!run.baseCommit || !run.lastAppCommit || run.lastAppCommit === run.baseCommit) return run.baseCommit;
+  const repo = store.getProject(run.projectId)?.repoPath;
+  return repo && existsSync(repo) ? syncedBase(repo, run.baseCommit, run.lastAppCommit) : run.baseCommit;
 }
 
 export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
@@ -140,6 +150,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     branch: run.branch,
     baseCommit: run.baseCommit,
     lastAppCommit: run.lastAppCommit,
+    diffBase: diffBaseOf(store, run),
     worktreePath: finished ? null : run.worktreePath,
     prUrl: run.prUrl,
     step: run.step,

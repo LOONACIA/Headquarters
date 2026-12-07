@@ -50,7 +50,8 @@ HQ 명령: `{{HQ}}` (아래에서 `hq`로 줄여 씀. 실제로는 이 명령 �
    - `--until end`는 최종 결재까지 지나 끝날 때까지 기다린다. 사용자가 "끝날 때까지"라고 할 때만 쓴다 (최종 결재를 알리지 못하므로).
 4. **결과 전하기** (`finished`가 true):
    - `status`가 `done`: 머지했거나 PR을 만들었다 (`prUrl`). 머지했으면 이 저장소의 기본 브랜치에 이미 들어 있고, 의뢰 브랜치는 지워졌다.
-     변경은 `git log --oneline <baseCommit>..<lastAppCommit>`, `git diff <baseCommit>..<lastAppCommit>`로 본다.
+     변경은 `git log --oneline <diffBase>..<lastAppCommit>`, `git diff <diffBase>..<lastAppCommit>`로 본다
+     (`diffBase`는 머지 전에 기본 브랜치를 합쳤으면 합친 지점이라, 합쳐 들어온 남의 커밋이 섞이지 않는다. `baseCommit`으로 보지 않는다).
    - `cancelled`·`failed`: `reason`을 그대로 전한다.
    - 자세한 기록이 필요하면 `hq status <id> --json` (단계·감정서·에이전트 호출 전체라 크다).
 

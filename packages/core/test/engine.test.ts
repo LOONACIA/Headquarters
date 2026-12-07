@@ -32,6 +32,12 @@ describe('엔진 정상 경로', () => {
     expect(h.codex.requests).toHaveLength(2);
     expect(h.codex.requests[1]?.resumeSessionId).toBe('codex-session-1');
     expect(h.codex.requests[1]?.prompt).toContain('## 고쳐야 할 문제: 사람의 수정 요청');
+    expect(h.codex.requests[1]?.prompt).toContain('정해진 검사와 검증은 통과했지만');
+    // 기본 브랜치를 합치지 않았으니 단계를 마칠 때 커밋을 하나로 합친다고 알린다
+    expect(h.codex.requests[1]?.prompt).toContain('그동안 쌓인 커밋을 구현 커밋 하나로 합치고');
+    // 검증 담당: 쓰기만 막혀 있다고 하고, 앱이 돌리는 것만 돌리지 말라고 한다 (명령이 막혔다고 하지 않음)
+    expect(h.agy.requests[0]?.prompt).toContain('**파일을 수정하지 마세요** (쓰기는 막혀 있습니다)');
+    expect(h.agy.requests[0]?.prompt).not.toContain('명령을 실행하지 마세요** (막혀 있습니다)');
     expect(h.codex.requests[1]?.prompt).toContain('> 목록 마지막 열이 잘립니다.\n> 열 너비를 줄여 주세요');
     expect(h.agy.requests).toHaveLength(2);
     // 감정사가 명세 밖 변경으로 오해하지 않게 요청을 알려 준다 (첫 감정에는 없음)

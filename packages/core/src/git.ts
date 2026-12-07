@@ -186,6 +186,19 @@ export function isAncestor(cwd: string, ancestor: string, of: string): boolean {
   return gitRaw(cwd, ['merge-base', '--is-ancestor', ancestor, of]).code === 0;
 }
 
+/**
+ * 브랜치(base..head)가 바꾼 것을 볼 기준 커밋. 중간에 기본 브랜치를 합쳤으면 마지막으로 합친 기본 브랜치 커밋, 아니면 base.
+ * base..head를 그대로 보면 합쳐 들어온 남의 변경까지 섞인다. 머지한 뒤에도(기본 브랜치에 들어가 있어도) 같은 답을 준다
+ */
+export function syncedBase(cwd: string, base: string, head: string): string {
+  const merge = gitRaw(cwd, ['rev-list', '--first-parent', '--merges', '-n', '1', `${base}..${head}`]);
+  const commit = merge.code === 0 ? merge.stdout.trim() : '';
+  if (!commit) return base;
+  const second = gitRaw(cwd, ['rev-parse', '-q', '--verify', `${commit}^2`]);
+  const point = second.code === 0 ? second.stdout.trim() : '';
+  return point && point !== base && isAncestor(cwd, base, point) ? point : base;
+}
+
 /** git merge가 충돌로 멈춰 있는지 */
 export function mergeInProgress(cwd: string): boolean {
   return gitRaw(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).code === 0;
