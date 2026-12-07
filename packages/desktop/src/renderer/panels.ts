@@ -540,9 +540,8 @@ function resultsList(results: VerifyResult[], onlyProblems = false): HTMLElement
   );
 }
 
-/** 작게 볼 때의 크기 상한: 전체 페이지를 찍은 긴 그림은 위쪽(첫 화면)만 읽을 수 있는 폭으로 보인다 */
+/** 작게 볼 때의 폭 상한 (높이 상한은 CSS .shot-frame) */
 const SHOT_MAX_W = 520;
-const SHOT_MAX_H = 300;
 
 function screenshot(runId: string, file: string): HTMLElement {
   const box = h('div', { class: 'shot' }, h('span', { class: 'hint' }, '스크린샷 읽는 중…'));
@@ -550,24 +549,25 @@ function screenshot(runId: string, file: string): HTMLElement {
     (r) => {
       if (!r) return replace(box, h('span', { class: 'hint' }, '스크린샷이 없습니다'));
       const img = h('img', { src: r.dataUrl, alt: file, title: '눌러서 크게 보기' }) as HTMLImageElement;
+      const frame = h('div', { class: 'shot-frame' }, img);
       const note = h('span', { class: 'hint shot-note' });
       // 전체 페이지 스크린샷은 아주 길어서, 높이에 맞춰 줄이면 폭이 수십 px로 줄어 읽을 수 없다.
-      // 작게 볼 때는 원래 비율의 폭(최대 SHOT_MAX_W)으로 위쪽만 보이고, 누르면 전체
+      // 비율은 늘 지키고: 작게 볼 때는 폭 SHOT_MAX_W(칸이 좁으면 칸 폭)까지, 틀 높이를 넘는 아래쪽은 가린다. 누르면 전체
       const fit = () => {
         const zoom = box.classList.contains('zoom');
-        const w = Math.min(img.naturalWidth, SHOT_MAX_W);
-        const fullH = (img.naturalHeight * w) / Math.max(1, img.naturalWidth);
-        const cropped = fullH > SHOT_MAX_H;
-        img.style.width = zoom ? '' : `${w}px`;
-        img.style.height = zoom ? '' : `${Math.min(fullH, SHOT_MAX_H)}px`;
-        note.textContent = zoom ? '눌러서 줄이기' : cropped ? '위쪽만 보입니다 · 눌러서 전체 보기' : '';
+        const w = zoom ? img.naturalWidth : Math.min(img.naturalWidth, SHOT_MAX_W);
+        if (w > 0) frame.style.width = `min(${w + 4}px, 100%)`; // 테두리 2px씩
+        note.textContent = zoom ? '눌러서 줄이기' : img.offsetHeight > frame.clientHeight + 1 ? '위쪽만 보입니다 · 눌러서 전체 보기' : '';
       };
+      // 칸 폭이 바뀌거나(창 크기, 접힌 칸을 펼침) 그림을 다 읽으면 다시 잰다. 화면에서 빠지면 그만
+      const watch = new ResizeObserver(() => (img.isConnected ? fit() : watch.disconnect()));
+      watch.observe(frame);
       img.onload = fit;
       img.onclick = () => {
         box.classList.toggle('zoom');
         fit();
       };
-      replace(box, img, note);
+      replace(box, frame, note);
     },
     () => replace(box, h('span', { class: 'hint' }, '스크린샷을 읽지 못했습니다')),
   );

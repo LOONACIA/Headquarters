@@ -1721,15 +1721,23 @@ pre.error {
   padding-bottom: 8px;
   border-bottom: 2px dotted var(--line);
 }
-.shot img {
-  display: block;
+.shot-frame {
+  box-sizing: border-box;
   max-width: 100%;
   margin-top: 6px;
-  cursor: zoom-in;
   border: 2px solid var(--edge);
-  /* 작게 볼 때 정한 높이보다 길면 위쪽만 (화면 맨 위가 가장 먼저 보는 곳) */
-  object-fit: cover;
-  object-position: top left;
+  /* 작게 볼 때 이 높이보다 길면 위쪽만 (화면 맨 위가 가장 먼저 보는 곳) */
+  max-height: 304px;
+  overflow: hidden;
+}
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: zoom-in;
+}
+.shot.zoom .shot-frame {
+  max-height: none;
 }
 .shot.zoom img {
   cursor: zoom-out;

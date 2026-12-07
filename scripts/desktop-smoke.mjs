@@ -435,6 +435,14 @@ lint=node -e "process.exit(0)"`);
     const appWindow = await page.locator('.gate-final .app-window').innerText().catch(() => '');
     check('데스크톱 앱: 최종 결재에 감정 전에 찍은 첫 화면', /"샘플 앱"/.test(appWindow) && (await page.locator('.gate-final .app-window img').count()) === 1, appWindow.replace(/\s+/g, ' ').slice(0, 120));
     await page.locator('.gate-final .app-window').scrollIntoViewIfNeeded();
+    // 좁은 결재 칸에서도 그림 비율을 지킨다 (높이를 고정하고 폭만 줄이면 오른쪽 닫기 단추가 잘렸음)
+    const fitShot = await page.locator('.gate-final .app-window img').evaluate((img) => {
+      const frame = img.closest('.shot-frame').getBoundingClientRect();
+      const panel = img.closest('.gate-final').getBoundingClientRect();
+      const r = img.getBoundingClientRect();
+      return { ratio: +(r.width / r.height).toFixed(2), natural: +(img.naturalWidth / img.naturalHeight).toFixed(2), inside: frame.right <= panel.right + 1 };
+    });
+    check('데스크톱 앱: 첫 화면 그림은 좁은 칸에서도 비율 그대로', Math.abs(fitShot.ratio - fitShot.natural) < 0.03 && fitShot.inside, JSON.stringify(fitShot));
     await shot(page, 'app-window');
     await page.click('#edit-project');
     await page.waitForSelector('dialog >> text=거래처 설정');
