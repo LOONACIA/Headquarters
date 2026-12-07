@@ -237,7 +237,8 @@ static class HqJob {
       Accounting acc;
       if (QueryInformationJobObject(job, JobObjectBasicAccountingInformation, out acc, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero) && acc.ActiveProcesses == 0) break;
     }
-    if (desk != IntPtr.Zero) KillDesktopApps(desk);
+    // HQ가 지은 무작위 이름일 때만: 같은 이름의 데스크톱이 이미 있으면 CreateDesktop이 그것을 연다 (Default면 길드장의 프로세스를 모두 끈다)
+    if (desk != IntPtr.Zero && desktop.StartsWith("hq-desk-", StringComparison.Ordinal)) KillDesktopApps(desk);
     uint code;
     if (!GetExitCodeProcess(pi.hProcess, out code)) code = 1;
     return unchecked((int)code);
@@ -338,7 +339,7 @@ async function compile(dir: string, exe: string): Promise<string | null> {
 
 /** 도우미가 명령을 작업 개체 안에서 띄워 그 종료 코드를 돌려주는지 */
 async function probe(exe: string): Promise<boolean> {
-  const r = await run(exe, [], { ...process.env, HQ_JOB_NAME: jobName(), HQ_JOB_COMMAND: cmdLine('exit 23') }, 15_000);
+  const r = await run(exe, [], { ...process.env, HQ_JOB_NAME: jobName(), HQ_JOB_COMMAND: cmdLine('exit 23'), HQ_JOB_DESKTOP: '', HQ_JOB_DESKTOP_ONLY: '' }, 15_000);
   return r.code === 23;
 }
 
@@ -378,12 +379,13 @@ export interface AppProcess {
 export function spawnAppCommand(command: string, o: { cwd: string; env: Record<string, string>; launcher: string | null; hidden?: boolean | 'only' }): AppProcess {
   const job = process.platform === 'win32' && o.launcher ? jobName() : null;
   if (o.hidden === 'only' && process.platform === 'win32' && !job) throw new Error('작업 개체 도우미가 없어 숨은 화면에서 띄울 수 없습니다. 숨긴 실행이라 보이는 화면에는 띄우지 않습니다');
+  // 도우미는 이 접두사의 데스크톱에서만 끝날 때 남은 창 주인을 끈다 (SOURCE의 KillDesktopApps)
   const desktop = job && o.hidden ? `hq-desk-${process.pid}-${randomBytes(6).toString('hex')}` : null;
   const child =
     process.platform !== 'win32'
       ? spawn('/bin/sh', ['-c', command], { cwd: o.cwd, env: o.env, detached: true })
       : job && o.launcher
-        ? spawn(o.launcher, [], { cwd: o.cwd, env: { ...o.env, HQ_JOB_NAME: job, HQ_JOB_COMMAND: cmdLine(command), ...(desktop ? { HQ_JOB_DESKTOP: desktop } : {}), ...(desktop && o.hidden === 'only' ? { HQ_JOB_DESKTOP_ONLY: '1' } : {}) }, windowsHide: true })
+        ? spawn(o.launcher, [], { cwd: o.cwd, env: { ...o.env, HQ_JOB_NAME: job, HQ_JOB_COMMAND: cmdLine(command), HQ_JOB_DESKTOP: desktop ?? '', HQ_JOB_DESKTOP_ONLY: desktop && o.hidden === 'only' ? '1' : '' }, windowsHide: true })
         : spawn(comspec(), ['/d', '/s', '/c', `"${command}"`], { cwd: o.cwd, env: o.env, windowsHide: true, windowsVerbatimArguments: true });
   // 도우미가 명령을 띄우기 전에 실패하면 그 까닭이 표준 오류의 앞부분에 있다. 실패 줄은 마지막 hq-job: 줄이다 (앞에 "숨은 데스크톱을 만들지 못해…" 알림 줄이 있을 수 있다)
   let head = Buffer.alloc(0);
