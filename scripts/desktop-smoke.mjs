@@ -299,12 +299,16 @@ try {
   await page.waitForSelector('.gate-final .warn-box.drift', { timeout: 10_000 });
   await shot(page, 'final-drift');
 
-  // 같은 파일을 main에서 다르게 고침 → 머지를 누르면 기본 브랜치를 합치다 충돌 → 도른이 두 쪽을 살려 해결 → 시험·감정 → 최종 결재로 돌아옴
+  // 같은 파일을 main에서 다르게 고침 → 머지를 누르면 기본 브랜치를 합치다 충돌 → 대장장이가 두 쪽을 살려 해결 → 시험·감정 → 최종 결재로 돌아옴.
+  // 대장장이 이름은 그 의뢰를 맡은 파티의 것이다 (다른 의뢰와 함께 돌면 도른 대신 둘째 파티의 대장장이). 오른쪽 길드원 카드에서 읽는다
   writeFileSync(path.join(t.repo, 'hq-fake.md'), '# 가짜 구현\n\n사용자가 main에서 고친 줄\n');
   gitRaw(t.repo, ['commit', '-q', '-am', '사용자가 같은 파일을 고침']);
   await page.click('.run-card:has-text("hq-fake.md를 만들어")');
   await page.click('.run-card:has-text("여관에서 쉬었다가")');
   await page.waitForFunction(() => /hq-fake\.md/.test(document.querySelector('.gate-final .warn-box.drift')?.textContent ?? ''), null, { timeout: 10_000 });
+  const smithName = await page.locator('.crew-card[data-agent="codex"] .crew-name b').innerText();
+  // 받침이 있으면 "이", 없으면 "가"
+  const smith = `${smithName}${(smithName.charCodeAt(smithName.length - 1) - 0xac00) % 28 ? '이' : '가'}`;
   await page.click('.gate-final button:has-text("보상 수령")');
   await page.click('dialog.ask [data-role=ok]');
   // 결재를 하나 끝내면 기다리던 다음 결재(망치 의뢰)로 넘어가므로 합치는 의뢰로 돌아간다
@@ -313,7 +317,7 @@ try {
   await page.click('.run-card:has-text("여관에서 쉬었다가")');
   await page.waitForSelector('.gate-final .info-box.synced', { timeout: 90_000 });
   const syncedText = await page.locator('.gate-final .info-box.synced').innerText();
-  check('충돌을 도른이 해결하고 시험·감정을 다시 거쳐 최종 결재로', /충돌 파일 1개를 도른이 해결/.test(syncedText) && (await page.locator('.gate-final .warn-box.drift').count()) === 0, syncedText.replace(/\n/g, ' / '));
+  check(`충돌을 ${smith} 해결하고 시험·감정을 다시 거쳐 최종 결재로`, syncedText.includes(`충돌 파일 1개를 ${smith} 해결`) && (await page.locator('.gate-final .warn-box.drift').count()) === 0, syncedText.replace(/\n/g, ' / '));
   await shot(page, 'final-synced');
   await withdraw();
 

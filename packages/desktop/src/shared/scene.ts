@@ -27,6 +27,8 @@ export interface AgentScene {
   message: { text: string; ts: number } | null;
   /** 이 실행에서 맡은 직무 */
   duties: string[];
+  /** 이 실행에서 한 번이라도 일하거나 자리를 옮겼는지 (본부 화면이 둘째 파티부터는 이때부터 그린다) */
+  joined: boolean;
 }
 
 export interface CheckFlag {
@@ -89,7 +91,7 @@ export function initialScene(o: { runId?: string | null; roles?: SceneState['rol
   const roles = o.roles ?? { design: 'claude-code', implement: 'codex', verify: 'antigravity' };
   const ids = [...new Set([...(o.agents ?? DEFAULT_AGENTS), roles.design, roles.implement, roles.verify])];
   const agents: Record<string, AgentScene> = {};
-  for (const id of ids) agents[id] = { id, room: homeRoom(id, roles), pose: 'idle', detail: null, message: null, duties: duties(id, roles) };
+  for (const id of ids) agents[id] = { id, room: homeRoom(id, roles), pose: 'idle', detail: null, message: null, duties: duties(id, roles), joined: false };
   return {
     runId: o.runId ?? null,
     status: null,
@@ -276,6 +278,7 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
     default:
       break;
   }
+  for (const a of Object.values(s.agents)) if (!a.joined && (a.pose !== 'idle' || a.room !== homeRoom(a.id, s.roles))) a.joined = true;
   return s;
 }
 

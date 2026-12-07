@@ -238,7 +238,7 @@ export function stagesTab(d: RunDetail): HTMLElement {
               h(
                 'tr',
                 { title: a.error ?? a.logDir },
-                h('td', null, agentName(a.agent)),
+                h('td', null, agentName(a.agent, d.run.id)),
                 h('td', null, AGENT_DUTY_TEXT[a.role] ?? a.role),
                 h('td', { class: 'mono' }, a.model ?? '-'),
                 h('td', null, `${tokens(a.inputTokens)}(${tokens(a.cachedInputTokens)})/${tokens(a.outputTokens)}`),

@@ -466,6 +466,35 @@
   pointer-events: auto;
   cursor: pointer;
 }
+/* 고른 의뢰 밖의 길드원 (몸은 캔버스에서 반투명): 이름표·하는 일·몸짓 표시도 흐리게. 겹치면 또렷한 길드원이 위 (hq-view의 --z) */
+.agent.dim > .agent-name,
+.agent.dim > .agent-icon {
+  opacity: 0.4;
+}
+/* 흐린 길드원은 이름만 (직무와 하는 일은 또렷한 의뢰의 길드원에게만) */
+.agent.dim .duty,
+.agent.dim > .agent-detail {
+  display: none;
+}
+/* 일터에 그리지 못한 길드원 수 (일터마다 셋까지 그림). 일터 가운데 바닥에서 조금 아래 (발밑) */
+.hq-overlay > .crowd-more {
+  margin-top: 22px;
+  z-index: 15;
+  white-space: nowrap;
+  font-family: var(--px);
+  font-size: 13px;
+  line-height: 14px;
+  color: #fff;
+  background: rgba(36, 24, 34, 0.85);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+  padding: 1px 6px 2px;
+  opacity: 0;
+}
+.crowd-more.show {
+  opacity: 1;
+  pointer-events: auto;
+}
 .agent-name {
   position: absolute;
   bottom: 78px;

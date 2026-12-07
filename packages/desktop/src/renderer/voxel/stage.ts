@@ -6,7 +6,7 @@ import { upscale } from '../pixel/engine.js';
 import { charClip, type CharClip, type CharPose, type Duty } from './chars.js';
 import type { Vox } from './model.js';
 import { BH, BW, drawVox, Frame, fromCam, glow, project, Screen, shadow, type Camera, type Turn } from './render.js';
-import { FIRES, fireFrames, FLOOR, GM_SPOT, MAP_D, MAP_W, route, SPOTS, staticScene, VISIT, ZONES, type Spot } from './world.js';
+import { DOOR, enterRoute, exitRoute, FIRES, fireFrames, FLOOR, GM_SPOT, MAP_D, MAP_W, route, SPOTS, staticScene, VISIT, ZONES, type Spot } from './world.js';
 
 /** 도트 화소 하나의 무대 크기 (px) */
 export const ART = 2;
@@ -23,7 +23,13 @@ const FACE_CAMERA = new Set<CharPose>(['idle', 'waiting', 'celebrating', 'restin
 
 interface Actor {
   id: string;
+  /** 그림 키 (chars.ts의 LOOK) */
+  look: string;
   duty: Duty;
+  /** 반투명 (고른 의뢰 밖) */
+  dim: boolean;
+  /** 정문으로 나가는 중: 닿으면 사라진다 */
+  leaving: boolean;
   room: RoomId;
   spot: Spot;
   x: number;
@@ -106,6 +112,8 @@ export class VoxelStage {
   readonly cam: Camera = { turn: 0, cx: MAP_W / 2, cy: MAP_D / 2, ox: BW / 2, oy: 182 };
   readonly #screen: Screen;
   readonly #work = new Frame();
+  /** 반투명 길드원만 그리는 층 (있을 때만 만든다) */
+  #ghost: Frame | null = null;
   readonly #static = new Map<Turn, Frame>();
   readonly #actors = new Map<string, Actor>();
   readonly #fire = fireFrames();
@@ -157,15 +165,25 @@ export class VoxelStage {
     return this.#actors.has(id);
   }
 
-  /** 길드원을 일터의 index째 자리로 보낸다. animate면 길을 따라 걸어가고, 아니면 바로 선다 */
-  place(id: string, duty: Duty, room: RoomId, index: number, pose: Pose, animate: boolean, now: number): void {
+  /**
+   * 길드원을 일터의 index째 자리로 보낸다. animate면 길을 따라 걸어가고, 아니면 바로 선다.
+   * 처음 나오는 길드원은 enter면 정문으로 들어와 걸어간다 (둘째 파티부터 의뢰를 맡을 때)
+   */
+  place(id: string, look: string, duty: Duty, room: RoomId, index: number, pose: Pose, animate: boolean, now: number, enter = false): void {
     const spot = spotOf(room, index);
     let a = this.#actors.get(id);
     if (!a) {
-      a = { id, duty, room, spot, x: spot.x, y: spot.y, rot: spot.rot, path: [], speed: WALK_SPEED, pose, shown: pose, t0: now };
+      a = { id, look, duty, dim: false, leaving: false, room, spot, x: spot.x, y: spot.y, rot: spot.rot, path: [], speed: WALK_SPEED, pose, shown: pose, t0: now };
       this.#actors.set(id, a);
+      if (enter && animate && !this.#reduced) {
+        Object.assign(a, { x: DOOR[0], y: DOOR[1], rot: Math.PI / 2, path: enterRoute(room, spot) });
+        a.speed = Math.max(WALK_SPEED, pathLength(a.x, a.y, a.path) / MAX_WALK_S);
+        this.#show(a, 'walk', now);
+      }
       return;
     }
+    a.leaving = false;
+    a.look = look;
     a.duty = duty;
     if (a.pose !== pose) {
       a.pose = pose;
@@ -188,6 +206,31 @@ export class VoxelStage {
 
   remove(id: string): void {
     this.#actors.delete(id);
+  }
+
+  /** 정문으로 걸어 나가 사라진다 (동작 줄이기면 바로 사라진다) */
+  leave(id: string, now: number): void {
+    const a = this.#actors.get(id);
+    if (!a || a.leaving) return;
+    if (this.#reduced) {
+      this.#actors.delete(id);
+      return;
+    }
+    a.leaving = true;
+    a.path = [...a.path, ...exitRoute(a.room, a.spot)];
+    a.speed = Math.max(WALK_SPEED, pathLength(a.x, a.y, a.path) / MAX_WALK_S);
+    this.#show(a, 'walk', now);
+  }
+
+  /** 반투명으로 그릴지 */
+  setDim(id: string, dim: boolean): void {
+    const a = this.#actors.get(id);
+    if (a) a.dim = dim;
+  }
+
+  /** 나가는 중인지 (겹층을 함께 지울 때) */
+  leaving(id: string): boolean {
+    return this.#actors.get(id)?.leaving ?? false;
   }
 
   ids(): string[] {
@@ -308,7 +351,10 @@ export class VoxelStage {
   /** 시간을 dt초 진행하고 그린다 */
   frame(now: number, dt: number): void {
     this.moving = this.#visitor !== null;
-    for (const a of this.#actors.values()) this.#step(a, now, dt);
+    for (const a of this.#actors.values()) {
+      this.#step(a, now, dt);
+      if (a.leaving && !a.path.length) this.#actors.delete(a.id);
+    }
     this.#stepVisitor(now, dt);
     const t = performance.now();
     const w = this.#work;
@@ -317,7 +363,7 @@ export class VoxelStage {
     for (const id of this.#lit) for (const r of ZONES[id].rects) glow(w, cam, r, FLOOR);
     for (const [i, p] of FIRES.entries()) drawVox(w, cam, this.#fire[this.#reduced ? 0 : (Math.floor(now / 130) + i) % this.#fire.length]!, p);
     shadow(w, cam, GM_SPOT.x, GM_SPOT.y, GM_SPOT.z, 5.5);
-    for (const a of this.#actors.values()) shadow(w, cam, a.x, a.y, FLOOR, 5.5);
+    for (const a of this.#actors.values()) if (!a.dim) shadow(w, cam, a.x, a.y, FLOOR, 5.5);
     const v = this.#visitor;
     if (v) {
       shadow(w, cam, v.x, v.y, FLOOR, 5.5);
@@ -326,11 +372,20 @@ export class VoxelStage {
     }
     const gm = this.#frameOf(charClip('guild-master', null, this.#gmPose), this.#gmT0, now);
     drawVox(w, cam, gm.vox, { x: GM_SPOT.x, y: GM_SPOT.y, z: GM_SPOT.z, rot: this.towardCamera() });
+    let ghost: Frame | null = null;
     for (const a of this.#actors.values()) {
-      const f = this.#frameOf(charClip(a.id, a.duty, a.shown), a.t0, now);
-      drawVox(w, cam, f.vox, { x: a.x, y: a.y, z: FLOOR + f.lift, rot: a.rot });
+      const f = this.#frameOf(charClip(a.look, a.duty, a.shown), a.t0, now);
+      let into = w;
+      if (a.dim) {
+        if (!ghost) {
+          ghost = this.#ghost ??= new Frame();
+          ghost.clear();
+        }
+        into = ghost;
+      }
+      drawVox(into, cam, f.vox, { x: a.x, y: a.y, z: FLOOR + f.lift, rot: a.rot });
     }
-    this.#screen.present(w);
+    this.#screen.present(w, ghost);
     this.drawMs = performance.now() - t;
   }
 

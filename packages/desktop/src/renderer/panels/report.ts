@@ -92,7 +92,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       { class: 'report-sum' },
       h('span', { class: `vbadge big ${r.verdict ?? ''}` }, VERDICT_TEXT[r.verdict ?? ''] ?? r.verdict ?? '?'),
       ` ${r.step ? `단계 ${r.step} · ` : ''}${r.round ?? '?'}회차 · 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
-      r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${agentName(r.verifier.agent)} (${r.verifier.model ?? '모델 모름'})`) : null,
+      r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${agentName(r.verifier.agent, runId)} (${r.verifier.model ?? '모델 모름'})`) : null,
     ),
     r.checks?.length
       ? h(

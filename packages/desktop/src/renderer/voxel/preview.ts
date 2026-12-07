@@ -67,7 +67,7 @@ const overlay = document.getElementById('overlay') as HTMLElement;
 const now0 = performance.now();
 const actors: Actor[] = Object.entries(SCRIPTS).map(([id, s]) => {
   const first = s.steps[0]!;
-  stage.place(id, s.duty, first.room, first.spot, first.pose, false, now0);
+  stage.place(id, id, s.duty, first.room, first.spot, first.pose, false, now0);
   const tag = document.createElement('div');
   tag.className = 'tag';
   tag.textContent = agentName(id);
@@ -89,7 +89,7 @@ function advance(a: Actor, now: number): void {
   if (now < a.until) return;
   a.si = (a.si + 1) % steps.length;
   const s = steps[a.si]!;
-  stage.place(a.id, a.duty, s.room, s.spot, s.pose, true, now);
+  stage.place(a.id, a.id, a.duty, s.room, s.spot, s.pose, true, now);
   a.until = stage.walking(a.id) ? null : now + s.ms;
 }
 

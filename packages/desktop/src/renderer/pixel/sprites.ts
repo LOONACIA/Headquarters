@@ -226,6 +226,116 @@ const FALLBACK: CharDef = {
   noEdge: ['trim|*'],
 };
 
+// ---------- 둘째 파티부터의 길드원 ----------
+// 동시에 진행하는 의뢰마다 파티를 꾸린다 (shared/crowd.ts). 머리 모양은 위 넷(긴 머리, 삐죽 머리, 단발, 짧은 머리)을
+// 다시 쓰고 색과 장신구를 바꾼다. 직무 표시는 집안마다 같다: 전략가는 깃펜, 대장장이는 머리띠와 앞치마, 감정사는 외눈 안경
+
+type HairStyle = 'long' | 'spiky' | 'bob' | 'short';
+
+interface Variant {
+  style: HairStyle;
+  /** 뒷머리, 앞머리 */
+  hair: [string, string];
+  robe: string;
+  trim?: string;
+  apron?: string;
+  boots: string;
+  band?: string;
+  quill?: boolean;
+  monocle?: boolean;
+  brows?: boolean;
+}
+
+const HAIR_BACK: Record<HairStyle, (g: Painter) => void> = {
+  long: DEFS['claude-code']!.hairBack,
+  spiky: DEFS.codex!.hairBack,
+  bob: DEFS.antigravity!.hairBack,
+  short: FALLBACK.hairBack,
+};
+
+const HAIR_FRONT: Record<HairStyle, (g: Painter, p: Pix) => void> = {
+  long(g, p) {
+    const bang = (x: number, y: number) => y < 8.6 + (Math.floor(x / 2.6) % 2 ? 1.6 : 0) - (Math.abs(x - 16) < 1.2 ? 2.4 : 0);
+    g.ellipse(16, 11.2, 10.2, 9.5, 'hairF', 20, { clip: bang });
+    g.line(11.2, 4.4, 14.6, 3.2, p.ramp('hairF').light, 'hairF', 22);
+    g.line(17.4, 3.2, 20.8, 4.4, p.ramp('hairF').light, 'hairF', 22);
+    g.ellipse(6.9, 15.5, 1.9, 6.2, 'hairF', 21);
+    g.ellipse(25.1, 15.5, 1.9, 6.2, 'hairF', 21);
+  },
+  spiky(g) {
+    g.ellipse(16, 10.6, 9.9, 8.4, 'hairF', 20, { clip: (x, y) => y < 7.4 + (Math.floor(x / 3) % 2 ? 1.2 : 0) });
+  },
+  bob: DEFS.antigravity!.hairFront,
+  short: FALLBACK.hairFront,
+};
+
+function variant(v: Variant): CharDef {
+  const mats: Record<string, string> = { hairB: v.hair[0], hairF: v.hair[1], robe: v.robe, boots: v.boots };
+  if (v.trim) mats.trim = v.trim;
+  if (v.apron) mats.apron = v.apron;
+  if (v.band) mats.band = v.band;
+  if (v.quill) mats.quill = '#f7f1e6';
+  return {
+    mats,
+    outfit: { robe: 'robe', ...(v.trim ? { trim: 'trim' } : {}), ...(v.apron ? { apron: 'apron' } : {}), boots: 'boots' },
+    hairBack: HAIR_BACK[v.style],
+    hairFront(g, p) {
+      HAIR_FRONT[v.style](g, p);
+      if (v.band) {
+        g.ellipse(16, 11.4, 9.6, 8.8, 'band', 22, { clip: (_x, y) => y >= 6.4 && y < 8.6, flat: true });
+        g.poly(
+          [
+            [24.6, 7],
+            [28.2, 8.6],
+            [27.4, 12.2],
+            [25.2, 9.2],
+          ],
+          'band',
+          22,
+        );
+      }
+      if (v.quill) {
+        g.poly(
+          [
+            [24.2, 12.6],
+            [27.4, 3.2],
+            [29.2, 4.0],
+            [25.6, 13.2],
+          ],
+          'quill',
+          8,
+        );
+        g.line(24.6, 13.6, 25.6, 11.0, '#8a6a4a', 'quill', 9);
+      }
+    },
+    front: v.band ? ['hairF', 'band'] : ['hairF'],
+    ...(v.brows ? { brows: true } : {}),
+    ...(v.monocle ? { monocle: true } : {}),
+    ...(v.trim ? { noEdge: ['trim|*'] } : {}),
+  };
+}
+
+Object.assign(DEFS, {
+  // 세나: 검은 단발, 귤색 로브
+  'claude-code#1': variant({ style: 'bob', hair: ['#231c2a', '#2c2433'], robe: '#e07a3a', trim: '#f6e6c4', boots: '#4a2f2a', quill: true }),
+  // 오렌: 붉은 삐죽 머리, 짙은 호박색 로브
+  'claude-code#2': variant({ style: 'spiky', hair: ['#9e3826', '#b8442e'], robe: '#c9782c', trim: '#efd9a8', boots: '#4a3326', quill: true, brows: true }),
+  // 하루: 짧은 금발, 모래빛 로브
+  'claude-code#3': variant({ style: 'short', hair: ['#c9a862', '#e2c27a'], robe: '#e3a24a', trim: '#fbeed2', boots: '#5b3a2b', quill: true }),
+  // 카이: 짧은 갈색 머리
+  'codex#1': variant({ style: 'short', hair: ['#4a3020', '#5a3a26'], robe: '#3a7a6e', apron: '#7a4e34', boots: '#3a2a20', band: '#3fb5a0' }),
+  // 테오: 검은 긴 머리
+  'codex#2': variant({ style: 'long', hair: ['#1f1f26', '#2a2a30'], robe: '#356a7e', apron: '#94643f', boots: '#4a3326', band: '#2a9d8f' }),
+  // 보라: 주황 단발, 짙은 눈썹
+  'codex#3': variant({ style: 'bob', hair: ['#b06a30', '#c97a3a'], robe: '#4a7d6a', apron: '#6e4a36', boots: '#3f2f25', band: '#2ab0a0', brows: true }),
+  // 노엘: 짧은 은발
+  'antigravity#1': variant({ style: 'short', hair: ['#cfcfda', '#e6e6ee'], robe: '#6a5bb8', trim: '#e8c15a', boots: '#3f3352', monocle: true }),
+  // 리타: 분홍 긴 머리
+  'antigravity#2': variant({ style: 'long', hair: ['#d4849f', '#e89ab8'], robe: '#8e5fbf', trim: '#f0d070', boots: '#4b3552', monocle: true }),
+  // 제드: 짙은 삐죽 머리
+  'antigravity#3': variant({ style: 'spiky', hair: ['#2c2438', '#3a3048'], robe: '#6e4fa8', trim: '#d8b04a', boots: '#352a45', monocle: true, brows: true }),
+} satisfies Record<string, CharDef>);
+
 export const KNOWN_CHARACTERS = Object.keys(DEFS);
 
 /** 손 위치 (32 단위). 어깨는 (10.4, 20.4), (21.6, 20.4) */
@@ -638,3 +748,8 @@ export const CHARACTER_COLOR: Record<string, string> = {
   antigravity: '#7f5fc9',
   'guild-master': '#a8343a',
 };
+// 둘째 파티부터의 길드원도 이름표는 집안(에이전트) 색이다: 어느 에이전트가 일하는지 색으로 안다
+for (const id of KNOWN_CHARACTERS) {
+  const family = id.split('#')[0]!;
+  if (!CHARACTER_COLOR[id] && CHARACTER_COLOR[family]) CHARACTER_COLOR[id] = CHARACTER_COLOR[family];
+}

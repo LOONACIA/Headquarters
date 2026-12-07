@@ -170,7 +170,7 @@ export class HqService {
         const r = removeProject(o.store, o.paths, id);
         return { runs: r.runs, worktrees: r.worktrees, warnings: r.warnings };
       },
-      'runs.list': ({ projectId, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
+      'runs.list': ({ projectId, statuses, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), ...(statuses?.length ? { statuses } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
       'runs.get': ({ runId }) => {
         const run = this.#run(runId);
         return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id) };

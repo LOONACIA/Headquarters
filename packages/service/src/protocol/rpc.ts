@@ -20,6 +20,7 @@ import type {
   Project,
   ProjectSuggestionResult,
   Run,
+  RunStatus,
   Stage,
   StoredEvent,
   SubscriptionUsage,
@@ -139,7 +140,8 @@ export interface Methods {
   'projects.update': { params: { id: string; config: unknown }; result: Project };
   /** 거래처와 그 의뢰 기록을 앱에서 지운다 (저장소 폴더와 브랜치는 그대로). 끝나지 않은 의뢰가 있으면 거절 */
   'projects.remove': { params: { id: string }; result: { runs: number; worktrees: number; warnings: string[] } };
-  'runs.list': { params: { projectId?: string; limit?: number }; result: RunSummary[] };
+  /** statuses: 이 상태의 의뢰만 (본부 홀이 진행 중인 의뢰를 모든 거래처에서 읽을 때) */
+  'runs.list': { params: { projectId?: string; statuses?: RunStatus[]; limit?: number }; result: RunSummary[] };
   'runs.get': { params: { runId: string }; result: RunDetail };
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };
   'runs.create': { params: { projectId: string; goal: string }; result: Run };

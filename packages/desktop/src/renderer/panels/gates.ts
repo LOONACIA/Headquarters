@@ -119,8 +119,8 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
     'section',
     { class: 'gate gate-design' },
     h('h3', null, icon('bell'), `설계 결재 · ${round}회차`),
-    h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design)}(전략가)${particle(agentName(d.run.config.roles.design), '이', '가')} 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
-    g.returned ? returnedBox(g.returned, agentName(d.run.config.roles.implement)) : null,
+    h('p', { class: 'hint' }, `${agentName(d.run.config.roles.design, d.run.id)}(전략가)${particle(agentName(d.run.config.roles.design, d.run.id), '이', '가')} 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
+    g.returned ? returnedBox(g.returned, agentName(d.run.config.roles.implement, d.run.id)) : null,
     // 사람이 정할 것(확인 요청)을 먼저: 완료 기준이 십수 개면 맨 아래 질문까지 한참 내려가야 했다
     questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
     h('details', { class: 'spec' }, h('summary', null, '의뢰서', h('span', { class: 'hint' }, ' (가운데 의뢰서 탭에 펼쳐 두었습니다)')), markdown(design.specMarkdown)),
@@ -195,7 +195,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
   const merge = h('button', { class: `btn ${info.completion === 'merge' ? 'primary' : ''}` }, icon('coin'), '보상 수령 (로컬 머지)') as HTMLButtonElement;
   const pr = h('button', { class: `btn ${info.completion === 'pr' ? 'primary' : ''}`, disabled: info.remote === null, title: info.remote ? `${info.remote}에 push하고 PR을 만듭니다` : '원격 저장소가 없어 PR을 만들 수 없습니다' }, icon('report'), '납품 (PR 만들기)') as HTMLButtonElement;
   const cancel = h('button', { class: 'btn danger' }, '의뢰 철회') as HTMLButtonElement;
-  const implementer = agentName(d.run.config.roles.implement);
+  const implementer = agentName(d.run.config.roles.implement, d.run.id);
   const feedback = h('textarea', { class: 'input', rows: 2, placeholder: `적으면 ${josa(implementer, '이', '가')} 고친 뒤 시험·감정을 다시 거쳐 돌아옵니다` }) as HTMLTextAreaElement;
   const rework = h('button', { class: 'btn' }, icon('quill'), '고쳐 오게 하기') as HTMLButtonElement;
   const syncButtons = () => {
@@ -223,8 +223,8 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     { class: 'gate gate-final' },
     h('h3', null, icon('bell'), '최종 결재'),
     h('p', { class: 'hint' }, `감정서와 변경을 확인하고 보상을 받으세요. 브랜치 ${info.branch} · 커밋 ${info.commits}개 · ${info.base.slice(0, 7)}..${info.head.slice(0, 7)}`),
-    syncedBox(info, agentName(d.run.config.roles.implement)),
-    driftBox(info, agentName(d.run.config.roles.implement)),
+    syncedBox(info, agentName(d.run.config.roles.implement, d.run.id)),
+    driftBox(info, agentName(d.run.config.roles.implement, d.run.id)),
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
     info.steps
       ? info.steps.map((s) =>
@@ -236,7 +236,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
           ),
         )
       : h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
-    implNotesBox(info, agentName(d.run.config.roles.implement)),
+    implNotesBox(info, agentName(d.run.config.roles.implement, d.run.id)),
     tryOutBox(d, ctx),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)', h('span', { class: 'hint' }, ' · 파일별로는 가운데 변경 탭')), h('pre', { class: 'stat' }, info.stat)),
     verifierNotesBox(info, feedback, syncButtons),

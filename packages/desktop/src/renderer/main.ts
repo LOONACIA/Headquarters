@@ -10,11 +10,12 @@ import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } fr
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
+import { Hall } from './hall.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
 import { CharacterSprite, icon } from './pixel/view.js';
 import { progressView } from './progress-view.js';
-import { agentName, CHARACTERS, POSE_ICON, POSE_TEXT } from './skin.js';
+import { agentName, CHARACTERS, memberOf, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
 import { setUsage, usageSlot } from './usage-view.js';
 import './style.css';
 
@@ -55,10 +56,29 @@ function flashInto(el: HTMLElement | null | undefined): void {
 }
 
 const view = new HqView(
-  (agent) => flashInto(els.crew.querySelector<HTMLElement>(`[data-agent="${agent}"]`)),
-  // 길드장(나)이나 결재 종을 누르면 결재 패널로
-  () => flashInto(els.gate.querySelector<HTMLElement>('.gate')),
+  // 길드원을 누르면 그 의뢰를 고르고 오른쪽 길드원 카드로
+  (m) => {
+    const flash = () => flashInto(els.crew.querySelector<HTMLElement>(`[data-look="${CSS.escape(m.look)}"]`));
+    if (m.runId && m.runId !== state.selected) void select(m.runId).then(flash);
+    else flash();
+  },
+  // 길드장(나)이나 결재 종을 누르면 결재 패널로. 고른 의뢰에 결재가 없으면 다음 결재로
+  () => {
+    if (state.detail?.gate) flashInto(els.gate.querySelector<HTMLElement>('.gate'));
+    else {
+      const next = state.waiting[0];
+      if (next) void select(next.runId).then(() => flashInto(els.gate.querySelector<HTMLElement>('.gate')));
+    }
+  },
+  (runId) => hall.setHover(runId),
 );
+// 홀: 모든 거래처의 진행 중인 의뢰를 함께 그린다
+const hall = new Hall(view, () => ({
+  selected: state.selected,
+  filter: state.filter,
+  selectedScene: state.detail ? state.scene : null,
+  waiting: state.waiting.length,
+}));
 
 // ---------------------------------------------------------------- 뼈대
 
@@ -210,6 +230,7 @@ function layout(): void {
     state.filter = els.filter.value;
     localStorage.setItem('hq.filter', state.filter);
     renderFilter();
+    hall.render();
     void loadRuns();
   };
   replace(els.detail, els.head, els.next, els.gate, els.crew);
@@ -359,6 +380,9 @@ function renderList(): void {
         dataset: { run: r.id },
         onclick: () => void select(r.id),
         onkeydown: cardKey,
+        // 마우스를 올리면 본부 화면에서 그 의뢰의 길드원만 또렷하게
+        onmouseenter: () => hall.setHover(r.id),
+        onmouseleave: () => hall.setHover(null),
         title: r.goal,
         // 키보드로도: Tab으로 오고 Enter·스페이스로 고르고 ↑↓로 옮긴다
         tabindex: 0,
@@ -488,7 +512,7 @@ function renderBanner(): void {
     statusBadge(d.run),
     h('span', { class: 'banner-goal', title: d.run.goal }, shortGoal(d.run.goal)),
     stage ? h('span', { class: 'chip' }, stage) : null,
-    sc.status === 'paused_usage_limit' && sc.limit ? h('span', { class: 'chip warn' }, `${agentName(sc.limit.agent)} 휴식${sc.limit.resetAt ? ` ~${clock(sc.limit.resetAt)}` : ''}`) : null,
+    sc.status === 'paused_usage_limit' && sc.limit ? h('span', { class: 'chip warn' }, `${agentName(sc.limit.agent, d.run.id)} 휴식${sc.limit.resetAt ? ` ~${clock(sc.limit.resetAt)}` : ''}`) : null,
   );
 }
 
@@ -629,15 +653,23 @@ function renderCrew(): void {
     Object.values(sc.agents)
       .filter((a) => a.duties.length > 0)
       .map((a) => {
-        const skin = CHARACTERS[a.id];
+        // 이 의뢰를 맡은 파티의 길드원 (둘째 파티부터는 새 길드원). 사용량은 에이전트 단위
+        const look = memberOf(a.id, d.run.id);
+        const skin = skinOf(look);
         return h(
           'div',
-          { class: `crew-card pose-${a.pose}`, dataset: { agent: a.id }, style: `--agent-color:${skin?.color ?? '#888'}` },
-          h('div', { class: 'crew-avatar' }, crewSprite(a.id, a.duties, a.pose).el),
+          { class: `crew-card pose-${a.pose}`, dataset: { agent: a.id, look }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${a.id}): ${skin.bio}` },
+          h('div', { class: 'crew-avatar' }, crewSprite(look, a.duties, a.pose).el),
           h(
             'div',
             { class: 'crew-info' },
-            h('div', { class: 'crew-name' }, h('b', null, agentName(a.id)), h('span', { class: 'hint' }, ` ${a.duties.map((x) => AGENT_DUTY_TEXT[x] ?? x).join('·')} · ${ROOM_LABEL[a.room]}`)),
+            h(
+              'div',
+              { class: 'crew-name' },
+              h('b', null, skin.name),
+              h('span', { class: 'hint' }, ` ${a.duties.map((x) => AGENT_DUTY_TEXT[x] ?? x).join('·')} · ${ROOM_LABEL[a.room]}`),
+              h('span', { class: 'hint mono' }, ` ${a.id}`),
+            ),
             h('div', { class: 'crew-pose' }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
             a.message ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
             h('div', { class: 'hint' }, usage(a.id)),
@@ -659,7 +691,7 @@ function renderTabs(): void {
 let logEvents: StoredEvent[] = [];
 
 function logLine(se: StoredEvent): HTMLElement | null {
-  const x = describeStored(se, agentName);
+  const x = describeStored(se, (a) => agentName(a, se.runId));
   return x ? h('div', { class: `log-line ${x.level}` }, h('span', { class: 'mono ts' }, clock(x.ts)), h('span', null, x.text)) : null;
 }
 
@@ -700,11 +732,12 @@ async function select(runId: string | null): Promise<void> {
   renderList();
   const load = runId ? { runId, early: [] as StoredEvent[] } : null;
   loading = load;
+  view.cancelFlights();
   if (!runId) {
     state.detail = null;
     state.scene = initialScene();
     logEvents = [];
-    view.reset(state.scene);
+    hall.render();
     renderBanner();
     renderHead();
     return;
@@ -731,7 +764,7 @@ async function select(runId: string | null): Promise<void> {
     }
     // 불러온 상세보다 새 상태가 왔으면 다시 묻는다
     if (stale) scheduleDetail();
-    view.reset(state.scene);
+    hall.render();
     applyGateTab(d);
     renderBanner();
     renderHead();
@@ -766,6 +799,7 @@ function setWaiting(list: WaitingGate[]): void {
   renderNext();
   renderProgress();
   renderList();
+  hall.render();
 }
 
 /** 게시판 카드의 "결재 기다린 시간" 칩. 자리를 비웠다 돌아왔을 때 오래 기다린 결재가 눈에 띄게 (10분부터) */
@@ -884,6 +918,7 @@ const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 've
 
 function onEvent(se: StoredEvent): void {
   const summary = state.runs.find((x) => x.run.id === se.runId);
+  hall.event(se, summary);
   // 의뢰가 끝나면 그 거래처의 보통 시간을 다음에 다시 읽는다
   if (se.event.type === 'run.status' && se.event.status === 'done' && summary) staleTypical(summary.run.projectId);
   if (!summary) scheduleList();
@@ -903,7 +938,11 @@ function onEvent(se: StoredEvent): void {
   }
   if (se.runId !== state.selected || se.id <= state.scene.lastEventId) return;
   state.scene = reduceScene(state.scene, se);
-  view.update(state.scene, se);
+  if (se.event.type === 'artifact.handoff') {
+    const last = state.scene.handoffs.find((x) => x.eventId === se.id);
+    if (last) hall.fly(last);
+  }
+  hall.render();
   logEvents.push(se);
   if (state.tab === 'log') {
     const box = els.tabBody.querySelector('.log');
@@ -987,6 +1026,7 @@ async function boot(): Promise<void> {
     void api.call('runs.attention', {}).then(setWaiting, () => {});
     await loadProjects();
     await loadRuns();
+    void hall.refresh().catch(() => {});
     if (!booted) {
       booted = true;
       const first = state.runs.find((x) => x.gate) ?? state.runs.find((x) => x.driving) ?? null;
@@ -1000,7 +1040,15 @@ async function boot(): Promise<void> {
 
 layout();
 api.onPush(onPush);
-view.reset(state.scene);
+hall.render();
+// Esc: 고른 의뢰를 풀고 첫 화면으로 (본부 화면에 모든 길드원이 또렷하게. 입력 중이거나 창이 열려 있으면 그쪽 몫)
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !state.selected) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('dialog'))) return;
+  if (document.querySelector('dialog[open]')) return;
+  void select(null);
+});
 renderBanner();
 renderHead();
 void boot();

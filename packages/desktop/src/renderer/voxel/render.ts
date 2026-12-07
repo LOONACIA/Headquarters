@@ -265,12 +265,32 @@ export function compose(f: Frame, out: Uint32Array, bg: number, T = 4): void {
     }
 }
 
+/** 반투명 길드원의 불투명도 */
+export const GHOST_ALPHA = 0.38;
+
+/** 반투명 층(g, 외곽선까지 그린 색 gc)을 out에 섞는다. 가구 뒤에 선 부분은 가려진 채로 둔다 */
+function blend(f: Frame, g: Frame, out: Uint32Array, gc: Uint32Array): void {
+  const a = GHOST_ALPHA;
+  const { mat: gm, dep: gd } = g;
+  const { dep: fd } = f;
+  for (let p = 0; p < out.length; p++) {
+    if (!gm[p] || gd[p]! < fd[p]!) continue;
+    const o = out[p]!;
+    const c = gc[p]!;
+    const r = (o & 255) + ((c & 255) - (o & 255)) * a;
+    const gg = ((o >>> 8) & 255) + (((c >>> 8) & 255) - ((o >>> 8) & 255)) * a;
+    const b = ((o >>> 16) & 255) + (((c >>> 16) & 255) - ((o >>> 16) & 255)) * a;
+    out[p] = 0xff000000 | (Math.round(b) << 16) | (Math.round(gg) << 8) | Math.round(r);
+  }
+}
+
 /** 버퍼를 캔버스에 올린다. 작은 캔버스에 찍고 정수 배로 키워 화소 폭을 고르게 한다 */
 export class Screen {
   readonly el: HTMLCanvasElement;
   readonly #small: HTMLCanvasElement;
   readonly #img: ImageData;
   readonly #out: Uint32Array;
+  #ghostOut: Uint32Array | null = null;
   readonly #U: number;
   constructor(U: number, cssScale = 2) {
     this.#U = U;
@@ -285,8 +305,14 @@ export class Screen {
     this.el.style.width = `${BW * cssScale}px`;
     this.el.style.height = `${BH * cssScale}px`;
   }
-  present(f: Frame, bg = 0): void {
+  /** ghost: 반투명으로 얹을 것 (고른 의뢰 밖의 길드원). f보다 앞에 있는 화소만 GHOST_ALPHA로 섞는다 */
+  present(f: Frame, ghost: Frame | null = null, bg = 0): void {
     compose(f, this.#out, bg);
+    if (ghost) {
+      this.#ghostOut ??= new Uint32Array(BW * BH);
+      compose(ghost, this.#ghostOut, 0);
+      blend(f, ghost, this.#out, this.#ghostOut);
+    }
     (this.#small.getContext('2d') as CanvasRenderingContext2D).putImageData(this.#img, 0, 0);
     const g = this.el.getContext('2d') as CanvasRenderingContext2D;
     g.imageSmoothingEnabled = false;

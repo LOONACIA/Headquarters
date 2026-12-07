@@ -1,19 +1,22 @@
-// 길드 본부 화면: 장면 모델(SceneState)을 3D 도트 한 맵(voxel/)으로 그린다 (ui-concept 9절, 설계 결정 46).
-// 맵·길드장·길드원은 캔버스 하나(VoxelStage)에 그리고, 이름표·말풍선·하는 일·결재 종·도장·깃발 같은 표시는
-// 그 위에 얹는 DOM 겹층이다. 겹층은 세계 좌표에 붙어 있어서 카메라를 돌리면 함께 옮겨 간다.
+// 길드 본부 화면: 진행 중인 모든 의뢰의 길드원 무리(shared/crowd.ts)와 고른 의뢰의 소품을 3D 도트 한 맵(voxel/)으로 그린다
+// (ui-concept 4, 9절, 설계 결정 46). 맵·길드장·길드원은 캔버스 하나(VoxelStage)에 그리고, 이름표·말풍선·하는 일·결재 종·
+// 도장·깃발 같은 표시는 그 위에 얹는 DOM 겹층이다. 겹층은 세계 좌표에 붙어 있어서 카메라를 돌리면 함께 옮겨 간다.
+// 고른 의뢰(또는 마우스를 올린 의뢰, 거래처 필터) 밖의 길드원은 반투명으로 그린다. 소품(도장, 깃발, 축하, 날아가는 아이템 등)은
+// 고르거나 마우스를 올린 의뢰의 것만 그리고, 결재 종은 어느 의뢰든 결재가 기다리면 울린다.
 // 자동 점검이 보는 표식(.agent[data-agent][data-room].pose-*, .room-<방>.active/.celebrate/.running,
-// .bell.ringing, .stamp, .flags .flag, .inn-sign 등)은 그대로 둔다.
+// .bell.ringing, .stamp, .flags .flag, .inn-sign 등)은 그대로 둔다. 길드원 겹층에는 data-look·data-run도 단다.
 import type { StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, clock, josa } from '../shared/labels.js';
+import { layoutCrowd, type Crowd, type Member } from '../shared/crowd.js';
 import { ROOM_LABEL, type AgentScene, type Handoff, type RoomId, type SceneState } from '../shared/scene.js';
 import { h, replace } from './dom.js';
 import { bellFrames, flagFrames, lampPix } from './pixel/props.js';
 import { clip, icon, Sprite } from './pixel/view.js';
-import { agentName, ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
+import { ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
 import { VISITORS, type Duty } from './voxel/chars.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './voxel/stage.js';
 import type { Turn } from './voxel/render.js';
-import { GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
+import { FLOOR, GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
 
 export { STAGE_H, STAGE_W };
 
@@ -47,13 +50,14 @@ interface AgentEl {
   name: HTMLElement;
   detail: HTMLElement;
   pose: AgentScene['pose'];
+  member: Member;
   cls: string;
   bubbleTs: number;
   bubbleTimer: number | undefined;
 }
 
 /** 첫 직무가 캐릭터의 손에 드는 도구를 정한다 */
-function dutyOf(a: AgentScene): Duty {
+function dutyOf(a: Pick<AgentScene, 'duties'>): Duty {
   const d = a.duties[0];
   return d === 'design' || d === 'implement' || d === 'verify' ? d : null;
 }
@@ -76,16 +80,21 @@ export class HqView {
   readonly #dyn: Record<string, HTMLElement> = {};
   #bell: Sprite | null = null;
   #lamp: Sprite | null = null;
-  #scene: SceneState | null = null;
-  #onAgentClick: (agent: string) => void;
+  readonly #more = new Map<RoomId, HTMLElement>();
+  #crowd: Crowd = { members: [], more: {}, hidden: [] };
+  /** 소품을 그릴 의뢰 장면 */
+  #props: SceneState | null = null;
+  #onAgentClick: (m: Member) => void;
   #onGuildMaster: () => void;
+  #onHover: (runId: string | null) => void;
   #last = 0;
   #lastDraw = 0;
 
-  /** onGuildMaster: 길드장이나 결재 종을 눌렀을 때 (결재 패널로 가기) */
-  constructor(onAgentClick: (agent: string) => void = () => {}, onGuildMaster: () => void = () => {}) {
+  /** onGuildMaster: 길드장이나 결재 종을 눌렀을 때 (결재 패널로 가기). onHover: 길드원에 마우스를 올리거나 뗄 때 그 길드원의 의뢰 */
+  constructor(onAgentClick: (m: Member) => void = () => {}, onGuildMaster: () => void = () => {}, onHover: (runId: string | null) => void = () => {}) {
     this.#onAgentClick = onAgentClick;
     this.#onGuildMaster = onGuildMaster;
+    this.#onHover = onHover;
     const saved = Number(localStorage.getItem(TURN_KEY));
     if (saved >= 1 && saved <= 3) this.#stage.setTurn(saved as Turn);
     this.#overlay = h('div', { class: 'hq-overlay' });
@@ -133,6 +142,11 @@ export class HqView {
       const room = h('div', { class: `room room-${id}`, dataset: { room: id } });
       this.#rooms.set(id, room);
       this.#mark(room, ZONES[id].at);
+      // 그리지 못한 길드원 수: 일터 가운데 바닥 (머리 높이에 두면 그 자리 길드원의 얼굴을 가린다)
+      const [x, y] = ZONES[id].at;
+      const more = h('div', { class: 'crowd-more', dataset: { room: id } });
+      this.#more.set(id, more);
+      this.#mark(more, [x, y, FLOOR]);
     }
 
     // 길드장: 단상 위 이름표, 결재 표지, 책상의 결재 종
@@ -201,9 +215,9 @@ export class HqView {
     const zone = at && zoneAt(at[0], at[1]);
     tip.classList.toggle('show', !!zone);
     if (!zone) return;
-    const here = Object.values(this.#scene?.agents ?? {})
-      .filter((a) => a.room === zone)
-      .map((a) => `${agentName(a.id)} ${POSE_TEXT[a.pose]}`);
+    const here = this.#crowd.members.filter((m) => m.room === zone).map((m) => `${skinOf(m.look).name} ${POSE_TEXT[m.pose]}`);
+    const more = this.#crowd.more[zone];
+    if (more) here.push(`그 밖에 ${more}명`);
     replace(tip, h('b', null, ROOM_LABEL[zone]), h('span', null, ZONE_USE[zone]), ...here.map((t) => h('small', null, t)));
     tip.style.transform = `translate(${Math.round(px + 14)}px, ${Math.round(py + 10)}px)`;
   }
@@ -216,92 +230,118 @@ export class HqView {
     this.#dyn.visitor!.textContent = text.length > 60 ? `${text.slice(0, 58)}…` : text;
   }
 
-  /** 다른 실행을 고르거나 처음 열 때: 움직임 없이 그대로 놓는다 */
+  /** 의뢰 하나만 그린다 (본부 미리보기 페이지): 그 장면의 길드원 모두를 파티 0으로 */
   reset(scene: SceneState): void {
-    for (const a of this.#agents.values()) a.root.remove();
-    this.#agents.clear();
-    for (const id of this.#stage.ids()) this.#stage.remove(id);
-    for (const el of this.#overlay.querySelectorAll('.item')) el.remove();
-    this.#flyAt = 0;
-    for (const t of this.#flyWaits) clearTimeout(t);
-    this.#flyWaits.clear();
-    this.#scene = scene;
-    this.#render(scene, false);
+    this.cancelFlights();
+    this.show(single(scene), scene, 0, false);
   }
 
   update(scene: SceneState, ev?: StoredEvent): void {
-    this.#scene = scene;
-    this.#render(scene, true);
+    this.show(single(scene), scene, 0, true);
     if (ev?.event.type === 'artifact.handoff') {
       const last = scene.handoffs.find((x) => x.eventId === ev.id);
-      if (last) this.#fly(last);
+      if (last) this.fly(last);
     }
   }
 
-  #render(scene: SceneState, animate: boolean): void {
+  /**
+   * 홀 전체를 그린다. crowd: 길드원 무리, props: 소품을 그릴 의뢰 장면 (없으면 결재 종만),
+   * waiting: 결재를 기다리는 의뢰 수 (모든 거래처). animate면 길드원이 걸어가고, 아니면 바로 선다
+   */
+  show(crowd: Crowd, props: SceneState | null, waiting: number, animate: boolean): void {
+    // 자리가 차서 그리지 않던 길드원은 그 자리에 바로 나타나고, 자리가 차서 빠지는 길드원은 바로 사라진다 (정문으로 드나드는 것은 의뢰를 맡고 끝낼 때만)
+    const wasHidden = new Set(this.#crowd.hidden);
+    const hidden = new Set(crowd.hidden);
+    this.#crowd = crowd;
+    this.#props = props;
     const now = performance.now();
-    const byRoom = new Map<RoomId, AgentScene[]>();
-    for (const a of Object.values(scene.agents)) {
-      const list = byRoom.get(a.room) ?? [];
-      list.push(a);
-      byRoom.set(a.room, list);
+    const keep = new Set<string>();
+    for (const m of crowd.members) {
+      keep.add(m.look);
+      this.#stage.place(m.look, m.look, dutyOf(m), m.room, m.index, m.pose, animate, now, m.party > 0 && !wasHidden.has(m.look));
+      this.#stage.setDim(m.look, m.dim);
+      this.#agentEl(m);
     }
-    for (const [room, list] of byRoom) {
-      list.sort((x, y) => x.id.localeCompare(y.id));
-      list.forEach((a, i) => {
-        this.#stage.place(a.id, dutyOf(a), room, i, a.pose, animate, now);
-        this.#agentEl(a);
-      });
+    for (const id of this.#stage.ids()) {
+      if (keep.has(id)) continue;
+      // 둘째 파티부터의 길드원은 정문으로 나간다 (겹층은 무대에서 사라질 때 지운다)
+      if (animate && !hidden.has(id)) this.#stage.leave(id, now);
+      else this.#stage.remove(id);
     }
     for (const [id, el] of this.#agents)
-      if (!scene.agents[id]) {
+      if (!this.#stage.has(id)) {
         el.root.remove();
         this.#agents.delete(id);
-        this.#stage.remove(id);
       }
-    // 길드원이 일하는 일터, 그리고 길드원 없이 앱이 검사를 돌리는 동안의 시험장
+    for (const [room, el] of this.#more) {
+      const n = crowd.more[room] ?? 0;
+      el.textContent = n ? `+${n}` : '';
+      el.title = n ? `${ROOM_LABEL[room]}에 길드원 ${n}명이 더 있습니다 (일터마다 셋까지 그림)` : '';
+      el.classList.toggle('show', n > 0);
+    }
+    // 길드원이 일하는 일터 (흐리게 그린 길드원은 빼고), 그리고 길드원 없이 앱이 검사를 돌리는 동안의 시험장
     const active = (Object.keys(ZONES) as RoomId[]).filter(
-      (id) => Object.values(scene.agents).some((a) => a.room === id && a.pose !== 'idle' && a.pose !== 'resting' && a.pose !== 'celebrating') || (id === 'testing' && scene.status === 'checking'),
+      (id) => crowd.members.some((m) => !m.dim && m.room === id && m.pose !== 'idle' && m.pose !== 'resting' && m.pose !== 'celebrating') || (id === 'testing' && props?.status === 'checking'),
     );
     this.#rooms.forEach((el, id) => el.classList.toggle('active', active.includes(id)));
     this.#stage.setLit(active);
-    this.#rooms.get('testing')?.classList.toggle('running', scene.status === 'checking');
-    this.#renderProps(scene, now);
+    this.#rooms.get('testing')?.classList.toggle('running', props?.status === 'checking');
+    this.#renderProps(props, waiting, now);
     this.el.setAttribute(
       'aria-label',
-      `길드 본부: ${Object.values(scene.agents)
-        .map((a) => `${agentName(a.id)} ${ROOM_LABEL[a.room]}에서 ${POSE_TEXT[a.pose]}`)
-        .join(', ')}${scene.gate ? '. 길드장 결재를 기다립니다' : ''}`,
+      `길드 본부: ${crowd.members.map((m) => `${skinOf(m.look).name} ${ROOM_LABEL[m.room]}에서 ${POSE_TEXT[m.pose]}`).join(', ')}${waiting ? `. 길드장 결재를 기다리는 의뢰 ${waiting}건` : ''}`,
     );
     this.#draw(now, 0);
   }
 
-  #agentEl(a: AgentScene): void {
-    let el = this.#agents.get(a.id);
+  #agentEl(a: Member): void {
+    let el = this.#agents.get(a.look);
     if (!el) {
       const iconBox = h('div', { class: 'agent-icon' });
       const bubble = h('div', { class: 'agent-bubble' });
       const name = h('div', { class: 'agent-name' });
       const detail = h('div', { class: 'agent-detail' });
-      const root = h('div', { class: 'agent', dataset: { agent: a.id }, onclick: () => this.#onAgentClick(a.id) }, bubble, detail, name, iconBox);
-      root.style.setProperty('--agent-color', skinOf(a.id).color);
-      el = { root, icon: iconBox, bubble, name, detail, pose: a.pose, cls: '', bubbleTs: 0, bubbleTimer: undefined };
+      const look = a.look;
+      const root = h(
+        'div',
+        {
+          class: 'agent',
+          dataset: { agent: a.agent, look },
+          onclick: () => {
+            const m = this.#agents.get(look)?.member;
+            if (m) this.#onAgentClick(m);
+          },
+          onmouseenter: () => this.#onHover(this.#agents.get(look)?.member.runId ?? null),
+          onmouseleave: () => this.#onHover(null),
+        },
+        bubble,
+        detail,
+        name,
+        iconBox,
+      );
+      root.style.setProperty('--agent-color', skinOf(a.look).color);
+      el = { root, icon: iconBox, bubble, name, detail, pose: a.pose, member: a, cls: '', bubbleTs: 0, bubbleTimer: undefined };
       replace(iconBox, icon(POSE_ICON[a.pose]));
-      this.#agents.set(a.id, el);
+      this.#agents.set(a.look, el);
       this.#overlay.append(root);
     }
     const cur = el;
+    cur.member = a;
     cur.root.dataset.room = a.room;
+    if (a.runId) cur.root.dataset.run = a.runId;
+    else delete cur.root.dataset.run;
     if (cur.pose !== a.pose) replace(cur.icon, icon(POSE_ICON[a.pose]));
     cur.pose = a.pose;
-    this.#agentClass(a.id, cur);
+    this.#agentClass(a.look, cur);
+    const skin = skinOf(a.look);
     const duty = a.duties.map((d) => AGENT_DUTY_TEXT[d] ?? d).join('·');
     // 직무는 따로 감싼다: 여관·주점처럼 모여 있을 때는 이름만 보여 겹치지 않게 한다
-    cur.name.replaceChildren(agentName(a.id), ...(duty ? [h('span', { class: 'duty' }, ` · ${duty}`)] : []));
+    cur.name.replaceChildren(skin.name, ...(duty ? [h('span', { class: 'duty' }, ` · ${duty}`)] : []));
     cur.detail.textContent = a.detail ?? '';
-    cur.root.title = `${agentName(a.id)} (${a.id})\n${skinOf(a.id).bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
-    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 주점에서 겹치지 않게)
-    const quiet = a.pose === 'idle' || a.pose === 'resting' || a.pose === 'celebrating';
+    cur.root.title = `${skin.name} (${a.agent})\n${skin.bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
+    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 주점에서 겹치지 않게).
+    // 여러 의뢰를 또렷하게 그릴 때도 숨긴다 (Member.talk)
+    const quiet = a.pose === 'idle' || a.pose === 'resting' || a.pose === 'celebrating' || !a.talk;
     if (a.message && a.message.ts !== cur.bubbleTs && !quiet) {
       cur.bubbleTs = a.message.ts;
       const age = Date.now() - a.message.ts;
@@ -318,15 +358,16 @@ export class HqView {
 
   /** 자세와 걷는 중 클래스 (바뀔 때만 다시 쓴다) */
   #agentClass(id: string, el: AgentEl): void {
-    const cls = `agent pose-${el.pose}${this.#stage.walking(id) ? ' walking' : ''}`;
+    const cls = `agent pose-${el.pose}${this.#stage.walking(id) ? ' walking' : ''}${el.member.dim ? ' dim' : ''}${this.#stage.leaving(id) ? ' leaving' : ''}`;
     if (cls === el.cls) return;
     el.cls = cls;
     el.root.className = cls;
   }
 
-  #renderProps(sc: SceneState, now: number): void {
+  #renderProps(sc: SceneState | null, waiting: number, now: number): void {
     const d = this.#dyn;
-    const ringing = sc.gate !== null;
+    // 결재 종은 어느 의뢰든 길드장 결재가 기다리면 울린다
+    const ringing = (sc?.gate ?? null) !== null || waiting > 0;
     d.bell?.classList.toggle('ringing', ringing);
     this.#bell?.play(ringing ? 'bell-ring' : 'bell-still', () =>
       clip(ringing ? 'bell-ring' : 'bell-still', () => {
@@ -341,15 +382,15 @@ export class HqView {
     }
     this.#stage.setGm(ringing ? 'waiting' : 'idle', now);
     if (d.officeSign) {
-      d.officeSign.textContent = sc.gate ? `${josa(GATE_TEXT[sc.gate], '을', '를')} 기다립니다` : '';
+      d.officeSign.textContent = sc?.gate ? `${josa(GATE_TEXT[sc.gate], '을', '를')} 기다립니다` : waiting ? `결재 ${waiting}건이 기다립니다` : '';
       d.officeSign.classList.toggle('show', ringing);
     }
     if (d.innSign) {
-      replace(d.innSign, sc.limit ? [icon('clock'), h('span', null, sc.limit.resetAt ? `${clock(sc.limit.resetAt)}에 일어남` : '길드장이 깨워야 함')] : []);
-      d.innSign.classList.toggle('show', sc.limit !== null);
+      replace(d.innSign, sc?.limit ? [icon('clock'), h('span', null, sc.limit.resetAt ? `${clock(sc.limit.resetAt)}에 일어남` : '길드장이 깨워야 함')] : []);
+      d.innSign.classList.toggle('show', !!sc?.limit);
     }
     if (d.stamp) {
-      const v = sc.verdict;
+      const v = sc?.verdict ?? null;
       d.stamp.className = `stamp${v ? ` show ${v.fail ? 'fail' : v.blocked ? 'blocked' : 'pass'}` : ''}`;
       replace(d.stamp, v ? [h('b', null, v.fail ? '불합격' : v.blocked ? '감정 불가' : '합격'), h('small', null, `${v.round}회차`)] : []);
       d.stamp.title = v ? `감정 ${v.round}회차: 합격 ${v.pass} · 불합격 ${v.fail} · 감정 불가 ${v.blocked}` : '';
@@ -357,7 +398,7 @@ export class HqView {
     if (d.flags) {
       replace(
         d.flags,
-        sc.checks.map((c) => {
+        (sc?.checks ?? []).map((c) => {
           const kind = c.baseline ? 'baseline' : c.passed ? 'pass' : 'fail';
           const flag = new Sprite(16, 26, 'flag-art');
           flag.play(`flag-${kind}`, () => clip(`flag-${kind}`, () => ({ frames: flagFrames(kind), ms: [420, 420] })));
@@ -367,27 +408,28 @@ export class HqView {
     }
     if (d.lamp && this.#lamp) {
       // 차례를 기다리는 동안은 아직 띄우지 않았으니 꺼진 등
-      const st = sc.devServer === null || sc.devServer === 'waiting' ? 'off' : sc.devServer;
+      const st = !sc?.devServer || sc.devServer === 'waiting' ? 'off' : sc.devServer;
       d.lamp.className = `lamp ${st}`;
       const key = `lamp-${st}`;
       this.#lamp.play(key, () => clip(key, () => (st === 'starting' ? { frames: [lampPix(st, true), lampPix(st, false)], ms: [300, 300] } : { frames: [lampPix(st)], ms: [1000] })));
     }
-    if (d.e2e) replace(d.e2e, sc.e2e.map((t) => h('span', { class: `pin ${t.pass ? 'pass' : 'fail'}`, title: `E2E ${t.id}: ${t.pass ? '통과' : '실패'}` }, t.id)));
-    d.checking?.classList.toggle('show', sc.status === 'checking');
-    const done = sc.status === 'done';
+    if (d.e2e) replace(d.e2e, (sc?.e2e ?? []).map((t) => h('span', { class: `pin ${t.pass ? 'pass' : 'fail'}`, title: `E2E ${t.id}: ${t.pass ? '통과' : '실패'}` }, t.id)));
+    d.checking?.classList.toggle('show', sc?.status === 'checking');
+    const done = sc?.status === 'done';
     // PR로 납품했으면 의뢰인이 머지해야 의뢰 완료 (그 전에는 납품 요청서만, 닫으면 돌려보냄)
-    const pr = sc.prUrl !== null;
-    const accepted = done && (!pr || sc.prState === 'merged');
-    const returned = done && pr && sc.prState === 'closed';
+    const pr = (sc?.prUrl ?? null) !== null;
+    const accepted = done && (!pr || sc?.prState === 'merged');
+    const returned = done && pr && sc?.prState === 'closed';
     this.#rooms.get('vault')?.classList.toggle('celebrate', accepted);
     d.done?.classList.toggle('show', done || pr);
     d.done?.classList.toggle('finished', accepted);
     d.done?.classList.toggle('returned', returned);
     d.pr?.classList.toggle('show', pr);
-    if (d.prText) d.prText.textContent = `납품 요청서(PR)${!done ? '' : sc.prState === 'merged' ? ' · 머지됨' : sc.prState === 'closed' ? ' · 닫힘' : ' · 의뢰인 검수 중'}`;
+    if (d.prText) d.prText.textContent = `납품 요청서(PR)${!done ? '' : sc?.prState === 'merged' ? ' · 머지됨' : sc?.prState === 'closed' ? ' · 닫힘' : ' · 의뢰인 검수 중'}`;
     if (d.warn) {
-      replace(d.warn, sc.warnings.length ? [icon('warn'), h('span', null, sc.warnings.at(-1) ?? '')] : []);
-      d.warn.classList.toggle('show', sc.warnings.length > 0);
+      const warnings = sc?.warnings ?? [];
+      replace(d.warn, warnings.length ? [icon('warn'), h('span', null, warnings.at(-1) ?? '')] : []);
+      d.warn.classList.toggle('show', warnings.length > 0);
     }
   }
 
@@ -405,11 +447,16 @@ export class HqView {
     this.#stage.frame(now, dt);
     for (const [id, el] of this.#agents) {
       const p = this.#stage.actorAt(id);
-      if (!p) continue;
+      if (!p) {
+        // 정문으로 나간 길드원
+        el.root.remove();
+        this.#agents.delete(id);
+        continue;
+      }
       const [fx, fy] = this.#stage.toStage(p.x, p.y, p.z);
       el.root.style.transform = `translate(${Math.round(fx)}px, ${Math.round(fy)}px)`;
-      // 가까운(화면 아래) 길드원의 이름표가 위에 오게
-      el.root.style.setProperty('--z', String(20 + Math.round(fy / 8)));
+      // 가까운(화면 아래) 길드원의 이름표가 위에 오게. 흐리게 그린 길드원은 또렷한 길드원 아래
+      el.root.style.setProperty('--z', String((el.member.dim ? 20 : 120) + Math.round(fy / 8)));
       this.#agentClass(id, el);
     }
     const v = this.#stage.visitorAt();
@@ -428,7 +475,16 @@ export class HqView {
   /** 차례를 기다리는 아이템 (의뢰를 바꾸면 취소) */
   readonly #flyWaits = new Set<ReturnType<typeof setTimeout>>();
 
-  #fly(hf: Handoff): void {
+  /** 기다리는 아이템을 모두 취소한다 (다른 의뢰를 고를 때) */
+  cancelFlights(): void {
+    for (const el of this.#overlay.querySelectorAll('.item')) el.remove();
+    this.#flyAt = 0;
+    for (const t of this.#flyWaits) clearTimeout(t);
+    this.#flyWaits.clear();
+  }
+
+  /** 산출물 아이템을 일터에서 일터로 날린다 (고른 의뢰의 것만) */
+  fly(hf: Handoff): void {
     const now = performance.now();
     const delay = Math.max(0, this.#flyAt + FLY_GAP - now);
     this.#flyAt = now + delay;
@@ -460,9 +516,16 @@ export class HqView {
     anim.onfinish = () => item.remove();
   }
 
-  /** 현재 장면 (테스트용) */
+  /** 소품을 그린 의뢰 장면 (미리보기 페이지용) */
   get scene(): SceneState | null {
-    return this.#scene;
+    return this.#props;
   }
+}
+
+/** 의뢰 하나의 장면을 무리로 (미리보기 페이지): 길드원 모두를 그 의뢰의 파티 0으로 */
+function single(scene: SceneState): Crowd {
+  const runId = scene.runId ?? 'preview';
+  const joined = { ...scene, agents: Object.fromEntries(Object.entries(scene.agents).map(([k, a]) => [k, { ...a, joined: true }])) };
+  return layoutCrowd([{ runId, projectId: '', createdAt: '', scene: joined }], new Map([[runId, 0]]), null);
 }
 

@@ -201,6 +201,19 @@ export function route(from: RoomId, fromSpot: Spot | null, to: RoomId, end: Spot
   return [...toAisle(AREAS[from], fromSpot), ...toAisle(AREAS[to], end).reverse(), [end.x, end.y]];
 }
 
+/** 정문 안쪽: 둘째 파티부터의 길드원이 의뢰를 맡으면 여기로 들어오고, 끝나면 여기로 나간다 */
+export const DOOR: [number, number] = [228, AISLE_Y];
+
+/** 정문에서 일터의 자리까지 (첫 점이 정문 다음 점) */
+export function enterRoute(to: RoomId, end: Spot): [number, number][] {
+  return [...toAisle(AREAS[to], end).reverse(), [end.x, end.y]];
+}
+
+/** 자리에서 정문까지 */
+export function exitRoute(from: RoomId, spot: Spot | null): [number, number][] {
+  return [...toAisle(AREAS[from], spot), [...DOOR]];
+}
+
 // ---------- 바닥 ----------
 function hash(x: number, y: number): number {
   let h = (x * 374761393 + y * 668265263) | 0;
