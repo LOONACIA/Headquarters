@@ -23,6 +23,7 @@ description: 길드장이 자거나 자리를 비운 동안 승인 없이 이 �
 | 화면 | `npm run look`, 특히 `--real`(길드장 기록 사본). 가짜 에이전트 점검이 놓친 것을 가장 많이 찾았다 |
 | 큰 파일 | `git ls-files 'packages/*/src/*' \| xargs wc -l \| sort -n \| tail` (나누기는 `scripts/split-module.mjs`로 줄 범위를 그대로 옮긴다) |
 | 에이전트 작업 환경 | 함정(테스트·빌드), 스킬(`.agents/skills/`), AGENTS.md |
+| 성능 | 고치기 전에 잰다. 원인을 짐작해 고치지 않는다. `npm test` 시간은 긴 파일이 아니라 일꾼 수(CPU 다툼)가 정했다: 파일을 나눠도 같았다(여섯째 밤 ⑬). `vitest --reporter=json`으로 파일·시험별 시간을 본다 |
 
 고르는 순서: 정확성(틀린 결과, 데이터) > 무인 진행·에이전트 개발에 필요한 것 > 편의 > 정리.
 
