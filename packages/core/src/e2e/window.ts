@@ -248,8 +248,15 @@ export async function captureAppWindow(o: CaptureAppWindowOptions): Promise<AppW
   app.child.stderr?.on('data', (d: Buffer) => write(appErr.push(d)));
   let exited: AppExit | undefined;
   void app.exited.then((x) => (exited = x));
+  // 띄우지도 못했으면(없는 폴더, 도우미가 그사이 지워짐) 창을 기다리지 않는다. 프로세스 번호 0은 Idle이라 스크립트가 살아 있다고 본다
+  if (app.pid === undefined) {
+    const x = await app.exited;
+    await new Promise<void>((r) => log.end(`[띄우지 못함: ${x.error ?? `종료 코드 ${x.code}`}]\n`, () => r()));
+    // 없는 작업 폴더도 Windows에서는 띄울 파일의 ENOENT로 나온다
+    throw new AppWindowError(existsSync(o.cwd) ? `앱 명령을 띄우지 못했습니다${x.error ? `: ${x.error}` : ''}` : `작업 폴더가 없습니다: ${o.cwd}`);
+  }
 
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-RootPid', String(app.pid ?? 0), '-TimeoutMs', String(o.timeoutMs), '-SettleMs', String(o.settleMs ?? 2_000), '-Out', o.outFile];
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-RootPid', String(app.pid), '-TimeoutMs', String(o.timeoutMs), '-SettleMs', String(o.settleMs ?? 2_000), '-Out', o.outFile];
   const ps = spawn('powershell.exe', app.job ? [...args, '-Job', app.job] : args, { windowsHide: true });
   const outBufs: Buffer[] = [];
   const errBufs: Buffer[] = [];

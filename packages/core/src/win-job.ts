@@ -204,18 +204,29 @@ export interface JobLauncher {
 
 let prepared: Promise<JobLauncher> | undefined;
 let preparedExe: string | null = null;
+let failedAt = 0;
+/** 준비에 실패하면 이만큼 지난 뒤 다시 해 본다 (백신이 처음 실행을 붙잡는 것처럼 잠깐의 실패가 백엔드가 켜져 있는 내내 굳지 않게) */
+const RETRY_MS = 60_000;
 
 /** 작업 개체 도우미를 준비한다 (처음 한 번 컴파일, 이 프로세스에서 한 번 시험해 본다) */
 export function jobLauncher(): Promise<JobLauncher> {
   if (process.platform !== 'win32') return Promise.resolve({ exe: null });
-  // 앱이 오래 켜져 있는 동안 임시 폴더 정리로 지워졌으면 다시 준비한다
-  if (preparedExe && !existsSync(preparedExe)) {
+  // 앱이 오래 켜져 있는 동안 임시 폴더 정리로 지워졌거나, 지난번 준비가 실패한 지 오래면 다시 준비한다
+  if ((preparedExe && !existsSync(preparedExe)) || (failedAt && Date.now() - failedAt >= RETRY_MS)) {
     prepared = undefined;
     preparedExe = null;
+    failedAt = 0;
   }
   return (prepared ??= prepare().then(
-    (r) => ((preparedExe = r.exe), r),
-    (e: unknown) => ({ exe: null, problem: e instanceof Error ? e.message : String(e) }),
+    (r) => {
+      if (r.exe) preparedExe = r.exe;
+      else failedAt = Date.now();
+      return r;
+    },
+    (e: unknown) => {
+      failedAt = Date.now();
+      return { exe: null, problem: e instanceof Error ? e.message : String(e) };
+    },
   ));
 }
 
