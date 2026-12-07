@@ -445,5 +445,20 @@ describe('PR 따라가기', { timeout: 30_000 }, () => {
     expect(await h.engine.followPrs({ force: true })).toEqual([{ runId: id, state: 'merged', changed: true }]);
     expect(h.store.getRun(id)).toMatchObject({ prState: 'merged', prStateAt: at });
     expect(h.events.filter((e) => e.type === 'pr.state')).toEqual([{ type: 'pr.state', url: h.store.getRun(id)!.prUrl, state: 'merged', at }]);
+
+    // 열림으로 적힌 것을 다시 읽는 사이에 다른 확인이 머지를 적었다: 돌려주는 것은 적힌 머지
+    forget(h, id);
+    h.store.setPrState(id, { checkedAt: new Date().toISOString(), expected: null, state: 'open' });
+    pr.view = async () => (h.store.setPrState(id, { checkedAt: new Date().toISOString(), expected: 'open', state: 'merged', stateAt: at }), { state: 'open', at: null });
+    expect(await h.engine.followPrs({ force: true })).toEqual([{ runId: id, state: 'merged', changed: false }]);
+
+    // 이쪽 gh가 실패하는 사이에 다른 확인이 머지를 적었다: 더 보지 않는 PR에 "읽지 못함"을 남기지 않는다
+    forget(h, id);
+    pr.view = async () => {
+      other('merged');
+      throw new Error('gh pr view 실패: 시간 초과 (30초)');
+    };
+    expect(await h.engine.followPrs({ force: true })).toMatchObject([{ runId: id, changed: false, error: expect.stringContaining('시간 초과') }]);
+    expect(h.store.getRun(id)).toMatchObject({ prState: 'merged', prCheckError: null });
   });
 });

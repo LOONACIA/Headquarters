@@ -665,11 +665,13 @@ export class Store {
   /**
    * PR 상태를 적는다. 실행의 updated_at은 건드리지 않는다 (실행이 진행한 것이 아니므로).
    * 상태는 지금 값이 expected일 때만 바꾸고 바꿨으면 true (다른 프로세스가 먼저 같은 변화를 적었으면 false: 이벤트를 두 번 내지 않게).
-   * state를 주지 않으면 확인한 시각과 확인하지 못한 까닭(error, 없으면 지움)만 적는다. 상태를 바꾸면 까닭은 지운다
+   * state를 주지 않으면 확인한 시각과 확인하지 못한 까닭(error, 없으면 지움)만 적는다. 상태를 바꾸면 까닭은 지운다.
+   * 시각·까닭은 아직 따라가는 PR(모름·열림)에만 적는다: 겹친 확인에서 다른 쪽이 머지를 적은 뒤 늦게 끝난 실패가
+   * 더는 보지 않는 PR에 까닭을 남기지 않게
    */
   setPrState(id: string, p: { checkedAt: string; expected?: PrState | null; state?: PrState; stateAt?: string | null; error?: string | null }): boolean {
     if (p.state === undefined) {
-      this.db.prepare('UPDATE runs SET pr_checked_at = ?, pr_check_error = ? WHERE id = ?').run(p.checkedAt, p.error ?? null, id);
+      this.db.prepare("UPDATE runs SET pr_checked_at = ?, pr_check_error = ? WHERE id = ? AND (pr_state IS NULL OR pr_state = 'open')").run(p.checkedAt, p.error ?? null, id);
       return false;
     }
     const r = this.db

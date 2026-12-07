@@ -71,7 +71,9 @@ async function followOne(core: EngineCore, run: Run, now: number, signal: AbortS
   for (let i = 0; i < 3; i++) {
     if (view.state === expected) {
       core.store.setPrState(run.id, { checkedAt });
-      return { runId: run.id, state: expected, changed: false };
+      // 그사이 다른 확인이 머지·닫힘을 적었을 수 있다: 돌려주는 것은 적힌 값
+      const now = core.store.getRun(run.id)?.prState ?? expected;
+      return { runId: run.id, ...(now ? { state: now } : {}), changed: false };
     }
     if (core.store.setPrState(run.id, { checkedAt, expected, state: view.state, stateAt: view.at })) {
       // 처음 확인해서 열려 있으면 바뀐 것이 아니다
