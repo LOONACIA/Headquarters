@@ -107,3 +107,4 @@ HQ가 띄운 에이전트에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그
 - [autonomy-notes.md](docs/history/autonomy-notes.md): 무인 진행 기록 (사용자가 자리를 비운 동안 어떻게 판단했는지)
 - [overnight-2026-12-07.md](docs/history/overnight-2026-12-07.md): 넷째 밤 기록 (2026-12-06 밤 ~ 12-07 오전)
 - [overnight-2026-12-08.md](docs/history/overnight-2026-12-08.md): 다섯째 밤 기록 (2026-12-08 새벽)
+- [overnight-2026-12-08-2.md](docs/history/overnight-2026-12-08-2.md): 여섯째 밤 기록 (2026-12-08 새벽~오전)
