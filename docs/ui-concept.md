@@ -143,7 +143,7 @@
 | `stage.started` / `stage.ended` | stage, role, agent, round, outcome | 캐릭터가 어느 방에 있는지 |
 | `agent.activity` | agent, activity, detail | 동작 애니메이션 (같은 에이전트는 초당 1회 정도로 묶음) |
 | `agent.message` | agent, text(약 200자) | 말풍선 |
-| `artifact.handoff` | from, to, artifact, ref | 아이템 들고 이동 |
+| `artifact.handoff` | from, to, artifact, ref, fromRole, toRole (에이전트 쪽의 직무, 2026-12-08부터) | 아이템 들고 이동 |
 | `gate.waiting` / `gate.decided` | gate, round | 결재 대기 표시 |
 | `check.result` | name, passed, exitCode, newFailures(개수), baseline, baselineFailed | 시험장 깃발 (기준선은 "사전 점검") |
 | `verify.result` | pass, fail, blocked 개수 | 감정서 도장 |

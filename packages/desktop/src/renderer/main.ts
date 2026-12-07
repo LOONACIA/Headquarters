@@ -561,7 +561,7 @@ function renderHead(): void {
         h('div', { class: 'welcome-steps' }),
         h('h4', { class: 'crew-title' }, '길드원'),
         h('p', { class: 'hint board-hint' }, '의뢰마다 전략가·대장장이·감정사 한 명씩 파티를 꾸립니다. 새 의뢰에서 고르지 않으면 쉬는 길드원이 명단 앞 순서대로 맡습니다.'),
-        h('div', { class: 'party-board', tabindex: -1, 'aria-label': '길드원 판' }),
+        h('div', { class: 'party-board', tabindex: -1, 'aria-label': '길드원 판', onblur: () => (boardHeld = false) }),
         h('h4', { class: 'crew-title' }, '구독 사용량'),
         h(
           'div',
@@ -600,6 +600,9 @@ function renderHead(): void {
 
 /** 첫 화면 길드원 판: 일하는 파티(의뢰마다 세 길드원)와 직무별 명단. 홀이 바뀔 때마다 부르지만 보이는 것이 같으면 다시 그리지 않는다 */
 let boardKey = '';
+/** 마지막 파티 카드가 사라져 renderBoard가 포커스를 판에 둠 (판을 떠나면 풀림) */
+let boardHeld = false;
+
 function renderBoard(): void {
   const el = els.head.querySelector<HTMLElement>('.party-board');
   if (!el) return;
@@ -618,7 +621,9 @@ function renderBoard(): void {
   // 그 의뢰가 홀을 떠났으면 같은 자리의 카드로. 카드가 하나도 남지 않으면 판에 두었다가(Tab이 이어지게) 카드가 다시 생기면 첫 카드로
   const cards = () => [...el.querySelectorAll<HTMLElement>('.party-card')];
   const was = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('.party-card') : null;
-  const waiting = document.activeElement === el;
+  // 판 자신에 포커스가 있어도 renderBoard가 둔 것일 때만 카드로 옮긴다 (판의 빈 곳을 마우스로 눌러 생긴 포커스를 보이지 않게 카드로 옮겨
+  // Space·Enter가 그 의뢰를 열지 않게)
+  const waiting = boardHeld && document.activeElement === el;
   const at = was ? cards().indexOf(was) : -1;
   replace(
     el,
@@ -632,6 +637,7 @@ function renderBoard(): void {
     const now = cards();
     const next = (was ? (now.find((c) => c.dataset.run === was.dataset.run) ?? now[Math.min(at, now.length - 1)]) : now[0]) ?? el;
     next.focus({ preventScroll: true });
+    boardHeld = next === el;
   }
 }
 
@@ -793,7 +799,7 @@ function renderCrew(): void {
           : skinOf(look);
       return h(
         'div',
-        { class: `crew-card pose-${a.pose}${undecided || nobody ? ' undecided' : ''}`, dataset: { duty, look, agent: a.agent }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}` },
+        { class: `crew-card pose-${a.pose}${undecided || nobody ? ' undecided' : ''}`, dataset: { duty, look: undecided || nobody ? '' : look, agent: a.agent }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}` },
         h('div', { class: 'crew-avatar' }, crewSprite(look, a.pose).el),
         h(
           'div',
