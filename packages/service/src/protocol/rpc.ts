@@ -28,6 +28,7 @@ import type {
 import type { Notice, WaitingGate } from './attention.js';
 import type { LedgerRow } from './ledger.js';
 import type { ListedFile } from './diff.js';
+import type { TypicalTimes } from './typical.js';
 
 export interface RunSummary {
   run: Run;
@@ -155,6 +156,8 @@ export interface Methods {
   'runs.stopTryOut': { params: { runId: string }; result: { ok: true } };
   /** 장부: 거래처의 의뢰마다 결과·회차·결재 수·시간·비용 (projectId가 없으면 모든 거래처, 오래된 것부터) */
   'projects.ledger': { params: { projectId?: string }; result: LedgerRow[] };
+  /** 지난 의뢰에서 길드장 차례(설계 결재, 최종 결재)가 오기까지 보통 걸린 시간. 이 거래처의 끝난 의뢰가 3건보다 적으면 모든 거래처로 센다 */
+  'projects.typicalTimes': { params: { projectId: string }; result: TypicalTimes };
 }
 
 export type MethodName = keyof Methods;

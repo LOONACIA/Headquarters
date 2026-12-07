@@ -5,7 +5,7 @@ import { AGENT_DUTY_TEXT, STAGE_TEXT, STATUS_TEXT, clock, describeStored, status
 import { runMatches, searchWords } from '../shared/run-search.js';
 import { windowTitle } from '../shared/attention.js';
 import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
-import type { Push, RunDetail, RunSummary, TryOutState } from '@hq/service/protocol';
+import type { Push, RunDetail, RunSummary, TryOutState, TypicalTimes } from '@hq/service/protocol';
 import { buildScene, initialScene, reduceScene, ROOM_LABEL, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
@@ -13,6 +13,7 @@ import { $, errorText, h, replace } from './dom.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
 import { CharacterSprite, icon } from './pixel/view.js';
+import { progressView } from './progress-view.js';
 import { agentName, CHARACTERS, POSE_ICON, POSE_TEXT } from './skin.js';
 import { setUsage, usageSlot } from './usage-view.js';
 import './style.css';
@@ -39,6 +40,8 @@ const state = {
   anyRun: false,
   /** 게시판 찾기 (저장하지 않음) */
   query: '',
+  /** 거래처마다 지난 의뢰에서 보통 걸린 시간 (진행 줄). 읽은 시각과 함께 */
+  typical: new Map<string, { times: TypicalTimes; at: number }>(),
 };
 
 /** 오른쪽 패널의 한 칸으로 스크롤하고 깜빡인다 */
@@ -110,6 +113,8 @@ const els = {
   banner: h('div', { class: 'banner' }),
   detail: h('div', { class: 'detail' }),
   head: h('div'),
+  /** 진행 줄 (설계 → 결재 → 구현 → 시험 → 감정 → 결재 → 완료) */
+  progress: h('div', { class: 'progress-slot' }),
   gate: h('div'),
   crew: h('div', { class: 'crew' }),
   tabs: h('div', { class: 'tabs' }),
@@ -525,6 +530,7 @@ function renderHead(): void {
       ),
     );
     renderSteps();
+    replace(els.progress);
     replace(els.gate);
     replace(els.crew);
     replace(els.next);
@@ -532,7 +538,13 @@ function renderHead(): void {
     replace(els.tabBody, h('p', { class: 'empty' }, '의뢰를 고르면 기록과 의뢰서, 감정서, 변경을 여기서 볼 수 있습니다.'));
     return;
   }
-  replace(els.head, detailHead(d, state.projects.find((p) => p.id === d.run.projectId), ctx));
+  const head = detailHead(d, state.projects.find((p) => p.id === d.run.projectId), ctx);
+  // 진행 줄은 제목 바로 아래 (거래처·회차 위). 같은 칸을 옮겨 붙이고 내용만 다시 그린다
+  const meta = head.querySelector('dl.meta');
+  if (meta) meta.before(els.progress);
+  else head.append(els.progress);
+  replace(els.head, head);
+  renderProgress();
   renderNext();
   renderCrew();
   const key = gateKey(d);
@@ -556,6 +568,29 @@ function crewSprite(agent: string, duties: readonly string[], pose: SceneState['
   }
   sp.set(pose);
   return sp;
+}
+
+function renderProgress(): void {
+  const d = state.detail;
+  if (!d) {
+    replace(els.progress);
+    return;
+  }
+  const typical = state.typical.get(d.run.projectId)?.times ?? null;
+  replace(els.progress, progressView({ detail: d, events: logEvents, scene: state.scene, waiting: state.waiting, typical, now: Date.now() }));
+}
+
+/** 진행 줄의 "보통 N분": 거래처마다 10분에 한 번만 다시 읽는다 (의뢰가 끝나면 바로 다시) */
+function loadTypical(projectId: string): void {
+  const had = state.typical.get(projectId);
+  if (had && Date.now() - had.at < 600_000) return;
+  void api.call('projects.typicalTimes', { projectId }).then(
+    (times) => {
+      state.typical.set(projectId, { times, at: Date.now() });
+      if (state.detail?.run.projectId === projectId) renderProgress();
+    },
+    () => {}, // 못 읽으면 보통 시간 없이 보인다
+  );
 }
 
 function renderCrew(): void {
@@ -683,6 +718,7 @@ async function select(runId: string | null): Promise<void> {
     applyGateTab(d);
     renderBanner();
     renderHead();
+    loadTypical(r.projectId);
     renderTabs();
     await renderTabBody();
   } catch (e) {
@@ -711,6 +747,7 @@ function setWaiting(list: WaitingGate[]): void {
   document.title = windowTitle(list.length);
   renderInbox();
   renderNext();
+  renderProgress();
   renderList();
 }
 
@@ -729,6 +766,8 @@ setInterval(() => {
     el.textContent = waitedText(Date.now() - Number(el.dataset.since)) ?? '';
   }
 }, 60_000);
+// 진행 줄의 "N분째"는 분 단위라 20초마다 다시 그려도 늦어야 20초
+setInterval(renderProgress, 20_000);
 
 function renderInbox(): void {
   const n = state.waiting.length;
@@ -828,6 +867,8 @@ const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 've
 
 function onEvent(se: StoredEvent): void {
   const summary = state.runs.find((x) => x.run.id === se.runId);
+  // 의뢰가 끝나면 그 거래처의 보통 시간을 다음에 다시 읽는다
+  if (se.event.type === 'run.status' && se.event.status === 'done' && summary) state.typical.delete(summary.run.projectId);
   if (!summary) scheduleList();
   else if (se.event.type === 'run.status') {
     summary.run = { ...summary.run, status: se.event.status, statusReason: se.event.reason ?? null };
@@ -854,6 +895,7 @@ function onEvent(se: StoredEvent): void {
   }
   renderBanner();
   renderCrew();
+  if (se.event.type === 'run.status' || se.event.type.startsWith('stage.') || se.event.type.startsWith('gate.') || se.event.type.startsWith('limit.')) renderProgress();
   if (DETAIL_EVENTS.has(se.event.type)) scheduleDetail();
 }
 

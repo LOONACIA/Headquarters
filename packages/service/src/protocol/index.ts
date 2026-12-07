@@ -4,3 +4,4 @@ export * from './attention.js';
 export * from './goals.js';
 export * from './ledger.js';
 export * from './diff.js';
+export * from './typical.js';

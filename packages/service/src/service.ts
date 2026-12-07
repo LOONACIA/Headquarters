@@ -34,6 +34,7 @@ import type { CodexSandboxView, Decision, GateView, MethodName, Params, Push, Re
 import { sameWaiting, type Notice, type WaitingGate } from './protocol/attention.js';
 import { goalHeadline, MAX_GOALS } from './protocol/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from './protocol/ledger.js';
+import { TYPICAL_EVENT_TYPES, typicalTimes } from './protocol/typical.js';
 import { diffArtifact } from './diff-artifact.js';
 import { Driver } from './driver.js';
 import { UsageTracker } from './usage.js';
@@ -240,6 +241,18 @@ export class HqService {
             costUsd: known.length ? known.reduce((n, a) => n + (a.costUsd ?? 0), 0) : null,
           };
         });
+      },
+      'projects.typicalTimes': ({ projectId }) => {
+        // 최근에 끝낸 의뢰 20건까지. 이 거래처 것이 모자라면 모든 거래처로
+        const sample = (pid?: string) =>
+          typicalTimes(
+            o.store
+              .listRuns({ ...(pid ? { projectId: pid } : {}), statuses: ['done'], limit: 20 })
+              .filter((r) => r.kind === 'pipeline')
+              .map((run) => ({ steps: run.stepCount, stages: o.store.listStages(run.id), events: o.store.eventsOfType(run.id, TYPICAL_EVENT_TYPES) })),
+          );
+        const own = sample(projectId);
+        return own.samples >= 3 ? { ...own, scope: 'project' } : { ...sample(), scope: 'all' };
       },
       'runs.screenshot': ({ runId, file }) => {
         const root = path.resolve(o.paths.run(this.#run(runId).id).root);

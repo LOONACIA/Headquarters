@@ -1,0 +1,78 @@
+// 진행 줄 (오른쪽 의뢰 머리 아래): 지금 칸, 길드장 차례, 지금 구간에 쓴 시간과 보통 걸리는 시간.
+// 시간 글씨는 1분마다 다시 그린다 (main.ts)
+import type { StoredEvent } from '@hq/core';
+import type { RunDetail, TypicalTimes, WaitingGate } from '@hq/service/protocol';
+import { clock } from '../shared/labels.js';
+import { minutes, phaseTimes, PROGRESS_STEPS, progressOf, type ProgressStepId } from '../shared/progress.js';
+import type { SceneState } from '../shared/scene.js';
+import { h } from './dom.js';
+import type { IconName } from './pixel/icons.js';
+import { icon } from './pixel/view.js';
+import { agentName } from './skin.js';
+
+const STEP_ICON: Record<ProgressStepId, IconName> = { design: 'quill', design_gate: 'bell', implement: 'editing', checks: 'flag', verify: 'browsing', final_gate: 'bell', complete: 'coin' };
+
+export interface ProgressInput {
+  detail: RunDetail;
+  events: readonly StoredEvent[];
+  scene: SceneState;
+  waiting: readonly WaitingGate[];
+  typical: TypicalTimes | null;
+  now: number;
+}
+
+export function progressView(o: ProgressInput): HTMLElement {
+  const r = o.detail.run;
+  const p = progressOf(r.status, o.events);
+  const steps = PROGRESS_STEPS.map((s, i) => {
+    const where = p.state === 'done' || i < p.index ? 'done' : i === p.index ? 'now' : 'todo';
+    const cls = ['pstep', where, s.human ? 'human' : '', where === 'now' ? `st-${p.state}` : ''].filter(Boolean).join(' ');
+    return h('li', { class: cls, title: s.title, 'aria-current': where === 'now' ? 'step' : null }, icon(STEP_ICON[s.id], 2), h('span', { class: 'plabel' }, s.label));
+  });
+  const note = noteOf(o);
+  return h('div', { class: 'progress', role: 'group', 'aria-label': '진행' }, h('ol', { class: 'psteps' }, steps), note ? h('p', { class: `pnote${note.slow ? ' slow' : ''}`, title: note.title ?? '' }, note.text) : null);
+}
+
+/** 진행 줄 아래 한 줄: 지금 무슨 차례이고 얼마나 걸렸는지 */
+function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolean } | null {
+  const r = o.detail.run;
+  const elapsed = (ms: number) => (ms < 60_000 ? '방금 시작' : `${minutes(ms)}째`);
+  const took = (r.finishedAt ? Date.parse(r.finishedAt) : o.now) - Date.parse(r.createdAt);
+  const waited = () => {
+    const w = o.waiting.find((x) => x.runId === r.id);
+    return w ? (o.now - w.since < 60_000 ? ' · 방금 올라옴' : ` · ${minutes(o.now - w.since)}째 기다림`) : '';
+  };
+  switch (r.status) {
+    case 'queued':
+      return { text: o.detail.driving === 'queued' ? '접수 · 동시에 진행할 의뢰 수가 차서 차례를 기다립니다' : '접수 · 곧 설계를 시작합니다' };
+    case 'awaiting_design_approval':
+      return { text: `길드장 차례: 설계 결재${waited()}` };
+    case 'awaiting_final_approval':
+      return { text: `길드장 차례: 최종 결재${waited()}` };
+    case 'escalated':
+      return { text: `길드장 차례: 호출 응답${waited()}` };
+    case 'completing':
+      return { text: '완료 처리 중 (머지 또는 PR)' };
+    case 'paused_usage_limit': {
+      const l = o.scene.limit;
+      const who = l ? agentName(l.agent) : '길드원';
+      return { text: `${who} 휴식 · ${l?.resetAt ? `${clock(l.resetAt).slice(0, 5)}에 다시 시작합니다` : '길드장이 이어 가기를 눌러야 다시 시작합니다'}` };
+    }
+    case 'done':
+      return { text: took < 60_000 ? '완료 · 접수하고 1분 안에 끝남' : `완료 · 접수부터 끝까지 ${minutes(took)}` };
+    case 'cancelled':
+    case 'failed':
+      return { text: `${r.status === 'cancelled' ? '철회' : '실패'} · ${took < 60_000 ? '접수하고 1분 안에' : `접수하고 ${minutes(took)} 뒤`}` };
+    default: {
+      const t = phaseTimes(r.status, o.events, r.createdAt, r.stepCount, o.typical, o.now);
+      if (!t) return null;
+      const what = t.phase === 'design' ? '설계' : '구현~감정';
+      const next = t.phase === 'design' ? '설계 결재' : '최종 결재';
+      const typical = t.typicalMs === null ? '' : ` · ${next}까지 보통 ${t.typicalMs < 30_000 ? '1분 안' : minutes(t.typicalMs, true)}`;
+      const basis = o.typical?.samples ? `보통 시간: ${o.typical.scope === 'project' ? '이 거래처' : '모든 거래처'}에서 최근에 끝낸 의뢰 ${o.typical.samples}건의 중간값${t.phase === 'build' && r.stepCount > 1 ? ` (단계 하나 몫 × ${r.stepCount}단계)` : ''}` : undefined;
+      // 보통의 두 배를 넘기면 눈에 띄게 (1분 이상일 때만)
+      const slow = t.typicalMs !== null && t.typicalMs >= 60_000 && t.elapsedMs > t.typicalMs * 2;
+      return { text: `${what} ${elapsed(t.elapsedMs)}${typical}`, ...(basis ? { title: `결재·휴식 대기는 빼고 셉니다. ${basis}` } : { title: '결재·휴식 대기는 빼고 셉니다' }), slow };
+    }
+  }
+}
