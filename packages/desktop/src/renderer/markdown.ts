@@ -30,7 +30,11 @@ export function inline(text: string): Child[] {
   return out;
 }
 
-/** 인라인 코드: 긴 경로(/admin/pass-products/:id/sale)는 "/" 뒤에서만 줄을 바꿀 수 있게 (낱말 가운데서는 끊지 않음) */
+/**
+ * 인라인 코드: 긴 경로(/admin/pass-products/:id/sale)는 "/" 뒤에서도 줄을 바꿀 수 있게 한다.
+ * 아무 글자 사이에서나 끊던 overflow-wrap: anywhere 대신이다. 브라우저 기본 자리(하이픈·"?" 뒤 등)는 그대로 남는다.
+ * 좁은 설계 결재 칸의 표만 어디서든 끊는다 (detail.css .spec .md td code)
+ */
 function code(text: string): HTMLElement {
   const parts = text.split(/(?<=[^\s/]\/)(?=[^/])/);
   return h('code', null, ...parts.flatMap((p, i) => (i ? [h('wbr'), p] : [p])));
