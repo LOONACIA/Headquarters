@@ -678,7 +678,12 @@ lint=node -e "process.exit(0)"`);
     const at = heads.indexOf('나눈 단계');
     return [...table.querySelectorAll('tbody tr')].map((tr) => `${tr.children[0]?.textContent}:${at < 0 ? '?' : tr.children[at]?.textContent}`);
   });
-  check('단계 탭: 나눈 의뢰는 구현·시험·감정이 몇째 단계의 것인지', stepCol.includes('구현:1/2') && stepCol.includes('구현:2/2') && stepCol.some((x) => x.startsWith('설계:') && x.endsWith(':')), stepCol.join(' '));
+  const headImpl = await page.locator('.detail-head').innerText();
+  check(
+    '단계 탭: 나눈 의뢰는 구현·시험·감정이 몇째 단계의 것인지, 머리의 회차는 단계를 이어 셈',
+    stepCol.includes('구현:1/2') && stepCol.includes('구현:2/2') && stepCol.some((x) => x.startsWith('설계:') && x.endsWith(':')) && /2회차 \(2단계를 이어 셈/.test(headImpl),
+    stepCol.join(' '),
+  );
   await page.focus('.run-search');
   await page.keyboard.press('Escape');
   // 모든 거래처로 바꿔 열면 줄마다 거래처 이름 (한 거래처만 볼 때는 제목에 있으니 칸을 빼 둠)

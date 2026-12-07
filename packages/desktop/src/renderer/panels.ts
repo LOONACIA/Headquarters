@@ -99,8 +99,9 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     ['거래처', project ? project.name : r.projectId],
     ['브랜치', r.branch],
     ['설계', r.designRound ? `${r.designRound}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''}` : null],
-    ['구현', r.implAttempt ? `${r.implAttempt}회차 (재시도 ${r.implRetries}/${r.config.maxImplRetries})` : null],
-    ['감정', r.verifyRound ? `${r.verifyRound}회차` : null],
+    // 나눈 의뢰는 구현·감정 회차를 단계마다 이어 센다 (3회차가 세 번 다시 한 것이 아니라 셋째 단계일 수 있다)
+    ['구현', r.implAttempt ? `${r.implAttempt}회차 (${r.stepCount > 1 ? `${r.stepCount}단계를 이어 셈 · ` : ''}재시도 ${r.implRetries}/${r.config.maxImplRetries})` : null],
+    ['감정', r.verifyRound ? `${r.verifyRound}회차${r.stepCount > 1 ? ` (${r.stepCount}단계를 이어 셈)` : ''}` : null],
     ['접수', new Date(r.createdAt).toLocaleString()],
     ['끝', r.finishedAt ? new Date(r.finishedAt).toLocaleString() : null],
   ];
