@@ -1,4 +1,4 @@
-// 길드원의 구독 사용량 읽기. 셋 다 모델을 부르지 않는 조회가 있다 (2026-12-06 확인).
+// 에이전트의 구독 사용량 읽기. 셋 다 모델을 부르지 않는 조회가 있다 (2026-12-06 확인).
 // - Claude: `claude -p /usage --output-format json` → 사람이 읽는 글 (세션·주간 비율과 리셋 시각)
 // - Codex: `codex app-server`의 `account/rateLimits/read` → 5시간·주간 비율과 리셋 시각
 // - agy: `agy usage --json` → 모델 묶음별 남은 비율과 리셋 시각

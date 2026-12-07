@@ -1,4 +1,4 @@
-// 길드 설정(동시 진행, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, Claude Code 스킬)과 길드원 상태 창.
+// 길드 설정(동시 진행, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, Claude Code 스킬)과 에이전트 상태 창.
 import type { HqSkillStatus } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
 import type { CodexSandboxSetting, CodexSandboxView } from '@hq/service/protocol';
@@ -80,7 +80,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
   const showSandbox = (v: CodexSandboxView | null) => {
     sandboxView = v;
     if (!v) {
-      replace(sandboxState, '가짜 길드원 모드에서는 Codex 샌드박스를 쓰지 않습니다.');
+      replace(sandboxState, '가짜 에이전트 모드에서는 Codex 샌드박스를 쓰지 않습니다.');
       return;
     }
     sandbox.value = v.setting;
@@ -144,7 +144,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
       h(
         'p',
         { class: 'hint' },
-        '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
+        '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 에이전트의 사용 한도를 아끼고 싶을 때 제한하세요.',
       ),
       h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
       h('div', { class: 'fields' }, h('div', { class: 'field inline check-field' }, h('span', null, '사용 한도에 걸리면'), h('label', null, handoverOn, ' 다른 에이전트가 이어받음'))),
@@ -152,7 +152,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
       h(
         'p',
         { class: 'hint' },
-        '길드원이 쓰던 에이전트가 사용 한도에 걸리면 한도가 풀리기를 기다리지 않고 다른 에이전트가 같은 일을 새로 이어받습니다. 길드원은 그대로이고 이름표 옆의 에이전트만 바뀌며, 그 의뢰가 끝날 때까지 바뀐 에이전트로 일합니다. 구현한 에이전트는 감정을 넘겨받지 않고, 감정하던 에이전트는 구현을 넘겨받지 않습니다. 넘겨받을 에이전트가 없으면 지금처럼 그 길드원이 여관에서 쉽니다. 길드장이 직접 쓰는 에이전트는 사용률이 80% 아래일 때만 넘겨받아, 길드장이 쓸 몫을 남깁니다.',
+        '길드원이 쓰던 에이전트가 사용 한도에 걸리면 한도가 풀리기를 기다리지 않고 다른 에이전트가 같은 일을 새로 이어받습니다. 길드원은 그대로이고 이름표 옆의 에이전트만 바뀌며, 그 의뢰가 끝날 때까지 바뀐 에이전트로 일합니다. 구현한 에이전트는 감정을 넘겨받지 않고, 감정하던 에이전트는 구현을 넘겨받지 않습니다. 넘겨받을 에이전트가 없으면 그 길드원이 여관에서 쉽니다. 길드장이 직접 쓰는 에이전트는 사용률이 80% 아래일 때만 넘겨받아, 길드장이 쓸 몫을 남깁니다.',
       ),
       h('div', { class: 'fields', id: 'guild-branch' }, branch.el),
       h('p', { class: 'hint' }, '거래처 설정에서 따로 정하지 않은 거래처는 이 규칙을 씁니다. 새로 붙이는 의뢰부터 적용되고, 설계 결재에서 이름을 고칠 수 있습니다.'),
@@ -168,7 +168,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
       h(
         'p',
         { class: 'hint' },
-        'Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고, 결재를 기다리게 되면 알려 줍니다. 진행은 이 앱이 하고 결재는 언제나 이 앱에서 합니다. 새 세션부터 적용되고, HQ의 길드원은 쓰지 못하게 막혀 있습니다.',
+        'Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고, 결재를 기다리게 되면 알려 줍니다. 진행은 이 앱이 하고 결재는 언제나 이 앱에서 합니다. 새 세션부터 적용되고, HQ가 띄운 에이전트는 쓰지 못하게 막혀 있습니다.',
       ),
     ),
     h('div', { class: 'buttons' }, save, close),
@@ -205,11 +205,11 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
 }
 
 export async function openAgentsCheck(toast: Toast): Promise<void> {
-  const body = h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드원(에이전트 CLI) 상태를 확인하는 중…'));
+  const body = h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '에이전트 CLI 상태를 확인하는 중…'));
   const usageBox = h('div', { id: 'usage-box' }, h('p', { class: 'hint' }, '구독 사용량을 읽는 중…'));
-  const refresh = h('button', { class: 'btn small', type: 'button', id: 'usage-refresh', title: '세 길드원의 구독 사용량을 지금 다시 읽습니다 (토큰을 쓰지 않음)' }, '다시 확인') as HTMLButtonElement;
+  const refresh = h('button', { class: 'btn small', type: 'button', id: 'usage-refresh', title: '세 에이전트의 구독 사용량을 지금 다시 읽습니다 (토큰을 쓰지 않음)' }, '다시 확인') as HTMLButtonElement;
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
-  const dlg = modal('길드원 상태', body, h('div', { class: 'buttons' }, close));
+  const dlg = modal('에이전트 상태', body, h('div', { class: 'buttons' }, close));
   close.onclick = () => dlg.close();
   const loadUsage = async (force: boolean) => {
     refresh.disabled = true;
@@ -235,8 +235,8 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
       ),
       h('div', { class: 'usage-head' }, h('h4', null, '구독 사용량'), refresh),
       usageBox,
-      h('p', { class: 'hint' }, '직접 쓰는 Claude Code·Codex와 함께 쓰는 구독의 사용량입니다. 보여 주기만 하고 진행을 막지는 않습니다. 한도에 걸리면 길드원은 여관에서 쉬었다가 이어 갑니다.'),
-      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 길드원 모드' : ''}`),
+      h('p', { class: 'hint' }, '직접 쓰는 Claude Code·Codex와 함께 쓰는 구독의 사용량입니다. 보여 주기만 하고 진행을 막지는 않습니다. 한도에 걸리면 다른 에이전트가 이어받습니다(길드 설정). 이어받을 에이전트가 없으면 길드원이 여관에서 쉬었다가 이어 갑니다.'),
+      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 에이전트 모드' : ''}`),
     );
   } catch (e) {
     toast('error', errorText(e));

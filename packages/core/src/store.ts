@@ -148,7 +148,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN step_count INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE runs ADD COLUMN steps_json TEXT NOT NULL DEFAULT '[]';
   `,
-  // 사용 한도로 다른 길드원에게 넘기기 (설계 11절): 이 의뢰에서 한도에 걸린 길드원과 풀리는 시각
+  // 사용 한도로 다른 에이전트에게 넘기기 (설계 11절): 이 의뢰에서 한도에 걸린 에이전트와 풀리는 시각
   `
   ALTER TABLE runs ADD COLUMN limited_agents_json TEXT NOT NULL DEFAULT '{}';
   `,
@@ -255,10 +255,10 @@ export interface Run {
   setupExcludes: string[];
   /**
    * 실행을 시작할 때의 프로젝트 설정 사본.
-   * 역할 배정(roles)만 진행 중에 바뀐다: 담당이 사용 한도에 걸려 다른 길드원에게 넘기면 그 역할은 의뢰가 끝날 때까지 넘겨받은 길드원이 맡는다 (설계 11절)
+   * 역할 배정(roles)만 진행 중에 바뀐다: 담당이 사용 한도에 걸려 다른 에이전트에게 넘기면 그 역할은 의뢰가 끝날 때까지 넘겨받은 에이전트가 맡는다 (설계 11절)
    */
   config: ProjectConfig;
-  /** 이 의뢰에서 사용 한도에 걸린 길드원과 풀리는 시각 (ms, 모르면 null). 넘겨받을 길드원을 고를 때 뺀다. 시각을 모르는 것은 쉬었다 재개하면 지운다 */
+  /** 이 의뢰에서 사용 한도에 걸린 에이전트와 풀리는 시각 (ms, 모르면 null). 넘겨받을 에이전트를 고를 때 뺀다. 시각을 모르는 것은 쉬었다 재개하면 지운다 */
   limitedAgents: Record<string, number | null>;
   escalation: EscalationInfo | null;
   stageInput: StageInput;
@@ -569,7 +569,7 @@ export class Store {
 
   // ---------- runs ----------
   /**
-   * 거래처와 그 의뢰의 기록(단계, 길드원 호출, 이벤트, 결재, 기준선)을 모두 지운다. 지운 의뢰 ID를 돌려준다.
+   * 거래처와 그 의뢰의 기록(단계, 에이전트 호출, 이벤트, 결재, 기준선)을 모두 지운다. 지운 의뢰 ID를 돌려준다.
    * 진행 중인 의뢰가 없는지, 작업 사본과 의뢰 폴더는 부르는 쪽(removeProject)이 본다.
    */
   deleteProject(id: string): string[] {

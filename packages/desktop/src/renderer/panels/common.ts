@@ -12,7 +12,7 @@ export interface PanelCtx {
   select?(runId: string): void;
   /** 끝난 의뢰의 내용으로 새 의뢰 창을 연다 */
   repost?(run: RunDetail['run']): void;
-  /** 길드원 상태 창을 연다 */
+  /** 에이전트 상태 창을 연다 */
   openAgents?(): void;
   /** 거래처 설정 창을 연다 */
   editProject?(projectId: string): void;

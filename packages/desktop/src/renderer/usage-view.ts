@@ -1,4 +1,4 @@
-// 길드원 구독 사용량 표시: 카드의 한 줄과 길드원 상태 창의 표. 보여 주기만 한다 (진행을 막지 않음).
+// 에이전트 구독 사용량 표시: 길드원 카드·첫 화면의 한 줄과 에이전트 상태 창의 표. 보여 주기만 한다 (진행을 막지 않음).
 import type { SubscriptionUsage, UsageWindow } from '@hq/core';
 import { h, replace } from './dom.js';
 import { icon } from './pixel/view.js';
@@ -73,9 +73,9 @@ export function usageSlot(agent: string): HTMLElement {
   return h('div', { class: 'usage', dataset: { usageAgent: agent } }, ...usageContent(agent));
 }
 
-/** 길드원 상태 창의 표: 길드원마다 모든 창과 리셋 시각, 언제 읽었는지 */
+/** 에이전트 상태 창의 표: 에이전트마다 모든 창과 리셋 시각, 언제 읽었는지 */
 export function usageTable(list: SubscriptionUsage[]): HTMLElement {
-  if (!list.length) return h('p', { class: 'hint' }, '구독 사용량을 읽을 수 있는 길드원이 없습니다.');
+  if (!list.length) return h('p', { class: 'hint' }, '구독 사용량을 읽을 수 있는 에이전트가 없습니다.');
   return h(
     'table',
     { class: 'grid usage-table' },

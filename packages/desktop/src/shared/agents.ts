@@ -1,4 +1,4 @@
-// 거래처 설정의 역할 배정·모델 칸이 쓰는 길드원 정보. 목록·기본값·저장 규칙은 엔진의 것(@hq/core/agents)을 그대로 쓴다.
+// 거래처 설정의 역할 배정·모델 칸이 쓰는 에이전트 정보. 목록·기본값·저장 규칙은 엔진의 것(@hq/core/agents)을 그대로 쓴다.
 // 화면 번들에도 들어가므로 엔진 전체(@hq/core)가 아니라 의존이 없는 그 파일만 가져온다.
 import { AGENT_IDS, DEFAULT_AGENT_MODELS, DEFAULT_AGENT_ROLES, rolesProblem, WRITE_AGENTS } from '@hq/core/agents';
 
@@ -6,7 +6,7 @@ export { rolesProblem };
 
 export const AGENTS = AGENT_IDS;
 
-/** 작업 사본에 쓸 수 있는 길드원 (구현 후보). 지금은 셋 다 (agy는 S11, 2026-12-07) */
+/** 작업 사본에 쓸 수 있는 에이전트 (구현 후보). 지금은 셋 다 (agy는 S11, 2026-12-07) */
 export const WRITERS: readonly string[] = WRITE_AGENTS;
 
 /** 모델을 비웠을 때 쓰는 모델 (없으면 각 CLI의 기본 모델) */
@@ -29,7 +29,7 @@ function sameRoles(a: Roles, b: Roles): boolean {
 }
 
 /**
- * 기본 조합 말고 실제 길드원으로 머지까지 지나간 역할 배정
+ * 기본 조합 말고 실제 에이전트로 머지까지 지나간 역할 배정
  * - 도른 설계 · 엘린 구현 · 미라 감정 (2026-12-07, 문서 docs/history/overnight-2026-12-07.md ⑦)
  * - 엘린 설계 · 미라 구현 · 도른 감정 (2026-12-07, 문서 docs/history/review-decisions.md A1)
  */

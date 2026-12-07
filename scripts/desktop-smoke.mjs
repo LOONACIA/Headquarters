@@ -1,4 +1,4 @@
-// 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 길드원(HQ_FAKE_AGENTS=1)과 임시 저장소로
+// 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 에이전트(HQ_FAKE_AGENTS=1)와 임시 저장소로
 // 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고, 거래처 설정을 고친 뒤
 // 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 단계 다시)를 거친 뒤
 // (그 사이에 같은 거래처의 다음 의뢰가 앞 의뢰를 기다리지 않는지, 기본 브랜치가 앞으로 가면 최종 결재에 알리는지도 본다)
@@ -159,8 +159,8 @@ try {
     check(name, count >= min, `${count}개`);
     await shot(page, `tab-${tab}`);
   }
-  // 길드원 상태 창 (구독 사용량 표)
-  await page.click('button:has-text("길드원 상태")');
+  // 에이전트 상태 창 (구독 사용량 표)
+  await page.click('button:has-text("에이전트 상태")');
   await page.waitForSelector('dialog .usage-table tr', { timeout: 15_000 });
   await shot(page, 'agents-usage');
   await page.click('dialog button:has-text("닫기")');
@@ -208,7 +208,7 @@ try {
   check('거래처 설정: 고급 칸이 건드리지 않은 시간 제한은 그대로 저장 (90초 → 1.5분으로 보이고 90초 유지)', designShown === '1.5' && designKept === 90, `${designShown}분 → ${designKept}초`);
 
   // 길드 설정: 브랜치 이름을 사용자 이름 접두사로(점검에서는 가짜 git 사용자 이름에서 찾음), 사용 한도 넘기기를 끈다.
-  // 넘기기를 끄면 아래 [휴식] 의뢰가 다른 길드원에게 넘어가지 않고 여관에서 쉰다 (넘기기는 엔진 테스트가 지킨다).
+  // 넘기기를 끄면 아래 [휴식] 의뢰가 다른 에이전트에게 넘어가지 않고 여관에서 쉰다 (넘기기는 엔진 테스트가 지킨다).
   // 저장한 설정이 다음 의뢰에 쓰이는지는 [휴식] 의뢰의 브랜치 이름과 여관으로 본다
   await page.click('#guild-settings');
   await page.waitForSelector('dialog >> text=길드 설정');

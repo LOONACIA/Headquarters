@@ -47,7 +47,7 @@ export class FakeAdapter implements AgentAdapter {
     return Promise.resolve({ ok: true, version: '0.0.0-fake' });
   }
 
-  /** 구독 사용량 읽기를 흉내 낸다 (정해 두지 않으면 길드원에게 읽을 방법이 없는 것과 같음) */
+  /** 구독 사용량 읽기를 흉내 낸다 (정해 두지 않으면 에이전트에게 읽을 방법이 없는 것과 같음) */
   readUsage?: () => Promise<SubscriptionUsage>;
 
   run(req: AgentRunRequest): AgentRunHandle {

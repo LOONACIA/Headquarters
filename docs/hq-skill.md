@@ -16,12 +16,12 @@
 
 | 곳 | 내용 |
 |---|---|
-| `packages/core/src/handoff.ts` | 앱이 살아 있다는 표시(`desktop.alive` 설정, 45초 지나면 꺼진 것으로. 앱이 쥔 의뢰 목록도 함께), 앱이 맡을 의뢰 고르기(접수 상태·아무도 잡지 않음·붙인 지 2초 넘음), 붙인 쪽에 줄 요약 `runBrief`(멈춤 `stop` 포함), 길드원 표시 이름 `HQ_GUILD_AGENT`, 결재 회차 계산 |
-| `packages/adapters/src/runner.ts` | HQ가 띄우는 모든 길드원 프로세스에 `HQ_GUILD_AGENT=<역할>` |
+| `packages/core/src/handoff.ts` | 앱이 살아 있다는 표시(`desktop.alive` 설정, 45초 지나면 꺼진 것으로. 앱이 쥔 의뢰 목록도 함께), 앱이 맡을 의뢰 고르기(접수 상태·아무도 잡지 않음·붙인 지 2초 넘음), 붙인 쪽에 줄 요약 `runBrief`(멈춤 `stop` 포함), 에이전트 표시 이름 `HQ_GUILD_AGENT`, 결재 회차 계산 |
+| `packages/adapters/src/runner.ts` | HQ가 띄우는 모든 에이전트 프로세스에 `HQ_GUILD_AGENT=<역할>` |
 | `packages/cli/src/commands/handoff.ts` | `hq submit`, `hq wait` |
 | `packages/cli/src/commands/skill.ts`, `packages/cli/skill/SKILL.md` | `hq skill install`: 스킬 글의 `{{HQ}}` 자리에 이 컴퓨터의 hq 명령(절대 경로)을 넣어 설치 |
 | `packages/cli/src/context.ts` | `resolveProject`에 `strict`: 현재 폴더가 등록된 거래처가 아니면 거래처가 하나뿐이어도 고르지 않음 (submit만 씀). 연결된 worktree 안이면 공유 .git 폴더로 원래 저장소를 찾음 |
-| `packages/cli/src/main.ts` | 길드원 안에서는 읽기 명령(status·list·log·usage·wait·doctor)만. 공통 옵션 `--home` (앱 데이터 폴더) |
+| `packages/cli/src/main.ts` | 에이전트 안에서는 읽기 명령(status·list·log·usage·wait·doctor)만. 공통 옵션 `--home` (앱 데이터 폴더) |
 | `packages/service/src/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만). 닫을 때 표시를 지움 |
 | `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
 | `packages/core/src/hq-skill.ts`, 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀), 길드 설정의 "Claude Code 스킬" 칸 |
@@ -32,7 +32,7 @@
 - **submit은 접수만**: 진행을 CLI가 하면 결재를 터미널에서 물어야 한다. 앱이 맡아야 결재가 앱으로 간다.
 - **앱이 맡는 조건에 "붙인 지 2초"**: `hq run`은 의뢰를 만들자마자 스스로 잡는다. 그 사이에 앱이 끼어들지 않게. (끼어들어도 엔진의 소유권 잠금이 막지만 기록이 지저분해진다)
 - **앱이 닫혀 있으면**: 의뢰는 접수 상태로 남고, 앱을 열면 기존 "끝나지 않은 의뢰 이어 가기"가 맡는다. `submit`과 `wait`가 "앱이 열려 있지 않다"고 알린다.
-- **길드원 표시**: HQ가 띄운 길드원(Claude Code 등)에 길드장의 전역 스킬이 보여도, `HQ_GUILD_AGENT`가 있으면 스킬 글이 쓰지 말라고 하고 hq도 읽기 명령(status·list·log·usage·wait·doctor) 말고는 거절한다 (의뢰가 의뢰를 낳는 고리 방지. 처음에는 `hq submit`만 막았는데, `hq run --auto-*`·`hq resume`도 결재 없이 머지까지 갈 수 있어 넓혔다).
+- **에이전트 표시**: HQ가 띄운 에이전트(Claude Code 등)에 길드장의 전역 스킬이 보여도, `HQ_GUILD_AGENT`가 있으면 스킬 글이 쓰지 말라고 하고 hq도 읽기 명령(status·list·log·usage·wait·doctor) 말고는 거절한다 (의뢰가 의뢰를 낳는 고리 방지. 처음에는 `hq submit`만 막았는데, `hq run --auto-*`·`hq resume`도 결재 없이 머지까지 갈 수 있어 넓혔다).
 - **결재 명령은 없음**: `hq wait`는 읽기만 한다. 스킬 글도 `--auto-approve-design`, `--auto-final`, `hq resume`을 금한다.
 - **설치는 길드장이**: `hq skill install`은 기본으로 `~/.claude/skills/hq`에 쓴다. 같은 이름의 남의 스킬은 `--force` 없이 덮어쓰지 않는다. 설치한 파일은 고정된 표시 `<!-- hq-skill:managed`로 알아본다 (설명 글이 바뀌어도 이전 설치를 "이전 것"으로 알아보게).
 - **앱 데이터 폴더를 바꿔 쓰면 `--home`**: 앱을 `HQ_HOME`으로 열고 설치하면 스킬의 hq 명령에 `--home`이 붙는다 (스킬이 앱과 같은 DB를 보게).
@@ -77,7 +77,7 @@ npm run hq -- skill uninstall          # 제거 (이 앱이 설치한 것만, �
 
 - 앱(Electron)을 따로 떨어진 프로세스로 띄우고, 의뢰를 받을 준비(살아 있다는 표시)가 될 때까지 기다린다 (`--wait`, 기본 60초. 넘으면 종료 코드 3).
 - 이미 열려 있으면 앱의 단일 실행 잠금 덕에 새 프로세스는 바로 끝나고 열린 창이 앞으로 온다 (결재를 알릴 때 창을 가져오는 데도 씀).
-- 부른 쪽의 표시(`CLAUDECODE`, `CLAUDE_CODE_*`, `HQ_GUILD_AGENT`, `ELECTRON_RUN_AS_NODE`)는 앱에 넘기지 않는다 (따로 연 것처럼). 길드원 안에서는 거절한다.
+- 부른 쪽의 표시(`CLAUDECODE`, `CLAUDE_CODE_*`, `HQ_GUILD_AGENT`, `ELECTRON_RUN_AS_NODE`)는 앱에 넘기지 않는다 (따로 연 것처럼). 에이전트 안에서는 거절한다.
 - 결재 방식은 그대로다: 앱을 열 뿐, 결재는 길드장이 앱에서 한다.
 
 `hq wait`는 끝이나 **사람이 봐야 하는 멈춤**(`stop`)에서 돌아온다:
@@ -98,18 +98,18 @@ npm run hq -- skill uninstall          # 제거 (이 앱이 설치한 것만, �
 
 ## 4. 점검
 
-- 넘기기 점검 (`npm run check:handoff`, 약 30초, 에이전트를 부르지 않음): 실제 앱 백엔드 프로세스(가짜 길드원, 임시 앱 데이터)와 실제 `hq` CLI로
-  길드원 안에서 거절(submit, 읽기 명령만) → submit(앱이 열려 있다고 알림) → 앱이 맡아 설계 결재까지 → 앱 목록·알림에 보임 →
+- 넘기기 점검 (`npm run check:handoff`, 약 30초, 에이전트를 부르지 않음): 실제 앱 백엔드 프로세스(가짜 에이전트, 임시 앱 데이터)와 실제 `hq` CLI로
+  에이전트 안에서 거절(submit, 읽기 명령만) → submit(앱이 열려 있다고 알림) → 앱이 맡아 설계 결재까지 → 앱 목록·알림에 보임 →
   `--until next`가 지금 결재를 건너뜀 → `--after`로 기다리는 동안 앱에서 승인 → 최종 결재(감정 요약) → 앱에서 머지 → done, main에 들어감 →
   기본 브랜치 이름을 바꾼 뒤 붙이면 준비 실패가 길드장 호출로 → 되돌리고 같은 단계 다시 → 설계 결재까지 →
   앱을 닫으면 표시가 지워지고 submit·wait가 "앱이 열려 있지 않다"고 알림.
-- 테스트: `packages/core/test/handoff.test.ts`, `packages/core/test/hq-skill.test.ts`, `packages/cli/test/handoff.test.ts`, 서비스 테스트(밖에서 붙인 의뢰 맡기, 스킬 설치·제거), 가짜 CLI 테스트(길드원 표시).
+- 테스트: `packages/core/test/handoff.test.ts`, `packages/core/test/hq-skill.test.ts`, `packages/cli/test/handoff.test.ts`, 서비스 테스트(밖에서 붙인 의뢰 맡기, 스킬 설치·제거), 가짜 CLI 테스트(에이전트 표시).
 - 화면 스모크 (`npm run check:desktop`): 앱을 열 때 이전 스킬 알림과 업데이트 단추, 길드 설정의 스킬 제거·설치 (점검용 `CLAUDE_CONFIG_DIR`에만).
-- 실제 Claude Code 세션으로 스킬을 시험했다 (12-07, Sonnet, 임시 저장소 `.claude/skills`에 설치, 길드원은 가짜, 설계 결재만 스크립트가 앱에서 대신).
+- 실제 Claude Code 세션으로 스킬을 시험했다 (12-07, Sonnet, 임시 저장소 `.claude/skills`에 설치, 에이전트는 가짜, 설계 결재만 스크립트가 앱에서 대신).
   1회차에서 찾은 문제로 `--until next`를 만들었고, 독립 검토 뒤로 스킬은 `--after`를 쓴다(2절 "정한 것과 이유"). 고친 스킬의 3회차는 의뢰 글을 저장소 밖 임시 파일에 쓰고, `hq wait`를 셸 도구 시간 제한 600000ms로 부르고,
   `--after`로 이어 기다려 최종 결재에서 `baseCommit..lastAppCommit` diff를 요약했다 (9턴, 31초, $0.15). 결재·취소를 시도하지 않았다.
 
 ## 5. 남은 것
 
-- 진짜 길드원으로 넘기기 전체를 돌려 보지는 않았다 (앱 쪽 진행은 평소 의뢰와 같은 길이라 새로 시험할 것이 적다고 봄).
+- 진짜 에이전트로 넘기기 전체를 돌려 보지는 않았다 (앱 쪽 진행은 평소 의뢰와 같은 길이라 새로 시험할 것이 적다고 봄).
 - MCP 서버(Claude Code 외 에이전트도 쓰게)는 필요해지면.

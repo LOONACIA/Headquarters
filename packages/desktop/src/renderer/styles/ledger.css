@@ -41,12 +41,12 @@
   white-space: nowrap;
   color: var(--muted);
 }
-/* 길드원 상태·길드 설정 버튼은 한 줄로, 자리가 모자라면 표시(가짜 길드원 모드)가 다음 줄로 */
+/* 에이전트 상태·길드 설정 버튼은 한 줄로, 자리가 모자라면 표시(가짜 에이전트 모드)가 다음 줄로 */
 .side-foot > * {
   white-space: nowrap;
 }
 
-/* 구독 사용량 (길드원 카드, 길드원 상태 창) */
+/* 구독 사용량 (길드원 카드, 첫 화면, 에이전트 상태 창) */
 .usage {
   display: flex;
   flex-wrap: wrap;

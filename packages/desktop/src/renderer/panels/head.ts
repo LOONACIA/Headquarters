@@ -51,7 +51,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   ];
   const cancel = h('button', { class: 'btn danger small' }, '의뢰 철회') as HTMLButtonElement;
   cancel.onclick = async () => {
-    if (!(await ask('이 의뢰를 철회할까요? 진행 중인 길드원을 멈춥니다. 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true }))) return;
+    if (!(await ask('이 의뢰를 철회할까요? 일하던 에이전트를 멈춥니다. 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true }))) return;
     void act(cancel, ctx, () => api.call('runs.cancel', { runId: r.id }), '철회를 요청했습니다');
   };
   const resume = h('button', { class: 'btn small' }, '이어 가기') as HTMLButtonElement;

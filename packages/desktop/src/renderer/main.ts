@@ -476,9 +476,9 @@ const FINISHED = new Set<string>(['done', 'cancelled', 'failed']);
 function renderFooter(info: { fakeAgents: boolean; version: string } | null): void {
   replace(
     els.footer,
-    h('button', { class: 'btn small ghost', onclick: () => void openAgentsCheck(toast) }, icon('crew'), '길드원 상태'),
+    h('button', { class: 'btn small ghost', onclick: () => void openAgentsCheck(toast) }, icon('crew'), '에이전트 상태'),
     h('button', { class: 'btn small ghost', id: 'guild-settings', title: '길드 설정: 동시에 진행할 의뢰 수', onclick: () => void openGuildSettings(toast) }, icon('gear'), '길드 설정'),
-    info?.fakeAgents ? h('span', { class: 'chip warn', title: 'HQ_FAKE_AGENTS=1: 진짜 에이전트 대신 가짜 길드원이 일합니다' }, '가짜 길드원 모드') : null,
+    info?.fakeAgents ? h('span', { class: 'chip warn', title: 'HQ_FAKE_AGENTS=1: 진짜 에이전트를 부르지 않고 가짜 에이전트가 정해진 답을 냅니다' }, '가짜 에이전트 모드') : null,
   );
 }
 
@@ -1117,7 +1117,7 @@ async function boot(): Promise<void> {
   try {
     const info = await api.call('app.info', {});
     renderFooter(info);
-    // 구독 사용량은 길드원마다 몇 초 걸려 기다리지 않는다 (오면 카드에 채움)
+    // 구독 사용량은 에이전트마다 몇 초 걸려 기다리지 않는다 (오면 카드에 채움)
     void api.call('agents.usage', {}).then(setUsage, () => setUsage([]));
     void api.call('runs.attention', {}).then(setWaiting, () => {});
     await loadProjects();

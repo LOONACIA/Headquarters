@@ -43,7 +43,7 @@ export function removeProject(store: Store, paths: AppPaths, projectId: string):
   for (const id of runIds) {
     const dir = paths.run(id).root;
     try {
-      // 의뢰 폴더(프롬프트, 길드원 기록, 감정 증거)에는 링크가 없다. rmSync는 링크를 따라가지 않는다
+      // 의뢰 폴더(프롬프트, 에이전트 기록, 감정 증거)에는 링크가 없다. rmSync는 링크를 따라가지 않는다
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch (e) {
       warnings.push(`실행 폴더를 지우지 못함 ${dir}: ${e instanceof Error ? e.message : String(e)}`);

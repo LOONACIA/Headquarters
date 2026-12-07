@@ -89,7 +89,7 @@ export function profileArgs(access: 'read-only' | 'workspace-write', denyRead: r
  * - cargo: CARGO_HOME(기본 ~/.cargo)의 registry·git만. bin(실행 파일), config.toml, credentials는 열지 않는다.
  *   CARGO_HOME 바로 아래의 잠금 파일(.package-cache)은 열지 않아도 받기가 된다.
  * - NuGet: NUGET_PACKAGES(기본 ~/.nuget/packages)
- * 사용자의 캐시를 그대로 함께 쓴다(같은 패키지를 두 번 받지 않음). 앱의 정해진 검사가 이미 길드원이 쓴 코드를
+ * 사용자의 캐시를 그대로 함께 쓴다(같은 패키지를 두 번 받지 않음). 앱의 정해진 검사가 이미 에이전트가 쓴 코드를
  * 샌드박스 밖에서 실행하므로, 캐시를 여는 것이 새로운 종류의 위험은 아니다.
  * mxc·elevated·unelevated 모두 쓰기 항목을 받아들인다. elevated·unelevated는 그 폴더 권한에 샌드박스 계정을 더해 둔다.
  */
@@ -214,7 +214,7 @@ const NOT_INSTALLED: SandboxCheck = { mode: 'elevated', ok: false, detail: '설�
 
 /**
  * 쓸 샌드박스를 정하고 결과를 기억한다 (점검은 몇 초 걸린다).
- * 길드원 점검(checkReady)에서 미리 정해 두고, 실행(run)은 기억한 결과를 쓴다. 아직이면 실행할 때 점검한다.
+ * 에이전트 점검(checkReady)에서 미리 정해 두고, 실행(run)은 기억한 결과를 쓴다. 아직이면 실행할 때 점검한다.
  * 설정을 바꾸면 다시 점검한다.
  */
 export class WindowsSandboxSelector {

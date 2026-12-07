@@ -1,11 +1,11 @@
-// 진행 줄의 시간: 지금 구간에 길드원이 쓴 시간과, 지난 의뢰에서 길드장 차례가 오기까지 보통 걸린 시간.
+// 진행 줄의 시간: 지금 구간에 에이전트가 쓴 시간과, 지난 의뢰에서 길드장 차례가 오기까지 보통 걸린 시간.
 // 시간은 단계 시간의 합이라 결재·휴식 대기는 빠진다. 순수 함수 (브라우저 번들에도 들어감).
 import type { Stage, StageKind, StoredEvent } from '@hq/core';
 
-/** 설계 승인 뒤 최종 결재까지 길드원과 앱이 일하는 단계 */
+/** 설계 승인 뒤 최종 결재까지 에이전트와 앱이 일하는 단계 */
 export const BUILD_STAGES: readonly StageKind[] = ['setup', 'baseline', 'implement', 'checks', 'verify'];
 
-/** 길드원이 일하는 구간: 설계, 또는 구현부터 감정까지 */
+/** 에이전트가 일하는 구간: 설계, 또는 구현부터 감정까지 */
 export type WorkPhase = 'design' | 'build';
 const PHASE_STAGES: Record<WorkPhase, readonly StageKind[]> = { design: ['design'], build: BUILD_STAGES };
 

@@ -1,12 +1,12 @@
-// 데스크톱 앱으로 진짜 길드원과 의뢰 하나를 끝까지 처리한다 (③ U4).
+// 데스크톱 앱으로 진짜 에이전트로 의뢰 하나를 끝까지 처리한다 (③ U4).
 // 화면 샘플 저장소(한글 경로, 개발 서버 있음)를 만들고, 앱 화면에서
 // 거래처 등록(엘린의 제안) → 새 의뢰 → 설계 결재(제안안 채택 승인) → 구현·검사·E2E 감정 → 최종 결재(머지)까지 진행한다.
 // 장면이 바뀔 때마다 스크린샷을 남긴다. 실제 에이전트를 부르므로 보통 3~5분, 길면 30분 걸리고 사용 한도를 쓴다.
 // 창은 숨긴 채로 돌린다 (HQ_HIDDEN=1: 창을 보이지 않고 포커스도 가져가지 않음, 스크린샷은 CDP로).
 // usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake] [--roles design=codex,implement=claude-code] [--show]
-//   --fake   가짜 길드원으로 이 스크립트의 흐름만 빠르게 확인
+//   --fake   가짜 에이전트로 이 스크립트의 흐름만 빠르게 확인
 //   --show   창을 띄워 진행을 눈으로 본다 (길드장이 직접 볼 때만)
-//   --roles  등록한 뒤 거래처 설정의 고급 칸에서 역할을 바꾸고, 그 길드원이 그 단계를 했는지 본다
+//   --roles  등록한 뒤 거래처 설정의 고급 칸에서 역할을 바꾸고, 그 에이전트가 그 단계를 했는지 본다
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -71,11 +71,11 @@ const shot = async (page, name) => {
   log(`스크린샷 ${path.basename(file)}`);
 };
 
-/** 길드원 셋의 방과 몸짓. 바뀌면 스크린샷을 남긴다 */
+/** 길드원 셋(직무)의 방과 몸짓. 바뀌면 스크린샷을 남긴다 */
 async function sceneKey(page) {
   return page.evaluate(() =>
-    [...document.querySelectorAll('.agent[data-agent]')]
-      .map((a) => `${a.getAttribute('data-agent')}:${a.getAttribute('data-room') ?? ''}:${[...a.classList].find((c) => c.startsWith('pose-')) ?? ''}`)
+    [...document.querySelectorAll('.agent[data-duty]')]
+      .map((a) => `${a.getAttribute('data-duty')}:${a.getAttribute('data-room') ?? ''}:${[...a.classList].find((c) => c.startsWith('pose-')) ?? ''}`)
       .join(' '),
   );
 }
@@ -198,7 +198,7 @@ try {
   log(`실행: ${JSON.stringify(stages)}`);
   if (ROLES)
     check(
-      '고급 칸에서 맡긴 길드원이 그 단계를 함',
+      '고급 칸에서 맡긴 에이전트가 그 단계를 함',
       Object.entries(ROLES).every(([role, agent]) => (stages.attempts ?? []).some((a) => a.startsWith(`${role}/${agent}:`))),
       (stages.attempts ?? []).join(', '),
     );

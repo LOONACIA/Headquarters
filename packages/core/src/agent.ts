@@ -175,7 +175,7 @@ export interface UsageWindow {
   resetsAt: number | null;
 }
 
-/** 길드원의 구독 사용량 (토큰을 쓰지 않는 조회로 읽음) */
+/** 에이전트의 구독 사용량 (토큰을 쓰지 않는 조회로 읽음) */
 export interface SubscriptionUsage {
   agent: string;
   ok: boolean;
@@ -191,6 +191,6 @@ export interface AgentAdapter {
   readonly displayName: string;
   checkReady(): Promise<ReadyStatus>;
   run(req: AgentRunRequest): AgentRunHandle;
-  /** 구독 사용량 읽기. 토큰을 쓰지 않아야 한다. 읽을 방법이 없는 길드원은 없음 */
+  /** 구독 사용량 읽기. 토큰을 쓰지 않아야 한다. 읽을 방법이 없는 에이전트는 없음 */
   readUsage?(): Promise<SubscriptionUsage>;
 }

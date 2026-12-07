@@ -37,7 +37,7 @@ describe('가짜 CLI로 어댑터 실행', () => {
     expect(rec.stdin).toBe('장바구니 쿠폰');
     expect(rec.env.ANTHROPIC_API_KEY).toBeNull();
     expect(rec.env.ORCA_TEST).toBeNull();
-    // 길드원 표시 (길드원이 hq submit으로 의뢰를 또 붙이지 않게)
+    // 에이전트 표시 (에이전트가 hq submit으로 의뢰를 또 붙이지 않게)
     expect(rec.env.HQ_GUILD_AGENT).toBe('design');
     expect(rec.args.slice(-2)).toEqual(['--tools', 'Read,Grep,Glob']);
   });

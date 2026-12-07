@@ -118,7 +118,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     return { out: { results, notes }, message };
   };
 
-  // 거래처 설정 고급 칸에서 역할을 바꿔도 돌도록, 길드원마다 맡은 역할대로 답한다
+  // 거래처 설정 고급 칸에서 역할을 바꿔도 돌도록, 에이전트마다 맡은 역할대로 답한다
   const designReply = (req: AgentRunRequest): FakeResponse => ({
     delayMs: delayMs() * 2,
     events: [

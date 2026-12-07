@@ -163,7 +163,7 @@ export class Engine {
     return r.data;
   }
 
-  /** 사용 한도에 걸리면 다른 길드원에게 넘기기 (길드 설정, 설계 11절. 정하지 않았으면 켬, 길드장이 직접 쓰는 길드원은 Claude Code) */
+  /** 사용 한도에 걸리면 다른 에이전트에게 넘기기 (길드 설정, 설계 11절. 정하지 않았으면 켬, 길드장이 직접 쓰는 에이전트는 Claude Code) */
   limitHandover(): LimitHandoverSettings {
     return this.#core.limitHandover();
   }

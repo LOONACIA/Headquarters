@@ -41,7 +41,7 @@ const POLL_MS = 2_000;
 
 function refuseInsideGuild(): void {
   const role = process.env[GUILD_AGENT_ENV];
-  if (role) throw new CliError(`HQ 길드원(${role}) 안에서는 의뢰를 붙일 수 없습니다. 맡은 일은 직접 하세요`);
+  if (role) throw new CliError(`HQ가 띄운 에이전트(${role}) 안에서는 의뢰를 붙일 수 없습니다. 맡은 일은 직접 하세요`);
 }
 
 export async function submitCommand(argv: string[]): Promise<number> {

@@ -38,7 +38,7 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
     const wt = core.worktree(run);
     if (!mergeInProgress(wt) && !isAncestor(wt, sync.target, 'HEAD')) gitRaw(wt, ['merge', '--no-ff', '--no-edit', sync.target]);
   }
-  // 이어받기: 같은 회차를 앞 담당이 하다 사용 한도로 멈춰 다른 길드원에게 넘겼다 (설계 11절). 새 세션, 작업 폴더의 변경을 이어 간다
+  // 이어받기: 같은 회차를 앞 담당이 하다 사용 한도로 멈춰 다른 에이전트에게 넘겼다 (설계 11절). 새 세션, 작업 폴더의 변경을 이어 간다
   const previous = !newAttempt && last ? core.store.listAttempts(run.id).filter((a) => a.stageId === last.id).at(-1) : undefined;
   const handedOver = previous !== undefined && previous.agent !== core.agentFor(run, 'implement');
   // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: 구현 담당의 같은 세션(설계 6절). 설계 복귀·처음부터 다시: 새 세션

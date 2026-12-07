@@ -327,7 +327,7 @@ export function advancedForm() {
     h('div', { class: 'adv-title' }, '역할 배정'),
     h('div', { class: 'adv-grid' }, ROLE_TEXT.map(([role, text]) => h('label', { class: 'field' }, h('span', null, text), roleSel[role]))),
     roleNote,
-    h('small', { class: 'hint' }, '본부 화면에서는 맡은 역할의 일터로 갑니다.'),
+    h('small', { class: 'hint' }, '고른 에이전트는 그 직무 길드원의 이름표 옆에 보입니다 (예: 엘린 · Codex).'),
     h('div', { class: 'adv-title' }, '모델'),
     h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentText(a)), models[a]))),
     h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 단계가 실패합니다.'),
@@ -337,7 +337,7 @@ export function advancedForm() {
       { class: 'adv-grid' },
       TIME_LIMITS.map(([k, text, unit]) => h('label', { class: 'field inline' }, h('span', null, text), times[k], h('small', { class: 'hint' }, unit === 60 ? '분' : '초'))),
     ),
-    h('small', { class: 'hint' }, '설계·구현·감정은 길드원을 한 번 부를 때마다, 검사·설치는 명령 하나마다 적용합니다. 검사가 넘기면 불합격으로 보고, 길드원이나 설치 명령이 넘기면 그 단계가 멈추고 길드장을 부릅니다.'),
+    h('small', { class: 'hint' }, '설계·구현·감정은 에이전트를 한 번 부를 때마다, 검사·설치는 명령 하나마다 적용합니다. 검사가 넘기면 불합격으로 보고, 에이전트나 설치 명령이 넘기면 그 단계가 멈추고 길드장을 부릅니다.'),
   ) as HTMLDetailsElement;
   return {
     el,

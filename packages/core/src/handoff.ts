@@ -6,7 +6,7 @@ import { gateOf, isTerminal } from './engine/machine.js';
 import { syncedBase } from './git.js';
 import type { Run, Store } from './store.js';
 
-/** 길드원(HQ가 띄운 에이전트) 프로세스에 붙이는 표시. 값은 역할. 길드원이 HQ에 의뢰를 또 붙이지 않게 막는 데 쓴다 */
+/** HQ가 띄운 에이전트 프로세스에 붙이는 표시. 값은 역할. 에이전트가 HQ에 의뢰를 또 붙이지 않게 막는 데 쓴다 */
 export const GUILD_AGENT_ENV = 'HQ_GUILD_AGENT';
 
 /** 데스크톱 앱이 살아 있다는 표시 (설정 키). 앱이 몇 초마다 고쳐 쓴다 */

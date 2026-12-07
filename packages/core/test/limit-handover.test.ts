@@ -1,12 +1,12 @@
-// 사용 한도로 다른 길드원에게 넘기기 (설계 11절): 넘겨받을 길드원 고르기와 엔진의 상태 전이
+// 사용 한도로 다른 에이전트에게 넘기기 (설계 11절): 넘겨받을 에이전트 고르기와 엔진의 상태 전이
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { git, handoverCandidates, type AgentRunRequest, type HandoverRole, type SubscriptionUsage } from '@hq/core';
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS, type Harness } from './harness.js';
 
-describe('넘겨받을 길드원 고르기', () => {
-  it('어떤 배정이든: 지금 담당과 막힌 길드원은 받지 않고, 이 의뢰에서 구현한 길드원은 감정을, 감정사는 구현을 받지 않는다', () => {
+describe('넘겨받을 에이전트 고르기', () => {
+  it('어떤 배정이든: 지금 담당과 막힌 에이전트는 받지 않고, 이 의뢰에서 구현한 에이전트는 감정을, 감정사는 구현을 받지 않는다', () => {
     const agents = ['a', 'b', 'c'];
     const subsets = agents.reduce<string[][]>((acc, x) => [...acc, ...acc.map((s) => [...s, x])], [[]]);
     const roles: HandoverRole[] = ['design', 'implement', 'verify'];
@@ -66,7 +66,7 @@ async function toImplement(h: Harness): Promise<string> {
 const handovers = (h: Harness) => h.events.filter((e) => e.type === 'limit.handover');
 
 describe('사용 한도 넘기기', { timeout: 60_000 }, () => {
-  it('구현 담당이 한도에 걸리면 쉬지 않고 다른 길드원이 같은 회차를 새 세션으로 이어받는다. 하다 만 변경은 남고, 구현 커밋에는 둘 다 적힌다', async () => {
+  it('구현 담당이 한도에 걸리면 쉬지 않고 다른 에이전트가 같은 회차를 새 세션으로 이어받는다. 하다 만 변경은 남고, 구현 커밋에는 둘 다 적힌다', async () => {
     const h = harness({
       design: anyRole,
       // Codex는 파일 하나를 쓰다가 한도에 걸린다
@@ -92,7 +92,7 @@ describe('사용 한도 넘기기', { timeout: 60_000 }, () => {
     expect(git(wt, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)', 'HEAD~1')).toBe('Codex <noreply@openai.com>\nClaude <noreply@anthropic.com>');
   });
 
-  it('감정사가 한도에 걸려도 구현한 길드원에게는 넘기지 않고, 길드장이 직접 쓰는 길드원은 사용률 80% 아래일 때만 넘겨받는다', async () => {
+  it('감정사가 한도에 걸려도 구현한 에이전트에게는 넘기지 않고, 길드장이 직접 쓰는 에이전트는 사용률 80% 아래일 때만 넘겨받는다', async () => {
     const h = harness({ design: anyRole, verify: () => limit(1_200, '주간 한도') });
     h.claude.readUsage = usage(85);
     const runId = await toImplement(h);
@@ -109,7 +109,7 @@ describe('사용 한도 넘기기', { timeout: 60_000 }, () => {
     expect(h.codex.requests.filter((r) => r.role === 'verify')).toEqual([]);
   });
 
-  it('구현을 넘겨받은 길드원도 감정은 받지 않는다: 받을 길드원이 없으면 쉰다', async () => {
+  it('구현을 넘겨받은 에이전트도 감정은 받지 않는다: 받을 에이전트가 없으면 쉰다', async () => {
     const h = harness({ design: anyRole, implement: () => limit(3_600_000), verify: () => limit(3_600_000, '주간 한도') });
     h.claude.readUsage = usage(30);
     const runId = await toImplement(h);

@@ -114,7 +114,7 @@ export interface Methods {
   /** 길드 기본 브랜치 이름 규칙 (거래처에서 따로 정하지 않으면 이것) */
   'app.branchNaming': { params: Record<string, never>; result: BranchNaming };
   'app.setBranchNaming': { params: { naming: BranchNaming }; result: BranchNaming };
-  /** 사용 한도에 걸리면 다른 길드원에게 넘기기 (설계 11절). ownerAgents: 길드장이 직접 쓰는 길드원 (사용률 상한까지만 넘겨받음) */
+  /** 사용 한도에 걸리면 다른 에이전트에게 넘기기 (설계 11절). ownerAgents: 길드장이 직접 쓰는 에이전트 (사용률 상한까지만 넘겨받음) */
   'app.limitHandover': { params: Record<string, never>; result: LimitHandoverSettings };
   'app.setLimitHandover': { params: { settings: LimitHandoverSettings }; result: LimitHandoverSettings };
   /** 접두사로 쓸 사용자 이름 찾기 (gh 로그인, 없으면 영어로 된 git user.name). repoPath가 있으면 그 저장소의 git 설정 */
@@ -122,9 +122,9 @@ export interface Methods {
   /** 설계 결재에서 고친 브랜치 이름을 쓸 수 있는지 (problem이 null이면 쓸 수 있음) */
   'runs.checkBranch': { params: { runId: string; branch: string }; result: { problem: string | null } };
   'agents.check': { params: Record<string, never>; result: AgentStatus[] };
-  /** 길드원 구독 사용량. refresh면 지금 다시 읽는다 (아니면 오래된 값만) */
+  /** 에이전트 구독 사용량. refresh면 지금 다시 읽는다 (아니면 오래된 값만) */
   'agents.usage': { params: { refresh?: boolean }; result: SubscriptionUsage[] };
-  /** Codex 샌드박스 상태 (가짜 길드원 모드면 null). refresh면 다시 점검한다 */
+  /** Codex 샌드박스 상태 (가짜 에이전트 모드면 null). refresh면 다시 점검한다 */
   'codex.sandbox': { params: { refresh?: boolean }; result: CodexSandboxView | null };
   /** Codex 샌드박스 설정을 바꾸고 다시 점검한다 */
   'codex.setSandbox': { params: { setting: CodexSandboxSetting }; result: CodexSandboxView | null };

@@ -78,7 +78,7 @@ export class EngineCore {
     this.emit(runId, { type: 'log', level, message });
   }
 
-  /** 사용 한도에 걸리면 다른 길드원에게 넘기기 (길드 설정, 설계 11절. 정하지 않았으면 켬, 길드장이 직접 쓰는 길드원은 Claude Code) */
+  /** 사용 한도에 걸리면 다른 에이전트에게 넘기기 (길드 설정, 설계 11절. 정하지 않았으면 켬, 길드장이 직접 쓰는 에이전트는 Claude Code) */
   limitHandover(): LimitHandoverSettings {
     return parseLimitHandover(this.store.getSetting(LIMIT_HANDOVER_SETTING_KEY));
   }
@@ -150,8 +150,8 @@ export class EngineCore {
   }
 
   /**
-   * 담당이 사용 한도에 걸림 (설계 11절). 다른 길드원에게 넘길 수 있으면 넘기고 같은 단계를 이어 간다(undefined).
-   * 넘길 길드원이 없거나 길드 설정에서 껐으면 재개 시각까지 쉰다
+   * 담당이 사용 한도에 걸림 (설계 11절). 다른 에이전트에게 넘길 수 있으면 넘기고 같은 단계를 이어 간다(undefined).
+   * 넘길 에이전트가 없거나 길드 설정에서 껐으면 재개 시각까지 쉰다
    */
   async limitReached(run: Run, stage: Stage, limit: { resetAt?: number; detail: string; agent: string; role: EngineRole }): Promise<AdvanceResult | undefined> {
     this.store.endStage(stage, 'failed', 'limit', { detail: limit.detail });
@@ -166,8 +166,8 @@ export class EngineCore {
   }
 
   /**
-   * 한도에 걸린 역할을 넘겨받을 길드원을 찾아 이 의뢰의 역할 배정을 바꾼다. 넘겼으면 true.
-   * 넘긴 역할은 의뢰가 끝날 때까지 넘겨받은 길드원이 맡는다 (돌아가면 세션이 또 끊김). 구현이면 앞 담당의 세션은 버린다
+   * 한도에 걸린 역할을 넘겨받을 에이전트를 찾아 이 의뢰의 역할 배정을 바꾼다. 넘겼으면 true.
+   * 넘긴 역할은 의뢰가 끝날 때까지 넘겨받은 에이전트가 맡는다 (돌아가면 세션이 또 끊김). 구현이면 앞 담당의 세션은 버린다
    */
   async handover(stale: Run, role: EngineRole, blocked: string, resetAt: number | undefined): Promise<boolean> {
     const settings = this.limitHandover();
@@ -206,7 +206,7 @@ export class EngineCore {
       return `준비 확인에 실패했습니다 (${oneLine(errMessage(e), 120)})`;
     }
     if (!settings.ownerAgents.includes(agent)) return null;
-    // 길드장이 직접 쓰는 길드원: 사용률을 읽지 못하면 길드장 몫을 지키는 쪽으로 넘기지 않는다
+    // 길드장이 직접 쓰는 에이전트: 사용률을 읽지 못하면 길드장 몫을 지키는 쪽으로 넘기지 않는다
     const owner = '길드장이 직접 쓰는 에이전트';
     if (!adapter.readUsage) return `${owner}인데 사용량을 읽을 수 없습니다`;
     try {
@@ -272,7 +272,7 @@ export class EngineCore {
     return run.config.roles[role];
   }
 
-  /** 이 의뢰에서 그 역할을 맡아 일한 길드원 (사용 한도로 넘겼으면 둘 이상). 아직 아무도 일하지 않았으면 지금 담당 */
+  /** 이 의뢰에서 그 역할을 맡아 일한 에이전트 (사용 한도로 넘겼으면 둘 이상). 아직 아무도 일하지 않았으면 지금 담당 */
   agentsFor(run: Run, role: EngineRole): string[] {
     const worked = this.store
       .listAttempts(run.id)

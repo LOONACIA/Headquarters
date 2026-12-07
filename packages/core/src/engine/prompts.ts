@@ -239,7 +239,7 @@ export interface ImplementPromptInput {
    * - respec: 설계 복귀로 명세가 바뀜. 새 세션, 이전 구현은 작업 폴더에 있음
    * - sync: 머지하려고 기본 브랜치를 합쳤더니 충돌했거나 검사가 실패함
    * - restart: 길드장이 단계(나누지 않은 의뢰는 구현)를 처음부터 다시 시킴. 새 세션, 앱이 그 단계의 구현을 되돌려 둠
-   * - handover: 앞 구현 담당이 사용 한도에 걸려 다른 길드원이 이어받음 (설계 11절). 새 세션, 앞 담당이 하다 만 변경이 작업 폴더에 있음
+   * - handover: 앞 구현 담당이 사용 한도에 걸려 다른 에이전트가 이어받음 (설계 11절). 새 세션, 앞 담당이 하다 만 변경이 작업 폴더에 있음
    */
   mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync' | 'restart' | 'handover';
   retry?: RetryInput;

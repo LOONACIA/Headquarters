@@ -69,7 +69,7 @@ async function agentChecks(sandbox: WindowsSandboxSelector): Promise<Check[]> {
   );
 }
 
-/** Codex 길드원 점검(checkReady)에서 정해 둔 샌드박스를 보여 준다 */
+/** Codex 에이전트 점검(checkReady)에서 정해 둔 샌드박스를 보여 준다 */
 async function codexSandboxCheck(sandbox: WindowsSandboxSelector): Promise<Check> {
   const name = 'Codex 샌드박스';
   const s = await sandbox.status();

@@ -70,7 +70,7 @@ export type HqEvent =
   | { type: 'pr.state'; url: string; state: 'open' | 'merged' | 'closed'; at?: string }
   | { type: 'limit.paused'; agent: string; resetAt?: number }
   | { type: 'limit.resumed'; agent?: string }
-  /** 담당(from)이 사용 한도에 걸려 같은 단계를 다른 길드원(to)이 이어받음. 그 역할은 의뢰가 끝날 때까지 to가 맡는다 (설계 11절) */
+  /** 담당(from)이 사용 한도에 걸려 같은 단계를 다른 에이전트(to)가 이어받음. 그 역할은 의뢰가 끝날 때까지 to가 맡는다 (설계 11절) */
   | { type: 'limit.handover'; role: 'design' | 'implement' | 'verify'; from: string; to: string; resetAt?: number }
   | { type: 'integrity.violation'; kind: string; detail: string }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string };

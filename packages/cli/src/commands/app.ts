@@ -18,7 +18,7 @@ hq submit으로 붙인 의뢰는 열린 앱이 진행하고, 결재도 앱에서
   --wait <초>   앱이 의뢰를 받을 준비가 될 때까지 기다림 (기본 60, 0이면 띄우기만). 넘으면 종료 코드 3
   --json        {"alreadyRunning", "ready"}를 출력`;
 
-/** 앱 프로세스에 넘기지 않을 환경 변수: 이 명령을 부른 Claude Code 세션·길드원의 표시 (앱은 따로 연 것처럼) */
+/** 앱 프로세스에 넘기지 않을 환경 변수: 이 명령을 부른 Claude Code 세션·HQ가 띄운 에이전트의 표시 (앱은 따로 연 것처럼) */
 export function appEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
@@ -38,7 +38,7 @@ export async function appCommand(argv: string[]): Promise<number> {
     return 0;
   }
   const role = process.env[GUILD_AGENT_ENV];
-  if (role) throw new CliError(`HQ 길드원(${role} 역할) 안에서는 앱을 열 수 없습니다`);
+  if (role) throw new CliError(`HQ가 띄운 에이전트(${role} 역할) 안에서는 앱을 열 수 없습니다`);
   const waitSec = values.wait === undefined ? 60 : Number(values.wait);
   if (!Number.isFinite(waitSec) || waitSec < 0) throw new CliError('--wait는 0 이상의 초');
 

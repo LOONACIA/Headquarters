@@ -1,4 +1,4 @@
-// 구독 사용량 읽기: 세 길드원의 출력 해석과, 가짜 CLI로 조회 과정(요청 순서, 홈 폴더, 비용 막기)을 확인한다.
+// 구독 사용량 읽기: 세 에이전트의 출력 해석과, 가짜 CLI로 조회 과정(요청 순서, 홈 폴더, 비용 막기)을 확인한다.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -68,9 +68,9 @@ describe('hq submit', () => {
     expect(mainRepoRoot(t.repo)?.toLowerCase()).toBe(path.resolve(t.repo).toLowerCase());
   });
 
-  it('HQ 길드원 안에서는 거절한다 (길드원이 의뢰를 또 붙이지 않게)', async () => {
+  it('HQ가 띄운 에이전트 안에서는 거절한다 (에이전트가 의뢰를 또 붙이지 않게)', async () => {
     process.env[GUILD_AGENT_ENV] = 'implement';
-    await expect(submitCommand(['--project', 'sample', '의뢰'])).rejects.toThrow(/길드원\(implement\) 안에서는/);
+    await expect(submitCommand(['--project', 'sample', '의뢰'])).rejects.toThrow(/에이전트\(implement\) 안에서는/);
     expect(withStore((s) => s.listRuns())).toEqual([]);
   });
 });
@@ -141,13 +141,13 @@ describe('hq wait', () => {
 });
 
 describe('hq app', () => {
-  it('앱에는 부른 쪽(Claude Code 세션·길드원)의 표시를 넘기지 않는다', () => {
+  it('앱에는 부른 쪽(Claude Code 세션·HQ가 띄운 에이전트)의 표시를 넘기지 않는다', () => {
     const env = appEnv({ PATH: 'p', HQ_HOME: 'h', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', claude_code_sse_port: '1', CLAUDE_CONFIG_DIR: 'c', HQ_GUILD_AGENT: 'design', ELECTRON_RUN_AS_NODE: '1' });
     expect(env).toEqual({ PATH: 'p', HQ_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' });
   });
 
-  it('길드원 안에서는 거절', async () => {
+  it('에이전트 안에서는 거절', async () => {
     process.env[GUILD_AGENT_ENV] = 'verify';
-    await expect(appCommand([])).rejects.toThrow(/길드원\(verify 역할\) 안에서는 앱을 열 수 없습니다/);
+    await expect(appCommand([])).rejects.toThrow(/에이전트\(verify 역할\) 안에서는 앱을 열 수 없습니다/);
   });
 });

@@ -1,4 +1,4 @@
-// hq usage: 길드원(에이전트 CLI)의 구독 사용량. 모델을 부르지 않는 조회만 쓴다.
+// hq usage: 에이전트 CLI의 구독 사용량. 모델을 부르지 않는 조회만 쓴다.
 import { parseArgs } from 'node:util';
 import type { SubscriptionUsage } from '@hq/core';
 import { cliAdapters } from '../context.js';
@@ -6,7 +6,7 @@ import { padDisplay } from './doctor.js';
 
 export const USAGE_HELP = `사용법: hq usage [--json]
 
-세 길드원의 구독 사용량(5시간·주간 등 쓴 비율과 다시 채워지는 시각)을 보여 줍니다.
+세 에이전트의 구독 사용량(5시간·주간 등 쓴 비율과 다시 채워지는 시각)을 보여 줍니다.
 모델을 부르지 않는 조회만 쓰므로 토큰을 쓰지 않습니다.
   Claude: claude -p /usage   Codex: codex app-server   Antigravity: agy usage
 

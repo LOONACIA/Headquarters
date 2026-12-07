@@ -39,7 +39,7 @@ const COMMANDS: Command[] = [
   { name: 'list', summary: '최근 실행 목록', run: listCommand },
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
   { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
-  { name: 'usage', summary: '세 길드원의 구독 사용량(5시간·주간 비율과 리셋 시각)을 본다. 토큰을 쓰지 않음', run: usageCommand },
+  { name: 'usage', summary: '세 에이전트의 구독 사용량(5시간·주간 비율과 리셋 시각)을 본다. 토큰을 쓰지 않음', run: usageCommand },
   { name: 'skill', summary: 'Claude Code 스킬 "hq"를 설치·제거한다 (다른 세션이 HQ에 의뢰를 넘기는 법. hq skill install)', run: skillCommand },
   { name: 'prune', summary: '끝난 실행에 남은 worktree를 정리한다 (기본은 미리 보기, --yes로 제거)', run: pruneCommand },
 ];
@@ -64,7 +64,7 @@ function help(): string {
   ].join('\n');
 }
 
-/** HQ 길드원(HQ가 띄운 에이전트) 안에서 쓸 수 있는 명령: 읽기만. 의뢰를 붙이거나 진행·결재·취소하는 명령은 막는다 */
+/** HQ가 띄운 에이전트 안에서 쓸 수 있는 명령: 읽기만. 의뢰를 붙이거나 진행·결재·취소하는 명령은 막는다 */
 const GUILD_ALLOWED = new Set(['status', 'list', 'log', 'usage', 'wait', 'doctor']);
 
 async function main(argv: string[]): Promise<number> {
@@ -92,7 +92,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const role = process.env[GUILD_AGENT_ENV];
   if (role && !GUILD_ALLOWED.has(command)) {
-    throw new CliError(`HQ 길드원(${role} 역할) 안에서는 hq ${command}를 쓸 수 없습니다. 읽기 명령만 됩니다: ${[...GUILD_ALLOWED].join(', ')}`);
+    throw new CliError(`HQ가 띄운 에이전트(${role} 역할) 안에서는 hq ${command}를 쓸 수 없습니다. 읽기 명령만 됩니다: ${[...GUILD_ALLOWED].join(', ')}`);
   }
   if (!known.run) {
     console.error(`아직 구현되지 않은 명령입니다: ${command} (${known.milestone ?? '?'})`);

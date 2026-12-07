@@ -1,4 +1,4 @@
-// 넘기기 점검: 실제 앱 백엔드 프로세스(가짜 길드원, 임시 앱 데이터) + 실제 hq CLI로
+// 넘기기 점검: 실제 앱 백엔드 프로세스(가짜 에이전트, 임시 앱 데이터) + 실제 hq CLI로
 // submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --after → 최종 결재 → 머지 → 준비 실패는 길드장 호출 → 앱을 닫으면 알림 (약 30초, 에이전트를 부르지 않음)
 // 사용: npm run check:handoff
 import { spawn, execFileSync } from 'node:child_process';
@@ -71,13 +71,13 @@ try {
   const project = await call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
   await sleep(300); // 살아 있다는 표시가 써지도록
 
-  // 길드원 안에서는 거절
+  // HQ가 띄운 에이전트 안에서는 거절
   const guild = await hq(['submit', '--json', '의뢰'], { HQ_GUILD_AGENT: 'implement' });
-  check('길드원 안에서 submit 거절', guild.code !== 0 && guild.err.includes('길드원(implement'), `코드 ${guild.code}`);
-  // 길드원 안에서는 읽기 명령만 (결재 없이 머지까지 가는 hq run 같은 명령도 막음)
+  check('에이전트 안에서 submit 거절', guild.code !== 0 && guild.err.includes('에이전트(implement'), `코드 ${guild.code}`);
+  // 에이전트 안에서는 읽기 명령만 (결재 없이 머지까지 가는 hq run 같은 명령도 막음)
   const guildRun = await hq(['run', '--auto-approve-design', '--auto-final', 'merge', '의뢰'], { HQ_GUILD_AGENT: 'implement' });
   const guildList = await hq(['list'], { HQ_GUILD_AGENT: 'implement' });
-  check('길드원 안에서는 읽기 명령만 (run 거절, list 됨)', guildRun.code !== 0 && guildRun.err.includes('읽기 명령만') && guildList.code === 0, `run ${guildRun.code} · list ${guildList.code}`);
+  check('에이전트 안에서는 읽기 명령만 (run 거절, list 됨)', guildRun.code !== 0 && guildRun.err.includes('읽기 명령만') && guildList.code === 0, `run ${guildRun.code} · list ${guildList.code}`);
 
   writeFileSync(path.join(root, 'goal.txt'), '안내 파일을 하나 만들어 줘.\n끝 기준: 파일이 있음');
   const t0 = Date.now();

@@ -48,7 +48,7 @@ export interface ServiceOptions {
   fakeAgents?: boolean;
   /** 동시에 진행하는 실행 수를 이 값으로 정한다 (테스트용). 없으면 앱 설정(기본: 제한 없음) */
   concurrency?: number | null;
-  /** Codex 어댑터와 함께 쓰는 샌드박스 고르기 (가짜 길드원 모드면 없음) */
+  /** Codex 어댑터와 함께 쓰는 샌드박스 고르기 (가짜 에이전트 모드면 없음) */
   codexSandbox?: WindowsSandboxSelector;
   push: (p: Push) => void;
   /** 사용량 읽기 간격 (테스트용) */
@@ -87,7 +87,7 @@ export class HqService {
     this.engine.onTryOut((state) => o.push({ type: 'tryout', state }));
     void this.engine.recoverTryOuts();
     this.usage = new UsageTracker({ adapters: o.adapters, onChange: (usage) => o.push({ type: 'usage', usage }), ...o.usage });
-    // 길드원이 일한 단계가 끝나면 그 길드원의 사용량을 다시 읽는다 (stage.ended에는 길드원이 없어 시작 때 기억해 둔다)
+    // 에이전트가 일한 단계가 끝나면 그 에이전트의 사용량을 다시 읽는다 (stage.ended에는 에이전트가 없어 시작 때 기억해 둔다)
     const stageAgents = new Map<string, string>();
     this.engine.onEvent((event) => {
       o.push({ type: 'event', event });

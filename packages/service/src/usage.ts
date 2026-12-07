@@ -1,12 +1,12 @@
-// 길드원 구독 사용량: 읽어 두고 화면에 알린다. 보여 주기만 하고 진행을 막지는 않는다 (사용자 결정).
-// 읽는 때: 화면이 처음 물을 때, 길드원이 단계를 끝낸 뒤, 15분마다, 길드원 상태 창의 "다시 확인".
+// 에이전트 구독 사용량: 읽어 두고 화면에 알린다. 보여 주기만 하고 진행을 막지는 않는다 (사용자 결정).
+// 읽는 때: 화면이 처음 물을 때, 에이전트가 단계를 끝낸 뒤, 15분마다, 에이전트 상태 창의 "다시 확인".
 import type { AgentAdapter, SubscriptionUsage } from '@hq/core';
 
 export interface UsageTrackerOptions {
   adapters: Readonly<Record<string, AgentAdapter>>;
   onChange: (usage: SubscriptionUsage[]) => void;
   now?: () => number;
-  /** 같은 길드원을 이보다 자주 묻지 않는다 (다시 확인 버튼은 예외) */
+  /** 같은 에이전트를 이보다 자주 묻지 않는다 (다시 확인 버튼은 예외) */
   minIntervalMs?: number;
   /** 화면이 물을 때 이보다 오래된 값이면 다시 읽는다 */
   staleMs?: number;
@@ -28,14 +28,14 @@ export class UsageTracker {
     this.#o = { now: Date.now, minIntervalMs: 60_000, staleMs: 10 * 60_000, afterStageMs: 5_000, periodMs: 15 * 60_000, ...o };
   }
 
-  /** 사용량을 읽을 수 있는 길드원 */
+  /** 사용량을 읽을 수 있는 에이전트 */
   agents(): string[] {
     return Object.entries(this.#o.adapters)
       .filter(([, a]) => typeof a.readUsage === 'function')
       .map(([id]) => id);
   }
 
-  /** 읽어 둔 값 (길드원 순서) */
+  /** 읽어 둔 값 (에이전트 순서) */
   list(): SubscriptionUsage[] {
     return this.agents().flatMap((id) => this.#cache.get(id) ?? []);
   }
@@ -51,7 +51,7 @@ export class UsageTracker {
     return this.list();
   }
 
-  /** 다시 읽는다. force가 아니면 최근에 물은 길드원은 건너뛴다 */
+  /** 다시 읽는다. force가 아니면 최근에 물은 에이전트는 건너뛴다 */
   async refresh(o: { agents?: readonly string[]; force?: boolean } = {}): Promise<SubscriptionUsage[]> {
     const targets = (o.agents ?? this.agents()).filter((id) => this.agents().includes(id));
     const before = JSON.stringify(this.list());
@@ -61,7 +61,7 @@ export class UsageTracker {
     return after;
   }
 
-  /** 길드원이 단계를 끝냈다: 잠시 뒤 그 길드원만 다시 읽는다 */
+  /** 에이전트가 단계를 끝냈다: 잠시 뒤 그 에이전트만 다시 읽는다 */
   afterStage(agent: string): void {
     if (!this.agents().includes(agent)) return;
     clearTimeout(this.#timers.get(agent));

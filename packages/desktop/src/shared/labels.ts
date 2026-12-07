@@ -171,12 +171,12 @@ export const ESCALATION_KIND_TEXT: Record<string, string> = {
   merge: '완료 처리(머지·PR)를 하지 못함',
 };
 
-/** 길드장 호출을 쉬운 말로: 무슨 일인지, 무엇을 권하는지, 길드원 상태를 볼 만한지 */
+/** 길드장 호출을 쉬운 말로: 무슨 일인지, 무엇을 권하는지, 에이전트 상태를 볼 만한지 */
 export interface EscalationAdvice {
   explain: string;
   /** 권하는 행동 (고를 수 있는 것 가운데). 없으면 null */
   recommend: EscalationAction | null;
-  /** 길드원 프로그램(설치·로그인) 문제일 수 있음 */
+  /** 에이전트 프로그램(설치·로그인) 문제일 수 있음 */
   checkAgents: boolean;
   /** 거래처 설정(개발 서버 명령·주소 등)을 고쳐야 풀릴 수 있음 */
   checkProject?: boolean;
@@ -184,9 +184,9 @@ export interface EscalationAdvice {
 
 /** 단계 오류의 원인 (어댑터의 결과 코드) */
 const OUTCOME_ADVICE: Record<string, { explain: string; checkAgents?: boolean }> = {
-  agent_error: { explain: '길드원 프로그램이 오류로 끝났습니다. 로그인이 풀렸거나 네트워크·사용 한도 문제일 수 있습니다. 길드원 상태를 확인한 뒤 같은 단계를 다시 해 보세요.', checkAgents: true },
-  spawn_error: { explain: '길드원 프로그램을 실행하지 못했습니다. 설치가 지워졌거나 경로가 바뀌었을 수 있습니다. 길드원 상태를 확인하세요.', checkAgents: true },
-  no_output: { explain: '길드원이 정해진 형식의 결과를 내지 않았습니다. 같은 단계를 다시 하면 대개 풀립니다.' },
+  agent_error: { explain: '에이전트 프로그램이 오류로 끝났습니다. 로그인이 풀렸거나 네트워크·사용 한도 문제일 수 있습니다. 에이전트 상태를 확인한 뒤 같은 단계를 다시 해 보세요.', checkAgents: true },
+  spawn_error: { explain: '에이전트 프로그램을 실행하지 못했습니다. 설치가 지워졌거나 경로가 바뀌었을 수 있습니다. 에이전트 상태를 확인하세요.', checkAgents: true },
+  no_output: { explain: '에이전트가 정해진 형식의 결과를 내지 않았습니다. 같은 단계를 다시 하면 대개 풀립니다.' },
   timeout: { explain: '정해진 시간 안에 끝내지 못했습니다. 다시 해도 같으면 의뢰를 더 작게 나눠 붙이세요.' },
   sandbox_mismatch: { explain: 'Codex 샌드박스가 정한 대로 적용되지 않아 결과를 쓰지 않았습니다. 길드 설정의 Codex 샌드박스를 확인한 뒤 다시 해 보세요.' },
 };
@@ -195,12 +195,12 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
   const pick = (...want: EscalationAction[]) => want.find((a) => options.includes(a)) ?? null;
   const r = reason ?? '';
   if (kind === 'stage_error') {
-    // 준비(작업 사본 만들기) 실패: 길드원 문제가 아니라 저장소·거래처 쪽 문제다
+    // 준비(작업 사본 만들기) 실패: 에이전트 문제가 아니라 저장소·거래처 쪽 문제다
     if (/^준비 단계가 /.test(r)) {
       return {
         // 거래처 설정 단추는 두지 않는다: 앱의 거래처 설정은 기본 브랜치를 바꾸지 못하고, 다음 의뢰부터 적용된다
         explain:
-          '의뢰를 시작할 작업 사본을 만들지 못했습니다. 길드원이 아니라 저장소 쪽 문제입니다. 등록할 때 정한 기본 브랜치가 없어졌거나 이름이 바뀌었을 수 있고, 저장소 폴더가 옮겨졌거나 작업 사본 폴더를 만들 수 없는 경우도 있습니다. 아래 자세한 사유를 보고 원인을 치운 뒤(예: 브랜치를 되살리거나 hq project edit로 기본 브랜치를 고침) 같은 단계를 다시 하세요.',
+          '의뢰를 시작할 작업 사본을 만들지 못했습니다. 에이전트가 아니라 저장소 쪽 문제입니다. 등록할 때 정한 기본 브랜치가 없어졌거나 이름이 바뀌었을 수 있고, 저장소 폴더가 옮겨졌거나 작업 사본 폴더를 만들 수 없는 경우도 있습니다. 아래 자세한 사유를 보고 원인을 치운 뒤(예: 브랜치를 되살리거나 hq project edit로 기본 브랜치를 고침) 같은 단계를 다시 하세요.',
         recommend: pick('retry_stage'),
         checkAgents: false,
       };

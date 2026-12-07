@@ -1,4 +1,4 @@
-// 숨긴 앱으로 화면 보기: 창을 띄우지 않고(HQ_HIDDEN=1) 가짜 길드원으로 데스크톱 앱을 열어 스크린샷과 화면 오류를 남긴다.
+// 숨긴 앱으로 화면 보기: 창을 띄우지 않고(HQ_HIDDEN=1) 가짜 에이전트로 데스크톱 앱을 열어 스크린샷과 화면 오류를 남긴다.
 // 화면을 고친 뒤 확인하거나 화면 버그를 재현할 때 쓴다 (스킬 글: .agents/skills/hidden-app/SKILL.md). 빌드는 npm run look이 먼저 한다.
 // usage: node scripts/look.mjs [--out <폴더>] [--steps <모듈.mjs>] [--real [--source <앱 데이터 폴더>]] [--size 1100x700] [--delay <ms>] [--keep]
 //   --steps   화면을 조작하는 모듈: export default async function (ctx) { ... }. 없으면 첫 화면 한 장
@@ -186,7 +186,7 @@ function cloneShared(repo, dst, defaultBranch) {
  *   그래서 원본 객체를 빌려 쓰는 복제(git clone --shared, 원격 없음)로 바꾼다. 변경 탭은 커밋을 그대로 읽는다
  * - 작업 사본 경로: 임시 폴더 아래로 바꾼다 (원본 작업 사본은 건드리지 않는다)
  * - 프로세스 기록: 지운다. 사본 앱은 써 보기 pid 파일(runs/<id>/try-out/pid.json)을 "남은 써 보기"로 보고 열자마자 끝내고,
- *   lease를 넘겨받은 의뢰의 길드원 pid(attempts.pid)를 "남은 길드원"으로 보고 끝낸다. 그대로 두면 길드장 앱이 돌리는 진짜 프로세스가 죽는다
+ *   lease를 넘겨받은 의뢰의 에이전트 pid(attempts.pid)를 "남은 에이전트"로 보고 끝낸다. 그대로 두면 길드장 앱이 돌리는 진짜 프로세스가 죽는다
  */
 function copyRealHome(source) {
   const db = path.join(source, 'hq.db');
@@ -219,7 +219,7 @@ function copyRealHome(source) {
     const open = runs.filter((r) => !isTerminal(r.status));
     console.log(`사본: 거래처 ${projects.length}곳(저장소는 복제), 의뢰 ${runs.length}건, 끝나지 않은 의뢰 ${open.length}건`);
     for (const r of open) console.log(`  ${r.id} ${r.status}: ${r.goal.split('\n')[0].slice(0, 60)}`);
-    if (open.length) console.log('  끝나지 않은 의뢰는 사본의 앱이 가짜 길드원으로 이어 가려 한다. 작업 사본이 없어 실패하거나 상태가 바뀔 수 있다 (원본에는 닿지 않음).');
+    if (open.length) console.log('  끝나지 않은 의뢰는 사본의 앱이 가짜 에이전트로 이어 가려 한다. 작업 사본이 없어 실패하거나 상태가 바뀔 수 있다 (원본에는 닿지 않음).');
   } finally {
     copy.close();
   }
