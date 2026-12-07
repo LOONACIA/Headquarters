@@ -1722,15 +1722,22 @@ pre.error {
   border-bottom: 2px dotted var(--line);
 }
 .shot img {
+  display: block;
   max-width: 100%;
-  max-height: 180px;
   margin-top: 6px;
   cursor: zoom-in;
   border: 2px solid var(--edge);
+  /* 작게 볼 때 정한 높이보다 길면 위쪽만 (화면 맨 위가 가장 먼저 보는 곳) */
+  object-fit: cover;
+  object-position: top left;
 }
 .shot.zoom img {
-  max-height: none;
   cursor: zoom-out;
+}
+.shot-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
 }
 .notes {
   font-size: 12.5px;
