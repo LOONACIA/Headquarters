@@ -1,7 +1,7 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, statusTone, stepOfRound } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepOfRound } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
@@ -530,7 +530,11 @@ function resultsList(results: VerifyResult[], onlyProblems = false): HTMLElement
         { class: `verdict-${r.verdict}` },
         h('div', { class: 'result-head' }, h('span', { class: 'mono crit-id' }, r.id), h('span', { class: `vbadge ${r.verdict}` }, VERDICT_TEXT[r.verdict] ?? r.verdict), DEFECT_TEXT[r.defect] ? h('span', { class: 'defect' }, DEFECT_TEXT[r.defect]) : null),
         h('div', { class: 'reason-text' }, r.reason),
-        r.evidence.length ? h('div', { class: 'evidence' }, r.evidence.slice(0, 6).map((e) => h('span', { class: 'mono' }, e))) : null,
+        // 의뢰 폴더의 긴 절대 경로는 줄이고, 전체는 마우스를 올리면
+        r.evidence.length ? h('div', { class: 'evidence' }, r.evidence.slice(0, 6).map((e) => {
+          const short = shortRunPaths(e);
+          return h('span', { class: 'mono', ...(short ? { title: e } : {}) }, short ?? e);
+        })) : null,
       ),
     ),
   );

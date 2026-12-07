@@ -54,6 +54,18 @@ export const resultText = (v: string | null | undefined): string => (v ? (RESULT
 
 export const GATE_TEXT: Record<GateKind, string> = { design: '설계 결재', final: '최종 결재', escalation: '길드장 호출' };
 
+/** 앱 데이터의 의뢰 폴더 절대 경로 (…\runs\20261206-bb4e\) */
+const RUN_DIR_PATH = /[A-Za-z]:[\\/][^\s"'<>|]*?[\\/]runs[\\/]\d{8}-[0-9a-z]+[\\/]/g;
+
+/**
+ * 감정서 증거 등에서 의뢰 폴더의 절대 경로를 "…\" 로 줄인다 (그 아래 e2e\round-4\AC-5.png 같은 부분만 남김).
+ * 바뀌지 않으면 null
+ */
+export function shortRunPaths(text: string): string | null {
+  const out = text.replace(RUN_DIR_PATH, (m) => `…${m.at(-1)}`);
+  return out === text ? null : out;
+}
+
 /**
  * 나눈 의뢰에서 구현·시험·감정 회차가 몇째 단계의 것인지 (1부터). 단계 k는 앞 단계가 합격한 회차 다음부터 그 단계가 합격한 회차까지.
  * 아직 합격하지 않은 단계는 그 뒤 회차를 모두 맡는다. 모든 단계가 합격한 뒤의 회차(최종 결재에서 고쳐 오게 함)는 null

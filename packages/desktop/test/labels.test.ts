@@ -1,6 +1,6 @@
 // 기록 한 줄: 엔진의 영어 값(결과, 결재, 개발 서버 상태)을 한국어로 보여 준다
 import { describe as group, expect, it } from 'vitest';
-import { describe, describeStored, josa, particle, stepOfRound, waitedText } from '../src/shared/labels.js';
+import { describe, describeStored, josa, particle, shortRunPaths, stepOfRound, waitedText } from '../src/shared/labels.js';
 import type { HqEvent } from '@hq/core';
 
 group('기록 문구', () => {
@@ -46,6 +46,17 @@ group('결재 기다린 시간', () => {
     expect(waitedText(60 * min)).toBe('1시간째');
     expect(waitedText(7 * 60 * min + 30 * min)).toBe('7시간째');
     expect(waitedText(49 * 60 * min)).toBe('2일째');
+  });
+});
+
+group('증거의 의뢰 폴더 경로 줄이기', () => {
+  it('역슬래시·슬래시 모두, 문장 속에서도', () => {
+    expect(shortRunPaths('C:\\Users\\me\\AppData\\Roaming\\Headquarters\\runs\\20261206-bb4e\\e2e\\round-4\\AC-5.png')).toBe('…\\e2e\\round-4\\AC-5.png');
+    expect(shortRunPaths('스크린샷 C:/Users/me/AppData/Roaming/Headquarters/runs/20261206-3e83/e2e/round-1/AC-2.png 확인')).toBe('스크린샷 …/e2e/round-1/AC-2.png 확인');
+  });
+  it('의뢰 폴더가 아니면 그대로 (null)', () => {
+    expect(shortRunPaths('src/runs/20261206-bb4e/a.ts')).toBeNull();
+    expect(shortRunPaths('npm test 통과')).toBeNull();
   });
 });
 
