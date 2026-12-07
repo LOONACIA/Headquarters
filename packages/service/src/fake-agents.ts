@@ -7,6 +7,7 @@
 //   [불합격] 미라의 첫 감정에서 AC-2가 구현 결함으로 불합격 → 도른이 같은 세션으로 다시 구현 → 2회차 감정 합격
 //   [복귀]  미라의 첫 감정에서 AC-2가 명세 결함 → 엘린이 다시 설계(AC-2가 바뀜) → 설계 결재 → 다시 구현 → 합격
 //   [단계]  엘린이 의뢰를 2단계로 나눔(단계 1: AC-1, 단계 2: AC-2) → 단계마다 구현·감정 → 최종 결재
+//   [메모]  미라의 첫 감정은 모두 합격이지만 기준 밖에서 본 것을 메모(notes)로 남김 → 최종 결재의 감정사 메모
 // 머지할 때 기본 브랜치와 충돌하면 도른은 충돌 표시를 풀어 두 쪽을 모두 남긴다.
 // 구독 사용량은 정해 둔 값을 돌려준다.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -113,7 +114,8 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
         : { id, verdict: 'pass' as const, defect: 'none' as const, reason: '파일을 확인했습니다', evidence: ['hq-fake.md'] },
     );
     const message = fail === 'implementation' ? '검증 결과: AC-2 불합격, 다시 만들어 주세요.' : fail === 'spec' ? '검증 결과: AC-2는 명세가 모호해요. 설계로 돌려보냅니다.' : '검증 결과: 모두 합격입니다.';
-    return { out: { results, notes: '' }, message };
+    const notes = n === 1 && prompt.includes('[메모]') ? "폭 360px에서 '요일' 이름표가 첫 줄 끝에 남고 선택 상자는 다음 줄로 떨어집니다. 가로 넘침은 없고 모든 완료 기준을 만족합니다." : '';
+    return { out: { results, notes }, message };
   };
 
   // 거래처 설정 고급 칸에서 역할을 바꿔도 돌도록, 길드원마다 맡은 역할대로 답한다

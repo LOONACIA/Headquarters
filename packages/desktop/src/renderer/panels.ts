@@ -366,6 +366,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     implNotesBox(info, agentName(d.run.config.roles.implement)),
     tryOutBox(d, ctx),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)', h('span', { class: 'hint' }, ' · 파일별로는 가운데 변경 탭')), h('pre', { class: 'stat' }, info.stat)),
+    verifierNotesBox(info, feedback, syncButtons),
     h('label', { class: 'field' }, h('span', null, '고칠 점 (선택)'), feedback),
     h('div', { class: 'buttons gate-actions' }, merge, pr, rework, cancel),
   );
@@ -515,6 +516,37 @@ function implNotesBox(info: FinalInfo, implementer: string): HTMLElement | null 
           h('ul', null, n.unfinished.map((c) => h('li', null, h('b', { class: 'mono' }, c.id), ` (${status[c.status]}) ${c.note}`))),
         ]
       : null,
+  );
+}
+
+/** 감정사가 기준과 별개로 적은 메모. 기준 밖이라 합격에는 영향이 없으니, 고칠 일이면 길드장이 고칠 점 칸에 옮겨 다듬어 보낸다.
+ * 나눈 의뢰는 단계마다 마지막 감정서의 메모 */
+function verifierNotesBox(info: FinalInfo, feedback: HTMLTextAreaElement, changed: () => void): HTMLElement | null {
+  const sources = info.steps ? info.steps.map((s) => ({ step: s.step as number | null, report: s.report })) : [{ step: null, report: info.report }];
+  const notes = sources.map((s) => ({ step: s.step, text: ((s.report ?? {}) as ReportLike).notes?.trim() ?? '' })).filter((n) => n.text);
+  if (!notes.length) return null;
+  return h(
+    'div',
+    { class: 'verify-notes' },
+    h('b', null, icon('report'), ' 감정사 메모'),
+    h('p', { class: 'hint' }, '기준과 별개로 감정사가 눈여겨본 것입니다. 합격에는 들어가지 않았습니다. 고칠 일이면 고칠 점으로 옮겨 다듬어 보내세요.'),
+    notes.map((n) => {
+      const move = h('button', { class: 'btn small' }, icon('quill'), '고칠 점에 옮기기') as HTMLButtonElement;
+      move.onclick = () => {
+        // 이미 옮긴 메모는 다시 붙이지 않는다 (두 번 눌러도 한 번)
+        if (!feedback.value.includes(n.text)) {
+          const text = `감정사 메모${n.step === null ? '' : ` (단계 ${n.step})`}:\n${n.text}`;
+          feedback.value = feedback.value.trim() ? `${feedback.value.trimEnd()}\n\n${text}` : text;
+        }
+        feedback.rows = Math.max(feedback.rows, 6);
+        changed();
+        feedback.focus();
+        feedback.setSelectionRange(feedback.value.length, feedback.value.length);
+        feedback.scrollTop = feedback.scrollHeight;
+        feedback.scrollIntoView({ block: 'nearest' });
+      };
+      return h('div', { class: 'verify-note' }, n.step === null ? null : h('span', { class: 'hint' }, `단계 ${n.step}`), h('p', null, n.text), move);
+    }),
   );
 }
 
@@ -728,7 +760,8 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
         )
       : null,
     r.e2e?.prior?.length ? priorE2eBox(r.e2e.prior, runId, o.compact) : null,
-    r.notes ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
+    // 결재 패널에서는 메모를 고칠 점 칸 위에 따로 보인다 (verifierNotesBox)
+    r.notes && !o.compact ? h('p', { class: 'notes' }, h('b', null, '메모 '), r.notes) : null,
   );
 }
 

@@ -1396,6 +1396,8 @@ dialog {
   box-shadow: inset 2px 0 0 var(--wood);
   min-height: 0;
   overflow-y: auto;
+  /* 결재 패널 아래에 붙은 단추 줄(두 줄이면 약 100px) 뒤로 포커스한 칸이 가려지지 않게 */
+  scroll-padding-bottom: 110px;
 }
 .detail {
   padding: 14px 16px 30px;
@@ -1665,6 +1667,29 @@ dialog {
 .warn-box ul {
   margin: 4px 0;
   padding-left: 18px;
+}
+/* 감정사 메모: 기준 밖에서 본 것. 고칠 점으로 옮길 수 있다 (감정사 색) */
+.verify-notes {
+  background: rgba(150, 120, 210, 0.1);
+  border: 2px solid rgba(150, 120, 210, 0.55);
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+.verify-notes > b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--px);
+  font-size: 12px;
+}
+.verify-note {
+  margin: 6px 0 4px;
+}
+.verify-note p {
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
 }
 /* 기본 브랜치를 합쳐 다시 거친 것: 경고가 아니라 알림 */
 .info-box {
