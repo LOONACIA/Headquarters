@@ -1,0 +1,347 @@
+/* 버튼과 입력, 설정 창의 칸(체크 칸, 접힌 고급 칸, 등록 요약, 정해진 검사 줄), 배지 */
+/* ---------- 버튼과 입력 ---------- */
+/* hidden 속성이 display를 정한 스타일(.btn 등)에 지지 않게 */
+[hidden] {
+  display: none !important;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--panel-3);
+  color: var(--text);
+  border: 2px solid var(--edge);
+  border-radius: 0;
+  clip-path: var(--notch);
+  padding: 6px 11px 7px;
+  font-family: var(--px);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.35);
+}
+.btn:hover:not(:disabled) {
+  background: #56455a;
+}
+.btn:active:not(:disabled) {
+  padding: 8px 11px 5px;
+  box-shadow: inset 0 3px 0 rgba(0, 0, 0, 0.35);
+}
+.btn:focus-visible {
+  outline: none;
+  border-color: var(--gold);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn.primary {
+  background: #d39a34;
+  color: #2b1a16;
+  box-shadow:
+    inset 0 2px 0 #f6d27a,
+    inset 0 -3px 0 #8a5a16;
+}
+.btn.primary:hover:not(:disabled) {
+  background: #e0a940;
+}
+.btn.primary:active:not(:disabled) {
+  box-shadow: inset 0 3px 0 #8a5a16;
+}
+.btn.danger {
+  background: #6b2c32;
+  color: #ffd9d9;
+  box-shadow:
+    inset 0 2px 0 #9a4049,
+    inset 0 -3px 0 #3e1418;
+}
+.btn.danger:hover:not(:disabled) {
+  background: #7d343b;
+}
+.btn.small {
+  padding: 3px 8px 4px;
+}
+.btn.small:active:not(:disabled) {
+  padding: 5px 8px 2px;
+}
+.btn.ghost {
+  background: transparent;
+  box-shadow: none;
+  border-color: var(--line);
+}
+.btn.busy::after {
+  content: '…';
+}
+.input {
+  width: 100%;
+  background: #18121a;
+  color: var(--text);
+  border: 2px solid var(--edge);
+  border-radius: 0;
+  clip-path: var(--notch);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45);
+  padding: 6px 8px;
+  font: inherit;
+}
+.input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+.input.small {
+  padding: 3px 6px;
+  font-size: 12.5px;
+}
+textarea.input {
+  resize: vertical;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+}
+.field > span {
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--gold);
+}
+.field.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.field.inline .input {
+  width: auto;
+}
+/* 길드 설정의 체크 칸 줄 (사용 한도 넘기기) */
+.field.inline.check-field {
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.field.inline.check-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 거래처 설정의 접힌 고급 칸 */
+.advanced {
+  margin: 12px 0 4px;
+  padding: 6px 10px 8px;
+  border: 2px solid rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.15);
+}
+.advanced > summary {
+  cursor: pointer;
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--gold);
+}
+.advanced .adv-title {
+  margin: 12px 0 0;
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--muted);
+}
+.advanced .adv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 0 14px;
+}
+.advanced .adv-grid .field {
+  margin: 6px 0;
+}
+.advanced .adv-grid .field.inline > span {
+  min-width: 7.5em;
+}
+.advanced .adv-grid .field.inline .input {
+  width: 64px;
+}
+.advanced > small.hint {
+  display: block;
+}
+.hint.warn {
+  color: var(--warn);
+}
+.field > small.hint {
+  line-height: 1.4;
+}
+/* 거래처 등록: 일하는 방식 요약 (칸은 "직접 고치기"를 펼쳐야 보임) */
+.work {
+  margin: 12px 0 4px;
+  padding: 8px 12px 10px;
+  border: 2px solid rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.15);
+}
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.work-title {
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--gold);
+}
+.work-source {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.work-summary {
+  display: grid;
+  grid-template-columns: 6.5em 1fr;
+  gap: 6px 10px;
+  margin: 10px 0 4px;
+}
+.work-summary dt {
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 2px;
+}
+.work-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-summary code {
+  background: rgba(0, 0, 0, 0.3);
+  padding: 1px 5px;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+}
+.work-summary .why {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.work-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.work-checks li + li {
+  margin-top: 4px;
+}
+.work-checks b {
+  font-weight: normal;
+  color: var(--gold);
+}
+.work-status:empty {
+  display: none;
+}
+.work-notes:empty {
+  display: none;
+}
+.work-notes {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.work-notes p,
+.work-notes ul {
+  margin: 4px 0;
+}
+.work-notes ul {
+  padding-left: 18px;
+}
+.work-edit,
+.work-more {
+  margin-top: 8px;
+}
+.work-edit > summary,
+.work-more > summary {
+  cursor: pointer;
+  font-family: var(--px);
+  font-size: 12px;
+  color: var(--gold);
+}
+.work-more {
+  margin: 12px 0 4px;
+}
+/* 정해진 검사: 한 줄에 이름·명령·빼기 */
+.check-head,
+.check-row {
+  display: grid;
+  grid-template-columns: 8.5em 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+.check-head {
+  color: var(--muted);
+  font-size: 12px;
+}
+.check-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 6px;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+/* ---------- 배지 ---------- */
+.badge {
+  display: inline-block;
+  padding: 2px 7px 3px;
+  font-family: var(--px);
+  font-size: 12px;
+  line-height: 14px;
+  background: #3a3444;
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+  white-space: nowrap;
+}
+.tone-active {
+  --tone: var(--active);
+}
+.tone-gate {
+  --tone: var(--gold);
+}
+.tone-done {
+  --tone: var(--good);
+}
+.tone-stopped {
+  --tone: var(--bad);
+}
+.tone-rest {
+  --tone: var(--rest);
+}
+.badge[class*='tone-'] {
+  background: var(--tone);
+  color: #1c1218;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3);
+}
+.chip {
+  display: inline-block;
+  padding: 1px 6px 2px;
+  font-family: var(--px);
+  font-size: 12px;
+  line-height: 14px;
+  background: #3a3444;
+  color: var(--muted);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+  white-space: nowrap;
+}
+.chip.live {
+  color: var(--active);
+}
+.chip.solo {
+  color: #d9b8ff;
+}
+.chip.step {
+  color: #9fd8ff;
+}
+.chip.warn {
+  color: var(--warn);
+}

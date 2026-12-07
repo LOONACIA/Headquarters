@@ -1,0 +1,291 @@
+/* 왼쪽: 제목 표시줄과 의뢰 게시판(카드, 찾기, 키보드 포커스) */
+/* 게시판 카드: 결재를 기다린 시간 (10분부터) */
+.chip.wait-age {
+  color: var(--warn);
+}
+.chip.wait-age:empty {
+  display: none;
+}
+.chip.ok {
+  color: var(--good);
+}
+.chip.bad {
+  color: var(--bad);
+}
+.chip.decided {
+  color: var(--good);
+}
+
+/* ---------- 왼쪽: 의뢰 게시판 (나무 벽과 코르크 판) ---------- */
+.side {
+  display: flex;
+  flex-direction: column;
+  background: repeating-linear-gradient(90deg, #4a3020 0 28px, #3b2418 28px 30px, #563826 30px 32px);
+  border-right: 4px solid var(--edge);
+  box-shadow: inset -4px 0 0 #2b1a12;
+  min-height: 0;
+}
+/* ---------------------------------------------------------------- 제목 표시줄
+   창 틀의 제목 띠 대신 그린다. 오른쪽 최소화·최대화·닫기는 운영체제 단추(main.ts TITLE_BAR_OVERLAY)라서
+   바탕색(#3b2418)과 높이(34px)를 거기와 맞춘다. 아래 4px 테두리는 단추 밑으로도 이어진다. */
+.titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 38px;
+  padding: 0 calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 140px)) + 10px) 0 10px;
+  background: #3b2418;
+  border-bottom: 4px solid var(--edge);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.mac .titlebar {
+  padding-left: 80px;
+  padding-right: 10px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.brand .crest {
+  display: flex;
+}
+.brand b {
+  font-family: var(--px);
+  font-size: 14px;
+  color: var(--gold);
+  text-shadow: 2px 2px 0 var(--edge);
+}
+.brand small {
+  padding-left: 8px;
+  border-left: 2px solid #5b3a24;
+  font-family: var(--px);
+  font-size: 12px;
+  color: #c9b391;
+}
+.inactive .brand {
+  opacity: 0.55;
+}
+.title-waiting {
+  margin-left: auto;
+}
+.title-chip {
+  -webkit-app-region: no-drag;
+}
+/* 제목 띠를 덮는 창은 끌기 영역을 쓰지 않는다 */
+dialog {
+  -webkit-app-region: no-drag;
+}
+.side-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px 10px 6px;
+}
+.side-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px;
+}
+/* 거래처 이름이 잘리지 않게 고르는 칸은 한 줄을 다 쓰고, 버튼 둘은 아래 줄을 나눠 쓴다 */
+.side-filter select {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.side-filter .btn {
+  flex: 1;
+  justify-content: center;
+}
+/* 좁은 창에서 왼쪽 칸이 줄어도 단추 글씨가 두 줄로 꺾이지 않게 */
+.side-tools .btn,
+.side-filter .btn {
+  white-space: nowrap;
+}
+@media (max-width: 1400px) {
+  .side-tools .btn,
+  .side-filter .btn {
+    padding-inline: 7px;
+  }
+}
+.side-title {
+  margin: 10px 10px 0;
+  padding: 4px 10px 5px;
+  width: max-content;
+  font-family: var(--px);
+  font-size: 12px;
+  color: #fbeccb;
+  background: var(--wood);
+  border: 2px solid var(--edge);
+  border-bottom: none;
+  clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% 100%, 0 100%);
+}
+.run-list {
+  flex: 1;
+  overflow-y: auto;
+  margin: 0 10px 10px;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background-color: #9a7046;
+  background-image:
+    radial-gradient(#7d5636 1px, transparent 1.5px),
+    radial-gradient(#b48a5c 1px, transparent 1.5px);
+  background-size:
+    10px 10px,
+    14px 14px;
+  background-position:
+    0 0,
+    5px 7px;
+  border: 4px solid var(--wood);
+  outline: 2px solid var(--edge);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--edge);
+}
+.run-finished > summary {
+  cursor: pointer;
+  width: max-content;
+  margin: 4px 0 0;
+  padding: 2px 8px 3px;
+  font-family: var(--px);
+  font-size: 12px;
+  color: #fbeccb;
+  background: var(--wood-d);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+}
+.run-finished[open] > summary {
+  margin-bottom: 8px;
+}
+/* 게시판 찾기 */
+.side-search {
+  padding: 2px 10px 0;
+}
+.side-search .run-search {
+  width: 100%;
+}
+.search-note {
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 8px;
+  padding: 2px 8px 3px;
+  font-family: var(--px);
+  font-size: 12px;
+  color: #fbeccb;
+  background: var(--wood-d);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+}
+.run-finished .run-card + .run-card {
+  margin-top: 8px;
+}
+.run-card {
+  background: var(--parch);
+  color: var(--ink);
+  border: 2px solid #6b4a2f;
+  clip-path: var(--notch);
+  padding: 9px 10px 8px;
+  cursor: pointer;
+  box-shadow:
+    inset 0 -3px 0 var(--parch-d),
+    inset 4px 0 0 var(--tone, #999);
+  position: relative;
+}
+.run-card::before {
+  /* 압정 */
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  background: #d6455b;
+  box-shadow: 0 2px 0 #8a2a36;
+}
+.run-card:hover {
+  background: #f8ecd2;
+}
+/* 키보드로 옮겨 온 카드 (모서리를 깎은 그림이라 바깥 테두리 대신 금색 테두리) */
+.run-card:focus-visible {
+  outline: none;
+  border-color: var(--gold);
+  background: #f8ecd2;
+}
+.run-card.selected {
+  border-color: var(--edge);
+  box-shadow:
+    inset 0 0 0 2px var(--gold),
+    inset 0 -4px 0 var(--parch-d),
+    inset 6px 0 0 var(--tone, #999);
+}
+.run-card.needs-gate {
+  animation: card-pulse 1.2s steps(2, jump-none) infinite;
+}
+@keyframes card-pulse {
+  50% {
+    background: #fbe7a8;
+  }
+}
+/* 고른 카드도 키보드 포커스가 보이게 (.selected의 어두운 테두리를 이긴다). 결재 대기 카드는 배경이 깜빡여 테두리로만 보인다 */
+.run-card.selected:focus-visible,
+.run-card.needs-gate:focus-visible {
+  border-color: var(--gold);
+}
+.run-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.run-goal {
+  font-family: var(--px);
+  font-size: 12px;
+  margin: 6px 0 5px;
+  line-height: 1.45;
+}
+.run-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #6d5b4e;
+}
+.gate-dot {
+  display: inline-flex;
+  animation: ring-step 0.8s steps(2, jump-none) infinite;
+}
+@keyframes ring-step {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+.spinner {
+  width: 12px;
+  height: 12px;
+  background:
+    linear-gradient(#6fb3d2 0 0) 0 0 / 4px 4px no-repeat,
+    linear-gradient(#6fb3d2 0 0) 8px 8px / 4px 4px no-repeat,
+    linear-gradient(#2f5b6e 0 0) 8px 0 / 4px 4px no-repeat,
+    linear-gradient(#2f5b6e 0 0) 0 8px / 4px 4px no-repeat;
+  animation: spin 0.8s steps(4) infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.side-foot {
+  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  background: var(--wood-d);
+  border-top: 2px solid var(--edge);
+}
+

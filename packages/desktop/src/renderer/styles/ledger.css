@@ -1,0 +1,109 @@
+/* 장부, 아래쪽 단추 줄, 구독 사용량 */
+/* ---------- 장부 ---------- */
+.dialog.wide {
+  width: 920px;
+}
+.ledger-summary p {
+  margin: 3px 0;
+  font-size: 13px;
+}
+.ledger-table {
+  max-height: 52vh;
+  overflow: auto;
+  margin: 10px 0 4px;
+}
+.ledger-row {
+  cursor: pointer;
+}
+/* 값은 한 줄로 (의뢰 완료, 7분 24초가 두 줄로 꺾이면 줄이 두 배로 높아진다). 의뢰·거래처 칸만 줄여 맞춘다 */
+.ledger-row td {
+  white-space: nowrap;
+}
+.ledger-row:hover td {
+  background: rgba(255, 255, 255, 0.05);
+}
+.ledger-row.tone-stopped td {
+  color: var(--muted);
+}
+.ledger-row.first-try td:first-child {
+  box-shadow: inset 3px 0 0 var(--good);
+}
+.ledger-goal {
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ledger-project {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+/* 길드원 상태·길드 설정 버튼은 한 줄로, 자리가 모자라면 표시(가짜 길드원 모드)가 다음 줄로 */
+.side-foot > * {
+  white-space: nowrap;
+}
+
+/* 구독 사용량 (길드원 카드, 길드원 상태 창) */
+.usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.usage-label {
+  color: var(--muted);
+  cursor: help;
+}
+.usage-win {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.usage-bar {
+  display: inline-block;
+  width: 36px;
+  height: 6px;
+  background: #3a2e40;
+  border: 1px solid var(--edge);
+}
+.usage-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--good);
+}
+.usage-win.warn {
+  color: var(--warn);
+}
+.usage-win.warn .usage-bar > i {
+  background: var(--warn);
+}
+.usage-win.danger {
+  color: var(--bad);
+}
+.usage-win.danger .usage-bar > i {
+  background: var(--bad);
+}
+.usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.usage-head h4 {
+  margin: 0;
+  color: var(--gold);
+}
+.usage-table td {
+  vertical-align: top;
+}
+.usage-table td > .usage-win {
+  display: flex;
+}
+

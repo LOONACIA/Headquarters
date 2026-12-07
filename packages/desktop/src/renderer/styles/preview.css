@@ -1,0 +1,22 @@
+/* 본부 화면 미리보기 (hq-preview.html, 개발용) */
+/* ---------- 본부 화면 미리보기 (hq-preview.html, 개발용) ---------- */
+body.hq-preview {
+  margin: 0;
+  padding: 10px;
+  background: var(--bg, #2a2036);
+}
+.hq-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.hq-preview-bar .on {
+  outline: 2px solid var(--gold);
+}
+.hq-preview-box {
+  width: min(100%, 1000px);
+}
+.hq-preview-box .hq-view {
+  max-height: none;
+}

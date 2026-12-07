@@ -1,0 +1,165 @@
+/* 길드 본부 기본 스킨: 도트(픽셀 아트), 따뜻한 판타지 (나무, 촛불, 양피지). 화면 크기 1100px 이상
+   글꼴: 제목·버튼·이름표는 갈무리11 Bold(도트, OFL), 긴 본문·기록·코드는 읽기 쉬운 시스템 글꼴 */
+@font-face {
+  font-family: 'Galmuri11';
+  src: url('../fonts/Galmuri11-Bold.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: block;
+}
+:root {
+  --bg: #1c1622;
+  --panel: #2a2130;
+  --panel-2: #3a2d3e;
+  --panel-3: #47384b;
+  --line: #4a3a52;
+  --edge: #130d12;
+  --text: #f3e6cf;
+  --muted: #b9a98f;
+  --gold: #e9c46a;
+  --gold-d: #a8741d;
+  --good: #5cb85c;
+  --bad: #e05d5d;
+  --warn: #e9a23b;
+  --rest: #7fa7c9;
+  --active: #6fb3d2;
+  --parch: #f2e4c4;
+  --parch-d: #c9b08a;
+  --ink: #3b2a33;
+  --wood: #5b3a24;
+  --wood-d: #3b2418;
+  --wood-l: #8a5a36;
+  --px: 'Galmuri11', 'Malgun Gothic', sans-serif;
+  /* 모서리 한 화소(2px)를 깎은 도트 상자 */
+  --notch: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+  --notch4: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
+  font-family: 'Malgun Gothic', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  /* 한국어는 낱말 중간에서 줄을 바꾸지 않는다 (긴 경로·주소는 넘칠 때만 끊는다) */
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+#app {
+  display: grid;
+  /* 기본 창(1480px)에서는 290px · 440px. 좁은 창(최소 1100px)에서는 양옆이 줄어 가운데 본부 화면이 너무 작아지지 않게 */
+  --right-w: clamp(372px, 29.8vw, 440px);
+  grid-template-columns: clamp(264px, 19.6vw, 290px) minmax(0, 1fr) var(--right-w);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+}
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--px);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+h2 {
+  font-size: 24px;
+}
+h3 {
+  font-size: 16px;
+}
+h4 {
+  font-size: 12px;
+}
+.mono {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+}
+.hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.hint.bad {
+  color: var(--bad);
+}
+/* 새 의뢰 창: 의뢰 여러 건 미리보기 */
+.many-goals .hint {
+  margin: 4px 0;
+}
+.goal-list {
+  margin: 4px 0 0;
+  padding-left: 22px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 13px;
+}
+.goal-list li {
+  margin: 2px 0;
+}
+.empty {
+  color: var(--muted);
+  padding: 18px 8px;
+  text-align: center;
+}
+.run-list .empty {
+  /* 코르크 판에 붙은 쪽지 */
+  margin: 8px 4px;
+  padding: 12px 10px;
+  color: var(--ink);
+  background: var(--parch);
+  border: 2px solid #6b4a2f;
+  clip-path: var(--notch);
+  box-shadow: inset 0 -3px 0 var(--parch-d);
+  font-family: var(--px);
+  font-size: 12px;
+  line-height: 1.5;
+}
+a {
+  color: var(--gold);
+}
+/* 글 사이에 넣는 작은 글자 단추 (예: 되살린 새 의뢰 내용 "비우기") */
+.linkish {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--gold);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.linkish:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+/* 도트 아이콘 */
+.pxi {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: -5px;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+h3 .pxi,
+h4 .pxi {
+  margin-right: 6px;
+}
+
+/* 도트 스크롤바 */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: #18121a;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--wood-l);
+  border: 2px solid var(--edge);
+  box-shadow: inset 2px 2px 0 #a8784a;
+}
+::-webkit-scrollbar-corner {
+  background: #18121a;
+}
+

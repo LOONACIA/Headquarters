@@ -108,7 +108,7 @@ function startBackend(): Backend {
 /**
  * 제목 표시줄: 창 틀의 제목 띠는 숨기고 화면이 길드 본부의 제목 띠를 그린다.
  * 최소화·최대화·닫기는 운영체제 단추를 그대로 쓴다 (Windows 11 스냅 레이아웃, 닫기 단추의 빨간색 등).
- * 색과 높이는 style.css의 .titlebar와 맞춘다.
+ * 색과 높이는 renderer/styles/board.css의 .titlebar와 맞춘다.
  */
 const TITLE_BAR_OVERLAY = { color: '#3b2418', symbolColor: '#e8d6b4', height: 34 };
 

@@ -216,7 +216,7 @@
 | 본부 길드원 생김새(재질 색, 옷, 머리) | `voxel/chars.ts`의 `LOOK` |
 | 맵, 가구, 일터 자리와 길 | `voxel/world.ts` (`furnish`, `SPOTS`, `AREAS`, `ZONES`) |
 | 걷기 빠르기, 바라보는 방향 | `voxel/stage.ts` |
-| 겹층(이름표, 종, 도장, 깃발) 위치 | `voxel/world.ts`의 `MARKS`, 모양은 `style.css` |
+| 겹층(이름표, 종, 도장, 깃발) 위치 | `voxel/world.ts`의 `MARKS`, 모양은 `styles/scene.css` |
 | 길드원 카드의 2D 생김새 | `pixel/sprites.ts`의 `DEFS` |
 | 이름표 색 | `CHARACTER_COLOR` |
 | 겹층의 움직이는 소품(종, 깃발, 등) | `pixel/props.ts` |

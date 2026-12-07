@@ -1,0 +1,179 @@
+/* 대화 상자와 알림, 길드원 카드, 결재 패널 깜빡임 */
+/* 대화 상자와 알림 */
+.dialog {
+  border: 4px solid var(--edge);
+  clip-path: var(--notch4);
+  background: var(--panel);
+  color: var(--text);
+  padding: 0;
+  width: 600px;
+  max-width: 92vw;
+  max-height: 90vh;
+  /* 아래에 붙은 단추 줄(약 60px) 뒤로 Tab으로 옮겨 간 칸이 가려지지 않게 */
+  scroll-padding-bottom: 80px;
+  box-shadow:
+    inset 0 0 0 2px var(--wood-l),
+    inset 0 0 0 4px var(--wood-d);
+}
+/* 긴 대화창(거래처 설정 등)을 내리는 동안에도 저장·닫기가 보이게 단추 줄을 아래에 붙인다 */
+.dialog-inner > .buttons {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  /* 대화창 아래 여백(16px)까지 단추 줄이 차지해야 내리는 중에도 아래 끝에 붙는다 */
+  margin: 12px -14px -16px;
+  padding: 10px 14px 14px;
+  background: var(--panel);
+  border-top: 2px solid var(--edge);
+}
+.dialog::backdrop {
+  background: rgba(10, 8, 14, 0.65);
+}
+.dialog-inner {
+  padding: 0 18px 16px;
+}
+.dialog-inner h3 {
+  margin: 0 -18px 12px;
+  padding: 12px 18px 10px;
+  color: var(--gold);
+  background: var(--wood);
+  border-bottom: 2px solid var(--edge);
+  box-shadow:
+    inset 0 2px 0 var(--wood-l),
+    inset 0 -3px 0 var(--wood-d);
+  text-shadow: 2px 2px 0 var(--edge);
+}
+.pick-row,
+.suggest-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 8px 0;
+}
+.path {
+  word-break: break-all;
+  color: var(--muted);
+}
+.toasts {
+  position: fixed;
+  /* 오른쪽 의뢰 상세 바깥, 가운데 기록 위에: 아래에 붙은 결재 버튼을 가리지 않게 */
+  right: calc(var(--right-w) + 16px);
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 100;
+  max-width: 420px;
+}
+.toast {
+  background: var(--panel-2);
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+  box-shadow:
+    inset 6px 0 0 var(--active),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+  padding: 9px 12px 10px 16px;
+  cursor: pointer;
+  animation: toast-in 0.2s steps(3);
+  font-size: 13px;
+}
+.toast-action {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+.toast.warn {
+  box-shadow:
+    inset 6px 0 0 var(--warn),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+.toast.error {
+  box-shadow:
+    inset 6px 0 0 var(--bad),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+@keyframes toast-in {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 길드원 카드 (오른쪽) */
+.crew-title {
+  margin: 18px 0 8px;
+  color: var(--gold);
+}
+.crew-card,
+.welcome-card {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 8px;
+  padding: 6px 10px 8px 8px;
+  margin: 6px 0;
+  background: #231b28;
+  border: 2px solid var(--edge);
+  clip-path: var(--notch);
+  box-shadow:
+    inset 4px 0 0 var(--agent-color, #888),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+.crew-card.flash {
+  animation: flash 0.9s steps(3);
+}
+/* 본부 화면에서 길드장·결재 종을 누르면 결재 패널을 깜빡여 알린다 */
+.gate.flash {
+  animation: gate-flash 0.9s steps(3);
+}
+@keyframes gate-flash {
+  from {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+  }
+}
+@keyframes flash {
+  from {
+    background: color-mix(in srgb, var(--agent-color) 45%, #231b28);
+  }
+}
+.crew-avatar {
+  height: 70px;
+  overflow: hidden;
+}
+.crew-sprite {
+  display: block;
+  margin-top: -12px;
+}
+.crew-name b {
+  font-family: var(--px);
+  font-size: 16px;
+  color: var(--agent-color);
+  text-shadow: 2px 2px 0 var(--edge);
+}
+.crew-pose {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12.5px;
+  margin: 3px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crew-msg {
+  font-size: 12.5px;
+  background: #fffaf0;
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  padding: 4px 8px;
+  margin: 4px 0;
+  line-height: 1.4;
+}
+
