@@ -60,23 +60,49 @@ export function tomlString(s: string): string {
  * - 쓰기: 작업 폴더(:workspace)와 임시 폴더, 네트워크 켬. 작업 폴더의 .git·.headquarters 등은 읽기 전용
  *   (예전 -s workspace-write가 .git·.agents·.codex를 지키던 것과 같게 하고, 앱 파일 .headquarters를 더함.
  *    :workspace를 이어받은 프로필에는 이 보호가 따라오지 않아 직접 적는다)
+ *   쓰기 프로필에만 작업 폴더 밖의 쓸 경로(writable, 패키지 캐시)를 더한다
  * - 읽기 전용: 전부 읽기만
  * - 비밀 경로는 막는다 (deny). unelevated에는 넘기면 안 된다
  */
-export function profileDefinition(access: 'read-only' | 'workspace-write', denyRead: readonly string[]): string[] {
+export function profileDefinition(access: 'read-only' | 'workspace-write', denyRead: readonly string[], writable: readonly string[] = []): string[] {
   const p = `permissions.${CODEX_PROFILE}`;
   const write = access === 'workspace-write';
   const args = ['-c', `${p}.extends="${write ? ':workspace' : ':read-only'}"`];
   if (write) args.push('-c', `${p}.network.enabled=true`);
   const fs = denyRead.map((d) => `${tomlString(d)} = "deny"`);
-  if (write) fs.push(`":workspace_roots" = { ".git" = "read", ".headquarters" = "read", ".agents" = "read", ".codex" = "read" }`);
+  if (write) {
+    fs.push(...writable.map((w) => `${tomlString(w)} = "write"`));
+    fs.push(`":workspace_roots" = { ".git" = "read", ".headquarters" = "read", ".agents" = "read", ".codex" = "read" }`);
+  }
   if (fs.length) args.push('-c', `${p}.filesystem={ ${fs.join(', ')} }`);
   return args;
 }
 
 /** `codex exec`에 넘길 프로필 인자. resume는 이어받지 않으므로 매번 넘긴다 */
-export function profileArgs(access: 'read-only' | 'workspace-write', denyRead: readonly string[]): string[] {
-  return ['-c', `default_permissions="${CODEX_PROFILE}"`, ...profileDefinition(access, denyRead)];
+export function profileArgs(access: 'read-only' | 'workspace-write', denyRead: readonly string[], writable: readonly string[] = []): string[] {
+  return ['-c', `default_permissions="${CODEX_PROFILE}"`, ...profileDefinition(access, denyRead, writable)];
+}
+
+/**
+ * 구현 담당이 새 패키지를 받을 때 써야 하는 패키지 캐시 (도구가 설치되어 있는 것만).
+ * 열지 않으면 샌드박스 안에서 새 크레이트·NuGet 패키지를 받지 못해 빌드가 실패한다 (2026-12-07 실측).
+ * - cargo: CARGO_HOME(기본 ~/.cargo)의 registry·git만. bin(실행 파일), config.toml, credentials는 열지 않는다.
+ *   CARGO_HOME 바로 아래의 잠금 파일(.package-cache)은 열지 않아도 받기가 된다.
+ * - NuGet: NUGET_PACKAGES(기본 ~/.nuget/packages)
+ * 사용자의 캐시를 그대로 함께 쓴다(같은 패키지를 두 번 받지 않음). 앱의 정해진 검사가 이미 길드원이 쓴 코드를
+ * 샌드박스 밖에서 실행하므로, 캐시를 여는 것이 새로운 종류의 위험은 아니다.
+ * mxc·elevated·unelevated 모두 쓰기 항목을 받아들인다. elevated·unelevated는 그 폴더 권한에 샌드박스 계정을 더해 둔다.
+ */
+export function packageCachePaths(o: { env?: NodeJS.ProcessEnv; home?: string; exists?: (p: string) => boolean } = {}): string[] {
+  const env = o.env ?? process.env;
+  const home = o.home ?? os.homedir();
+  const exists = o.exists ?? existsSync;
+  const paths: string[] = [];
+  const cargoHome = env.CARGO_HOME || path.join(home, '.cargo');
+  if (exists(cargoHome)) paths.push(path.join(cargoHome, 'registry'), path.join(cargoHome, 'git'));
+  const nuget = env.NUGET_PACKAGES || path.join(home, '.nuget', 'packages');
+  if (exists(nuget)) paths.push(nuget);
+  return paths;
 }
 
 const PROBE_MARK = 'HQ_SANDBOX_OK';

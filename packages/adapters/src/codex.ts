@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter, AgentEvent, AgentRunHandle, AgentRunRequest, Launch, LimitInfo, ProcExit, ReadyStatus } from '@hq/core';
 import { commandActivity, unwrapShellCommand } from './activity.js';
-import { CODEX_PROFILE, profileArgs, sandboxInstructions, secretPaths, tomlString, WindowsSandboxSelector, type WindowsSandbox } from './codex-sandbox.js';
+import { CODEX_PROFILE, packageCachePaths, profileArgs, sandboxInstructions, secretPaths, tomlString, WindowsSandboxSelector, type WindowsSandbox } from './codex-sandbox.js';
 import { detectLimitText } from './limits.js';
 import { probeVersion } from './ready.js';
 import { readCodexUsage } from './usage.js';
@@ -48,6 +48,8 @@ export interface CodexArgsContext {
   windowsSandbox: WindowsSandbox | null;
   /** 샌드박스 안에서 읽지 못하게 막을 경로 */
   denyRead: readonly string[];
+  /** 구현(쓰기)일 때 작업 폴더 밖에서 쓸 수 있게 열 경로 (패키지 캐시) */
+  writable?: readonly string[];
   /** 샌드박스 때문에 달라지는 것 (developer_instructions) */
   instructions?: string;
 }
@@ -59,7 +61,7 @@ export function codexArgs(req: AgentRunRequest, ctx: CodexArgsContext): string[]
   else args.push('--json', '-C', req.cwd);
   // 권한은 프로필로 넘긴다 (codex-sandbox.ts). resume는 권한을 이어받지 않고 (S3),
   // 사용자 config.toml을 빼면 Windows 샌드박스 설정이 사라지므로 (S9-B) 둘 다 매번 명령줄로 넘긴다.
-  args.push(...profileArgs(access, ctx.denyRead));
+  args.push(...profileArgs(access, ctx.denyRead, ctx.writable));
   if (ctx.windowsSandbox) args.push('-c', `windows.sandbox="${ctx.windowsSandbox}"`);
   if (ctx.instructions) args.push('-c', `developer_instructions=${tomlString(ctx.instructions)}`);
   if (req.model) args.push('-m', req.model);
@@ -373,6 +375,8 @@ export interface CodexAdapterOptions {
   sandbox?: WindowsSandboxSelector;
   /** 막을 비밀 경로. 기본: secretPaths() */
   secretPaths?: () => string[];
+  /** 구현 때 쓰기를 열 패키지 캐시. 기본: packageCachePaths() */
+  packageCaches?: () => string[];
 }
 
 export function defaultCodexLaunch(): Launch {
@@ -390,6 +394,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
   const codexHome = options.codexHome ?? defaultCodexHome();
   const selector = options.sandbox ?? codexSandboxSelector({ launch, codexHome });
   const secrets = options.secretPaths ?? (() => secretPaths());
+  const caches = options.packageCaches ?? (() => packageCachePaths());
   const skillRoots = options.userSkillRoots ?? [path.join(os.homedir(), '.agents', 'skills'), path.join(codexHome, 'skills')];
   return {
     id: CODEX_ID,
@@ -413,6 +418,9 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
       // 쓸 수 있는 샌드박스가 없으면 샌드박스 없이 돌리지 않는다
       if (sandbox.windows && !sandbox.mode) throw new Error(sandbox.advice ?? 'Codex 샌드박스를 쓸 수 없습니다');
       const denyRead = sandbox.denyRead ? secrets() : [];
+      // 없는 폴더는 샌드박스가 권한을 걸지 못할 수 있어 먼저 만든다 (cargo의 registry·git은 처음 받을 때 생긴다)
+      const writable = req.access === 'workspace-write' ? caches() : [];
+      for (const w of writable) mkdirSync(w, { recursive: true });
       const instructions = sandboxInstructions(sandbox.mode);
       const files = runFiles(req, CODEX_ID, { last: req.outputSchema ? '.last.json' : '.last.txt' });
       const lastFile = files.last as string;
@@ -426,6 +434,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
         lastFile,
         windowsSandbox: sandbox.mode,
         denyRead,
+        writable,
         ...(instructions ? { instructions } : {}),
       });
       return runProcess({

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { describeSandbox, probeResult, profileArgs, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
+import { describeSandbox, packageCachePaths, probeResult, profileArgs, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 
 describe('Codex 권한 프로필', () => {
   it('쓰기: 작업 폴더와 네트워크, 작업 폴더의 .git·.headquarters 읽기 전용, 비밀 경로 막기', () => {
@@ -16,6 +16,32 @@ describe('Codex 권한 프로필', () => {
   it('읽기 전용: 네트워크 없이 :read-only, 막을 경로가 없으면 filesystem 설정도 없다', () => {
     expect(profileArgs('read-only', [])).toEqual(['-c', 'default_permissions="headquarters"', '-c', 'permissions.headquarters.extends=":read-only"']);
     expect(profileArgs('read-only', ['C:\\s']).at(-1)).toBe(`permissions.headquarters.filesystem={ 'C:\\s' = "deny" }`);
+  });
+
+  it('패키지 캐시 쓰기는 구현(쓰기) 프로필에만 들어간다', () => {
+    const cache = 'L:\\Packages\\Cargo\\registry';
+    expect(profileArgs('workspace-write', [], [cache]).at(-1)).toContain(`'${cache}' = "write"`);
+    expect(profileArgs('read-only', ['C:\\s'], [cache]).join(' ')).not.toContain('"write"');
+  });
+});
+
+describe('패키지 캐시', () => {
+  const home = 'C:\\Users\\u';
+  const all = () => true;
+
+  it('cargo는 CARGO_HOME의 registry·git만 연다 (CARGO_HOME 자체, bin, 설정, 인증은 열지 않음)', () => {
+    const paths = packageCachePaths({ env: { CARGO_HOME: 'L:\\Packages\\Cargo' }, home, exists: (p) => p === 'L:\\Packages\\Cargo' });
+    expect(paths).toEqual([path.join('L:\\Packages\\Cargo', 'registry'), path.join('L:\\Packages\\Cargo', 'git')]);
+  });
+
+  it('NuGet은 NUGET_PACKAGES, 없으면 기본 위치. 설치되지 않은 도구의 캐시는 열지 않는다', () => {
+    expect(packageCachePaths({ env: { NUGET_PACKAGES: 'L:\\Packages\\NuGet' }, home, exists: (p) => p.includes('NuGet') })).toEqual(['L:\\Packages\\NuGet']);
+    expect(packageCachePaths({ env: {}, home, exists: all })).toEqual([
+      path.join(home, '.cargo', 'registry'),
+      path.join(home, '.cargo', 'git'),
+      path.join(home, '.nuget', 'packages'),
+    ]);
+    expect(packageCachePaths({ env: {}, home, exists: () => false })).toEqual([]);
   });
 });
 
