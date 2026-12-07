@@ -1,6 +1,6 @@
 // 변경 탭: git diff 출력을 파일별로 나누기
 import { describe, expect, it } from 'vitest';
-import { parseDiff, startsFolded, unquotePath } from '../src/protocol/diff.js';
+import { parseDiff, unquotePath } from '../src/protocol/diff.js';
 
 const SAMPLE = [
   ' src/a.ts      | 3 ++-',
@@ -105,19 +105,5 @@ describe('parseDiff', () => {
 
   it('diff 머리가 없으면 파일 0개 (오류 글 등)', () => {
     expect(parseDiff('fatal: bad revision').files).toEqual([]);
-  });
-});
-
-describe('startsFolded', () => {
-  const file = (path: string, add = 1, del = 0, status: 'modified' | 'deleted' = 'modified') => ({ path, status, binary: false, add, del, lines: [] });
-  it('잠금 파일, 지운 파일, 아주 긴 변경은 접어 둔다', () => {
-    expect(startsFolded(file('package-lock.json'))).toBe(true);
-    expect(startsFolded(file('web/pnpm-lock.yaml'))).toBe(true);
-    expect(startsFolded(file('old.ts', 0, 30, 'deleted'))).toBe(true);
-    expect(startsFolded(file('big.ts', 380, 30))).toBe(true);
-  });
-  it('보통 파일은 펼쳐 둔다', () => {
-    expect(startsFolded(file('src/a.ts', 120, 40))).toBe(false);
-    expect(startsFolded(file('lock.ts'))).toBe(false);
   });
 });

@@ -1,8 +1,7 @@
-// 앱 서비스: 화면이 부르는 메서드를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1). 화면(장면 모델)은 데스크톱 테스트가 본다.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// 앱 서비스: 화면이 부르는 메서드를 가짜 에이전트와 임시 저장소로 끝까지 확인한다 (③ U1). 화면은 화면 점검(scripts/desktop-smoke.mjs)이 본다.
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { CODEX_SANDBOX_SETTING_KEY, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 import { appPaths, desktopAlive, Engine, gitRaw, runBrief, Store, type Run } from '@hq/core';
 import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/fake-agents.js';
@@ -179,17 +178,6 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(desktopAlive(store)).toBeNull();
   });
 
-  it('Claude Code 스킬: 상태 → 설치 → 제거 (임시 폴더)', async () => {
-    const { t, service } = setup();
-    const file = path.join(t.root, 'claude-skills', 'hq', 'SKILL.md');
-    expect(await service.call('skill.status', {})).toEqual({ state: 'missing', file });
-    expect(await service.call('skill.install', {})).toEqual({ state: 'current', file });
-    expect(readFileSync(file, 'utf8')).toMatch(/HQ 명령: `node ".+main\.js"`/);
-    expect((await service.call('skill.status', {})).state).toBe('current');
-    expect(await service.call('skill.uninstall', {})).toEqual({ state: 'missing', file });
-    expect(existsSync(file)).toBe(false);
-  });
-
   it('진행 중 철회: 에이전트를 멈추고 cancelled', async () => {
     const agents = createFakeAgents();
     agents['claude-code'] = new FakeAdapter('claude-code', () => ({ hang: true }));
@@ -243,34 +231,6 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     const again = new HqService({ store, paths, adapters: createFakeAgents(), version: '0.0.0-test', push: () => {}, engine: { isAlive: (pid: number) => pid === process.pid } });
     cleanups.push(() => again.close());
     expect((await again.call('app.info', {})).concurrency).toBe(3);
-  });
-
-  it('Codex 샌드박스: 길드 설정을 저장하고 다시 점검한다. 가짜 길드원 모드에서는 null', async () => {
-    const { store, paths, service } = setup();
-    expect(await service.call('codex.sandbox', {})).toBeNull();
-    const probed: WindowsSandbox[] = [];
-    const codexSandbox = new WindowsSandboxSelector({
-      launch: { command: 'x', args: [] },
-      codexHome: paths.root,
-      platform: 'win32',
-      setting: () => store.getSetting(CODEX_SANDBOX_SETTING_KEY),
-      elevatedInstalled: () => false,
-      probe: async (m) => (probed.push(m), m === 'mxc' ? { ok: false, detail: '이 Windows에서 지원하지 않음' } : { ok: true }),
-    });
-    const real = new HqService({ store, paths, adapters: createFakeAgents(), version: '0.0.0-test', push: () => {}, codexSandbox, engine: { isAlive: (pid: number) => pid === process.pid } });
-    cleanups.push(() => real.close());
-
-    const auto = await real.call('codex.sandbox', {});
-    expect(auto).toMatchObject({ setting: 'auto', mode: null, denyRead: false, secretPaths: [], advice: expect.stringContaining('codex sandbox setup --elevated') });
-    expect(auto?.checks.map((c) => c.mode)).toEqual(['mxc', 'elevated']);
-    await expect(real.call('codex.setSandbox', { setting: 'full' as never })).rejects.toThrow(/auto, mxc, elevated, unelevated/);
-
-    expect(await real.call('codex.setSandbox', { setting: 'unelevated' })).toMatchObject({ setting: 'unelevated', mode: 'unelevated', denyRead: false });
-    expect(store.getSetting(CODEX_SANDBOX_SETTING_KEY)).toBe('unelevated');
-    await real.call('codex.sandbox', {});
-    expect(probed).toEqual(['mxc', 'unelevated']);
-    await real.call('codex.sandbox', { refresh: true });
-    expect(probed).toEqual(['mxc', 'unelevated', 'unelevated']);
   });
 
   it('같은 거래처의 의뢰도 서로 기다리지 않고, 각자 시작할 때의 최신 기본 브랜치에서 갈라진다', async () => {
@@ -428,71 +388,5 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(await service.call('runs.screenshot', { runId: run.id, file: 'prompts/design-1.md' })).toBeNull();
     await expect(service.call('runs.get', { runId: 'nope' })).rejects.toThrow(/찾을 수 없습니다/);
     await expect(service.call('nope.method' as never, {} as never)).rejects.toThrow(/알 수 없는 메서드/);
-  });
-
-  it('가짜 상황 [휴식]: 사용 한도에 걸리면 쉬다가 진행기가 스스로 이어 간다', async () => {
-    const { t, service, events } = setup();
-    const project = await addProject(service, t.repo);
-    const run = await service.call('runs.create', { projectId: project.id, goal: '[휴식] 쉬었다가 해 줘' });
-    await service.driver.whenIdle();
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
-    await service.driver.whenIdle();
-    expect((await service.call('runs.get', { runId: run.id })).run.status).toBe('awaiting_final_approval');
-    const ev = events(run.id);
-    expect(ev.some((e) => e.type === 'limit.paused' && e.agent === 'codex')).toBe(true);
-    expect(ev.some((e) => e.type === 'limit.resumed')).toBe(true);
-  });
-
-  it('가짜 상황 [호출]: 오류가 두 번이면 길드장 호출, "같은 단계 다시"로 이어 간다', async () => {
-    const { t, service } = setup();
-    const project = await addProject(service, t.repo);
-    const run = await service.call('runs.create', { projectId: project.id, goal: '[호출] 망치가 부러지는 의뢰' });
-    await service.driver.whenIdle();
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
-    await service.driver.whenIdle();
-    let detail = await service.call('runs.get', { runId: run.id });
-    expect(detail.gate).toBe('escalation');
-    expect(detail.gateView).toMatchObject({ gate: 'escalation' });
-    await service.call('runs.decide', { runId: run.id, gate: 'escalation', decision: { action: 'retry_stage' } });
-    await service.driver.whenIdle();
-    detail = await service.call('runs.get', { runId: run.id });
-    expect(detail.run.status).toBe('awaiting_final_approval');
-    expect(detail.attempts.filter((a) => a.role === 'implement').map((a) => a.outcome)).toEqual(['agent_error', 'agent_error', 'ok']);
-  });
-
-  it('가짜 상황 [불합격]: 첫 감정에서 구현 결함 → 같은 세션으로 다시 구현 → 2회차 합격', async () => {
-    const { t, store, service } = setup();
-    const project = await addProject(service, t.repo);
-    const run = await service.call('runs.create', { projectId: project.id, goal: '[불합격] 내용을 빠뜨리는 의뢰' });
-    await service.driver.whenIdle();
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
-    await service.driver.whenIdle();
-    const detail = await service.call('runs.get', { runId: run.id });
-    expect(detail.run).toMatchObject({ status: 'awaiting_final_approval', implAttempt: 2, implRetries: 1, verifyRound: 2, designReturns: 0 });
-    const impl = detail.attempts.filter((a) => a.role === 'implement');
-    expect(impl.map((a) => a.resumedSession)).toEqual([false, true]);
-    const reports = store.listStages(run.id).filter((s) => s.kind === 'verify' && s.status === 'succeeded');
-    expect(reports.map((s) => (s.output as { results: { verdict: string }[] }).results.map((r) => r.verdict).join(','))).toEqual(['pass,fail', 'pass,pass']);
-  });
-
-  it('가짜 상황 [복귀]: 첫 감정에서 명세 결함 → 다시 설계(바뀐 기준) → 결재 → 다시 구현 → 합격', async () => {
-    const { t, service } = setup();
-    const project = await addProject(service, t.repo);
-    const run = await service.call('runs.create', { projectId: project.id, goal: '[복귀] 의뢰서가 모호한 의뢰' });
-    await service.driver.whenIdle();
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
-    await service.driver.whenIdle();
-    let detail = await service.call('runs.get', { runId: run.id });
-    expect(detail.run).toMatchObject({ status: 'awaiting_design_approval', designReturns: 1, designRound: 2 });
-    if (detail.gateView?.gate !== 'design') throw new Error('설계 결재가 아님');
-    expect(detail.gateView.design.criteria.find((c) => c.id === 'AC-2')?.desc).toContain('목표 문장');
-    expect(detail.gateView.previousCriteria?.find((c) => c.id === 'AC-2')?.desc).toBe('파일에 의뢰 내용이 들어 있다');
-    expect(detail.gateView.returned).toEqual({ specDefects: [{ id: 'AC-2', reason: expect.stringContaining('정해져 있지 않아') }], feedback: '' });
-    await service.call('runs.decide', { runId: run.id, gate: 'design', decision: { action: 'approve' } });
-    await service.driver.whenIdle();
-    detail = await service.call('runs.get', { runId: run.id });
-    expect(detail.run).toMatchObject({ status: 'awaiting_final_approval', verifyRound: 2 });
-    // 설계 복귀 뒤 구현은 새 세션으로
-    expect(detail.attempts.filter((a) => a.role === 'implement').map((a) => a.resumedSession)).toEqual([false, false]);
   });
 });

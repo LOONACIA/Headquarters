@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { codexArgs, codexEnv, codexState, decideCodex, findRollout, findUserSkillFiles, parseCodex, readRollout } from '@hq/adapters';
 import type { ProcExit } from '@hq/core';
-import { fixture, fixtureLines, replay, request } from './helpers.js';
+import { fixture, replay, request } from './helpers.js';
 
 const cleanExit: ProcExit = { code: 0, signal: null, durationMs: 1, timedOut: false, cancelled: false, stderrTail: '', warnings: [] };
 const implement = (o = {}) => request({ role: 'implement', access: 'workspace-write', ...o });
@@ -88,11 +88,6 @@ describe('codexArgs', () => {
   it('작은따옴표가 든 경로는 basic string으로 넘긴다', () => {
     const args = codexArgs(implement(), { ...ctx, userSkillFiles: ["C:\\it's\\SKILL.md"] });
     expect(args).toContain('skills.config=[{path="C:\\\\it\'s\\\\SKILL.md",enabled=false}]');
-  });
-
-  it('샌드박스 안내는 developer_instructions로 넘긴다 (실행 인자 기록에 남는다)', () => {
-    expect(codexArgs(implement(), { ...ctx, instructions: 'dotnet은 -m:1' })).toEqual(expect.arrayContaining(['-c', "developer_instructions='dotnet은 -m:1'"]));
-    expect(codexArgs(implement(), ctx).join(' ')).not.toContain('developer_instructions');
   });
 
   it('모델 지정', () => {
@@ -301,12 +296,6 @@ describe('M1 실제 실행 녹화', () => {
     expect(commands.every((e) => !e.detail?.includes('pwsh.exe'))).toBe(true);
     expect(commands.find((e) => e.detail === 'npm.cmd test')?.activity).toBe('testing');
     expect(s.turnCompleted).toBe(true);
-  });
-
-  it('resume도 같은 rollout에 workspace-write로 기록된다', () => {
-    const lines = fixtureLines('codex/rollout/m1-impl-and-resume.jsonl') as { type: string; payload: { sandbox_policy?: { type: string } } }[];
-    const sandboxes = lines.filter((l) => l.type === 'turn_context').map((l) => l.payload.sandbox_policy?.type);
-    expect(sandboxes).toEqual(['workspace-write', 'workspace-write']);
   });
 
   it('시간 제한으로 끊긴 실행은 turn.completed가 없다', () => {

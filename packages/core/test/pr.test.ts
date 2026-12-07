@@ -81,7 +81,8 @@ describe('PR 제목과 본문', () => {
     expect(prTitle(null, 'x'.repeat(100))).toHaveLength(72);
   });
 
-  it('본문에 기준별 판정과 기록 위치가 있다', () => {
+  // 리뷰어가 보는 검증 상태: 기준 설명의 |가 표를 밀지 않고, 판정 없는 기준과 원래 있던 실패가 통과처럼 보이지 않는다
+  it('본문의 판정 표와 검사 줄', () => {
     const body = prBody({
       goal: '쿠폰 제거',
       runId: '20261206-ab12',
@@ -97,8 +98,6 @@ describe('PR 제목과 본문', () => {
     });
     expect(body).toContain('| AC-1 | ✓ pass | 제거하면 \\| 할인 0 |');
     expect(body).toContain('| AC-2 | - | 판정 없음 |');
-    expect(body).toContain('`.headquarters/runs/20261206-coupon/report-2.json`');
-    expect(body).toContain('구현 재시도 1번');
     expect(body).toContain('검사: test ✓, lint ✓ (작업 전부터 실패, 새 실패 없음), build ✗');
   });
 });

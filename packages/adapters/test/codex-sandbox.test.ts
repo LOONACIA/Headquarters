@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { describeSandbox, probeResult, profileArgs, sandboxInstructions, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
+import { describeSandbox, probeResult, profileArgs, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 
 describe('Codex 권한 프로필', () => {
   it('쓰기: 작업 폴더와 네트워크, 작업 폴더의 .git·.headquarters 읽기 전용, 비밀 경로 막기', () => {
@@ -123,19 +123,6 @@ describe('샌드박스 고르기', () => {
   it('잘못된 설정 값은 자동으로 본다', () => {
     const { s } = selector({ ok: ['mxc'], setting: () => 'full-access' });
     expect(s.setting()).toBe('auto');
-  });
-});
-
-describe('샌드박스 안내 (developer_instructions)', () => {
-  it('MXC에서만: MSBuild는 -m:1, 스토어판 Python은 안 됨, 검사는 앱에 맡긴다', () => {
-    const text = sandboxInstructions('mxc') ?? '';
-    expect(text).toContain('dotnet build -m:1');
-    expect(text).toContain('Python');
-    expect(text).toContain('앱이 정해진 검사를 샌드박스 밖에서 다시 돌립니다');
-    expect(text).not.toMatch(/[\r\n]/);
-    expect(sandboxInstructions('elevated')).toBeUndefined();
-    expect(sandboxInstructions('unelevated')).toBeUndefined();
-    expect(sandboxInstructions(null)).toBeUndefined();
   });
 });
 

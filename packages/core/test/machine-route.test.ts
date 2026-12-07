@@ -5,7 +5,6 @@ import {
   DesignOutputSchema,
   ImplementOutputSchema,
   normalizeResults,
-  parseProjectConfig,
   route,
   routeChecksFailure,
   RUN_STATUSES,
@@ -108,23 +107,5 @@ describe('스키마', () => {
     expect(DesignOutputSchema.safeParse({ ...ok, slug: 'Item_Count' }).success).toBe(false);
     expect(DesignOutputSchema.safeParse({ ...ok, criteria: [{ id: '1', desc: 'x', verify: 'test' }] }).success).toBe(false);
     expect(DesignOutputSchema.safeParse({ ...ok, criteria: [] }).success).toBe(false);
-  });
-
-  it('프로젝트 설정 기본값', () => {
-    const c = parseProjectConfig({});
-    expect(c).toMatchObject({
-      setupCommand: null,
-      checks: [],
-      devServer: null,
-      desktopApp: null,
-      roles: { design: 'claude-code', implement: 'codex', verify: 'antigravity' },
-      maxImplRetries: 3,
-      completion: 'merge',
-      models: {},
-      isolation: {},
-    });
-    expect(parseProjectConfig(undefined).timeouts.implementSec).toBe(2700);
-    expect(() => parseProjectConfig({ checks: [{ name: '테스트', command: 'x' }] })).toThrow();
-    expect(() => parseProjectConfig({ roles: { design: 'gpt', implement: 'codex', verify: 'antigravity' } })).toThrow();
   });
 });

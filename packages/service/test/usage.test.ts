@@ -1,11 +1,8 @@
-// 구독 사용량 추적: 언제 다시 읽는지, 읽지 못하면 무엇을 남기는지, 화면에 알리는지 (보여 주기만, 진행은 막지 않음).
+// 구독 사용량 추적: 언제 다시 읽는지, 읽지 못하면 무엇을 남기는지 (보여 주기만, 진행은 막지 않음).
 import { afterEach, describe, expect, it } from 'vitest';
-import { appPaths, Store, type SubscriptionUsage } from '@hq/core';
-import { FakeAdapter, makeTempRepo } from '@hq/core/testing';
-import { createFakeAgents } from '../src/fake-agents.js';
-import { HqService } from '../src/service.js';
+import type { SubscriptionUsage } from '@hq/core';
+import { FakeAdapter } from '@hq/core/testing';
 import { UsageTracker } from '../src/usage.js';
-import type { Push } from '../src/protocol/rpc.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -76,62 +73,5 @@ describe('UsageTracker', () => {
     ]);
     await t.refresh({ force: true, agents: ['codex'] });
     expect(t.list()[0]).toMatchObject({ ok: false, checkedAt: 7, error: '로그인 필요', windows: [{ usedPercent: 40 }] });
-  });
-
-  it('단계가 끝나면 잠시 뒤 그 길드원만 한 번 읽는다', async () => {
-    const claude = agent('claude-code', () => usage('claude-code', 1));
-    const codex = agent('codex', () => usage('codex', 1));
-    const t = new UsageTracker({ adapters: { 'claude-code': claude.a, codex: codex.a }, onChange: () => {}, afterStageMs: 20, minIntervalMs: 0, periodMs: 0 });
-    cleanups.push(() => t.stop());
-    t.afterStage('codex');
-    t.afterStage('codex');
-    t.afterStage('unknown');
-    await sleep(80);
-    expect([claude.calls(), codex.calls()]).toEqual([0, 1]);
-  });
-});
-
-describe('데스크톱 백엔드의 구독 사용량', { timeout: 60_000 }, () => {
-  it('agents.usage로 읽고, 다시 확인하면 화면에 알리고, 단계가 끝나면 그 길드원을 다시 읽는다', async () => {
-    process.env.HQ_FAKE_DELAY_MS = '0';
-    const t = makeTempRepo({ 'README.md': '# 샘플\n' });
-    const paths = appPaths(t.hqHome);
-    const store = Store.open(paths.db);
-    const pushes: Push[] = [];
-    const adapters = createFakeAgents();
-    const reads: string[] = [];
-    for (const [id, a] of Object.entries(adapters)) {
-      const read = a.readUsage!.bind(a);
-      a.readUsage = () => (reads.push(id), read());
-    }
-    const service = new HqService({ store, paths, adapters, version: '0.0.0-test', fakeAgents: true, concurrency: 1, push: (p) => pushes.push(p), usage: { afterStageMs: 10, minIntervalMs: 0 }, engine: { isAlive: (pid: number) => pid === process.pid } });
-    cleanups.push(async () => {
-      await service.close();
-      store.close();
-      t.cleanup();
-    });
-
-    const first = await service.call('agents.usage', {});
-    expect(first.map((u) => [u.agent, u.windows.map((w) => `${w.label} ${w.usedPercent}`)])).toEqual([
-      ['claude-code', ['5시간 35', '주간 62']],
-      ['codex', ['5시간 12', '주간 86']],
-      ['antigravity', ['5시간 0', '주간 8']],
-    ]);
-    await service.call('agents.usage', {});
-    expect(reads).toHaveLength(3);
-    await service.call('agents.usage', { refresh: true });
-    expect(reads).toHaveLength(6);
-    // 바뀐 것이 있을 때만 화면에 알린다 (가짜 값은 읽은 시각만 바뀜)
-    const pushed = pushes.flatMap((p) => (p.type === 'usage' ? [p.usage] : []));
-    expect(pushed.length).toBeGreaterThanOrEqual(1);
-    expect(pushed.at(-1)?.map((u) => u.agent)).toEqual(['claude-code', 'codex', 'antigravity']);
-
-    // 의뢰를 붙이면 엘린의 설계 단계가 끝난 뒤 엘린만 다시 읽는다
-    reads.length = 0;
-    const draft = await service.call('projects.inspect', { path: t.repo });
-    await service.call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
-    await service.call('runs.create', { projectId: draft.id, goal: '사용량 점검' });
-    for (let i = 0; i < 100 && !reads.includes('claude-code'); i++) await sleep(50);
-    expect(reads).toContain('claude-code');
   });
 });

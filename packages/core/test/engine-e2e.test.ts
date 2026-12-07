@@ -11,7 +11,7 @@ import { DESIGN, harness, SAMPLE, summarize, type Harness } from './harness.js';
 
 const E2E_DESIGN: DesignOutput = {
   ...DESIGN,
-  criteria: [...DESIGN.criteria, { id: 'AC-3', desc: '쿠폰 제거 버튼을 누르면 총액이 할인 전 값으로 돌아온다', verify: 'e2e' }],
+  criteria: [...DESIGN.criteria, { id: 'AC-3', desc: '쿠폰 제거 버튼을 누르면 총액이 할인 전 값으로 돌아온다', verify: 'e2e', step: 1 }],
 };
 
 /** 개발 서버 흉내 (저장소에 커밋됨) */

@@ -60,13 +60,19 @@ render();
 
 const DESIGN: DesignOutput = {
   slug: 'remove-coupon',
+  branchPrefix: null,
   specMarkdown: '# 쿠폰 제거\n\n쿠폰 제거 버튼을 누르면 쿠폰이 빠지고 화면의 할인과 총액이 다시 계산되어 보인다.\n',
-  criteria: [{ id: 'AC-1', desc: '상품 A, B를 담고 10% 쿠폰을 적용한 뒤 쿠폰 제거를 누르면 총액이 15,000원으로 보인다', verify: 'e2e' }],
+  criteria: [{ id: 'AC-1', desc: '상품 A, B를 담고 10% 쿠폰을 적용한 뒤 쿠폰 제거를 누르면 총액이 15,000원으로 보인다', verify: 'e2e', step: 1 }],
+  steps: [],
+  splitReason: '',
   openQuestions: [],
+  commit: null,
 };
 
 const IMPLEMENTED: ImplementOutput = {
   summary: '쿠폰 제거 버튼 연결',
+  commitTitle: '',
+  commitBody: '',
   filesChanged: ['src/app.js'],
   testsAdded: [],
   commandsRun: [],

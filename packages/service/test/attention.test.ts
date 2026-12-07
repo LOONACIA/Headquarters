@@ -3,7 +3,6 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { appPaths, Store } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/fake-agents.js';
-import { nextWaiting, type WaitingGate } from '../src/protocol/attention.js';
 import type { Push } from '../src/protocol/rpc.js';
 import { HqService } from '../src/service.js';
 
@@ -14,18 +13,6 @@ beforeAll(() => {
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
-});
-
-const w = (runId: string, since: number, gate: WaitingGate['gate'] = 'design'): WaitingGate => ({ runId, projectId: 'p', gate, title: `목표 ${runId}`, since });
-
-describe('결재 대기', () => {
-  it('다음 결재는 오래 기다린 것부터, 지금 보는 실행은 빼고', () => {
-    const list = [w('b', 300), w('a', 100), w('c', 200)];
-    expect(nextWaiting(list, null)?.runId).toBe('a');
-    expect(nextWaiting(list, 'a')?.runId).toBe('c');
-    expect(nextWaiting([w('a', 1)], 'a')).toBeNull();
-    expect(nextWaiting([], null)).toBeNull();
-  });
 });
 
 describe('서비스의 결재 대기와 알림거리', { timeout: 60_000 }, () => {

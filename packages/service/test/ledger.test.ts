@@ -18,6 +18,7 @@ const row = (o: Partial<LedgerRow>): LedgerRow => ({
   implAttempts: 1,
   mainMerges: 0,
   verifyRounds: 1,
+  steps: 1,
   decisions: 2,
   escalations: 0,
   activeMs: 60_000,

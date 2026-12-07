@@ -32,9 +32,11 @@ export const DESIGN: DesignOutput = {
   branchPrefix: null,
   specMarkdown: '# 상품 개수\n\n## 목표\n\n장바구니의 전체 수량을 돌려주는 `itemCount`를 추가한다.\n',
   criteria: [
-    { id: 'AC-1', desc: 'itemCount(items)는 qty 합계를 돌려준다', verify: 'test' },
-    { id: 'AC-2', desc: '기존 total 동작은 바뀌지 않는다', verify: 'review' },
+    { id: 'AC-1', desc: 'itemCount(items)는 qty 합계를 돌려준다', verify: 'test', step: 1 },
+    { id: 'AC-2', desc: '기존 total 동작은 바뀌지 않는다', verify: 'review', step: 1 },
   ],
+  steps: [],
+  splitReason: '',
   openQuestions: [],
   commit: { title: 'feat(cart): 장바구니 상품 개수', recordPrefix: 'chore(hq):', language: 'ko', guide: '`type(scope): 메시지` 형식, 메시지는 한국어. 예: `feat(cart): itemCount 추가`' },
 };

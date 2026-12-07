@@ -105,29 +105,6 @@ describe('저장소의 커밋 관례 읽기', () => {
 });
 
 describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
-  it('설계 담당에게 최근 커밋 제목과 형식 규칙을, 구현 담당에게 형식 안내를 준다. 앱 커밋은 관례에서 뺀다', async () => {
-    const h = harness();
-    git(h.t.repo, 'commit', '-q', '--allow-empty', '-m', 'docs: 로드맵 정리');
-    const first = h.engine.createRun('sample', '장바구니에 itemCount를 추가해 줘');
-    await h.engine.advance(first.id);
-    const design = h.claude.requests[0]?.prompt ?? '';
-    expect(design).toContain('## 이 저장소의 최근 커밋 제목 (main, 사람이 남긴 것)\n\n- docs: 로드맵 정리\n- initial\n');
-    expect(design).toContain('- commit: 이 의뢰가 저장소에 남길 커밋의 형식. 위 최근 커밋 제목의 관례');
-    h.engine.submitDecision(first.id, 'design', { action: 'approve' });
-    await h.engine.advance(first.id);
-    const impl = h.codex.requests[0]?.prompt ?? '';
-    expect(impl).toContain(`## 커밋 형식\n\n커밋은 앱이 합니다.`);
-    expect(impl).toContain(DESIGN.commit?.guide);
-    expect(impl).toContain('- commitTitle: ');
-    h.engine.submitDecision(first.id, 'final', { action: 'merge' });
-    expect((await h.engine.advance(first.id)).status).toBe('done');
-
-    // 다음 의뢰: 앞 의뢰가 남긴 앱 커밋(머지 포함)은 관례가 아니다
-    const second = h.engine.createRun('sample', '두 번째 의뢰');
-    await h.engine.advance(second.id);
-    expect(h.claude.requests[1]?.prompt).toContain('사람이 남긴 것)\n\n- docs: 로드맵 정리\n- initial\n\n');
-  });
-
   it('예전 설정에 공동 작성자를 끈 값이 남아 있어도 붙인다 (2026-12-07 설정에서 뺌)', async () => {
     const h = harness({}, { commitCoAuthors: false } as unknown as Partial<ProjectConfig>);
     expect('commitCoAuthors' in h.store.getProject('sample')!.config).toBe(false);

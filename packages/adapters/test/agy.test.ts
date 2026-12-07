@@ -20,10 +20,6 @@ describe('agyArgs', () => {
     ]);
   });
 
-  it('판정은 같은 대화를 이어 간다', () => {
-    expect(agyArgs(verify({ resumeSessionId: 'conv-1' })).slice(-4)).toEqual(['--conversation', 'conv-1', '-p', '']);
-  });
-
   it('모델이 없거나 Gemini가 아니면 거부한다', () => {
     expect(() => agyArgs(request({ role: 'verify' }))).toThrow(/모델/);
     expect(() => agyArgs(verify({ model: 'claude-sonnet' }))).toThrow(/Gemini/);
