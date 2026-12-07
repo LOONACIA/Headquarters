@@ -41,7 +41,8 @@ const LONG_RUN = 12;
  */
 function code(text: string): HTMLElement {
   const parts = text.split(/(?<=[^\s/\\][/\\])(?=[^/\\])/);
-  const long = text.split(/[\s/\\-]+/).some((run) => run.length > LONG_RUN);
+  // 실제로 끊을 수 있는 자리(위 <wbr>, 공백, 하이픈)로 잰다. "//"·"\\"처럼 겹친 구분자 뒤는 <wbr>도 브라우저도 끊지 않는다 (https://…)
+  const long = parts.some((p) => p.split(/[\s-]+/).some((run) => run.length > LONG_RUN));
   return h('code', long ? { class: 'long' } : null, ...parts.flatMap((p, i) => (i ? [h('wbr'), p] : [p])));
 }
 
