@@ -443,6 +443,14 @@ lint=node -e "process.exit(0)"`);
       return { ratio: +(r.width / r.height).toFixed(2), natural: +(img.naturalWidth / img.naturalHeight).toFixed(2), inside: frame.right <= panel.right + 1 };
     });
     check('데스크톱 앱: 첫 화면 그림은 좁은 칸에서도 비율 그대로', Math.abs(fitShot.ratio - fitShot.natural) < 0.03 && fitShot.inside, JSON.stringify(fitShot));
+    // 키보드로도 크게·작게
+    const shotImg = page.locator('.gate-final .app-window img');
+    await shotImg.focus();
+    await page.keyboard.press('Enter');
+    const zoomed = await shotImg.evaluate((img) => img.closest('.shot').classList.contains('zoom'));
+    await page.keyboard.press(' ');
+    const unzoomed = await shotImg.evaluate((img) => !img.closest('.shot').classList.contains('zoom'));
+    check('스크린샷: 키보드(Enter·Space)로 크게·작게', zoomed && unzoomed, `${zoomed} ${unzoomed}`);
     await shot(page, 'app-window');
     await page.click('#edit-project');
     await page.waitForSelector('dialog >> text=거래처 설정');

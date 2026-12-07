@@ -548,7 +548,8 @@ function screenshot(runId: string, file: string): HTMLElement {
   void api.call('runs.screenshot', { runId, file }).then(
     (r) => {
       if (!r) return replace(box, h('span', { class: 'hint' }, '스크린샷이 없습니다'));
-      const img = h('img', { src: r.dataUrl, alt: file, title: '눌러서 크게 보기' }) as HTMLImageElement;
+      // 키보드로도 (Tab으로 옮겨 Enter·Space)
+      const img = h('img', { src: r.dataUrl, alt: file, title: '눌러서 크게 보기', tabindex: 0, role: 'button' }) as HTMLImageElement;
       const frame = h('div', { class: 'shot-frame' }, img);
       const note = h('span', { class: 'hint shot-note' });
       // 전체 페이지 스크린샷은 아주 길어서, 높이에 맞춰 줄이면 폭이 수십 px로 줄어 읽을 수 없다.
@@ -565,7 +566,13 @@ function screenshot(runId: string, file: string): HTMLElement {
       img.onload = fit;
       img.onclick = () => {
         box.classList.toggle('zoom');
+        img.title = box.classList.contains('zoom') ? '눌러서 줄이기' : '눌러서 크게 보기';
         fit();
+      };
+      img.onkeydown = (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        img.click();
       };
       replace(box, frame, note);
     },

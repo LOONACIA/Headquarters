@@ -1739,6 +1739,12 @@ pre.error {
 .shot.zoom .shot-frame {
   max-height: none;
 }
+.shot-frame:has(img:focus-visible) {
+  border-color: var(--gold);
+}
+.shot img:focus-visible {
+  outline: none;
+}
 .shot.zoom img {
   cursor: zoom-out;
 }
