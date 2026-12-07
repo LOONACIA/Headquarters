@@ -64,6 +64,12 @@ export async function projectCommand(argv: string[]): Promise<number> {
     console.log(PROJECT_HELP);
     return sub ? 0 : 2;
   }
+  // 하위 명령 뒤의 도움말 (hq project add --help). -- 뒤는 값이라 보지 않는다
+  const end = rest.indexOf('--');
+  if ((end < 0 ? rest : rest.slice(0, end)).some((a) => a === '-h' || a === '--help')) {
+    console.log(PROJECT_HELP);
+    return 0;
+  }
   const ctx = openContext();
   try {
     switch (sub) {

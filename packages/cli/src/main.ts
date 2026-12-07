@@ -98,7 +98,30 @@ async function main(argv: string[]): Promise<number> {
     console.error(`아직 구현되지 않은 명령입니다: ${command} (${known.milestone ?? '?'})`);
     return 2;
   }
-  return known.run(rest);
+  try {
+    return await known.run(rest);
+  } catch (e) {
+    const usage = parseArgsProblem(e);
+    if (usage) throw new CliError(`${usage}\n도움말: hq ${command} --help`);
+    throw e;
+  }
+}
+
+/** node:util parseArgs의 옵션 오류(영어, 스택과 함께 나옴)를 한 줄로. 옵션 오류가 아니면 null */
+function parseArgsProblem(e: unknown): string | null {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string' || !code.startsWith('ERR_PARSE_ARGS_')) return null;
+  const message = e instanceof Error ? e.message : '';
+  const quoted = /'([^']+)'/.exec(message)?.[1] ?? '';
+  const option = quoted.replace(/ <value>$/, '');
+  if (code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return `알 수 없는 옵션: ${option}`;
+  if (code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL') return `이 명령은 인자를 받지 않습니다: ${option}`;
+  if (code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') {
+    if (/argument missing/.test(message)) return `옵션 ${option}에 값을 주세요`;
+    if (/does not take an argument/.test(message)) return `값을 받지 않는 옵션입니다: ${option}`;
+    if (/ambiguous/.test(message)) return `옵션 ${option}의 값이 -로 시작합니다. 값이 맞으면 ${option}=<값>으로 주세요`;
+  }
+  return `옵션 오류: ${message.split('\n')[0]}`;
 }
 
 main(process.argv.slice(2)).then(
