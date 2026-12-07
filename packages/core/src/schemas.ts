@@ -190,8 +190,7 @@ export const ProjectConfigSchema = z.object({
   isolation: z.partialRecord(AgentIdSchema, IsolationSchema).default({}),
   /** 브랜치 이름 규칙. 거래처에서는 null이면 길드 설정을 따른다. 의뢰에는 만들 때의 규칙을 저장한다 (null이면 이 기능 전에 만든 의뢰) */
   branch: BranchNamingSchema.nullable().default(null),
-  /** 앱 커밋에 그 일을 한 에이전트(Claude·Codex)를 공동 작성자로 붙인다 (결정 47) */
-  commitCoAuthors: z.boolean().default(true),
+  // 앱 커밋의 공동 작성자는 늘 붙인다 (2026-12-07 길드장 결정으로 commitCoAuthors 설정을 뺌. 예전에 저장한 값은 읽을 때 버린다)
 });
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
 

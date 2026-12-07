@@ -16,6 +16,7 @@ import {
   recordTitle,
   requestName,
   type AgentRunRequest,
+  type ProjectConfig,
   type VerifyOutput,
 } from '@hq/core';
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS } from './harness.js';
@@ -127,19 +128,18 @@ describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
     expect(h.claude.requests[1]?.prompt).toContain('사람이 남긴 것)\n\n- docs: 로드맵 정리\n- initial\n\n');
   });
 
-  it('공동 작성자를 끄면 의뢰 번호만 남는다', async () => {
-    const h = harness({}, { commitCoAuthors: false });
+  it('예전 설정에 공동 작성자를 끈 값이 남아 있어도 붙인다 (2026-12-07 설정에서 뺌)', async () => {
+    const h = harness({}, { commitCoAuthors: false } as unknown as Partial<ProjectConfig>);
+    expect('commitCoAuthors' in h.store.getProject('sample')!.config).toBe(false);
     const run = h.engine.createRun('sample', '장바구니에 itemCount를 추가해 줘');
     await h.engine.advance(run.id);
     h.engine.submitDecision(run.id, 'design', { action: 'approve' });
     await h.engine.advance(run.id);
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     expect((await h.engine.advance(run.id)).status).toBe('done');
-    const trailers = git(h.t.repo, 'log', '--format=%(trailers)%x00', 'main^1..main')
-      .split('\0')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    expect(trailers).toEqual(Array(4).fill(`Headquarters-Run: ${run.id}`));
+    const trailers = git(h.t.repo, 'log', '--format=%(trailers)', 'main^1..main');
+    expect(trailers).toContain('Co-authored-by: Codex <noreply@openai.com>');
+    expect(trailers).toContain('Co-Authored-By: Claude <noreply@anthropic.com>');
   });
 
   it('형식이 없는 설계(예전 의뢰)는 기본 형식으로, 비어 있는 구현 제목은 의뢰 제목으로. 에이전트가 넣은 끝 표기는 지우고 경로는 가린다', async () => {

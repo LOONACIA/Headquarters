@@ -29,6 +29,7 @@ import {
   repoRoot,
   runMetrics,
   suggestProjectConfig,
+  detectProjectConfig,
   type AgentAdapter,
   type AppPaths,
   type Run,
@@ -178,7 +179,10 @@ export class HqService {
         return sandboxView(await o.codexSandbox.status());
       },
       'projects.list': () => o.store.listProjects(),
-      'projects.inspect': ({ path: dir }) => this.#inspect(dir),
+      'projects.inspect': ({ path: dir }) => {
+        const draft = this.#inspect(dir);
+        return draft.existing ? draft : { ...draft, detected: detectProjectConfig(draft.repoPath) };
+      },
       'projects.suggest': async ({ repoPath }) => {
         const adapter = o.adapters['claude-code'];
         if (!adapter) return { ok: false, error: 'Claude Code 어댑터가 없습니다' };

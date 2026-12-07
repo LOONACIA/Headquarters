@@ -29,6 +29,7 @@ export { AppWindowError, captureAppWindow, windowsAppCapture, type AppWindowDriv
 export { acquireDevServerPort, DevServerError, portInUse, startDevServer, type DevServerHandle, type StartDevServerOptions } from './e2e/devserver.js';
 export { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
 export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions, type SuggestOutcome } from './project-suggest.js';
+export { DETECT_DEV_PORT, detectProjectConfig, type ProjectDetection } from './project-detect.js';
 export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver } from './engine/pr.js';
 export {
   Engine,

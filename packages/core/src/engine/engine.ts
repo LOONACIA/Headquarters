@@ -1811,7 +1811,7 @@ export class Engine {
 
   /** 제목과 본문에 끝 표기(의뢰 번호, 그 일을 한 에이전트)를 붙이고 이 컴퓨터의 경로를 가린다. 회차는 넣지 않는다 */
   #commitMessage(run: Run, m: { title: string; body?: string; roles: readonly EngineRole[] }): string {
-    const coAuthors = run.config.commitCoAuthors ? coAuthorTrailers(m.roles.map((r) => this.#agentFor(run, r))) : [];
+    const coAuthors = coAuthorTrailers(m.roles.map((r) => this.#agentFor(run, r)));
     const message = formatCommitMessage({ title: m.title, ...(m.body ? { body: m.body } : {}), trailers: [`${RUN_TRAILER}: ${run.id}`, ...coAuthors] });
     return this.#repoMask(this.#worktree(run)).text(message);
   }

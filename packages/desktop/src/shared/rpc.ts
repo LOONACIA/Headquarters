@@ -10,6 +10,7 @@ import type {
   DesignDecision,
   DesignOutput,
   EscalationDecision,
+  ProjectDetection,
   EscalationGateInfo,
   FinalGateInfo,
   FinalDecision,
@@ -91,6 +92,8 @@ export interface ProjectDraft {
   defaultBranch: string;
   /** 이미 등록된 프로젝트 ID */
   existing: string | null;
+  /** 저장소 파일만 보고 바로 추정한 설치 명령·검사·개발 서버 (projects.inspect만 채움) */
+  detected?: ProjectDetection;
 }
 
 export interface AgentStatus {
