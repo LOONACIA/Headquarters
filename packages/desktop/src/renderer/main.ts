@@ -614,6 +614,11 @@ function renderBoard(): void {
   boardKey = key;
   // 명단보다 많은 의뢰가 한 직무를 함께 쓰면 견습생이 맡는다 (명단에는 없다)
   const apprentices = rows.reduce((n, r) => n + DUTIES.filter((d) => rosterIndex(r.crew[d]) >= ROSTER).length, 0);
+  // 다시 그려도 키보드로 머물던 파티 카드에 그대로 (길드원 몸짓이 바뀔 때마다 다시 그려서, 되돌리지 않으면 포커스가 사라진다).
+  // 그 의뢰가 홀을 떠났으면 같은 자리의 카드로
+  const cards = () => [...el.querySelectorAll<HTMLElement>('.party-card')];
+  const was = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('.party-card') : null;
+  const at = was ? cards().indexOf(was) : -1;
   replace(
     el,
     rows.length ? h('h5', { class: 'board-sub' }, `일하는 파티 ${rows.length}`) : null,
@@ -622,6 +627,11 @@ function renderBoard(): void {
     roster(busy),
     apprentices ? h('p', { class: 'hint' }, `견습생 ${apprentices}명도 일하고 있습니다 (명단의 길드원이 모두 바쁠 때 맡음).`) : null,
   );
+  if (was) {
+    const now = cards();
+    const next = now.find((c) => c.dataset.run === was.dataset.run) ?? now[Math.min(at, now.length - 1)];
+    next?.focus({ preventScroll: true });
+  }
 }
 
 /** 파티 카드의 상태: 장면이 아는 상태와 PR 결과로 (게시판 카드와 같은 글과 색) */

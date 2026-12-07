@@ -182,7 +182,14 @@ export class VoxelStage {
       }
       return;
     }
-    a.leaving = false;
+    if (a.leaving) {
+      // 나가던 길드원이 곧바로 다시 일을 맡음 (철회 직후, 축하 뒤): 나가는 길을 거둔다. 그대로 두면 정문까지 가서 서 있는다.
+      // leave()가 지금 자리에서 만든 나가는 길을 끝에 붙였으므로, 아직 들어서지 않았으면 그만큼 떼고, 들어섰으면 지나온 점을 되짚어 자리로
+      a.leaving = false;
+      const exit = exitRoute(a.room, a.spot);
+      if (a.path.length > exit.length) a.path = a.path.slice(0, a.path.length - exit.length);
+      else a.path = [...exit.slice(0, exit.length - a.path.length).reverse(), [a.spot.x, a.spot.y]];
+    }
     a.look = look;
     a.duty = duty;
     if (a.pose !== pose) {
