@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import type { GateKind } from './events.js';
 import { gateOf, isTerminal } from './engine/machine.js';
 import { syncedBase } from './git.js';
+import { prOutcome, type PrOutcome } from './pr-outcome.js';
 import type { Run, Store } from './store.js';
 
 /** HQ가 띄운 에이전트 프로세스에 붙이는 표시. 값은 역할. 에이전트가 HQ에 의뢰를 또 붙이지 않게 막는 데 쓴다 */
@@ -94,6 +95,8 @@ export interface RunBrief {
   diffBase: string | null;
   worktreePath: string | null;
   prUrl: string | null;
+  /** PR로 납품한 완료 실행의 결과 (머지됨, 검수 중, 돌려보냄, 확인 안 함). 그 밖에는 null */
+  prOutcome: PrOutcome | null;
   step: number;
   stepCount: number;
   escalation: Run['escalation'];
@@ -154,6 +157,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     diffBase: diffBaseOf(store, run),
     worktreePath: finished ? null : run.worktreePath,
     prUrl: run.prUrl,
+    prOutcome: prOutcome(run, now),
     step: run.step,
     stepCount: run.stepCount,
     escalation: run.escalation,

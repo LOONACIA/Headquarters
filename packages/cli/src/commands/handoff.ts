@@ -1,7 +1,7 @@
 // hq submit / hq wait: 다른 에이전트(길드장의 Claude Code 세션 등)가 HQ에 의뢰를 넘기고 결과를 기다리는 길.
 // submit은 접수만 한다. 진행은 열려 있는 데스크톱 앱이 맡고, 결재는 길드장이 앱에서 한다(이 명령은 결재하지 않는다).
 import { parseArgs } from 'node:util';
-import { desktopAlive, GUILD_AGENT_ENV, runBrief, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
+import { desktopAlive, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun } from '../context.js';
 import { readGoal } from './run.js';
 
@@ -137,7 +137,8 @@ const STOP_TEXT = {
 } as const;
 
 function printBrief(b: RunBrief): void {
-  const lines = [`의뢰 ${b.id} · ${STATUS_LABEL[b.status]}${b.reason ? ` — ${b.reason}` : ''}`];
+  // PR로 납품했으면 "완료" 대신 hq status·list와 같은 PR 결과 (의뢰인이 머지하기 전에는 검수 중)
+  const lines = [`의뢰 ${b.id} · ${b.prOutcome ? PR_OUTCOME_LABEL[b.prOutcome] : STATUS_LABEL[b.status]}${b.reason ? ` — ${b.reason}` : ''}`];
   if (b.gate) lines.push(b.decided ? '결재함 · 반영 중' : GATE_TEXT[b.gate]);
   if (b.stop && b.stop.kind !== 'gate') lines.push(STOP_TEXT[b.stop.kind]);
   else if (b.waitingForApp) lines.push('앱이 맡기를 기다림');
