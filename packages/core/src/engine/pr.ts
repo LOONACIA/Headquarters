@@ -1,7 +1,9 @@
 // PR 완료 (설계 9절): 브랜치를 push한 뒤 gh로 PR을 만든다.
+// 만든 PR의 상태(열림·머지·닫힘)도 gh로 읽는다 (PR 따라가기, pr-follow.ts).
 // gh 호출은 PrDriver로 바꿔 끼울 수 있다 (테스트는 가짜 드라이버나 가짜 gh 스크립트).
 import { cleanEnv, spawnLines, type Launch } from '../proc.js';
 import type { VerifyResult } from '../schemas.js';
+import type { PrState } from '../store.js';
 
 export interface PrCallOptions {
   timeoutMs: number;
@@ -19,11 +21,37 @@ export interface PrCreateRequest {
   githubRepo?: string;
 }
 
+/** 만든 PR의 지금 상태 (PR 따라가기) */
+export interface PrView {
+  state: PrState;
+  /** 머지되거나 닫힌 시각. 열려 있으면 null */
+  at: string | null;
+}
+
 export interface PrDriver {
   /** 이 브랜치로 이미 열린 PR 주소. 없으면 null */
   find(repo: string, head: string, githubRepo: string | undefined, o: PrCallOptions): Promise<string | null>;
   /** PR을 만들고 주소를 돌려준다 */
   create(req: PrCreateRequest, o: PrCallOptions): Promise<string>;
+  /** 만든 PR의 상태 (repo: gh를 실행할 폴더) */
+  view(repo: string, url: string, o: PrCallOptions): Promise<PrView>;
+}
+
+/** `gh pr view --json state,mergedAt,closedAt` 출력. 머지된 PR은 closedAt도 있으므로 머지가 먼저다 */
+export function parsePrView(text: string): PrView {
+  let v: unknown;
+  try {
+    v = JSON.parse(text.trim());
+  } catch {
+    throw new PrError(`gh pr view 출력을 읽지 못했습니다: ${text.slice(0, 200)}`);
+  }
+  const o = (v && typeof v === 'object' ? v : {}) as { state?: unknown; mergedAt?: unknown; closedAt?: unknown };
+  const time = (x: unknown) => (typeof x === 'string' && x && !x.startsWith('0001-') ? x : null);
+  const state = typeof o.state === 'string' ? o.state.toUpperCase() : '';
+  if (state === 'MERGED') return { state: 'merged', at: time(o.mergedAt) ?? time(o.closedAt) };
+  if (state === 'CLOSED') return { state: 'closed', at: time(o.closedAt) };
+  if (state === 'OPEN') return { state: 'open', at: null };
+  throw new PrError(`gh pr view가 모르는 상태를 돌려주었습니다: ${String(o.state)}`);
 }
 
 export class PrError extends Error {
@@ -82,6 +110,10 @@ export class GhCli implements PrDriver {
       .find((l) => /^https?:\/\/\S+$/.test(l.trim()));
     if (!url) throw new PrError(`gh pr create가 PR 주소를 돌려주지 않았습니다: ${out.slice(0, 300)}`);
     return url.trim();
+  }
+
+  async view(repo: string, url: string, o: PrCallOptions): Promise<PrView> {
+    return parsePrView(await this.#gh(repo, ['pr', 'view', url, '--json', 'state,mergedAt,closedAt'], o));
   }
 }
 

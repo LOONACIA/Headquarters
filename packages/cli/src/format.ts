@@ -1,5 +1,5 @@
 // 엔진 이벤트를 터미널 한 줄로 (hq run, hq log). 이 출력이 ③ 화면용 이벤트 설계를 확인하는 수단이다.
-import { STATUS_LABEL, type HqEvent, type StageKind, type StoredEvent } from '@hq/core';
+import { STATUS_LABEL, type HqEvent, type PrState, type StageKind, type StoredEvent } from '@hq/core';
 
 const STAGE_LABEL: Record<StageKind, string> = {
   prepare: '준비',
@@ -19,6 +19,9 @@ const ARTIFACT_LABEL: Record<string, string> = {
   e2e_tests: 'E2E 테스트',
   report: '감정서(report)',
 };
+
+/** 만든 PR의 상태 (hq status, hq log) */
+export const PR_STATE_TEXT: Record<PrState, string> = { open: '열림', merged: '머지됨', closed: '머지하지 않고 닫힘' };
 
 const GATE_LABEL: Record<string, string> = { design: '설계 결재', final: '최종 결재', escalation: '길드장 호출' };
 
@@ -72,6 +75,8 @@ export function describeEvent(e: HqEvent): string | undefined {
       return `${e.pass ? '✓' : '✗'} E2E ${e.id} (${(e.durationMs / 1000).toFixed(1)}초)${e.error ? ` — ${e.error}` : ''}`;
     case 'pr.created':
       return `⇪ PR 만듦: ${e.url} (${e.branch})`;
+    case 'pr.state':
+      return `⇪ PR ${PR_STATE_TEXT[e.state]}: ${e.url}${e.at ? ` (${new Date(e.at).toLocaleString()})` : ''}`;
     case 'limit.paused':
       return `⏸ ${e.agent} 사용 한도${e.resetAt ? ` — 재개 ${new Date(e.resetAt).toLocaleString()}` : ''}`;
     case 'limit.resumed':

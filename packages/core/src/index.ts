@@ -20,7 +20,7 @@ export { branchProblem, detectUserName, repoBranchPrefixes, uniqueBranch, type B
 export { runShellCommand, shellEnv, type ShellResult } from './shell.js';
 export { decodeOutput, legacyDecoder, LineDecoder } from './text.js';
 export { riskyFiles } from './risky.js';
-export { Store, TransitionConflict, type Attempt, type Decision, type EscalationInfo, type ImplementInput, type Project, type Run, type RunPatch, type Stage, type StageInput, type StageStatus, type StepProgress, type SucceededStage } from './store.js';
+export { Store, TransitionConflict, type Attempt, type Decision, type EscalationInfo, type ImplementInput, type PrState, type Project, type Run, type RunPatch, type Stage, type StageInput, type StageStatus, type StepProgress, type SucceededStage } from './store.js';
 export type { ArtifactsReport, ImplementStageOutput, StageOutputs, VerifyReport } from './stage-output.js';
 export { assertTransition, canTransition, gateOf, isTerminal, STATUS_LABEL } from './engine/machine.js';
 export { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision, type RouteInput } from './engine/route.js';
@@ -31,8 +31,9 @@ export { acquireDevServerPort, DevServerError, portInUse, startDevServer, type D
 export { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
 export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions, type SuggestOutcome } from './project-suggest.js';
 export { DETECT_DEV_PORT, detectProjectConfig, type ProjectDetection } from './project-detect.js';
-export { GhCli, githubRepoOf, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver } from './engine/pr.js';
+export { GhCli, githubRepoOf, parsePrView, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver, type PrView } from './engine/pr.js';
 export { Engine, CANCEL_REASON, LEASE_STALE_MS, LeaseError } from './engine/engine.js';
+export { prCheckInterval, type PrFollowResult } from './engine/pr-follow.js';
 export {
   type ApprovedSpec,
   type DesignGateLock,

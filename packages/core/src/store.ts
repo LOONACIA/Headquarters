@@ -152,7 +152,16 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN limited_agents_json TEXT NOT NULL DEFAULT '{}';
   `,
+  // PR 따라가기 (설계 9절): 만든 PR이 열려 있는지, 머지됐는지, 닫혔는지와 마지막으로 확인한 시각
+  `
+  ALTER TABLE runs ADD COLUMN pr_state TEXT;
+  ALTER TABLE runs ADD COLUMN pr_state_at TEXT;
+  ALTER TABLE runs ADD COLUMN pr_checked_at TEXT;
+  `,
 ];
+
+/** 만든 PR의 상태 (GitHub의 OPEN·MERGED·CLOSED) */
+export type PrState = 'open' | 'merged' | 'closed';
 
 export interface Project {
   id: string;
@@ -260,6 +269,12 @@ export interface Run {
   cancelRequestedAt: string | null;
   /** 완료 방식이 PR일 때 만든 PR 주소 */
   prUrl: string | null;
+  /** 만든 PR의 상태. 아직 확인하지 않았으면 null (PR 따라가기, 설계 9절) */
+  prState: PrState | null;
+  /** 머지되거나 닫힌 시각 (GitHub가 알려 준 것). 열려 있으면 null */
+  prStateAt: string | null;
+  /** PR 상태를 마지막으로 확인한 시각 (확인하지 못한 시도 포함) */
+  prCheckedAt: string | null;
   /** 지금 단계 (설계 3.3절, 1부터). 나누지 않은 의뢰는 늘 1 */
   step: number;
   /** 승인된 의뢰서의 단계 수 (나누지 않았으면 1) */
@@ -404,6 +419,9 @@ function toRun(r: Row): Run {
     stageFloor: r.stage_floor as number,
     cancelRequestedAt: (r.cancel_requested_at as string | null) ?? null,
     prUrl: (r.pr_url as string | null) ?? null,
+    prState: (r.pr_state as PrState | null | undefined) ?? null,
+    prStateAt: (r.pr_state_at as string | null | undefined) ?? null,
+    prCheckedAt: (r.pr_checked_at as string | null | undefined) ?? null,
     step: (r.step as number | undefined) ?? 1,
     stepCount: (r.step_count as number | undefined) ?? 1,
     steps: (parse(r.steps_json) as StepProgress[] | null) ?? [],
@@ -629,6 +647,31 @@ export class Store {
       if (cur?.status !== from) throw new TransitionConflict(id, from, cur?.status);
       return this.updateRun(id, { ...patch, status: to });
     });
+  }
+
+  // ---------- PR 따라가기 ----------
+  /** 끝났고 PR을 만들었는데, 그 PR이 아직 열려 있거나 확인하지 않은 실행 (최근에 끝난 것부터) */
+  listOpenPrRuns(): Run[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runs WHERE status = 'done' AND pr_url IS NOT NULL AND (pr_state IS NULL OR pr_state = 'open') ORDER BY finished_at DESC, rowid DESC")
+      .all() as Row[];
+    return rows.map(toRun);
+  }
+
+  /**
+   * PR 상태를 적는다. 실행의 updated_at은 건드리지 않는다 (실행이 진행한 것이 아니므로).
+   * 상태는 지금 값이 expected일 때만 바꾸고 바꿨으면 true (다른 프로세스가 먼저 같은 변화를 적었으면 false: 이벤트를 두 번 내지 않게).
+   * state를 주지 않으면 확인한 시각만 적는다
+   */
+  setPrState(id: string, p: { checkedAt: string; expected?: PrState | null; state?: PrState; stateAt?: string | null }): boolean {
+    if (p.state === undefined) {
+      this.db.prepare('UPDATE runs SET pr_checked_at = ? WHERE id = ?').run(p.checkedAt, id);
+      return false;
+    }
+    const r = this.db
+      .prepare('UPDATE runs SET pr_state = ?, pr_state_at = ?, pr_checked_at = ? WHERE id = ? AND pr_state IS ?')
+      .run(p.state, p.stateAt ?? null, p.checkedAt, id, p.expected ?? null);
+    return r.changes === 1;
   }
 
   // ---------- stages ----------

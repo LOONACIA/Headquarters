@@ -875,7 +875,7 @@ async function afterAddProject(p: Project): Promise<void> {
 
 // ---------------------------------------------------------------- 백엔드 알림
 
-const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 'verify.result', 'stage.ended', 'pr.created']);
+const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 'verify.result', 'stage.ended', 'pr.created', 'pr.state']);
 
 function onEvent(se: StoredEvent): void {
   const summary = state.runs.find((x) => x.run.id === se.runId);

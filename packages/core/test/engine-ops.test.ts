@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CANCEL_REASON, Engine, git, gitRaw, runBrief, type PrCallOptions, type PrCreateRequest, type PrDriver } from '@hq/core';
+import { CANCEL_REASON, Engine, git, gitRaw, runBrief, type PrCallOptions, type PrCreateRequest, type PrDriver, type PrView } from '@hq/core';
 import { DESIGN, harness, summarize, type Harness } from './harness.js';
 
 const OTHER_PID = 424_242;
@@ -216,6 +216,12 @@ class FakePr implements PrDriver {
     this.creates.push({ ...req, body: readFileSync(req.bodyFile, 'utf8') });
     return 'https://github.com/example/cart/pull/7';
   }
+  views: string[] = [];
+  state: PrView = { state: 'open', at: null };
+  async view(_repo: string, url: string, _o: PrCallOptions): Promise<PrView> {
+    this.views.push(url);
+    return this.state;
+  }
 }
 
 /** 로컬 bare 저장소를 origin으로 */
@@ -357,5 +363,58 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     expect((await h.engine.advance(id)).status).toBe('done');
     expect(h.store.getRun(id)!.prUrl).toContain('/pull/7');
     expect(gitRaw(h.t.repo, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main']).code).toBe(0);
+  });
+});
+
+describe('PR 따라가기', { timeout: 30_000 }, () => {
+  /** PR로 끝낸 실행 */
+  async function prRun(pr: FakePr): Promise<{ h: Harness; id: string }> {
+    const h = harness({}, {}, undefined, { pr });
+    addOrigin(h);
+    const id = await toFinalGate(h);
+    h.engine.submitDecision(id, 'final', { action: 'pr' });
+    expect((await h.engine.advance(id)).status).toBe('done');
+    return { h, id };
+  }
+
+  it('만든 PR은 열림으로 적고, 머지되면 한 번만 알린 뒤 더 보지 않는다. 실행의 updated_at은 그대로', async () => {
+    const pr = new FakePr();
+    const { h, id } = await prRun(pr);
+    const done = h.store.getRun(id)!;
+    expect(done).toMatchObject({ prState: 'open', prStateAt: null });
+    expect(done.prCheckedAt).not.toBeNull();
+    // 방금 만들어 확인한 PR은 간격이 지나기 전에 다시 보지 않는다
+    expect(await h.engine.followPrs()).toEqual([]);
+    expect(pr.views).toHaveLength(0);
+
+    pr.state = { state: 'merged', at: '2026-12-08T02:00:00Z' };
+    expect(await h.engine.followPrs({ force: true })).toEqual([{ runId: id, state: 'merged', changed: true }]);
+    const merged = h.store.getRun(id)!;
+    expect(merged).toMatchObject({ status: 'done', prState: 'merged', prStateAt: '2026-12-08T02:00:00Z', updatedAt: done.updatedAt });
+    expect(h.events.filter((e) => e.type === 'pr.state')).toEqual([{ type: 'pr.state', url: done.prUrl, state: 'merged', at: '2026-12-08T02:00:00Z' }]);
+    // 머지된 PR은 사람이 불러도 다시 묻지 않는다
+    expect(await h.engine.followPrs({ force: true })).toEqual([]);
+    expect(pr.views).toHaveLength(1);
+  });
+
+  it('상태를 모르던 PR(이 기능 전에 만든 것)이 열려 있으면 적기만 하고 알리지 않는다. gh가 실패하면 확인한 시각만 적는다', async () => {
+    const pr = new FakePr();
+    const { h, id } = await prRun(pr);
+    h.store.setPrState(id, { checkedAt: '2026-12-01T00:00:00Z' });
+    // 이 기능 전의 실행처럼: 상태와 확인 시각이 없음
+    (h.store as unknown as { db: { prepare(s: string): { run(...a: unknown[]): unknown } } }).db.prepare('UPDATE runs SET pr_state = NULL, pr_checked_at = NULL WHERE id = ?').run(id);
+    expect(await h.engine.followPrs()).toEqual([{ runId: id, state: 'open', changed: true }]);
+    expect(h.store.getRun(id)!.prState).toBe('open');
+    expect(h.events.some((e) => e.type === 'pr.state')).toBe(false);
+
+    pr.view = async () => {
+      throw new Error('gh pr view 실패 (종료 코드 1): HTTP 401');
+    };
+    const before = h.store.getRun(id)!;
+    const [r] = await h.engine.followPrs({ force: true });
+    expect(r).toMatchObject({ runId: id, changed: false, error: expect.stringContaining('HTTP 401') });
+    const after = h.store.getRun(id)!;
+    expect(after.prState).toBe('open');
+    expect(after.prCheckedAt! >= before.prCheckedAt!).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ import type {
   GateKind,
   HqSkillStatus,
   LimitHandoverSettings,
+  PrState,
   Project,
   ProjectSuggestionResult,
   Run,
@@ -154,6 +155,8 @@ export interface Methods {
   'runs.screenshot': { params: { runId: string; file: string }; result: { dataUrl: string } | null };
   'runs.tryOut': { params: { runId: string }; result: TryOutState };
   'runs.stopTryOut': { params: { runId: string }; result: { ok: true } };
+  /** PR로 끝낸 실행의 PR 상태를 지금 확인한다 (PR 따라가기). error: 확인하지 못한 까닭 */
+  'runs.followPr': { params: { runId: string }; result: { state: PrState | null; error: string | null } };
   /** 장부: 거래처의 의뢰마다 결과·회차·결재 수·시간·비용 (projectId가 없으면 모든 거래처, 오래된 것부터) */
   'projects.ledger': { params: { projectId?: string }; result: LedgerRow[] };
   /** 지난 의뢰에서 길드장 차례(설계 결재, 최종 결재)가 오기까지 보통 걸린 시간. 이 거래처의 끝난 의뢰가 3건보다 적으면 모든 거래처로 센다 */

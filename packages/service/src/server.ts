@@ -81,4 +81,5 @@ void (codexSandbox?.status() ?? Promise.resolve())
     if (resumed.length) send({ push: { type: 'log', level: 'info', message: `끝나지 않은 실행 ${resumed.length}건을 이어 갑니다: ${resumed.join(', ')}` } });
     // 밖(hq submit)에서 붙인 의뢰 맡기
     service.watchHandoffs();
+    service.watchPrs();
   });

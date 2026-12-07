@@ -1,5 +1,5 @@
 // 화면 문구 (길드 본부 용어, ui-concept 2절). 화면 번들에 엔진 코드가 들어가지 않게 여기 따로 둔다.
-import type { ArtifactKind, EscalationAction, GateKind, HqEvent, RunStatus, StageKind, StoredEvent, TryOutReason, TryOutState, VerifyReport } from '@hq/core';
+import type { ArtifactKind, EscalationAction, GateKind, HqEvent, PrState, RunStatus, StageKind, StoredEvent, TryOutReason, TryOutState, VerifyReport } from '@hq/core';
 
 export const STATUS_TEXT: Record<RunStatus, string> = {
   queued: '의뢰 접수',
@@ -217,6 +217,11 @@ export function decisionText(action: string): string {
   return (ESCALATION_ACTION_TEXT as Record<string, { label: string } | undefined>)[action]?.label ?? DECISION_TEXT[action] ?? action;
 }
 
+/** 납품 요청서(PR)의 상태: 의뢰인(저장소 주인)이 검수하는 중, 받아들임(머지), 돌려보냄(머지하지 않고 닫음) */
+export const PR_STATE_TEXT: Record<PrState, string> = { open: '검수 중 (PR 열림)', merged: '받아들임 (PR 머지됨)', closed: '돌려보냄 (PR 닫힘)' };
+/** 장부처럼 좁은 칸에 쓰는 짧은 말 */
+export const PR_STATE_SHORT: Record<PrState, string> = { open: 'PR 열림', merged: 'PR 머지', closed: 'PR 닫힘' };
+
 export const DEVSERVER_TEXT: Record<string, string> = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '내림' };
 export const APP_WINDOW_TEXT: Record<string, string> = { starting: '띄우는 중', captured: '찍음', failed: '찍지 못함' };
 
@@ -290,6 +295,8 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
       return `E2E ${e.id}: ${e.pass ? '통과' : '실패'}${e.error ? ` — ${e.error}` : ''}`;
     case 'pr.created':
       return `PR을 만듦: ${e.url}`;
+    case 'pr.state':
+      return `납품 요청서 ${PR_STATE_TEXT[e.state]}${e.at ? ` (${new Date(e.at).toLocaleString()})` : ''}: ${e.url}`;
     case 'limit.paused':
       return `${josa(name(e.agent), '이', '가')} 여관에서 휴식${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지)` : ''}`;
     case 'limit.resumed':

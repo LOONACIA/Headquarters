@@ -66,6 +66,8 @@ export type HqEvent =
   | { type: 'e2e.result'; id: string; pass: boolean; durationMs: number; error?: string }
   /** PR 완료 (보상 수령 대신 의뢰인에게 검수 요청) */
   | { type: 'pr.created'; url: string; branch: string }
+  /** 만든 PR의 상태가 바뀜 (PR 따라가기: 끝난 실행에서도 온다). at: 머지되거나 닫힌 시각 */
+  | { type: 'pr.state'; url: string; state: 'open' | 'merged' | 'closed'; at?: string }
   | { type: 'limit.paused'; agent: string; resetAt?: number }
   | { type: 'limit.resumed'; agent?: string }
   /** 담당(from)이 사용 한도에 걸려 같은 단계를 다른 길드원(to)이 이어받음. 그 역할은 의뢰가 끝날 때까지 to가 맡는다 (설계 11절) */

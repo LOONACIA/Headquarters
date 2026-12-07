@@ -25,6 +25,7 @@ const row = (o: Partial<LedgerRow>): LedgerRow => ({
   gateWaitMs: 1_000,
   restMs: 0,
   costUsd: 0.5,
+  pr: null,
   ...o,
 });
 
@@ -64,10 +65,11 @@ describe('장부', () => {
   });
 
   it('CSV: BOM, 쉼표와 따옴표가 든 목표는 따옴표로 감싼다', () => {
-    const csv = ledgerCsv([row({ goal: '목록, "인기" 배지\n둘째 줄' })]);
+    const csv = ledgerCsv([row({ goal: '목록, "인기" 배지\n둘째 줄' }), row({ runId: 'r2', pr: { url: 'https://github.com/o/r/pull/3', state: 'merged' } })]);
     expect(csv.startsWith('﻿runId,project,goal,status')).toBe(true);
     expect(csv).toContain('"목록, ""인기"" 배지\n둘째 줄"');
-    expect(csv.trim().split('\r\n')[1]?.endsWith(',60,1,0,0.5000')).toBe(true);
+    expect(csv.trim().split('\r\n')[1]?.endsWith(',60,1,0,0.5000,,')).toBe(true);
+    expect(csv.trim().split('\r\n')[2]?.endsWith(',0.5000,https://github.com/o/r/pull/3,merged')).toBe(true);
     expect(csv).toContain(',implAttempts,mainMerges,verifyRounds,');
   });
 });

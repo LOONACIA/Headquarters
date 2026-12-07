@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { errorText, h } from '../dom.js';
 import { icon } from '../pixel/view.js';
 import { goalHeadline, isFirstTry, ledgerCsv, ledgerTotals, type LedgerRow } from '@hq/service/protocol';
-import { STATUS_TEXT, duration, statusTone } from '../../shared/labels.js';
+import { PR_STATE_SHORT, STATUS_TEXT, duration, statusTone } from '../../shared/labels.js';
 import { type Toast, modal } from './modal.js';
 
 /** 현지 날짜 YYYY-MM-DD. toISOString은 UTC라 한국 시간 오전 9시 전에는 전날이 된다 (의뢰 id도 현지 날짜를 쓴다) */
@@ -53,7 +53,7 @@ export async function openLedger(project: Project | null, onSelect: (runId: stri
                 h('td', { class: 'ledger-goal' }, goalHeadline(r.goal, 40)),
                 // 모든 거래처를 볼 때만: 어느 거래처의 의뢰인지
                 project ? null : h('td', { class: 'ledger-project', title: r.project }, r.project),
-                h('td', null, STATUS_TEXT[r.status] ?? r.status),
+                h('td', null, STATUS_TEXT[r.status] ?? r.status, r.pr?.state ? h('small', { class: 'pr-state', title: r.pr.url }, ` · ${PR_STATE_SHORT[r.pr.state]}`) : null),
                 h('td', null, r.criteria ? `${r.criteria.pass}/${r.criteria.total}` : '-'),
                 h('td', { title: `설계 ${r.designRounds}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''} · 구현 ${r.implAttempts}회 · 감정 ${r.verifyRounds}회차${r.steps > 1 ? ` (${r.steps}단계를 합한 값)` : ''}${r.mainMerges ? ` · 기본 브랜치 합침 ${r.mainMerges}번` : ''}` }, `${r.designRounds}·${r.implAttempts}·${r.verifyRounds}${r.designReturns ? ' ↩' : ''}${r.mainMerges ? ' ⇄' : ''}`),
                 h('td', null, `${r.decisions}${r.escalations ? ` (호출 ${r.escalations})` : ''}`),

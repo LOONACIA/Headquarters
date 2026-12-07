@@ -108,6 +108,8 @@ async function completePr(core: EngineCore, run: Run, signal: AbortSignal | unde
     return core.stageFailed(run, stage, errMessage(e), 'merge');
   }
   core.store.updateRun(run.id, { prUrl: url });
+  // 막 만들었거나 열린 것을 찾은 PR이다. 그 뒤는 PR 따라가기가 본다 (pr-follow.ts)
+  core.store.setPrState(run.id, { checkedAt: new Date(core.now()).toISOString(), expected: run.prState, state: 'open' });
   // PR이 머지될 때까지 브랜치는 남기고 worktree만 정리한다
   core.removeWorktree(run, repo);
   core.endStage(run, stage, 'pr', { url, branch });

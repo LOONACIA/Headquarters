@@ -4,7 +4,7 @@
 // - 단계 실행기는 멱등이다. 중단된 단계는 같은 회차로 다시 실행한다.
 // - 검사 실패, 검증 fail·blocked는 route()로 구현 재시도, 재검증, 재설계, 사람에게 넘김 중 하나로 보낸다 (설계 3.2절).
 // - 단계로 나눈 의뢰(설계 3.3절)는 구현·검사·감정을 단계마다 돌고, 마지막 단계가 합격하면 최종 결재로 간다.
-// 이 파일은 바깥 면이다: 진행(advance)과 취소, 결재 받기, 직접 써 보기, 결재 화면용 조회.
+// 이 파일은 바깥 면이다: 진행(advance)과 취소, 결재 받기, 직접 써 보기, PR 따라가기, 결재 화면용 조회.
 // 단계 실행은 stage-*.ts·apply-route.ts·verify-agent.ts·escalation.ts·step-commits.ts, 단계들이 함께 쓰는 도우미는 core.ts.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -28,6 +28,7 @@ import { checksStage } from './stage-checks.js';
 import { verifyStage } from './stage-verify.js';
 import { applyFinalDecision, completeStage, finalGateInfo } from './stage-complete.js';
 import { applyEscalationDecision, escalationForGate, escalationOptions } from './escalation.js';
+import { followPrs, type PrFollowResult } from './pr-follow.js';
 
 export class LeaseError extends Error {
   constructor(runId: string, pid: number | null) {
@@ -325,6 +326,12 @@ export class Engine {
     if (!gate) return undefined;
     const pending = this.store.pendingDecision(runId, gate, gateRound(run, gate));
     return pending ? { gate, action: (pending.decision as { action: string }).action } : undefined;
+  }
+
+  // ---------- PR 따라가기 ----------
+  /** PR로 끝낸 실행의 PR이 머지됐는지·닫혔는지 확인한다 (pr-follow.ts). runIds·force는 사람이 바로 확인할 때 */
+  followPrs(o: { runIds?: readonly string[]; force?: boolean; signal?: AbortSignal } = {}): Promise<PrFollowResult[]> {
+    return followPrs(this.#core, o);
   }
 
   // ---------- 진행 ----------

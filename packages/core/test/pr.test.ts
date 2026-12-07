@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { GhCli, githubRepoOf, PrError, prBody, prTitle } from '@hq/core';
+import { GhCli, githubRepoOf, parsePrView, PrError, prBody, prTitle } from '@hq/core';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'hq-가짜-gh-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -16,6 +16,7 @@ appendFileSync(log, JSON.stringify(args) + '\\n');
 if (mode === 'fail') { process.stderr.write('HTTP 401: Bad credentials (https://api.github.com/graphql)\\n'); process.exit(1); }
 if (args[0] === 'pr' && args[1] === 'list') console.log(mode === 'exists' ? JSON.stringify([{ url: 'https://github.com/o/r/pull/5' }]) : '[]');
 if (args[0] === 'pr' && args[1] === 'create') { console.log('Creating pull request for hq/x into main in o/r'); console.log(''); console.log('https://github.com/o/r/pull/9'); }
+if (args[0] === 'pr' && args[1] === 'view') console.log(mode === 'exists' ? '{"closedAt":"2026-12-08T01:00:05Z","mergedAt":"2026-12-08T01:00:00Z","state":"MERGED"}' : '{"closedAt":null,"mergedAt":null,"state":"OPEN"}');
 `;
 const script = path.join(dir, 'fake-gh.mjs');
 writeFileSync(script, FAKE_GH);
@@ -53,6 +54,14 @@ describe('GhCli', () => {
   it('gh가 실패하면 stderr를 담은 PrError', async () => {
     await expect(gh('fail').cli.find(dir, 'b', undefined, call)).rejects.toThrow(PrError);
     await expect(gh('fail').cli.create({ repo: dir, base: 'main', head: 'b', title: 't', bodyFile: 'x' }, call)).rejects.toThrow(/HTTP 401: Bad credentials/);
+  });
+
+  it('PR 상태: 주소로 gh pr view를 부르고 상태와 머지 시각을 읽는다', async () => {
+    const a = gh('exists');
+    expect(await a.cli.view(dir, 'https://github.com/o/r/pull/5', call)).toEqual({ state: 'merged', at: '2026-12-08T01:00:00Z' });
+    expect(a.calls()[0]).toEqual(['pr', 'view', 'https://github.com/o/r/pull/5', '--json', 'state,mergedAt,closedAt']);
+    expect(await gh('empty').cli.view(dir, 'https://github.com/o/r/pull/9', call)).toEqual({ state: 'open', at: null });
+    await expect(gh('fail').cli.view(dir, 'https://github.com/o/r/pull/9', call)).rejects.toThrow(/HTTP 401/);
   });
 
   it('gh가 없으면 설치를 확인하라는 PrError', async () => {
@@ -100,5 +109,20 @@ describe('PR 제목과 본문', () => {
     expect(body).toContain('| AC-2 | - | 판정 없음 |');
     // 원래 있던 실패는 그냥 통과(✓)와 구별되게 덧붙인 말이 있다 (문구는 보지 않음)
     expect(body).toMatch(/test ✓, lint ✓ \(.+\), build ✗/);
+  });
+});
+
+describe('parsePrView', () => {
+  it('머지된 PR은 닫힌 시각도 있지만 머지로 읽고, 머지 시각을 쓴다', () => {
+    expect(parsePrView('{"state":"MERGED","mergedAt":"2026-12-08T02:00:00Z","closedAt":"2026-12-08T02:00:01Z"}')).toEqual({ state: 'merged', at: '2026-12-08T02:00:00Z' });
+    expect(parsePrView('{"state":"CLOSED","mergedAt":null,"closedAt":"2026-12-08T03:00:00Z"}')).toEqual({ state: 'closed', at: '2026-12-08T03:00:00Z' });
+    // 시각이 없을 때 0001-01-01을 주는 판도 있다
+    expect(parsePrView('{"state":"OPEN","mergedAt":"0001-01-01T00:00:00Z","closedAt":"0001-01-01T00:00:00Z"}')).toEqual({ state: 'open', at: null });
+  });
+
+  it('모르는 상태나 JSON이 아닌 출력은 PrError (상태를 잘못 적지 않게)', () => {
+    expect(() => parsePrView('{"state":"DRAFT"}')).toThrow(PrError);
+    expect(() => parsePrView('{}')).toThrow(PrError);
+    expect(() => parsePrView('could not resolve to a PullRequest')).toThrow(PrError);
   });
 });

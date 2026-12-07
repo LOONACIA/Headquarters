@@ -1,10 +1,10 @@
 // 의뢰 상세의 머리: 상태 칩, 제목, 사유, 회차, 철회·이어 가기·다시 붙이기.
-import type { Project } from '@hq/core';
-import { decisionText, josa, statusTone } from '../../shared/labels.js';
+import type { PrState, Project } from '@hq/core';
+import { PR_STATE_TEXT, decisionText, josa, statusTone } from '../../shared/labels.js';
 import type { RunDetail, RunSummary } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { ask } from '../dialogs.js';
-import { h, type Child } from '../dom.js';
+import { errorText, h, type Child } from '../dom.js';
 import { icon } from '../pixel/view.js';
 import { type PanelCtx, isTerminalStatus, act, statusBadge } from './common.js';
 
@@ -63,7 +63,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     // 길드장 호출의 사유는 결재 패널이 쉬운 말로 풀고 원문은 접어 둔다
     r.statusReason && !d.decided && d.gate !== 'escalation' ? h('p', { class: `reason tone-${statusTone(r.status)}` }, r.statusReason) : null,
     d.decided ? h('p', { class: 'reason tone-decided' }, decidedText(d.decided)) : null,
-    r.prUrl ? h('p', null, '납품 요청서: ', h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(r.prUrl as string)) }, r.prUrl)) : null,
+    prLine(r, ctx),
     h(
       'dl',
       { class: 'meta' },
@@ -74,5 +74,39 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
         ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
         : null
       : h('div', { class: 'detail-actions' }, canResume ? resume : null, d.gate ? null : cancel),
+  );
+}
+
+const PR_TONE: Record<PrState, string> = { open: '', merged: 'ok', closed: 'warn' };
+
+/** 납품 요청서(PR) 줄: 주소, 의뢰인이 검수 중인지·받아들였는지·돌려보냈는지. 열려 있으면 지금 다시 확인하기 */
+function prLine(r: RunDetail['run'], ctx: PanelCtx): HTMLElement | null {
+  if (!r.prUrl) return null;
+  const url = r.prUrl;
+  const state = r.prState;
+  const when = [r.prStateAt ? `${state === 'merged' ? '머지' : '닫음'}: ${new Date(r.prStateAt).toLocaleString()}` : '', r.prCheckedAt ? `마지막 확인: ${new Date(r.prCheckedAt).toLocaleString()}` : ''].filter(Boolean).join(' · ');
+  const recheck = h('button', { type: 'button', class: 'btn small', id: 'pr-recheck', title: 'GitHub에서 지금 상태를 읽습니다 (gh). 열려 있는 동안은 앱이 저절로도 봅니다' }, '다시 확인') as HTMLButtonElement;
+  recheck.onclick = () => {
+    recheck.disabled = true;
+    api
+      .call('runs.followPr', { runId: r.id })
+      .then(
+        (res) => {
+          if (res.error) ctx.toast('warn', `납품 요청서 상태를 읽지 못했습니다: ${res.error}`);
+          else if (res.state === state) ctx.toast('info', `그대로입니다: ${res.state ? PR_STATE_TEXT[res.state] : '모름'}`);
+          ctx.refresh();
+        },
+        (e: unknown) => ctx.toast('error', errorText(e)),
+      )
+      .finally(() => (recheck.disabled = false));
+  };
+  return h(
+    'p',
+    { class: 'pr-line' },
+    '납품 요청서: ',
+    h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(url)) }, url),
+    ' ',
+    state ? h('span', { class: `chip ${PR_TONE[state]}`, title: when }, PR_STATE_TEXT[state]) : null,
+    state === 'open' || state === null ? [' ', recheck] : null,
   );
 }

@@ -205,6 +205,13 @@ export class HqService {
         await this.engine.stopTryOut(this.#run(runId).id);
         return { ok: true };
       },
+      'runs.followPr': async ({ runId }) => {
+        const run = this.#run(runId);
+        if (!run.prUrl) throw new Error(`PR로 끝낸 실행이 아닙니다: ${run.id}`);
+        // 이미 머지됐거나 닫힌 PR은 다시 보지 않는다 (적어 둔 상태를 돌려줌)
+        const [r] = await this.engine.followPrs({ runIds: [run.id], force: true });
+        return { state: r?.state ?? this.#run(run.id).prState, error: r?.error ?? null };
+      },
       'runs.resume': ({ runId }) => {
         const run = this.#run(runId);
         if (isTerminal(run.status)) throw new Error(`이미 끝난 실행입니다: ${run.id}`);
@@ -239,6 +246,7 @@ export class HqService {
             activeMs: m.activeMs,
             ...waitTimes(o.store.eventsOfType(run.id, LEDGER_EVENT_TYPES), now),
             costUsd: known.length ? known.reduce((n, a) => n + (a.costUsd ?? 0), 0) : null,
+            pr: run.prUrl ? { url: run.prUrl, state: run.prState } : null,
           };
         });
       },
@@ -309,8 +317,38 @@ export class HqService {
     this.#handoffs.unref?.();
   }
 
+  #prs: { timer: ReturnType<typeof setInterval>; abort: AbortController } | undefined;
+
+  /**
+   * PR로 끝낸 실행의 PR이 머지됐는지·닫혔는지 몇 분마다 확인한다 (엔진의 followPrs가 실행마다 간격을 정한다).
+   * 바뀌면 엔진이 pr.state 이벤트를 내고, 화면은 그 이벤트로 다시 읽는다. 앱을 열 때 켠다
+   */
+  watchPrs(everyMs = 60_000, firstMs = 10_000): void {
+    if (this.#prs) return;
+    const abort = new AbortController();
+    let busy = false;
+    const tick = () => {
+      if (busy || abort.signal.aborted) return;
+      busy = true;
+      this.engine
+        .followPrs({ signal: abort.signal })
+        .catch(() => {}) // 저장소가 잠깐 잠김 등: 다음 차례에 다시
+        .finally(() => (busy = false));
+    };
+    const first = setTimeout(tick, firstMs);
+    first.unref?.();
+    abort.signal.addEventListener('abort', () => clearTimeout(first), { once: true });
+    const timer = setInterval(tick, everyMs);
+    timer.unref?.();
+    this.#prs = { timer, abort };
+  }
+
   async close(): Promise<void> {
     if (this.#handoffs) clearInterval(this.#handoffs);
+    if (this.#prs) {
+      clearInterval(this.#prs.timer);
+      this.#prs.abort.abort();
+    }
     // 앱이 꺼졌다고 바로 알 수 있게 (hq submit이 "앱이 열려 있지 않음"을 알림)
     if (desktopAlive(this.#o.store)?.pid === process.pid) this.#o.store.setSetting(DESKTOP_ALIVE_KEY, null);
     await this.engine.closeTryOuts();

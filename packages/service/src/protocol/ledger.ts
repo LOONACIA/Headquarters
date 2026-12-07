@@ -1,6 +1,6 @@
 // 장부: 거래처의 의뢰마다 결과, 회차, 결재 수, 일한 시간, 기다린 시간, 비용을 모은다.
 // 의뢰 한 건의 숫자는 엔진 기록(runMetrics)에서 오고, 여기서는 대기 시간 계산과 합계만 한다 (순수 함수).
-import type { RunStatus, Stage, StoredEvent } from '@hq/core';
+import type { PrState, RunStatus, Stage, StoredEvent } from '@hq/core';
 
 export interface LedgerRow {
   runId: string;
@@ -33,6 +33,8 @@ export interface LedgerRow {
   restMs: number;
   /** 알려 준 비용의 합 (Claude만). 모르면 null */
   costUsd: number | null;
+  /** PR로 끝낸 의뢰의 PR 주소와 상태 (상태를 아직 확인하지 않았으면 null). PR이 없으면 null */
+  pr: { url: string; state: PrState | null } | null;
 }
 
 export interface LedgerTotals {
@@ -138,7 +140,7 @@ export function ledgerTotals(rows: readonly LedgerRow[]): LedgerTotals {
 
 /** 장부를 CSV로 (엑셀에서 한글이 깨지지 않게 BOM을 붙인다) */
 export function ledgerCsv(rows: readonly LedgerRow[]): string {
-  const head = ['runId', 'project', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'steps', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd'];
+  const head = ['runId', 'project', 'goal', 'status', 'createdAt', 'finishedAt', 'criteriaPass', 'criteriaTotal', 'firstTry', 'designRounds', 'designReturns', 'implAttempts', 'mainMerges', 'verifyRounds', 'steps', 'decisions', 'escalations', 'activeSec', 'gateWaitSec', 'restSec', 'costUsd', 'prUrl', 'prState'];
   const cell = (v: unknown) => {
     const s = v === null || v === undefined ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -166,6 +168,8 @@ export function ledgerCsv(rows: readonly LedgerRow[]): string {
       Math.round(r.gateWaitMs / 1000),
       Math.round(r.restMs / 1000),
       r.costUsd === null ? null : r.costUsd.toFixed(4),
+      r.pr?.url,
+      r.pr?.state,
     ]
       .map(cell)
       .join(','),
