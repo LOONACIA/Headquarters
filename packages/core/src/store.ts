@@ -152,11 +152,12 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN limited_agents_json TEXT NOT NULL DEFAULT '{}';
   `,
-  // PR 따라가기 (설계 9절): 만든 PR이 열려 있는지, 머지됐는지, 닫혔는지와 마지막으로 확인한 시각
+  // PR 따라가기 (설계 9절): 만든 PR이 열려 있는지, 머지됐는지, 닫혔는지와 마지막으로 확인한 시각, 그때 확인하지 못한 까닭
   `
   ALTER TABLE runs ADD COLUMN pr_state TEXT;
   ALTER TABLE runs ADD COLUMN pr_state_at TEXT;
   ALTER TABLE runs ADD COLUMN pr_checked_at TEXT;
+  ALTER TABLE runs ADD COLUMN pr_check_error TEXT;
   `,
 ];
 
@@ -273,8 +274,10 @@ export interface Run {
   prState: PrState | null;
   /** 머지되거나 닫힌 시각 (GitHub가 알려 준 것). 열려 있으면 null */
   prStateAt: string | null;
-  /** PR 상태를 마지막으로 확인한 시각 (확인하지 못한 시도 포함) */
+  /** PR 상태를 마지막으로 확인한 시각 (확인하지 못한 시도 포함: 다음 확인까지의 간격을 여기서 센다) */
   prCheckedAt: string | null;
+  /** 마지막 확인이 실패했으면 그 까닭 (gh 오류). 확인하면 지운다 */
+  prCheckError: string | null;
   /** 지금 단계 (설계 3.3절, 1부터). 나누지 않은 의뢰는 늘 1 */
   step: number;
   /** 승인된 의뢰서의 단계 수 (나누지 않았으면 1) */
@@ -422,6 +425,7 @@ function toRun(r: Row): Run {
     prState: (r.pr_state as PrState | null | undefined) ?? null,
     prStateAt: (r.pr_state_at as string | null | undefined) ?? null,
     prCheckedAt: (r.pr_checked_at as string | null | undefined) ?? null,
+    prCheckError: (r.pr_check_error as string | null | undefined) ?? null,
     step: (r.step as number | undefined) ?? 1,
     stepCount: (r.step_count as number | undefined) ?? 1,
     steps: (parse(r.steps_json) as StepProgress[] | null) ?? [],
@@ -661,15 +665,15 @@ export class Store {
   /**
    * PR 상태를 적는다. 실행의 updated_at은 건드리지 않는다 (실행이 진행한 것이 아니므로).
    * 상태는 지금 값이 expected일 때만 바꾸고 바꿨으면 true (다른 프로세스가 먼저 같은 변화를 적었으면 false: 이벤트를 두 번 내지 않게).
-   * state를 주지 않으면 확인한 시각만 적는다
+   * state를 주지 않으면 확인한 시각과 확인하지 못한 까닭(error, 없으면 지움)만 적는다. 상태를 바꾸면 까닭은 지운다
    */
-  setPrState(id: string, p: { checkedAt: string; expected?: PrState | null; state?: PrState; stateAt?: string | null }): boolean {
+  setPrState(id: string, p: { checkedAt: string; expected?: PrState | null; state?: PrState; stateAt?: string | null; error?: string | null }): boolean {
     if (p.state === undefined) {
-      this.db.prepare('UPDATE runs SET pr_checked_at = ? WHERE id = ?').run(p.checkedAt, id);
+      this.db.prepare('UPDATE runs SET pr_checked_at = ?, pr_check_error = ? WHERE id = ?').run(p.checkedAt, p.error ?? null, id);
       return false;
     }
     const r = this.db
-      .prepare('UPDATE runs SET pr_state = ?, pr_state_at = ?, pr_checked_at = ? WHERE id = ? AND pr_state IS ?')
+      .prepare('UPDATE runs SET pr_state = ?, pr_state_at = ?, pr_checked_at = ?, pr_check_error = NULL WHERE id = ? AND pr_state IS ?')
       .run(p.state, p.stateAt ?? null, p.checkedAt, id, p.expected ?? null);
     return r.changes === 1;
   }

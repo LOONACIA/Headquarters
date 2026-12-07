@@ -84,7 +84,9 @@ function prLine(r: RunDetail['run'], ctx: PanelCtx): HTMLElement | null {
   if (!r.prUrl) return null;
   const url = r.prUrl;
   const state = r.prState;
-  const when = [r.prStateAt ? `${state === 'merged' ? '머지' : '닫음'}: ${new Date(r.prStateAt).toLocaleString()}` : '', r.prCheckedAt ? `마지막 확인: ${new Date(r.prCheckedAt).toLocaleString()}` : ''].filter(Boolean).join(' · ');
+  // 마지막 확인이 실패했으면 그 시각은 시도한 시각이다 (상태는 그 전에 읽은 것)
+  const checked = r.prCheckedAt ? `${r.prCheckError ? '마지막 확인 시도(실패)' : '마지막 확인'}: ${new Date(r.prCheckedAt).toLocaleString()}` : '';
+  const when = [r.prStateAt ? `${state === 'merged' ? '머지' : '닫음'}: ${new Date(r.prStateAt).toLocaleString()}` : '', checked].filter(Boolean).join(' · ');
   const recheck = h('button', { type: 'button', class: 'btn small', id: 'pr-recheck', title: 'GitHub에서 지금 상태를 읽습니다 (gh). 열려 있는 동안은 앱이 저절로도 봅니다' }, '다시 확인') as HTMLButtonElement;
   recheck.onclick = () => {
     recheck.disabled = true;
@@ -107,6 +109,7 @@ function prLine(r: RunDetail['run'], ctx: PanelCtx): HTMLElement | null {
     h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), void api.openExternal(url)) }, url),
     ' ',
     state ? h('span', { class: `chip ${PR_TONE[state]}`, title: when }, PR_STATE_TEXT[state]) : null,
+    r.prCheckError ? [' ', h('span', { class: 'chip warn', title: `${checked}\n${r.prCheckError}` }, '상태를 읽지 못함')] : null,
     state === 'open' || state === null ? [' ', recheck] : null,
   );
 }

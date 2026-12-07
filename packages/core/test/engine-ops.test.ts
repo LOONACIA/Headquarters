@@ -397,24 +397,53 @@ describe('PR 따라가기', { timeout: 30_000 }, () => {
     expect(pr.views).toHaveLength(1);
   });
 
-  it('상태를 모르던 PR(이 기능 전에 만든 것)이 열려 있으면 적기만 하고 알리지 않는다. gh가 실패하면 확인한 시각만 적는다', async () => {
+  /** 이 기능 전의 실행처럼 상태와 확인 시각을 지운다 */
+  const forget = (h: Harness, id: string) =>
+    (h.store as unknown as { db: { prepare(s: string): { run(...a: unknown[]): unknown } } }).db.prepare('UPDATE runs SET pr_state = NULL, pr_checked_at = NULL WHERE id = ?').run(id);
+
+  it('상태를 모르던 PR(이 기능 전에 만든 것)이 열려 있으면 적기만 하고 알리지 않는다. gh가 실패하면 상태는 두고 까닭을 적은 뒤 간격까지 다시 부르지 않는다', async () => {
     const pr = new FakePr();
     const { h, id } = await prRun(pr);
-    h.store.setPrState(id, { checkedAt: '2026-12-01T00:00:00Z' });
-    // 이 기능 전의 실행처럼: 상태와 확인 시각이 없음
-    (h.store as unknown as { db: { prepare(s: string): { run(...a: unknown[]): unknown } } }).db.prepare('UPDATE runs SET pr_state = NULL, pr_checked_at = NULL WHERE id = ?').run(id);
+    forget(h, id);
     expect(await h.engine.followPrs()).toEqual([{ runId: id, state: 'open', changed: true }]);
     expect(h.store.getRun(id)!.prState).toBe('open');
     expect(h.events.some((e) => e.type === 'pr.state')).toBe(false);
 
-    pr.view = async () => {
+    const view = pr.view.bind(pr);
+    pr.view = async (...a) => {
+      await view(...a);
       throw new Error('gh pr view 실패 (종료 코드 1): HTTP 401');
     };
-    const before = h.store.getRun(id)!;
-    const [r] = await h.engine.followPrs({ force: true });
+    forget(h, id);
+    const calls = pr.views.length;
+    const [r] = await h.engine.followPrs();
     expect(r).toMatchObject({ runId: id, changed: false, error: expect.stringContaining('HTTP 401') });
-    const after = h.store.getRun(id)!;
-    expect(after.prState).toBe('open');
-    expect(after.prCheckedAt! >= before.prCheckedAt!).toBe(true);
+    expect(h.store.getRun(id)).toMatchObject({ prState: null, prCheckError: expect.stringContaining('HTTP 401') });
+    // 실패한 시도도 간격에 넣는다: 1분마다 도는 주기 확인이 실패하는 gh를 매번 부르지 않게
+    expect(await h.engine.followPrs()).toEqual([]);
+    expect(pr.views.length).toBe(calls + 1);
+
+    pr.view = view;
+    expect(await h.engine.followPrs({ force: true })).toEqual([{ runId: id, state: 'open', changed: true }]);
+    expect(h.store.getRun(id)!.prCheckError).toBeNull();
+  });
+
+  it('두 확인이 겹치면 늦게 읽은 열림이 먼저 적힌 머지를 되돌리지 않고, 먼저 적힌 열림 위에는 새로 읽은 머지를 적는다 (알림은 한 번)', async () => {
+    const pr = new FakePr();
+    const { h, id } = await prRun(pr);
+    const at = '2026-12-08T02:00:00Z';
+    const other = (state: 'open' | 'merged') => h.store.setPrState(id, { checkedAt: new Date().toISOString(), expected: null, state, ...(state === 'merged' ? { stateAt: at } : {}) });
+    // 이쪽은 열림을 읽는 사이에 다른 확인이 머지를 적었다
+    forget(h, id);
+    pr.view = async () => (other('merged'), { state: 'open', at: null });
+    expect(await h.engine.followPrs({ force: true })).toEqual([{ runId: id, state: 'merged', changed: false }]);
+    expect(h.store.getRun(id)).toMatchObject({ prState: 'merged', prStateAt: at });
+
+    // 이쪽은 머지를 읽는 사이에 다른 확인이 (머지 전에 읽은) 열림을 적었다
+    forget(h, id);
+    pr.view = async () => (other('open'), { state: 'merged', at });
+    expect(await h.engine.followPrs({ force: true })).toEqual([{ runId: id, state: 'merged', changed: true }]);
+    expect(h.store.getRun(id)).toMatchObject({ prState: 'merged', prStateAt: at });
+    expect(h.events.filter((e) => e.type === 'pr.state')).toEqual([{ type: 'pr.state', url: h.store.getRun(id)!.prUrl, state: 'merged', at }]);
   });
 });
