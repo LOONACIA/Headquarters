@@ -37,6 +37,7 @@ npm run check:desktop-live -- --out <스크래치 폴더>\live
 ### hq run을 터미널 없이
 
 ```powershell
+$env:HQ_HIDDEN = '1'                       # 데스크톱 앱 거래처: 감정의 앱 창 찍기를 숨은 화면에서만 (WPF 앱이 길드장 화면에 뜨지 않게)
 $env:HQ_HOME = "<스크래치 폴더>\hq-home"     # 길드장 앱에 남기려면 빼고, 그러려면 길드장에게 먼저 묻는다
 node packages/cli/dist/main.js project add <시험 저장소>
 node packages/cli/dist/main.js run --project <ID> --goal-file <의뢰.md> --json > run.jsonl

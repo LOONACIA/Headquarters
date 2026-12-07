@@ -16,7 +16,7 @@ Claude Code, Codex, Antigravity가 함께 읽는다. 명령은 [README.md](READM
 - `npm run desktop`, `npm run desktop:fake`, `hq app`은 창을 띄운다. 길드장이 요청할 때만 쓴다.
 - 화면을 보기만 할 때는 `npm run look -- --out <임시 폴더>`를 쓴다 (`scripts/look.mjs`: 아래 환경 변수를 주고, 폴더 선택 창과 다운로드를 바꿔 끼우고, `--steps <모듈>`로 조작하고, `--real`로 길드장 기록의 안전한 사본을 연다). 쓰는 법은 [.agents/skills/hidden-app/SKILL.md](.agents/skills/hidden-app/SKILL.md)에 있다.
 - 앱을 직접 띄워 확인할 때는 `scripts/look.mjs`나 `scripts/desktop-smoke.mjs`의 `launch()`처럼 `_electron.launch`에 다음 환경 변수를 준다.
-  - `HQ_HIDDEN=1`: 창을 보이지 않는다. 트레이, 알림, 외부 브라우저도 끄고(`HQ_QUIET`), 숨긴 창의 초당 1프레임 제한을 푼다.
+  - `HQ_HIDDEN=1`: 창을 보이지 않는다. 트레이, 알림, 외부 브라우저도 끄고(`HQ_QUIET`), 숨긴 창의 초당 1프레임 제한을 푼다. 거래처 데스크톱 앱(감정의 앱 창 찍기, 직접 써 보기)도 숨은 데스크톱에서만 띄운다. `hq` CLI도 이 값을 본다.
   - `HQ_HOME=<임시 폴더>`: 데이터, 화면 저장소, 단일 실행 잠금을 길드장 앱과 나눈다. 이것이 없으면 길드장 앱이 열려 있을 때 잠금에 막혀 바로 끝난다.
   - `HQ_FAKE_AGENTS=1`: 진짜 에이전트를 부르지 않는다 (사용 한도를 쓰지 않음).
 - 폴더 선택 창은 숨긴 앱에서도 진짜 창으로 뜬다. `desktop-smoke.mjs`처럼 주 프로세스의 `dialog.showOpenDialog`를 바꿔 끼운다. 다운로드(장부 CSV)도 저장 위치를 정해 주지 않으면 저장 대화 상자가 뜬다. `look.mjs`처럼 `will-download`에서 `setSavePath`를 준다.
