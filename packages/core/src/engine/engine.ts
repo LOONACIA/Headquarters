@@ -70,6 +70,7 @@ import { criteriaOfStep, firstChangedStep, stepCountOf, stepOf, stepProblem } fr
 import { removeRunWorktree } from '../prune.js';
 import { TryOuts, type TryOutReason, type TryOutState } from '../tryout.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
+import { handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, stillLimited, type LimitHandoverSettings } from './limit-handover.js';
 import {
   designPrompt,
   implementPrompt,
@@ -328,7 +329,7 @@ const AGENT_IMAGES: Record<string, string> = { 'claude-code': 'claude.exe', code
 type AgentOutcome<T> =
   | { kind: 'ok'; data: T; result: AgentRunResult }
   | { kind: 'interrupted' }
-  | { kind: 'limit'; resetAt?: number; detail: string; agent: string }
+  | { kind: 'limit'; resetAt?: number; detail: string; agent: string; role: EngineRole }
   | { kind: 'failed'; message: string };
 
 /** 엔진이 에이전트를 부르는 역할 */
@@ -530,6 +531,20 @@ export class Engine {
     if (!r.success) throw new Error(formatZodError(r.error));
     this.store.setSetting(BRANCH_NAMING_SETTING_KEY, r.data);
     return r.data;
+  }
+
+  /** 사용 한도에 걸리면 다른 길드원에게 넘기기 (길드 설정, 설계 11절. 정하지 않았으면 켬, 길드장이 직접 쓰는 길드원은 Claude Code) */
+  limitHandover(): LimitHandoverSettings {
+    return parseLimitHandover(this.store.getSetting(LIMIT_HANDOVER_SETTING_KEY));
+  }
+
+  setLimitHandover(s: LimitHandoverSettings): LimitHandoverSettings {
+    if (typeof s?.enabled !== 'boolean' || !Array.isArray(s.ownerAgents)) throw new Error('넘기기 설정은 enabled(참·거짓)와 ownerAgents(길드원 목록)가 있어야 합니다');
+    const unknown = s.ownerAgents.filter((a) => !(a in this.#adapters));
+    if (unknown.length) throw new Error(`모르는 길드원입니다: ${unknown.join(', ')}`);
+    const v = { enabled: s.enabled, ownerAgents: [...new Set(s.ownerAgents)] };
+    this.store.setSetting(LIMIT_HANDOVER_SETTING_KEY, v);
+    return v;
   }
 
   #newRunId(): string {
@@ -905,15 +920,74 @@ export class Engine {
     return { runId: run.id, status: run.status, interrupted: true };
   }
 
-  #paused(run: Run, stage: Stage, limit: { resetAt?: number; detail: string; agent: string }): AdvanceResult {
+  /**
+   * 담당이 사용 한도에 걸림 (설계 11절). 다른 길드원에게 넘길 수 있으면 넘기고 같은 단계를 이어 간다(undefined).
+   * 넘길 길드원이 없거나 길드 설정에서 껐으면 재개 시각까지 쉰다
+   */
+  async #limitReached(run: Run, stage: Stage, limit: { resetAt?: number; detail: string; agent: string; role: EngineRole }): Promise<AdvanceResult | undefined> {
     this.store.endStage(stage.id, 'failed', 'limit', { detail: limit.detail });
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'limit', detail: limit.detail });
     // 이미 지난 재개 시각으로 자동 재개하면 곧바로 다시 막혀 되풀이된다. 그때는 사람이 재개한다
     const resetAt = limit.resetAt && limit.resetAt > this.#now() ? limit.resetAt : undefined;
+    if (await this.#handover(run, limit.role, limit.agent, resetAt)) return undefined;
     if (limit.resetAt && !resetAt) this.#log(run.id, 'warn', `${limit.agent} 한도의 재개 시각(${new Date(limit.resetAt).toLocaleString()})이 이미 지났습니다. 자동으로 재개하지 않습니다`);
-    const next = this.#move(run, 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: resetAt ?? null }, limit.detail);
+    const next = this.#move(this.#mustRun(run.id), 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: resetAt ?? null }, limit.detail);
     this.emit(run.id, { type: 'limit.paused', agent: limit.agent, ...(resetAt ? { resetAt } : {}) });
     return { runId: run.id, status: next.status, reason: limit.detail };
+  }
+
+  /**
+   * 한도에 걸린 역할을 넘겨받을 길드원을 찾아 이 의뢰의 역할 배정을 바꾼다. 넘겼으면 true.
+   * 넘긴 역할은 의뢰가 끝날 때까지 넘겨받은 길드원이 맡는다 (돌아가면 세션이 또 끊김). 구현이면 앞 담당의 세션은 버린다
+   */
+  async #handover(stale: Run, role: EngineRole, blocked: string, resetAt: number | undefined): Promise<boolean> {
+    const settings = this.limitHandover();
+    if (!settings.enabled) return false;
+    const run = this.#mustRun(stale.id);
+    const limitedAgents = { ...run.limitedAgents, [blocked]: resetAt ?? null };
+    const coders = this.store
+      .listAttempts(run.id)
+      .filter((a) => a.role === 'implement')
+      .map((a) => a.agent);
+    const candidates = handoverCandidates({ role, roles: run.config.roles, agents: Object.keys(this.#adapters), limited: stillLimited(limitedAgents, this.#now()), coders });
+    for (const agent of candidates) {
+      const why = await this.#cannotTakeOver(agent, settings);
+      if (why) {
+        this.#log(run.id, 'info', `${agent}에게 넘기지 않습니다: ${why}`);
+        continue;
+      }
+      const roles = { ...run.config.roles, [role]: agent };
+      this.store.updateRun(run.id, { config: { ...run.config, roles }, limitedAgents, ...(role === 'implement' ? { implSessionId: null } : {}) });
+      // 한도 메시지 원본은 바로 앞 stage.ended(limit)의 detail에 남는다
+      this.emit(run.id, { type: 'limit.handover', role, from: blocked, to: agent, ...(resetAt ? { resetAt } : {}) });
+      return true;
+    }
+    this.#log(run.id, 'info', `${STAGE_LABEL[role]}을(를) 넘겨받을 길드원이 없어 한도가 풀리기를 기다립니다`);
+    return false;
+  }
+
+  /** 넘겨받지 못하는 까닭 (준비 안 됨, 길드장 몫의 사용률). 받을 수 있으면 null */
+  async #cannotTakeOver(agent: string, settings: LimitHandoverSettings): Promise<string | null> {
+    const adapter = this.#adapters[agent];
+    if (!adapter) return '어댑터가 없습니다';
+    try {
+      const ready = await adapter.checkReady();
+      if (!ready.ok) return `준비되지 않았습니다${ready.detail ? ` (${oneLine(ready.detail, 120)})` : ''}`;
+    } catch (e) {
+      return `준비 확인에 실패했습니다 (${oneLine(errMessage(e), 120)})`;
+    }
+    if (!settings.ownerAgents.includes(agent)) return null;
+    // 길드장이 직접 쓰는 길드원: 사용률을 읽지 못하면 길드장 몫을 지키는 쪽으로 넘기지 않는다
+    const owner = '길드장이 직접 쓰는 길드원';
+    if (!adapter.readUsage) return `${owner}인데 사용량을 읽을 수 없습니다`;
+    try {
+      const u = await adapter.readUsage();
+      if (!u.ok || u.windows.length === 0) return `${owner}인데 사용량을 읽지 못했습니다${u.error ? ` (${oneLine(u.error, 120)})` : ''}`;
+      const top = Math.max(...u.windows.map((w) => w.usedPercent));
+      return top >= OWNER_USAGE_CAP ? `${owner}이라 사용률 ${OWNER_USAGE_CAP}% 아래일 때만 넘겨받습니다 (지금 ${top}%)` : null;
+    } catch (e) {
+      return `${owner}인데 사용량을 읽지 못했습니다 (${oneLine(errMessage(e), 120)})`;
+    }
   }
 
   #resumeFromPause(run: Run): AdvanceResult | undefined {
@@ -921,7 +995,9 @@ export class Engine {
       return { runId: run.id, status: run.status, reason: `재개 가능 시각: ${new Date(run.pausedUntil).toLocaleString()}` };
     }
     const to = run.pausedFrom ?? 'designing';
-    this.#move(run, to, { pausedFrom: null, pausedUntil: null });
+    // 풀리는 시각을 모르던 한도는 쉬고 나면 풀렸다고 본다 (다시 넘겨받을 수 있게)
+    const limitedAgents = Object.fromEntries(Object.entries(run.limitedAgents).filter(([, until]) => until !== null));
+    this.#move(run, to, { pausedFrom: null, pausedUntil: null, limitedAgents });
     this.emit(run.id, { type: 'limit.resumed' });
     return undefined;
   }
@@ -985,7 +1061,7 @@ export class Engine {
     });
     const r = await this.#runAgent(run, stage, 'design', prompt, DesignOutputSchema, 'read-only', signal);
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
-    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    if (r.kind === 'limit') return this.#limitReached(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
     const design = this.#checkDesign(run, r.data);
     if (typeof design === 'string') return this.#stageFailed(run, stage, design);
@@ -1185,8 +1261,23 @@ export class Engine {
       const wt = this.#worktree(run);
       if (!mergeInProgress(wt) && !isAncestor(wt, sync.target, 'HEAD')) gitRaw(wt, ['merge', '--no-ff', '--no-edit', sync.target]);
     }
+    // 이어받기: 같은 회차를 앞 담당이 하다 사용 한도로 멈춰 다른 길드원에게 넘겼다 (설계 11절). 새 세션, 작업 폴더의 변경을 이어 간다
+    const previous = !newAttempt && last ? this.store.listAttempts(run.id).filter((a) => a.stageId === last.id).at(-1) : undefined;
+    const handedOver = previous !== undefined && previous.agent !== this.#agentFor(run, 'implement');
     // 이어 가기: 같은 회차가 중단·실패했으면 같은 세션. 재시도·합치기: 구현 담당의 같은 세션(설계 6절). 설계 복귀·처음부터 다시: 새 세션
-    const mode = !newAttempt && run.implSessionId ? 'continue' : sync ? 'sync' : input?.kind === 'restart' ? 'restart' : retry ? 'retry' : input?.kind === 'respec' ? 'respec' : 'new';
+    const mode = handedOver
+      ? 'handover'
+      : !newAttempt && run.implSessionId
+        ? 'continue'
+        : sync
+          ? 'sync'
+          : input?.kind === 'restart'
+            ? 'restart'
+            : retry
+              ? 'retry'
+              : input?.kind === 'respec'
+                ? 'respec'
+                : 'new';
     const resumeSessionId = (mode === 'continue' || mode === 'retry' || mode === 'sync') && run.implSessionId ? run.implSessionId : undefined;
     const stage = this.#startStage(run, 'implement', attempt, 'implement');
     const spec = this.#approvedSpec(run);
@@ -1210,7 +1301,7 @@ export class Engine {
     });
     const r = await this.#runAgent(run, stage, 'implement', prompt, ImplementOutputSchema, 'workspace-write', signal, resumeSessionId ? { resumeSessionId } : {});
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
-    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    if (r.kind === 'limit') return this.#limitReached(run, stage, r);
     if (r.kind === 'failed') return this.#stageFailed(run, stage, r.message);
 
     const err = await this.#afterImplement(run.id, stage, r.data, r.result.sessionId, sync?.conflicts.length ? sync : undefined, signal);
@@ -1660,9 +1751,9 @@ export class Engine {
   }
 
   /** 에이전트가 정상으로 끝나지 않았을 때 단계 처리 */
-  #agentStop(run: Run, stage: Stage, r: Exclude<AgentOutcome<unknown>, { kind: 'ok' }>): AdvanceResult | undefined {
+  async #agentStop(run: Run, stage: Stage, r: Exclude<AgentOutcome<unknown>, { kind: 'ok' }>): Promise<AdvanceResult | undefined> {
     if (r.kind === 'interrupted') return this.#interrupted(run, stage);
-    if (r.kind === 'limit') return this.#paused(run, stage, r);
+    if (r.kind === 'limit') return this.#limitReached(run, stage, r);
     return this.#stageFailed(run, stage, r.message);
   }
 
@@ -1726,7 +1817,7 @@ export class Engine {
     const before = new Set(this.#untrackedAndModified(wt));
     const r = await this.#runAgent(run, stage, 'verify', verifyPrompt(context), VerifyOutputSchema, 'read-only', signal);
     const verifierModifiedFiles = this.#restoreAfterVerify(run, stage.round, before);
-    if (r.kind !== 'ok') return { stop: this.#agentStop(run, stage, r) };
+    if (r.kind !== 'ok') return { stop: await this.#agentStop(run, stage, r) };
     return { data: r.data, model: r.result.meta.model ?? null, verifierModifiedFiles };
   }
 
@@ -1842,7 +1933,7 @@ export class Engine {
           { part: 'write' },
         );
         modified = this.#restoreAfterVerify(run, round, before) || modified;
-        if (w.kind !== 'ok') return { stop: this.#agentStop(run, stage, w) };
+        if (w.kind !== 'ok') return { stop: await this.#agentStop(run, stage, w) };
         write = { data: w.data, sessionId: w.result.sessionId ?? undefined };
 
         // e2e 기준 ID만, 기준마다 첫 테스트만 실행한다
@@ -1905,7 +1996,7 @@ export class Engine {
     });
     const j = await this.#runAgent(run, stage, 'verify', judgePrompt, VerifyOutputSchema, 'read-only', signal, { part: 'judge', ...(write.sessionId ? { resumeSessionId: write.sessionId } : {}) });
     modified = this.#restoreAfterVerify(run, round, before) || modified;
-    if (j.kind !== 'ok') return { stop: this.#agentStop(run, stage, j) };
+    if (j.kind !== 'ok') return { stop: await this.#agentStop(run, stage, j) };
     return {
       data: j.data,
       model: j.result.meta.model ?? null,
@@ -2066,7 +2157,7 @@ export class Engine {
 
   /** 제목과 본문에 끝 표기(의뢰 번호, 그 일을 한 에이전트)를 붙이고 이 컴퓨터의 경로를 가린다. 회차는 넣지 않는다 */
   #commitMessage(run: Run, m: { title: string; body?: string; roles: readonly EngineRole[] }): string {
-    const coAuthors = coAuthorTrailers(m.roles.map((r) => this.#agentFor(run, r)));
+    const coAuthors = coAuthorTrailers(m.roles.flatMap((r) => this.#agentsFor(run, r)));
     const message = formatCommitMessage({ title: m.title, ...(m.body ? { body: m.body } : {}), trailers: [`${RUN_TRAILER}: ${run.id}`, ...coAuthors] });
     return this.#repoMask(this.#worktree(run)).text(message);
   }
@@ -2494,6 +2585,15 @@ export class Engine {
     return run.config.roles[role];
   }
 
+  /** 이 의뢰에서 그 역할을 맡아 일한 길드원 (사용 한도로 넘겼으면 둘 이상). 아직 아무도 일하지 않았으면 지금 담당 */
+  #agentsFor(run: Run, role: EngineRole): string[] {
+    const worked = this.store
+      .listAttempts(run.id)
+      .filter((a) => a.role === role)
+      .map((a) => a.agent);
+    return worked.length ? [...new Set(worked)] : [this.#agentFor(run, role)];
+  }
+
   #startStage(run: Run, kind: StageKind, round: number, role?: EngineRole): Stage {
     const stage = this.store.startStage(run.id, kind, round);
     const agent = role ? this.#agentFor(run, role) : undefined;
@@ -2564,7 +2664,7 @@ export class Engine {
       durationMs: r.meta.durationMs,
     });
     if (r.outcome === 'cancelled' && signal?.aborted) return { kind: 'interrupted' };
-    if (r.outcome === 'limit') return { kind: 'limit', detail: r.limit?.detail ?? r.error ?? '사용 한도', agent: agentId, ...(r.limit?.resetAt ? { resetAt: r.limit.resetAt } : {}) };
+    if (r.outcome === 'limit') return { kind: 'limit', detail: r.limit?.detail ?? r.error ?? '사용 한도', agent: agentId, role, ...(r.limit?.resetAt ? { resetAt: r.limit.resetAt } : {}) };
     for (const w of r.warnings) this.#log(run.id, 'warn', `${agentId}: ${w}`);
     if (!r.ok) return { kind: 'failed', message: `${agentId} ${r.outcome}: ${r.error ?? ''}`.trim() };
     const parsed = schema.safeParse(r.structured);

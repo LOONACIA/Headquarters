@@ -293,6 +293,8 @@ export function describe(e: HqEvent, name: (agent: string) => string = (a) => a)
       return `${josa(name(e.agent), '이', '가')} 여관에서 휴식${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지)` : ''}`;
     case 'limit.resumed':
       return '휴식을 마치고 다시 일함';
+    case 'limit.handover':
+      return `${josa(name(e.from), '이', '가')} 사용 한도에 걸려 여관에서 쉬고, ${josa(name(e.to), '이', '가')} ${AGENT_DUTY_TEXT[e.role] ?? e.role} 일을 이어받음${e.resetAt ? ` (${new Date(e.resetAt).toLocaleString()}까지 휴식)` : ''}`;
     case 'integrity.violation':
       return `경고: ${e.detail}`;
     case 'log':

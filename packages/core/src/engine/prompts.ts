@@ -239,8 +239,9 @@ export interface ImplementPromptInput {
    * - respec: 설계 복귀로 명세가 바뀜. 새 세션, 이전 구현은 작업 폴더에 있음
    * - sync: 머지하려고 기본 브랜치를 합쳤더니 충돌했거나 검사가 실패함
    * - restart: 길드장이 단계(나누지 않은 의뢰는 구현)를 처음부터 다시 시킴. 새 세션, 앱이 그 단계의 구현을 되돌려 둠
+   * - handover: 앞 구현 담당이 사용 한도에 걸려 다른 길드원이 이어받음 (설계 11절). 새 세션, 앞 담당이 하다 만 변경이 작업 폴더에 있음
    */
-  mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync' | 'restart';
+  mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync' | 'restart' | 'handover';
   retry?: RetryInput;
   baselineFailures?: readonly BaselineFailure[];
   /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
@@ -452,6 +453,7 @@ export function implementPrompt(i: ImplementPromptInput): string {
     restart: step
       ? `당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요. 이 의뢰는 단계로 나뉘어 있고, 이번에 맡을 것은 단계 ${step.n}입니다. 앞선 시도가 검사나 검증을 통과하지 못해 사람이 이 단계를 처음부터 다시 하기로 했습니다. 앱이 이 단계에서 바꾼 코드를 되돌려, 작업 폴더는 단계 ${step.n}을 시작할 때 상태입니다.${step.n > 1 ? ' 앞 단계는 작업 폴더에 그대로 있습니다.' : ''}`
       : '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요. 앞선 구현이 검사나 검증을 통과하지 못해 사람이 처음부터 다시 하기로 했습니다. 앱이 구현을 되돌려, 작업 폴더는 의뢰를 시작할 때 상태입니다.',
+    handover: `당신은 구현 담당입니다. 앞 구현 담당이 사용 한도에 걸려 일하던 중에 멈췄고, 당신이 이어받았습니다.${step ? ` 이 의뢰는 단계로 나뉘어 있고, 이번에 맡을 것은 단계 ${step.n}입니다.` : ''} 앞 담당이 한 변경은 작업 폴더에 그대로 있습니다(커밋하지 않은 변경이 있을 수 있음). 먼저 \`git status\`와 \`git diff\`로 어디까지 했는지 확인하세요. 명세에 맞는 부분은 살려서 이어 가고, 틀린 부분은 고쳐서 아래 명세를 끝까지 구현하세요.`,
   };
   return `${head[i.mode]}
 ${PROGRESS_LANGUAGE}

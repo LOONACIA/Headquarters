@@ -680,7 +680,7 @@ export function skillSummary(s: HqSkillStatus): { text: string; bad: boolean; in
   return { text: `같은 이름의 다른 스킬이 있어 건드리지 않습니다: ${s.file}`, bad: true, install: null, uninstall: false };
 }
 
-/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수, Codex 샌드박스, Claude Code 스킬 */
+/** 길드 설정 (앱 전체): 동시에 진행할 의뢰 수, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, Claude Code 스킬 */
 export async function openGuildSettings(toast: Toast): Promise<void> {
   let info;
   try {
@@ -704,6 +704,18 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     return;
   }
   const branch = branchNamingForm({ initial: naming });
+  let handover;
+  try {
+    handover = await api.call('app.limitHandover', {});
+  } catch (e) {
+    toast('error', errorText(e));
+    return;
+  }
+  const handoverOn = h('input', { type: 'checkbox', id: 'limit-handover', checked: handover.enabled }) as HTMLInputElement;
+  const owners = AGENTS.map((a) => ({ agent: a, box: h('input', { type: 'checkbox', checked: handover.ownerAgents.includes(a), dataset: { ownerAgent: a } }) as HTMLInputElement }));
+  const syncOwners = () => owners.forEach((o) => (o.box.disabled = !handoverOn.checked));
+  handoverOn.onchange = syncOwners;
+  syncOwners();
   const sandbox = h('select', { class: 'input', id: 'codex-sandbox', disabled: true }, ...SANDBOX_OPTIONS.map(([v, label]) => h('option', { value: v }, label))) as HTMLSelectElement;
   const sandboxState = h('p', { class: 'hint', id: 'codex-sandbox-state' }, 'Codex 샌드박스를 확인하는 중…');
   const recheck = h('button', { class: 'btn', type: 'button', disabled: true }, '다시 점검') as HTMLButtonElement;
@@ -778,6 +790,13 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         '길드원이 일하는 의뢰의 수입니다. 결재를 기다리는 의뢰는 세지 않습니다. 제한을 넘는 의뢰는 게시판에서 "순서 대기"로 기다렸다가 자리가 나면 시작합니다. 길드원의 사용 한도를 아끼고 싶을 때 제한하세요.',
       ),
       h('p', { class: 'hint' }, '같은 거래처의 의뢰가 함께 감정할 때 E2E 개발 서버는 같은 주소라서 차례로 씁니다. 그 밖에 검사 명령이 고정된 포트나 파일을 함께 쓰는 거래처라면 제한하는 편이 안전합니다.'),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field' }, h('span', null, '사용 한도에 걸리면'), h('label', null, handoverOn, ' 다른 길드원이 이어받음'))),
+      h('div', { class: 'fields' }, h('div', { class: 'field inline check-field', id: 'owner-agents' }, h('span', null, '길드장이 직접 쓰는 길드원'), ...owners.map((o) => h('label', null, o.box, ` ${agentName(o.agent)}`)))),
+      h(
+        'p',
+        { class: 'hint' },
+        '담당이 사용 한도에 걸리면 한도가 풀리기를 기다리지 않고 다른 길드원이 같은 일을 새로 이어받습니다. 넘겨받은 길드원은 그 의뢰가 끝날 때까지 그 직무를 맡습니다. 구현한 길드원은 감정을 넘겨받지 않고, 감정사는 구현을 넘겨받지 않습니다. 넘겨받을 길드원이 없으면 지금처럼 여관에서 쉽니다. 길드장이 직접 쓰는 길드원은 사용률이 80% 아래일 때만 넘겨받아, 길드장이 쓸 몫을 남깁니다.',
+      ),
       h('div', { class: 'fields', id: 'guild-branch' }, branch.el),
       h('p', { class: 'hint' }, '거래처 설정에서 따로 정하지 않은 거래처는 이 규칙을 씁니다. 새로 붙이는 의뢰부터 적용되고, 설계 결재에서 이름을 고칠 수 있습니다.'),
       h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, 'Codex 샌드박스'), sandbox, recheck)),
@@ -808,6 +827,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     try {
       const r = await api.call('app.setConcurrency', { concurrency: limit.value ? Number(limit.value) : null });
       const naming = branch.changed() ? await api.call('app.setBranchNaming', { naming: branch.read() ?? { prefix: 'ai', value: '', date: false } }) : null;
+      const handed = await api.call('app.setLimitHandover', { settings: { enabled: handoverOn.checked, ownerAgents: owners.filter((o) => o.box.checked).map((o) => o.agent) } });
       let sandboxText = '';
       if (sandboxView && sandbox.value !== sandboxView.setting) {
         replace(save, '샌드박스 점검 중…');
@@ -818,7 +838,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         }
       }
       dlg.close();
-      toast('info', `동시 진행: ${concurrencyText(r.concurrency)}${naming ? ` · 브랜치 이름: ${describeNaming(naming)}` : ''}${sandboxText}`);
+      toast('info', `동시 진행: ${concurrencyText(r.concurrency)} · 한도 넘기기: ${handed.enabled ? '켬' : '끔'}${naming ? ` · 브랜치 이름: ${describeNaming(naming)}` : ''}${sandboxText}`);
     } catch (e) {
       toast('error', errorText(e));
       replace(save, '저장');

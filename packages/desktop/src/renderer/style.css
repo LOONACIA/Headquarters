@@ -280,6 +280,16 @@ textarea.input {
 .field.inline .input {
   width: auto;
 }
+/* 길드 설정의 체크 칸 줄 (사용 한도 넘기기) */
+.field.inline.check-field {
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.field.inline.check-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 /* 거래처 설정의 접힌 고급 칸 */
 .advanced {
   margin: 12px 0 4px;

@@ -112,6 +112,8 @@ export class HqService {
       'app.info': () => ({ version: o.version, home: o.paths.root, fakeAgents: o.fakeAgents === true, concurrency: this.#concurrency() }),
       'app.branchNaming': () => this.engine.guildBranchNaming(),
       'app.setBranchNaming': ({ naming }) => this.engine.setGuildBranchNaming(naming),
+      'app.limitHandover': () => this.engine.limitHandover(),
+      'app.setLimitHandover': ({ settings }) => this.engine.setLimitHandover(settings),
       'app.detectUserName': ({ repoPath }) => detectUserName(repoPath),
       'runs.checkBranch': ({ runId, branch }) => ({ problem: this.engine.checkBranch(this.#run(runId).id, branch) }),
       'app.setConcurrency': ({ concurrency }) => {

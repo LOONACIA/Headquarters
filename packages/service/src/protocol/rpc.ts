@@ -15,6 +15,7 @@ import type {
   FinalDecision,
   GateKind,
   HqSkillStatus,
+  LimitHandoverSettings,
   Project,
   ProjectSuggestionResult,
   Run,
@@ -110,6 +111,9 @@ export interface Methods {
   /** 길드 기본 브랜치 이름 규칙 (거래처에서 따로 정하지 않으면 이것) */
   'app.branchNaming': { params: Record<string, never>; result: BranchNaming };
   'app.setBranchNaming': { params: { naming: BranchNaming }; result: BranchNaming };
+  /** 사용 한도에 걸리면 다른 길드원에게 넘기기 (설계 11절). ownerAgents: 길드장이 직접 쓰는 길드원 (사용률 상한까지만 넘겨받음) */
+  'app.limitHandover': { params: Record<string, never>; result: LimitHandoverSettings };
+  'app.setLimitHandover': { params: { settings: LimitHandoverSettings }; result: LimitHandoverSettings };
   /** 접두사로 쓸 사용자 이름 찾기 (gh 로그인, 없으면 영어로 된 git user.name). repoPath가 있으면 그 저장소의 git 설정 */
   'app.detectUserName': { params: { repoPath?: string }; result: DetectedUserName | null };
   /** 설계 결재에서 고친 브랜치 이름을 쓸 수 있는지 (problem이 null이면 쓸 수 있음) */

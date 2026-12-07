@@ -36,6 +36,7 @@ describe('driveRun', { timeout: 30_000 }, () => {
     const h = harness({
       design: (_req, call) => (call === 1 ? { outcome: 'limit', limit: { resetAt: Date.now() + 1_000, detail: '5시간 한도' } } : { structured: DESIGN }),
     });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     const waits: number[] = [];
     const stop = await driveRun(h.engine, run.id, { resumeMarginMs: 0, onWaitResume: (r, at) => (expect(r.status).toBe('paused_usage_limit'), waits.push(at)) });
@@ -47,6 +48,7 @@ describe('driveRun', { timeout: 30_000 }, () => {
 
   it('재개 시각을 모르면 기다리지 않고 paused로 돌려준다', async () => {
     const h = harness({ design: () => ({ outcome: 'limit', limit: { detail: '한도' } }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     let waited = false;
     const stop = await driveRun(h.engine, run.id, { onWaitResume: () => (waited = true) });
@@ -57,6 +59,7 @@ describe('driveRun', { timeout: 30_000 }, () => {
 
   it('재개를 기다리는 중에 중단 신호가 오면 waiting으로 돌려주고 상태는 그대로', async () => {
     const h = harness({ design: () => ({ outcome: 'limit', limit: { resetAt: Date.now() + 60_000, detail: '한도' } }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     const ac = new AbortController();
     const stop = await driveRun(h.engine, run.id, { signal: ac.signal, onWaitResume: () => setTimeout(() => ac.abort(), 50) });
@@ -65,6 +68,7 @@ describe('driveRun', { timeout: 30_000 }, () => {
 
   it('재개를 기다리는 동안 다른 곳에서 취소하면 끝(ended)으로 돌려준다', async () => {
     const h = harness({ design: () => ({ outcome: 'limit', limit: { resetAt: Date.now() + 60_000, detail: '한도' } }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     const stop = await driveRun(h.engine, run.id, { onWaitResume: () => void setTimeout(() => otherProcess(h).requestCancel(run.id), 50) });
     expect(stop).toMatchObject({ kind: 'ended', run: { status: 'cancelled' } });

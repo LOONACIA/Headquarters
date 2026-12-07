@@ -59,6 +59,7 @@ export {
   type GateDecision,
 } from './engine/engine.js';
 export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
+export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';
 export { TRY_OUT_MAX_MS, tryOutKind, TryOuts, type TryOutReason, type TryOutsOptions, type TryOutState } from './tryout.js';
 export { checksConfigHash, COMMIT_HOOK_CHECK, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';

@@ -110,6 +110,7 @@ describe('사용 한도', { timeout: 30_000 }, () => {
     const h = harness({
       design: (_req, call) => (call === 1 ? { outcome: 'limit', limit: { resetAt: Date.now() + 1_200, detail: '5시간 한도에 닿음' } } : { structured: DESIGN }),
     });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     const r1 = await h.engine.advance(run.id);
     expect(r1.status).toBe('paused_usage_limit');
@@ -133,6 +134,7 @@ describe('사용 한도', { timeout: 30_000 }, () => {
 
   it('이미 지난 재개 시각은 모르는 것으로 보고 사람이 재개하게 한다', async () => {
     const h = harness({ design: () => ({ outcome: 'limit', limit: { resetAt: Date.now() - 60_000, detail: '한도' } }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     await h.engine.advance(run.id);
     expect(h.store.getRun(run.id)!.pausedUntil).toBeNull();
@@ -141,6 +143,7 @@ describe('사용 한도', { timeout: 30_000 }, () => {
 
   it('기다리는 동안 취소하면 changed, 신호를 받으면 aborted', async () => {
     const h = harness({ design: () => ({ outcome: 'limit', limit: { resetAt: Date.now() + 60_000, detail: '한도' } }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
     const run = h.engine.createRun('sample', '수량 세기');
     await h.engine.advance(run.id);
     const ac = new AbortController();

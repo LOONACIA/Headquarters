@@ -76,6 +76,8 @@ export function describeEvent(e: HqEvent): string | undefined {
       return `⏸ ${e.agent} 사용 한도${e.resetAt ? ` — 재개 ${new Date(e.resetAt).toLocaleString()}` : ''}`;
     case 'limit.resumed':
       return '▶ 사용 한도 해제, 재개';
+    case 'limit.handover':
+      return `⇄ ${e.from} 사용 한도 — ${e.to}가 ${STAGE_LABEL[e.role]}을(를) 이어받음${e.resetAt ? ` (${e.from} 재개 ${new Date(e.resetAt).toLocaleString()})` : ''}`;
     case 'integrity.violation':
       return `⚠ 무결성(${e.kind}): ${e.detail}`;
     case 'log':

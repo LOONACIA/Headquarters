@@ -421,6 +421,7 @@ try {
     return page.locator('#concurrency').inputValue();
   };
   const limitDefault = await openGuild();
+  const handoverDefault = [await page.locator('#limit-handover').isChecked(), await page.locator('#owner-agents input:checked').evaluateAll((els) => els.map((e) => e.dataset.ownerAgent).join(','))];
   // 브랜치 이름: 기본은 AI 추천. 사용자 이름을 고르면 찾아서 채운다 (점검에서는 가짜 git 사용자 이름)
   const branchDefault = [await page.locator('#guild-branch label[data-branch-mode="ai"] input[type=radio]').isChecked(), await page.locator('#guild-branch [data-branch-preview]').innerText()];
   await page.click('#guild-branch label[data-branch-mode="user"] input[type=radio]');
@@ -434,10 +435,14 @@ try {
   await page.locator('#guild-branch').scrollIntoViewIfNeeded();
   await shot(page, 'guild-branch');
   await page.selectOption('#concurrency', '2');
+  // 사용 한도 넘기기를 끈다: 아래 [휴식] 의뢰가 다른 길드원에게 넘어가지 않고 여관에서 쉬게 (넘기기는 엔진 테스트가 지킨다)
+  await page.uncheck('#limit-handover');
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
   const limitSaved = await openGuild();
   check('길드 설정: 동시 진행은 기본 제한 없음, 고치면 저장됨', limitDefault === '' && limitSaved === '2', `${limitDefault || '제한 없음'} → ${limitSaved}`);
+  const handoverSaved = [await page.locator('#limit-handover').isChecked(), await page.locator('#owner-agents input').first().isDisabled()];
+  check('길드 설정: 사용 한도 넘기기는 기본 켬(길드장이 직접 쓰는 길드원은 엘린), 끄면 저장됨', JSON.stringify(handoverDefault) === '[true,"claude-code"]' && JSON.stringify(handoverSaved) === '[false,true]', `${JSON.stringify(handoverDefault)} → ${JSON.stringify(handoverSaved)}`);
   check('길드 설정: 브랜치 이름 규칙이 저장됨', (await page.locator('#guild-branch label[data-branch-mode="user"] input[type=radio]').isChecked()) && (await page.inputValue('#guild-branch input[data-branch-value="user"]')) === 'hong-gildong');
   // Codex 샌드박스 칸: 가짜 길드원 모드에서는 쓰지 않는다고 알린다 (실제 점검은 단위 테스트와 hq doctor로 확인)
   const sandboxState = await page.locator('#codex-sandbox-state').filter({ hasText: '가짜 길드원' }).textContent({ timeout: 10_000 }).catch(() => '');

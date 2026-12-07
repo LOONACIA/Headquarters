@@ -243,6 +243,16 @@ export function reduceScene(state: SceneState, stored: StoredEvent): SceneState 
       if (a) Object.assign(a, { room: 'inn', pose: 'resting', detail: null });
       break;
     }
+    // 한도에 걸린 길드원은 여관으로, 넘겨받은 길드원이 그 역할을 의뢰 끝까지 맡는다
+    case 'limit.handover': {
+      s.roles = { ...s.roles, [e.role]: e.to };
+      for (const a of Object.values(s.agents)) a.duties = duties(a.id, s.roles);
+      const from = s.agents[e.from];
+      if (from) Object.assign(from, { room: 'inn', pose: 'resting', detail: null });
+      const to = s.agents[e.to];
+      if (to) Object.assign(to, { room: homeRoom(to.id, s.roles), pose: 'idle', detail: null });
+      break;
+    }
     case 'limit.resumed':
       s.limit = null;
       for (const a of Object.values(s.agents)) if (a.pose === 'resting') Object.assign(a, { room: homeRoom(a.id, s.roles), pose: 'idle' });

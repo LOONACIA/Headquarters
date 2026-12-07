@@ -147,6 +147,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN step_count INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE runs ADD COLUMN steps_json TEXT NOT NULL DEFAULT '[]';
   `,
+  // 사용 한도로 다른 길드원에게 넘기기 (설계 11절): 이 의뢰에서 한도에 걸린 길드원과 풀리는 시각
+  `
+  ALTER TABLE runs ADD COLUMN limited_agents_json TEXT NOT NULL DEFAULT '{}';
+  `,
 ];
 
 export interface Project {
@@ -238,8 +242,13 @@ export interface Run {
   setupDone: boolean;
   /** 설치 명령이 만든, 커밋하지 않을 경로 (예: node_modules) */
   setupExcludes: string[];
-  /** 실행을 시작할 때의 프로젝트 설정 사본 */
+  /**
+   * 실행을 시작할 때의 프로젝트 설정 사본.
+   * 역할 배정(roles)만 진행 중에 바뀐다: 담당이 사용 한도에 걸려 다른 길드원에게 넘기면 그 역할은 의뢰가 끝날 때까지 넘겨받은 길드원이 맡는다 (설계 11절)
+   */
   config: ProjectConfig;
+  /** 이 의뢰에서 사용 한도에 걸린 길드원과 풀리는 시각 (ms, 모르면 null). 넘겨받을 길드원을 고를 때 뺀다. 시각을 모르는 것은 쉬었다 재개하면 지운다 */
+  limitedAgents: Record<string, number | null>;
   escalation: EscalationInfo | null;
   stageInput: StageInput;
   /** blocked 재검증을 한 구현 회차 (이번 구현에 대해 한 번만) */
@@ -346,8 +355,10 @@ const RUN_COLUMNS: Record<string, string> = {
   step: 'step',
   stepCount: 'step_count',
   steps: 'steps_json',
+  config: 'config_json',
+  limitedAgents: 'limited_agents_json',
 };
-const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps']);
+const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps', 'config', 'limitedAgents']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
 
 const nowIso = () => new Date().toISOString();
@@ -379,6 +390,7 @@ function toRun(r: Row): Run {
     setupDone: r.setup_done === 1,
     setupExcludes: (parse(r.setup_excludes_json) as string[] | null) ?? [],
     config: parseProjectConfig(parse(r.config_json)),
+    limitedAgents: (parse(r.limited_agents_json) as Record<string, number | null> | null) ?? {},
     escalation: (parse(r.escalation_json) as EscalationInfo | null) ?? null,
     stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
     reverifiedAttempt: r.reverified_attempt as number,
