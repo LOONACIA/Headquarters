@@ -113,6 +113,7 @@ export const ARTIFACT_TEXT: Record<ArtifactKind, string> = {
 
 export const ESCALATION_ACTION_TEXT: Record<EscalationAction, { label: string; hint: string }> = {
   retry_implement: { label: '구현 다시', hint: '실패한 검사나 불합격 항목을 넘겨 공방에 다시 맡깁니다' },
+  restart_step: { label: '처음부터 다시', hint: '이번 단계(나누지 않은 의뢰는 구현 전체)에서 바꾼 코드를 되돌리고, 메모와 함께 공방에 새로 맡깁니다' },
   reverify: { label: '다시 감정', hint: '감정 불가 항목을 한 번 더 감정합니다' },
   redesign: { label: '다시 설계', hint: '전략실에 메모와 함께 의뢰서 수정을 맡깁니다' },
   final: { label: '최종 결재로', hint: '통과하지 못한 상태 그대로 최종 결재로 보냅니다' },

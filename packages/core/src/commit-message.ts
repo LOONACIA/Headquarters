@@ -88,7 +88,11 @@ export function requestName(title: string): string {
   return clip(t.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '') || t, NAME_MAX);
 }
 
-export type RecordCommit = { kind: 'spec'; revised: boolean } | { kind: 'verify' } | { kind: 'sync'; branch: string };
+export type RecordCommit =
+  | { kind: 'spec'; revised: boolean }
+  /** withSpec: 단계를 정리하며 의뢰서 수정까지 한 커밋에 묶음 */
+  | { kind: 'verify'; withSpec?: boolean }
+  | { kind: 'sync'; branch: string };
 
 /**
  * 앱 기록 커밋 제목: 그 커밋에 담긴 것(의뢰서와 완료 기준, 감정 보고서)과 의뢰 이름.
@@ -104,8 +108,8 @@ export function recordTitle(style: Pick<CommitStyle, 'title' | 'recordPrefix' | 
         : `${name} 의뢰서와 완료 기준${r.revised ? ' 수정' : ''}`
       : r.kind === 'verify'
         ? en
-          ? `verification report (${name})`
-          : `${name} 감정 보고서`
+          ? `${r.withSpec ? 'revised spec and ' : ''}verification report (${name})`
+          : `${name} ${r.withSpec ? '의뢰서 수정과 ' : ''}감정 보고서`
         : en
           ? `merge ${r.branch}`
           : `${r.branch} 합치기`;

@@ -58,7 +58,7 @@ export {
   type FinalGateInfo,
   type GateDecision,
 } from './engine/engine.js';
-export { checksConfigHash, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
+export { checksConfigHash, COMMIT_HOOK_CHECK, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';
 export { PROJECT_ID_PATTERN, projectIdFrom } from './project-id.js';
 export { localPathMasker, repoPathMasker, type LocalPathMask, type PathMasker } from './redact.js';

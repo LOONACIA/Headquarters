@@ -7,10 +7,23 @@ import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS, summarize } fro
 describe('엔진 정상 경로', () => {
   it('최종 결재에서 고칠 점을 적어 돌려보내면 구현 담당이 같은 세션에서 고치고, 시험·감정을 다시 거쳐 최종 결재로 돌아온다', async () => {
     const h = harness();
+    h.codex.setHandler((_req, call) =>
+      call === 1
+        ? { structured: IMPLEMENTED, act: implementItemCount }
+        : {
+            structured: { ...IMPLEMENTED, commitTitle: 'feat(cart): itemCount 추가, 목록 열 너비 조정' },
+            act: (req) => writeFileSync(path.join(req.cwd, 'src', 'cart.js'), `${readFileSync(path.join(req.cwd, 'src', 'cart.js'), 'utf8')}// 열 너비\n`),
+          },
+    );
     const run = h.engine.createRun('sample', '장바구니에 전체 수량을 세는 itemCount를 추가해 줘');
     await h.engine.advance(run.id);
     h.engine.submitDecision(run.id, 'design', { action: 'approve' });
     expect(await h.engine.advance(run.id)).toMatchObject({ gate: 'final' });
+    // 처음 합격은 이미 구현 커밋 하나와 기록 커밋 하나라 커밋을 다시 만들지 않는다
+    const wt = h.store.getRun(run.id)?.worktreePath as string;
+    const firstImpl = (h.store.listStages(run.id).find((s) => s.kind === 'implement')?.output as { commit?: string } | null)?.commit;
+    expect(git(wt, 'rev-parse', 'HEAD~1')).toBe(firstImpl);
+    expect(h.store.getRun(run.id)?.steps[0]?.commit).toBe(firstImpl);
 
     expect(() => h.engine.submitDecision(run.id, 'final', { action: 'rework', feedback: '  ' })).toThrow('고칠 점을 적어 주세요');
     h.engine.submitDecision(run.id, 'final', { action: 'rework', feedback: '목록 마지막 열이 잘립니다.\n열 너비를 줄여 주세요' });
@@ -29,6 +42,14 @@ describe('엔진 정상 경로', () => {
     expect(after).toMatchObject({ implAttempt: 2, verifyRound: 2 });
     expect(after?.stageInput.implement).toBeUndefined();
     expect(summarize(h.events)).toEqual(expect.arrayContaining(['decided:final:rework']));
+    // 고쳐 온 것도 단계를 마칠 때 다시 묶는다: 구현 커밋 하나(마지막에 쓴 제목)와 감정 보고서 둘을 담은 기록 커밋 하나
+    expect(git(wt, 'log', '--format=%s', `${after?.baseCommit}..HEAD`).split('\n').reverse()).toEqual([
+      'chore(hq): 장바구니 상품 개수 의뢰서와 완료 기준',
+      'feat(cart): itemCount 추가, 목록 열 너비 조정',
+      'chore(hq): 장바구니 상품 개수 감정 보고서',
+    ]);
+    expect(git(wt, 'show', 'HEAD~1:src/cart.js')).toContain('// 열 너비');
+    expect(after?.steps[0]?.commit).toBe(git(wt, 'rev-parse', 'HEAD~1'));
 
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     expect((await h.engine.advance(run.id)).status).toBe('done');
@@ -351,7 +372,7 @@ describe('무결성과 실패 처리', () => {
     expect(r).toMatchObject({ status: 'escalated', gate: 'escalation' });
     expect(r.reason).toContain('검사 test 실패');
     expect(h.agy.requests).toHaveLength(0);
-    expect(h.engine.escalationOptions(run.id)).toEqual(['retry_implement', 'redesign', 'final', 'cancel']);
+    expect(h.engine.escalationOptions(run.id)).toEqual(['retry_implement', 'restart_step', 'redesign', 'final', 'cancel']);
     expect(() => h.engine.submitDecision(run.id, 'escalation', { action: 'reverify' })).toThrow(/고를 수 없는/);
     h.engine.submitDecision(run.id, 'escalation', { action: 'cancel' });
     expect((await h.engine.advance(run.id)).status).toBe('cancelled');

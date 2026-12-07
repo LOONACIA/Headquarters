@@ -149,10 +149,18 @@ describe('터미널 길드장 호출', { timeout: 30_000 }, () => {
     const text = s.text();
     expect(text).toContain('이유: 검증을 통과하지 못함');
     expect(text).toContain('✗ AC-1');
-    expect(text).toContain('[i] 구현 재시도  [v] 재검증  [d] 재설계 (메모)  [f] 최종 결재로  [c] 취소  [q] 나중에');
+    expect(text).toContain('[i] 구현 재시도  [r] 처음부터 다시 (메모)  [v] 재검증  [d] 재설계 (메모)  [f] 최종 결재로  [c] 취소  [q] 나중에');
     expect(text).not.toContain('[s]');
-    expect(text).toContain('i, v, d, f, c, q 중에서 고르세요');
+    expect(text).toContain('i, r, v, d, f, c, q 중에서 고르세요');
     expect(store.pendingDecision(run.id, 'escalation', run.implAttempt)?.decision).toEqual({ action: 'redesign', feedback: '음수는 0으로' });
+  });
+
+  it('처음부터 다시는 구현 담당에게 줄 메모를 받는다', async () => {
+    const { engine, store, run } = await atEscalation();
+    const s = scripted(['r', '합계는 정수로만']);
+    expect(await handleGate(engine, run, 'escalation', {}, s.io)).toBe('submitted');
+    expect(s.text()).toContain('구현 담당에게 줄 메모');
+    expect(store.pendingDecision(run.id, 'escalation', run.implAttempt)?.decision).toEqual({ action: 'restart_step', feedback: '합계는 정수로만' });
   });
 
   it('구현 재시도는 메모 없이 바로 저장하고, 취소는 한 번 더 확인한다', async () => {

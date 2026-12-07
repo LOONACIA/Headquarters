@@ -180,11 +180,12 @@ describe('엔진의 커밋 메시지', { timeout: 60_000 }, () => {
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     expect((await h.engine.advance(run.id)).status).toBe('done');
     const subjects = git(h.t.repo, 'log', '--topo-order', '--format=%s', 'main^1..main').split('\n');
-    // 재시도에서 바뀐 파일이 없으면 구현 커밋은 생기지 않는다
+    // 합격하면 구현 커밋 하나와 기록 커밋 하나로 정리한다. 불합격 감정 보고서도 기록 커밋에 함께 담긴다
     const report = 'chore(hq): verification report (add item count)';
-    expect(subjects).toEqual(['feat(cart): add item count', report, report, IMPLEMENTED.commitTitle, 'chore(hq): spec and acceptance criteria (add item count)']);
-    // 불합격이었던 감정 커밋도 판정 없이 담긴 것만
-    expect(git(h.t.repo, 'log', '-1', '--format=%B', 'main^2~1')).toBe(`${report}\n\nHeadquarters-Run: ${run.id}`);
+    expect(subjects).toEqual(['feat(cart): add item count', report, IMPLEMENTED.commitTitle, 'chore(hq): spec and acceptance criteria (add item count)']);
+    // 감정 커밋에는 판정 없이 담긴 것만
+    expect(git(h.t.repo, 'log', '-1', '--format=%B', 'main^2')).toBe(`${report}\n\nHeadquarters-Run: ${run.id}`);
+    expect(git(h.t.repo, 'show', '--name-only', '--format=', 'main^2').split('\n').map((f) => path.basename(f)).sort()).toEqual(['report-1.json', 'report-2.json']);
     const body = git(h.t.repo, 'log', '-1', '--format=%b', 'main').split('\n\n');
     expect(body[0]).toBe('Goal: Add itemCount to the cart');
     expect(body[1]).toBe(`- ${IMPLEMENTED.commitTitle}`);

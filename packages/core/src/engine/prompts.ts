@@ -1,4 +1,5 @@
 // 단계별 프롬프트 (설계 6절, ②계획 "단계별 프롬프트"). 순수 함수만 둔다. 사본은 엔진이 저장한다.
+import { COMMIT_HOOK_CHECK } from '../checks.js';
 import type { CheckConfig, Criterion, DesignOutput, StepPlan, VerifyResult } from '../schemas.js';
 import { criteriaOfStep, stepOf } from '../steps.js';
 
@@ -214,7 +215,9 @@ export type RetryInput =
   /** 머지하려고 기본 브랜치를 합침: 충돌 파일이나, 합친 코드에서 실패한 검사 */
   | { kind: 'sync'; defaultBranch: string; commits: readonly string[]; conflicts: readonly string[]; checks: readonly RetryCheck[] }
   /** 길드장이 최종 결재에서 결과를 보고 고쳐 달라고 함 */
-  | { kind: 'feedback'; feedback: string };
+  | { kind: 'feedback'; feedback: string }
+  /** 길드장이 단계를 처음부터 다시 시킴: 앞선 시도가 막힌 곳(검사 실패나 불합격 항목)과 메모 */
+  | { kind: 'restart'; feedback: string; checks: readonly RetryCheck[]; failures: readonly VerifyResult[] };
 
 export interface ImplementPromptInput {
   specMarkdown: string;
@@ -229,30 +232,36 @@ export interface ImplementPromptInput {
    * - retry: 검사나 검증을 통과하지 못해 같은 세션에서 고침
    * - respec: 설계 복귀로 명세가 바뀜. 새 세션, 이전 구현은 작업 폴더에 있음
    * - sync: 머지하려고 기본 브랜치를 합쳤더니 충돌했거나 검사가 실패함
+   * - restart: 길드장이 단계(나누지 않은 의뢰는 구현)를 처음부터 다시 시킴. 새 세션, 앱이 그 단계의 구현을 되돌려 둠
    */
-  mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync';
+  mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync' | 'restart';
   retry?: RetryInput;
   baselineFailures?: readonly BaselineFailure[];
   /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
   devServer?: { command: string; url: string };
   /** 설계 담당이 정한 커밋 형식 안내 (결정 47) */
   commitGuide: string;
+  /** 앱이 커밋할 때 돌아갈 저장소의 커밋 훅 (pre-commit 등). 없으면 빈 배열 */
+  commitHooks?: readonly string[];
   /** 단계로 나눈 의뢰: 이번에 할 단계 (설계 3.3절). 없으면 나누지 않은 의뢰 */
   step?: StepContext;
 }
 
 /** 앱이 구현을 커밋할 때 쓸 제목·본문의 형식 */
-function commitSection(guide: string): string {
+function commitSection(guide: string, hooks: readonly string[] = []): string {
+  const hookNote = hooks.length
+    ? `\n앱이 커밋할 때 이 저장소의 커밋 훅(${hooks.join(', ')})이 돌아갑니다. 훅이 막으면 커밋하지 않고 훅 출력을 돌려 다시 맡깁니다. 저장소의 포맷·린트·커밋 메시지 규칙을 지키세요. 훅 파일과 훅 설정은 바꾸지 마세요.\n`
+    : '';
   return `## 커밋 형식
 
-커밋은 앱이 합니다. 앱이 쓸 커밋 제목과 본문을 최종 응답의 commitTitle, commitBody에 적어 주세요. 형식 안내:
+커밋은 앱이 합니다. 앱이 쓸 커밋 제목과 본문을 최종 응답의 commitTitle, commitBody에 적어 주세요. 단계(나누지 않은 의뢰는 구현)가 끝나면 앱이 그동안 쌓인 커밋을 구현 커밋 하나로 합치고 마지막에 받은 제목과 본문을 씁니다. 그래서 고쳐 오라고 다시 맡겨졌을 때도 이번에 고친 것만이 아니라 이 단계에서 바꾼 것 전체를 나타내게 쓰세요. 형식 안내:
 
 ${guide.trim()}
-
+${hookNote}
 `;
 }
 
-const COMMIT_ANSWER = `- commitTitle: 이번에 바꾼 내용을 나타내는 커밋 제목 한 줄. 위 "커밋 형식"을 따르고, 몇 번째 시도인지나 의뢰 번호는 넣지 마세요.
+const COMMIT_ANSWER = `- commitTitle: 이 단계(나누지 않은 의뢰는 의뢰 전체)에서 바꾼 내용을 나타내는 커밋 제목 한 줄. 위 "커밋 형식"을 따르고, 몇 번째 시도인지나 의뢰 번호는 넣지 마세요.
 - commitBody: 커밋 본문. 무엇을 왜 바꿨는지 1~5줄. Co-authored-by 같은 끝 표기는 넣지 마세요(앱이 붙입니다).`;
 
 /** 단계로 나눈 의뢰: 단계 목록과 "이번에는 단계 k만" */
@@ -345,6 +354,27 @@ ${commits}${conflicts}${checks}끝내기 전에 정해진 검사를 실행해 �
 `;
 }
 
+/** 처음부터 다시: 앞선 시도의 코드는 없으니, 막힌 곳만 알려 같은 길을 되풀이하지 않게 한다 (출력 전문은 주지 않음) */
+function restartSection(r: Extract<RetryInput, { kind: 'restart' }>): string {
+  const memo = r.feedback.trim()
+    ? `길드장 메모:\n\n${r.feedback
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => `> ${l}`)
+        .join('\n')}\n\n`
+    : '';
+  const checks = r.checks.length
+    ? `실패한 검사:\n${r.checks.map((c) => `- ${c.name}: ${c.newFailures.slice(0, 5).join(', ')}${c.newFailures.length > 5 ? ` 외 ${c.newFailures.length - 5}개` : ''}`).join('\n')}\n\n`
+    : '';
+  const failures = r.failures.length ? `감정에서 불합격한 기준:\n${r.failures.map((f) => `- ${f.id}: ${f.reason}`).join('\n')}\n\n` : '';
+  const none = memo || checks || failures ? '' : '길드장이 처음부터 다시 맡겼습니다. 명세와 완료 기준을 처음부터 확인하세요.\n\n';
+  return `## 앞선 시도가 막힌 곳
+
+앞선 시도의 코드는 되돌려 작업 폴더에 없습니다. 아래를 참고해 같은 문제를 되풀이하지 않게 처음부터 구현하세요.
+
+${memo}${checks}${failures}${none}`;
+}
+
 function retrySection(retry: RetryInput): string {
   if (retry.kind === 'sync') return syncSection(retry);
   if (retry.kind === 'feedback') {
@@ -360,25 +390,16 @@ ${retry.feedback
 
 `;
   }
+  if (retry.kind === 'restart') return restartSection(retry);
   if (retry.kind === 'checks') {
-    const parts = retry.checks.map((c) => {
-      const tail = c.tail.length > RETRY_OUTPUT_CHARS ? `…${c.tail.slice(-RETRY_OUTPUT_CHARS)}` : c.tail;
-      return `### ${c.name} (\`${c.command}\`, 종료 코드 ${c.exitCode})
-
-새로 생긴 실패:
-${c.newFailures.map((f) => `- ${f}`).join('\n')}
-
-출력 끝부분:
-
-\`\`\`
-${tail.trim()}
-\`\`\``;
-    });
+    const hook = retry.checks.some((c) => c.name === COMMIT_HOOK_CHECK)
+      ? `\n"${COMMIT_HOOK_CHECK}"는 앱이 변경을 커밋하려 했는데 저장소의 커밋 훅이 막은 것입니다. 변경은 커밋되지 않은 채 작업 폴더에 그대로 있습니다. 훅 출력대로 코드를 고치고(포맷, 린트 등), 커밋 메시지 규칙 때문이면 commitTitle·commitBody를 규칙에 맞게 쓰세요. 훅 파일과 훅 설정은 바꾸지 마세요.\n`
+      : '';
     return `## 고쳐야 할 문제: 정해진 검사 실패
 
 앱이 정해진 검사를 실행했더니 아래 검사가 실패했습니다.
-
-${parts.join('\n\n')}
+${hook}
+${checkFailures(retry.checks)}
 
 `;
   }
@@ -409,6 +430,9 @@ export function implementPrompt(i: ImplementPromptInput): string {
     respec:
       '당신은 구현 담당입니다. 명세가 바뀌었습니다. 작업 폴더에는 이전 명세로 만든 구현이 이미 들어 있습니다. 아래의 새 명세에 맞게 코드와 테스트를 고치세요. 새 명세에 없는 이전 동작은 정리하세요.',
     sync: '이 구현을 기본 브랜치에 머지하려고, 그사이 기본 브랜치에 들어온 변경을 작업 폴더에 합쳤습니다. 아래 "고쳐야 할 문제"를 해결하세요. 이 의뢰의 구현은 작업 폴더에 그대로 있습니다.',
+    restart: step
+      ? `당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요. 이 의뢰는 단계로 나뉘어 있고, 이번에 맡을 것은 단계 ${step.n}입니다. 앞선 시도가 검사나 감정을 통과하지 못해 길드장이 이 단계를 처음부터 다시 하기로 했습니다. 앱이 이 단계에서 바꾼 코드를 되돌려, 작업 폴더는 단계 ${step.n}을 시작할 때 상태입니다.${step.n > 1 ? ' 앞 단계는 작업 폴더에 그대로 있습니다.' : ''}`
+      : '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요. 앞선 구현이 검사나 감정을 통과하지 못해 길드장이 처음부터 다시 하기로 했습니다. 앱이 구현을 되돌려, 작업 폴더는 의뢰를 시작할 때 상태입니다.',
   };
   return `${head[i.mode]}
 ${PROGRESS_LANGUAGE}
@@ -425,7 +449,7 @@ ${i.specMarkdown.trim()}
 
 ${step ? steppedCriteria(i.criteria, step.n) : criteriaList(i.criteria)}
 
-${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide, i.commitHooks)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약

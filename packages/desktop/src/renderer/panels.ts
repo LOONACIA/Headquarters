@@ -535,7 +535,7 @@ function syncedBox(info: FinalInfo, implementer: string): HTMLElement | null {
 
 function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'escalation' }>['info'], reason: string | null, ctx: PanelCtx): HTMLElement {
   const runId = d.run.id;
-  const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '다시 설계할 때 전략가에게 줄 메모 (선택)' }) as HTMLTextAreaElement;
+  const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '다시 설계하거나 처음부터 다시 맡길 때 넘길 메모 (선택)' }) as HTMLTextAreaElement;
   const advice = escalationAdvice(info.kind, reason, info.options);
   const buttons = info.options.map((action: EscalationAction) => {
     const t = ESCALATION_ACTION_TEXT[action];
@@ -543,7 +543,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
     const b = h('button', { class: `btn ${action === 'cancel' ? 'danger' : recommended ? 'primary' : ''}`, title: t.hint }, t.label) as HTMLButtonElement;
     b.onclick = async () => {
       if (action === 'cancel' && !(await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true }))) return;
-      const decision = action === 'redesign' ? { action, ...(feedback.value.trim() ? { feedback: feedback.value.trim() } : {}) } : { action };
+      const decision = action === 'redesign' || action === 'restart_step' ? { action, ...(feedback.value.trim() ? { feedback: feedback.value.trim() } : {}) } : { action };
       void act(b, ctx, () => decide(ctx, runId, { gate: 'escalation', decision: decision as never }), `${t.label}: 전달했습니다`);
     };
     return h('div', { class: `option${recommended ? ' recommended' : ''}` }, b, h('span', { class: 'hint' }, recommended ? h('b', { class: 'rec' }, '권함 ') : null, t.hint));
@@ -573,7 +573,9 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
         )
       : null,
     info.report ? h('details', { open: true }, h('summary', null, `마지막 감정서 (${info.report.round}회차)`), resultsList(info.report.results, true)) : null,
-    info.options.includes('redesign') ? h('label', { class: 'field' }, h('span', null, '재설계 메모'), feedback) : null,
+    info.options.includes('redesign') || info.options.includes('restart_step')
+      ? h('label', { class: 'field' }, h('span', null, info.options.includes('restart_step') ? '메모 (다시 설계·처음부터 다시)' : '재설계 메모'), feedback)
+      : null,
     h('div', { class: 'options' }, buttons),
   );
 }
