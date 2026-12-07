@@ -60,7 +60,7 @@ AGENTS.md "테스트"가 기준이다: 변경은 직접 돌려서 증명하고, 
 
 | 바꾼 곳 | 돌릴 것 |
 |---|---|
-| 어디든 | `tsc -b` (빌드 겸 타입 검사), `npm test` (관련 파일만 먼저: `npx vitest run <파일>`) |
+| 어디든 | `npm run typecheck` (`tsc -b` 빌드와 화면 타입 검사. 화면 코드는 `tsc -b`에 들지 않는다), `npm test` (관련 파일만 먼저: `npx vitest run <파일>`) |
 | 테스트 파일 | `npm run typecheck:test` (테스트는 `tsc -b`에도 vitest에도 타입 검사를 받지 않는다) |
 | 저장소·마이그레이션 | 저장 테스트(`packages/core/test/store*.test.ts`), 옛 DB 사본으로 열기(`npm run look -- --real`) |
 | 엔진 상태 전이·결재·lease | 엔진 테스트(`packages/core/test/engine*.test.ts`). 가짜 에이전트 `packages/core/src/testing/fake-adapter.ts` |

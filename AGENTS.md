@@ -38,5 +38,6 @@ Claude Code, Codex, Antigravity가 함께 읽는다. 명령은 [README.md](READM
   - 고친 것을 되돌리면 실패해야 한다.
   - 예시 여러 개보다 불변식 하나가 낫다.
   - 테스트를 고치면 `npm test`와 함께 `npm run typecheck:test`로 확인한다. 테스트 파일은 `tsc -b`에도 vitest에도 타입 검사를 받지 않는다.
+  - 화면 코드(`packages/desktop/src/renderer`)도 `tsc -b`에 들지 않는다. 타입 검사는 `npm run typecheck`(`tsc -b`와 화면)나 `npm run build`로 한다.
 - 테스트하지 않는 것: 화면 동작("단추를 누르면 X"), 배선과 IPC, 가짜 호출 확인, 문구, 상수, 시간.
 - 화면 점검(`scripts/desktop-smoke.mjs`)에는 중요한 사용자 흐름만 둔다. 등록 → 의뢰 → 결재 → 머지, 여관, 길드장 호출처럼 깨지면 앱을 못 쓰는 흐름이다. 화면 세부는 스크린샷으로 한 번 확인하고 끝낸다. 이미 있는 세부 항목은 손댈 때 정리한다.

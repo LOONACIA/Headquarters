@@ -82,7 +82,8 @@ HQ가 띄운 에이전트에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그
 | 명령 | 내용 |
 |---|---|
 | `npm test` | 단위·통합 테스트. 느린 테스트(진짜 Chrome, 화면에 뜨는 진짜 창)를 넣으려면 `HQ_SLOW=1` |
-| `npm run typecheck:test` | 테스트 파일의 타입 검사. 테스트는 `tsc -b`에 들어가지 않고 vitest도 타입을 보지 않아서, 가짜 값이 바뀐 타입을 따라가지 못해도 그냥 통과한다 |
+| `npm run typecheck` | 타입 검사: `tsc -b`(빌드)와 화면 코드. 화면(`packages/desktop/src/renderer`)은 번들러 설정으로 따로 검사해서 `tsc -b`에 들지 않는다(`npm run build`에는 듦) |
+| `npm run typecheck:test` | 위에 더해 테스트 파일. 테스트는 `tsc -b`에 들어가지 않고 vitest도 타입을 보지 않아서, 가짜 값이 바뀐 타입을 따라가지 못해도 그냥 통과한다 |
 | `npm run check:desktop` | 화면 자동 점검: 가짜 에이전트로 등록부터 머지, 사용 한도(여관), 길드장 호출, 앱 재시작까지 (약 3분). 창은 숨긴 채로 돈다. `-- --out <폴더>`로 스크린샷, `-- --show`로 창을 띄워 보기 |
 | `npm run check:desktop-live` | 진짜 에이전트로 웹 샘플 의뢰 하나를 화면에서 끝까지 진행 (보통 3분 안팎, 길면 30분, 사용 한도를 씀). 창은 숨긴 채로 돈다. `-- --goal "<의뢰>"`, `-- --roles design=codex,implement=claude-code`(고급 칸에서 역할을 바꿔 시험), `-- --fake`(가짜 에이전트로 흐름만), `-- --show`(창을 띄워 보기). 시험 운전 방법과 기록 틀: [.agents/skills/real-trial/SKILL.md](.agents/skills/real-trial/SKILL.md) |
 | `npm run check:handoff` | 밖에서 의뢰 넘기기 점검: 실제 앱 백엔드(가짜 에이전트)와 `hq submit`/`hq wait`로 앱이 맡기부터 결재·머지까지 (빌드 포함 약 30초) |
