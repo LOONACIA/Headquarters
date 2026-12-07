@@ -200,7 +200,7 @@ try {
   // 데스크톱 앱 첫 화면: 다음 의뢰 하나만 창을 띄워 찍는다 (찍은 뒤 설정을 비워 창이 계속 뜨지 않게)
   const appCmd = page.locator('dialog input[placeholder^="예: dotnet run"]');
   const windowsApp = process.platform === 'win32';
-  if (windowsApp) await appCmd.fill(`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '샘플 앱'; $f.Width = 480; $f.Height = 320; $l = New-Object System.Windows.Forms.Label; $l.Text = '샘플 앱 첫 화면'; $l.AutoSize = $true; $l.Left = 20; $l.Top = 20; $f.Controls.Add($l); [void]$f.ShowDialog()"`);
+  if (windowsApp) await appCmd.fill(`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '샘플 앱'; $f.Width = 480; $f.Height = 320; $l = New-Object System.Windows.Forms.Label; $l.Text = '샘플 앱 첫 화면'; $l.AutoSize = $true; $l.Left = 20; $l.Top = 20; $f.Controls.Add($l); [System.Windows.Forms.Application]::Run($f)"`);
   const designShown = await page.locator('dialog input[data-timeout="designSec"]').inputValue();
   await page.click('dialog >> button:has-text("저장")');
   await page.waitForSelector('dialog', { state: 'detached' });
@@ -255,6 +255,10 @@ try {
     await page.waitForSelector('.gate-final .app-window img', { timeout: 15_000 }).catch(() => {});
     const appWindow = await page.locator('.gate-final .app-window').innerText().catch(() => '');
     check('데스크톱 앱: 최종 결재에 감정 전에 찍은 첫 화면', /"샘플 앱"/.test(appWindow) && (await page.locator('.gate-final .app-window img').count()) === 1, appWindow.replace(/\s+/g, ' ').slice(0, 120));
+    // 길드장 화면에 창을 띄우지 않고 숨은 데스크톱에서 찍었는지, 글씨 한 줄뿐인 폼을 그려진 것으로 보는지 (기록의 찍기 줄)
+    const appRun = await page.locator('.run-card.selected').getAttribute('data-run');
+    const captured = (await page.evaluate((runId) => window.hq.call('runs.events', { runId }), appRun)).map((e) => e.event).find((e) => e.type === 'app.window' && e.state === 'captured');
+    check('데스크톱 앱: 숨은 화면에서 찍고 내용 칸이 그려짐', /숨은 화면$/.test(captured?.detail ?? '') && !/한 가지 색/.test(captured?.detail ?? ''), captured?.detail ?? '찍기 기록 없음');
     await page.locator('.gate-final .app-window').scrollIntoViewIfNeeded();
     await shot(page, 'app-window');
     // 직접 써 보기: 작업 폴더에서 앱을 띄웠다가 멈추기. 그동안 결재 버튼은 그대로 쓸 수 있다

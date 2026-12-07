@@ -113,7 +113,7 @@ describe.runIf(process.platform === 'win32')('데스크톱 앱 첫 화면: 실�
 
 // 진짜 창: PowerShell WinForms 창을 띄워 찍는다. 띄운 프로세스가 남지 않는지도 본다
 // 느려서(PowerShell, 처음엔 도우미 컴파일) npm test에서는 돌지 않는다 (HQ_SLOW=1일 때만).
-// WinForms 창은 숨은 데스크톱에서 찍혀 화면에 뜨지 않는다. WPF 다시 찍기 시험은 보이는 화면에 창을 띄운다
+// 창은 숨은 데스크톱에서 찍혀 화면에 뜨지 않는다. WPF를 보이는 화면에서 다시 찍는 시험만 창을 띄워서 HQ_SLOW_VISIBLE=1일 때만 돈다
 describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크톱 앱 첫 화면 (진짜 창, HQ_SLOW=1)', () => {
   // 건너뛸 때도 describe 본문은 돌므로 폴더는 beforeAll에서 만든다
   let dir = '';
@@ -130,7 +130,7 @@ describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크
 
   it('창이 뜨면 찍고 프로세스 트리를 끈다', async () => {
     const pidFile = path.join(dir, 'pid.txt');
-    const form = `powershell -NoProfile -Command "Set-Content -Path '${pidFile}' -Value $PID; Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'HQ 시험 창'; $f.Width = 420; $f.Height = 300; $l = New-Object System.Windows.Forms.Label; $l.Text = '첫 화면'; $l.AutoSize = $true; $l.Left = 20; $l.Top = 20; $f.Controls.Add($l); [void]$f.ShowDialog()"`;
+    const form = `powershell -NoProfile -Command "Set-Content -Path '${pidFile}' -Value $PID; Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'HQ 시험 창'; $f.Width = 420; $f.Height = 300; $d = New-Object System.Windows.Forms.Panel; $d.BackColor = 'Black'; $d.Width = 2; $d.Height = 2; $d.Left = 11; $d.Top = 7; $f.Controls.Add($d); [System.Windows.Forms.Application]::Run($f)"`;
     const shot = await captureAppWindow(opts('form', form));
     expect(shot.title).toBe('HQ 시험 창');
     expect(shot.width).toBeGreaterThan(300);
@@ -139,13 +139,25 @@ describe.runIf(process.platform === 'win32' && !!process.env.HQ_SLOW)('데스크
     // 길드장 화면이 아니라 숨은 데스크톱에서 찍었다 (도우미가 데스크톱을 못 만들면 보이는 화면에서 찍혀 이것만 실패한다)
     expect(shot.desktop).toBe('hidden');
     expect(shot.fellBack).toBeUndefined();
+    // 내용 칸에 2×2 점 하나뿐인 폼도 그려진 것으로 본다. 격자 점 몇 개만 보던 판정은 글씨 획을 놓쳐 글씨만 있는 폼을 한 색으로 봤다
+    // (점은 그 격자 사이에 둔다: 판정을 격자로 되돌리면 이 시험이 실패한다)
+    expect(shot.contentBlank).toBeUndefined();
     expect(readFileSync(shot.file).subarray(0, 8).equals(PNG_HEAD)).toBe(true);
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     expect(() => process.kill(pid, 0)).toThrow();
   }, 60_000);
 
-  it('숨은 데스크톱에서 그리지 않는 앱(WPF)은 보이는 화면에서 다시 찍는다', async () => {
-    const wpf = `powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; $w = New-Object System.Windows.Window; $w.Title = 'HQ WPF 창'; $w.Width = 420; $w.Height = 300; $t = New-Object System.Windows.Controls.TextBlock; $t.Text = '첫 화면'; $t.FontSize = 32; $t.Background = 'Orange'; $w.Content = $t; [void]$w.ShowDialog()"`;
+  const wpf = `powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; $w = New-Object System.Windows.Window; $w.Title = 'HQ WPF 창'; $w.Width = 420; $w.Height = 300; $t = New-Object System.Windows.Controls.TextBlock; $t.Text = '첫 화면'; $t.FontSize = 32; $t.Background = 'Orange'; $w.Content = $t; [void]$w.ShowDialog()"`;
+
+  it('숨긴 실행(fallBack: false)이면 그려지지 않은 WPF 창도 다시 띄우지 않고 내용 칸이 한 색이라고 알린다', async () => {
+    const shot = await captureAppWindow({ ...opts('wpf-hidden', wpf), settleMs: 1_500, fallBack: false });
+    expect(shot.title).toBe('HQ WPF 창');
+    expect(shot.desktop).toBe('hidden');
+    expect(shot.contentBlank).toBe(true);
+    expect(shot.fellBack).toBeUndefined();
+  }, 60_000);
+
+  it.runIf(!!process.env.HQ_SLOW_VISIBLE)('숨은 데스크톱에서 그리지 않는 WPF 창은 보이는 화면에서 다시 찍는다 (창이 뜸)', async () => {
     const shot = await captureAppWindow({ ...opts('wpf', wpf), settleMs: 1_500 });
     expect(shot.title).toBe('HQ WPF 창');
     expect(shot.desktop).toBe('visible');

@@ -117,9 +117,12 @@ static class HqJob {
 
   // 콘솔 코드 페이지를 바꾸지 않고 UTF-8 바이트로 쓴다 (콘솔은 명령과 같이 쓴다)
   static int Fail(string what) {
+    Note(what);
+    return SetupFailed;
+  }
+  static void Note(string what) {
     byte[] b = Encoding.UTF8.GetBytes("hq-job: " + what + " (Win32 오류 " + Marshal.GetLastWin32Error() + ")\n");
     try { Console.OpenStandardError().Write(b, 0, b.Length); } catch { }
-    return SetupFailed;
   }
 
   static int Main() {
@@ -164,8 +167,11 @@ static class HqJob {
     si.hStdInput = inRead;
     si.hStdOutput = stdout;
     si.hStdError = stderr;
-    // 숨은 데스크톱 (GENERIC_ALL, 물려주지 않는 핸들). 이 프로세스가 끝날 때 닫힌다
-    if (!string.IsNullOrEmpty(desktop) && CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) != IntPtr.Zero) si.lpDesktop = desktop;
+    // 숨은 데스크톱 (GENERIC_ALL, 물려주지 않는 핸들). 이 프로세스가 끝날 때 닫힌다. 못 만들면 앱 출력에 한 줄 남기고 보이는 화면에서 띄운다
+    if (!string.IsNullOrEmpty(desktop)) {
+      if (CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) != IntPtr.Zero) si.lpDesktop = desktop;
+      else Note("숨은 데스크톱을 만들지 못해 보이는 화면에서 띄웁니다");
+    }
     ProcessInfo pi;
     if (!CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, null, ref si, out pi)) return Fail("명령을 띄우지 못했습니다");
     CloseHandle(inRead);

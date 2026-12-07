@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters } from '@hq/adapters';
-import { appPaths, Store } from '@hq/core';
+import { appPaths, hiddenOnlyAppCapture, Store } from '@hq/core';
 import type { MethodName, WireIn, WireOut } from './protocol/rpc.js';
 import { createFakeAgents } from './fake-agents.js';
 import { HqService } from './service.js';
@@ -22,8 +22,9 @@ const version = process.env.HQ_APP_VERSION || pkg.version;
 const paths = appPaths();
 const store = Store.open(paths.db);
 const fake = process.env.HQ_FAKE_AGENTS === '1';
-// 숨긴 앱·조용한 실행(점검)이면 직접 써 보기의 앱도 보이지 않는 데스크톱에서 띄운다 (길드장 화면에 창을 띄우지 않게)
-const quiet = process.env.HQ_HIDDEN === '1' || process.env.HQ_QUIET === '1';
+// 숨긴 앱(점검·화면 보기)이면 직접 써 보기의 앱도 보이지 않는 데스크톱에서 띄우고, 감정의 앱 창 찍기도 보이는 화면에서 다시 띄우지 않는다
+// (길드장 화면에 창을 띄우지 않게). HQ_QUIET만 있으면(점검의 --show) 길드장이 보겠다고 한 실행이라 보이는 화면에서 띄운다
+const hidden = process.env.HQ_HIDDEN === '1';
 // Codex 샌드박스는 길드 설정을 따른다. 점검에 몇 초 걸려서 시작할 때 미리 해 둔다 (실행이 기다리지 않게)
 const codexSandbox = fake ? undefined : codexSandboxSelector({ setting: () => store.getSetting(CODEX_SANDBOX_SETTING_KEY) });
 const service = new HqService({
@@ -33,7 +34,7 @@ const service = new HqService({
   ...(codexSandbox ? { codexSandbox } : {}),
   version,
   fakeAgents: fake,
-  ...(quiet ? { engine: { tryOut: { hidden: true } } } : {}),
+  ...(hidden ? { engine: { tryOut: { hidden: true }, appWindow: hiddenOnlyAppCapture } } : {}),
   push: (push) => send({ push }),
 });
 
