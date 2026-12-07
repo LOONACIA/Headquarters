@@ -151,6 +151,16 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
   const pick = (...want: EscalationAction[]) => want.find((a) => options.includes(a)) ?? null;
   const r = reason ?? '';
   if (kind === 'stage_error') {
+    // 준비(작업 사본 만들기) 실패: 길드원 문제가 아니라 저장소·거래처 쪽 문제다
+    if (/^준비 단계가 /.test(r)) {
+      return {
+        // 거래처 설정 단추는 두지 않는다: 앱의 거래처 설정은 기본 브랜치를 바꾸지 못하고, 다음 의뢰부터 적용된다
+        explain:
+          '의뢰를 시작할 작업 사본을 만들지 못했습니다. 길드원이 아니라 저장소 쪽 문제입니다. 등록할 때 정한 기본 브랜치가 없어졌거나 이름이 바뀌었을 수 있고, 저장소 폴더가 옮겨졌거나 작업 사본 폴더를 만들 수 없는 경우도 있습니다. 아래 자세한 사유를 보고 원인을 치운 뒤(예: 브랜치를 되살리거나 hq project edit로 기본 브랜치를 고침) 같은 단계를 다시 하세요.',
+        recommend: pick('retry_stage'),
+        checkAgents: false,
+      };
+    }
     // 개발 서버를 띄우지 못함: 같은 단계를 그대로 다시 하면 같은 오류가 나므로 원인부터 알린다
     if (/개발 서버: /.test(r)) {
       const taken = /다른 프로그램이 이미 (\S+)를 쓰고/.exec(r)?.[1];

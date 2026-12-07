@@ -12,8 +12,8 @@ const FORWARD: Record<RunStatus, readonly RunStatus[]> = {
   awaiting_final_approval: ['completing', 'implementing'],
   // checking: 기본 브랜치를 충돌 없이 합쳐 검사만 다시. implementing: 합치다 충돌해 구현 담당이 해결
   completing: ['done', 'awaiting_final_approval', 'checking', 'implementing'],
-  // 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝)
-  escalated: ['implementing', 'checking', 'verifying', 'designing', 'awaiting_final_approval', 'completing'],
+  // 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝). queued: 준비(작업 사본 만들기)를 다시
+  escalated: ['queued', 'implementing', 'checking', 'verifying', 'designing', 'awaiting_final_approval', 'completing'],
   // 재개하면 멈췄던 상태로 돌아간다
   paused_usage_limit: ['designing', 'implementing', 'checking', 'verifying', 'completing'],
   done: [],

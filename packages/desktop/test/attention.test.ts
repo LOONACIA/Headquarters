@@ -58,6 +58,13 @@ describe('길드장 호출 풀이', () => {
     expect(escalationAdvice('stage_error', '설계 단계가 2번 실패했습니다: claude-code no_output', all)).toMatchObject({ recommend: 'retry_stage', checkAgents: false });
     expect(escalationAdvice('stage_error', null, ['cancel']).recommend).toBeNull();
   });
+  it('단계 오류: 준비(작업 사본 만들기) 실패는 길드원이 아니라 저장소 쪽을 보라고 한다', () => {
+    const a = escalationAdvice('stage_error', "준비 단계가 2번 실패했습니다: git rev-parse refs/heads/trunk 실패: fatal: ambiguous argument 'refs/heads/trunk'", ['retry_stage', 'cancel']);
+    expect(a).toMatchObject({ recommend: 'retry_stage', checkAgents: false });
+    // 앱의 거래처 설정은 기본 브랜치를 바꾸지 못하고 다음 의뢰부터라 단추를 두지 않는다
+    expect(a.checkProject).toBeFalsy();
+    expect(a.explain).toMatch(/기본 브랜치/);
+  });
   it('단계 오류: 개발 서버 주소를 다른 프로그램이 쓰면 그 주소와 거래처 설정을 알린다 (그대로 다시 하면 같은 오류)', () => {
     const taken = escalationAdvice(
       'stage_error',

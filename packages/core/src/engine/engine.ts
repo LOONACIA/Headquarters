@@ -637,8 +637,7 @@ export class Engine {
     if (run.kind === 'solo' && !isTerminal(run.status)) return this.#cancel(run, '단독 실행(비교 실험)은 더 이상 지원하지 않습니다');
     switch (run.status) {
       case 'queued':
-        this.#prepare(run);
-        return undefined;
+        return this.#prepare(run);
       case 'designing':
         return this.#design(run, signal);
       case 'awaiting_design_approval':
@@ -750,23 +749,33 @@ export class Engine {
   }
 
   // ---------- 준비: detached worktree (설계 5.1절) ----------
-  #prepare(run: Run): void {
-    const project = this.#mustProject(run.projectId);
+  /**
+   * 실패하면(저장소 폴더가 옮겨짐, 기본 브랜치가 없어짐, 작업 사본 폴더를 만들 수 없음 등) 다른 단계처럼 한 번 더 해 보고 길드장을 부른다.
+   * 예전에는 오류를 던져 의뢰가 접수 상태로 남았다 (앱의 기록에만 남고, 밖에서 붙인 쪽은 알 수 없었음)
+   */
+  #prepare(run: Run): AdvanceResult | undefined {
     const stage = this.store.startStage(run.id, 'prepare', 0);
     this.emit(run.id, { type: 'stage.started', stage: 'prepare', round: 0 });
-    const worktree = run.worktreePath ?? this.paths.worktree(project.id, run.id);
+    let worktree: string;
     let base = run.baseCommit;
-    if (!(existsSync(worktree) && gitRaw(worktree, ['rev-parse', 'HEAD']).code === 0)) {
-      rmSync(worktree, { recursive: true, force: true });
-      gitRaw(project.repoPath, ['worktree', 'prune']);
-      base = git(project.repoPath, 'rev-parse', `refs/heads/${project.defaultBranch}`);
-      mkdirSync(path.dirname(worktree), { recursive: true });
-      addWorktreeDetached(project.repoPath, worktree, base);
+    try {
+      const project = this.#mustProject(run.projectId);
+      worktree = run.worktreePath ?? this.paths.worktree(project.id, run.id);
+      if (!(existsSync(worktree) && gitRaw(worktree, ['rev-parse', 'HEAD']).code === 0)) {
+        rmSync(worktree, { recursive: true, force: true });
+        gitRaw(project.repoPath, ['worktree', 'prune']);
+        base = git(project.repoPath, 'rev-parse', `refs/heads/${project.defaultBranch}`);
+        mkdirSync(path.dirname(worktree), { recursive: true });
+        addWorktreeDetached(project.repoPath, worktree, base);
+      }
+      base ??= headCommit(worktree);
+    } catch (e) {
+      return this.#stageFailed(run, stage, oneLine(errMessage(e), 500));
     }
-    base ??= headCommit(worktree);
     this.store.endStage(stage.id, 'succeeded', 'ok', { output: { worktree, base } });
     this.emit(run.id, { type: 'stage.ended', stage: 'prepare', round: 0, outcome: 'ok' });
     this.#move(run, 'designing', { worktreePath: worktree, baseCommit: base, lastAppCommit: base, designRound: Math.max(run.designRound, 1) });
+    return undefined;
   }
 
   // ---------- 설계 ----------

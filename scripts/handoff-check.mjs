@@ -1,5 +1,5 @@
 // 넘기기 점검: 실제 앱 백엔드 프로세스(가짜 길드원, 임시 앱 데이터) + 실제 hq CLI로
-// submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --until next → 최종 결재 → 머지 → 앱을 닫으면 알림 (약 20초, 에이전트를 부르지 않음)
+// submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --after → 최종 결재 → 머지 → 준비 실패는 길드장 호출 → 앱을 닫으면 알림 (약 30초, 에이전트를 부르지 않음)
 // 사용: npm run check:handoff
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -113,6 +113,21 @@ try {
   const b3 = JSON.parse(w3.out);
   check('wait --until end: 머지로 끝', w3.code === 0 && b3.status === 'done' && b3.finished === true && b3.worktreePath === null, b3.status);
   check('main에 머지됨', git('log', '--oneline', 'main').split('\n').length > 1, git('log', '--oneline', '-3', 'main').replaceAll('\n', ' | '));
+
+  // 준비(작업 사본 만들기) 실패: 접수 상태로 남지 않고 길드장 호출로 → 원인을 치우고 같은 단계 다시
+  git('branch', '-m', 'main', 'trunk'); // 기본 브랜치 이름이 바뀐 것처럼
+  const bad = JSON.parse((await hq(['submit', '--json', '기본 브랜치가 없어진 뒤의 의뢰'])).out);
+  const w6 = await hq(['wait', bad.id, '--timeout', '60', '--json']);
+  const b6 = JSON.parse(w6.out);
+  check('준비 실패: 길드장 호출로 알림 (접수에 남지 않음)', w6.code === 0 && b6.status === 'escalated' && b6.stop?.kind === 'gate' && /^준비 단계가 2번 실패/.test(b6.reason ?? ''), (b6.reason ?? b6.status).slice(0, 90));
+  // 앱 화면이 읽는 것(작업 사본·브랜치가 없는 호출)도 오류 없이
+  const detail = await call('runs.get', { runId: bad.id });
+  const attention = await call('runs.attention', {});
+  check('준비 실패 호출: 앱 상세·결재 목록이 읽힘', detail.gateView?.gate === 'escalation' && JSON.stringify(detail.gateView).includes('retry_stage') && JSON.stringify(attention).includes(bad.id), JSON.stringify(detail.gateView).slice(0, 120));
+  git('branch', '-m', 'trunk', 'main');
+  await call('runs.decide', { runId: bad.id, gate: 'escalation', decision: { action: 'retry_stage' } });
+  const w7 = await hq(['wait', bad.id, '--after', b6.stop.key, '--timeout', '60', '--json']);
+  check('고친 뒤 같은 단계 다시: 설계 결재까지', w7.code === 0 && JSON.parse(w7.out).gate === 'design');
 
   // 앱을 닫으면 표시가 지워진다
   backend.stdin.end();

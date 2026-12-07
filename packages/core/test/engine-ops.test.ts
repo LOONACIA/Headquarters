@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CANCEL_REASON, Engine, git, gitRaw, type PrCallOptions, type PrCreateRequest, type PrDriver } from '@hq/core';
+import { CANCEL_REASON, Engine, git, gitRaw, runBrief, type PrCallOptions, type PrCreateRequest, type PrDriver } from '@hq/core';
 import { DESIGN, harness, summarize, type Harness } from './harness.js';
 
 const OTHER_PID = 424_242;
@@ -319,6 +319,27 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     h.engine.submitDecision(id, 'final', { action: 'merge' });
     expect((await h.engine.advance(id)).status).toBe('done');
     expect(h.store.getRun(id)!.prUrl).toBeNull();
+  });
+
+  it('준비(작업 사본 만들기)가 두 번 실패하면 접수 상태로 남기지 않고 길드장을 부르고, 고친 뒤 같은 단계를 다시 시키면 이어 간다', async () => {
+    const h = harness();
+    h.store.updateProject('sample', { defaultBranch: 'trunk' }); // 기본 브랜치 이름이 바뀐 것처럼
+    const { id } = h.engine.createRun('sample', '의뢰');
+    const r = await h.engine.advance(id);
+    expect(r).toMatchObject({ status: 'escalated', gate: 'escalation' });
+    const run = h.store.getRun(id)!;
+    expect(run.escalation).toMatchObject({ kind: 'stage_error', from: 'queued' });
+    expect(run.statusReason).toMatch(/^준비 단계가 2번 실패했습니다: .*trunk/);
+    expect(run.worktreePath).toBeNull();
+    expect(h.engine.escalationOptions(id)).toEqual(['retry_stage', 'cancel']);
+    expect(h.store.listStages(id).filter((s) => s.kind === 'prepare').map((s) => s.status)).toEqual(['failed', 'failed']);
+    // 밖에서 붙인 쪽(hq wait)에도 길드장 호출로 보인다
+    expect(runBrief(h.store, run)).toMatchObject({ gate: 'escalation', stop: { kind: 'gate' }, reason: run.statusReason });
+
+    h.store.updateProject('sample', { defaultBranch: 'main' });
+    h.engine.submitDecision(id, 'escalation', { action: 'retry_stage' });
+    expect((await h.engine.advance(id)).gate).toBe('design');
+    expect(h.store.getRun(id)!.worktreePath).toBeTruthy();
   });
 
   it('사람에게 넘긴 뒤 같은 단계를 다시 시키면 PR을 만든다', async () => {
