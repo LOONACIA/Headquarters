@@ -71,7 +71,8 @@ function withSource(text: string, at: { url: string; lineNumber: number; columnN
 function collectErrors(page: Page, into: string[]): void {
   page.on('pageerror', (e) => into.length < MAX_LIST && into.push(clip(String(e), 500)));
   page.on('console', (m) => {
-    if (m.type() === 'error' && into.length < MAX_LIST) into.push(clip(withSource(m.text(), m.location()), 500));
+    // 글을 먼저 줄이고 출처를 붙인다 (긴 글에서 출처가 잘려 나가지 않게)
+    if (m.type() === 'error' && into.length < MAX_LIST) into.push(withSource(clip(m.text(), 400), m.location()));
   });
 }
 

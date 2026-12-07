@@ -443,6 +443,28 @@ lint=node -e "process.exit(0)"`);
       return { ratio: +(r.width / r.height).toFixed(2), natural: +(img.naturalWidth / img.naturalHeight).toFixed(2), inside: frame.right <= panel.right + 1 };
     });
     check('데스크톱 앱: 첫 화면 그림은 좁은 칸에서도 비율 그대로', Math.abs(fitShot.ratio - fitShot.natural) < 0.03 && fitShot.inside, JSON.stringify(fitShot));
+    // 넓은 감정서 탭에서는 원래 폭(최대 520)쯤으로: 칸 폭만큼 늘이지 않는다 (비율은 CSS만으로도 지켜지니 폭을 따로 본다).
+    // 앱 창(466×313)은 틀 높이(300)보다 조금 길 뿐이라 아래를 가리지 않고 높이에 맞춰 조금 줄인다
+    // (처음 판은 13px를 가리고 "위쪽만 보입니다"를 띄웠다: 이 확인을 넣으며 찾음)
+    await page.click('.tab[data-tab="report"]');
+    await page.waitForSelector('.tab-body .app-window img', { timeout: 5_000 });
+    await page.waitForFunction(() => document.querySelector('.tab-body .app-window img')?.complete);
+    const wideShot = await page.locator('.tab-body .app-window img').evaluate((img) => ({
+      frame: Math.round(img.closest('.shot-frame').getBoundingClientRect().width),
+      natural: img.naturalWidth,
+      body: Math.round(img.closest('.tab-body').getBoundingClientRect().width),
+      note: img.closest('.shot').querySelector('.shot-note')?.textContent ?? null,
+      cropped: img.getBoundingClientRect().height > img.closest('.shot-frame').clientHeight + 1,
+    }));
+    check(
+      '감정서 탭: 앱 첫 화면 그림은 원래 폭(최대 520) 가까이, 조금 긴 그림은 가리지 않고 줄임',
+      wideShot.body > Math.min(wideShot.natural, 520) + 40 &&
+        wideShot.frame <= Math.min(wideShot.natural, 520) + 5 &&
+        wideShot.frame >= Math.min(wideShot.natural, 520) * 0.9 &&
+        wideShot.note === '' &&
+        wideShot.cropped === false,
+      JSON.stringify(wideShot),
+    );
     // 키보드로도 크게·작게
     const shotImg = page.locator('.gate-final .app-window img');
     await shotImg.focus();
@@ -697,7 +719,7 @@ lint=node -e "process.exit(0)"`);
   const headImpl = await page.locator('.detail-head').innerText();
   check(
     '단계 탭: 나눈 의뢰는 구현·시험·감정이 몇째 단계의 것인지, 머리의 회차는 단계를 이어 셈',
-    stepCol.includes('구현:1/2') && stepCol.includes('구현:2/2') && stepCol.some((x) => x.startsWith('설계:') && x.endsWith(':')) && /2회차 \(2단계를 이어 셈/.test(headImpl),
+    stepCol.includes('구현:1/2') && stepCol.includes('구현:2/2') && stepCol.some((x) => x.startsWith('설계:') && x.endsWith(':')) && /2회차 \(2단계를 이어 셈 · 재시도/.test(headImpl),
     stepCol.join(' '),
   );
   await page.focus('.run-search');

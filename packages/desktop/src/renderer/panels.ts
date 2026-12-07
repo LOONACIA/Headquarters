@@ -1,7 +1,7 @@
 // 오른쪽 의뢰 상세: 머리, 결재 패널(설계·최종·호출), 산출물 탭.
 import type { Criterion, EscalationAction, Project, VerifyResult } from '@hq/core';
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
-import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepOfRound } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, STAGE_TEXT, STATUS_TEXT, clock, decisionText, duration, josa, particle, resultText, shortRunPaths, statusTone, stepsOfStages } from '../shared/labels.js';
 import { criteriaChanges } from '../shared/criteria.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile } from '../shared/diff.js';
 import type { Decision, RunDetail, RunSummary } from '../shared/rpc.js';
@@ -540,8 +540,11 @@ function resultsList(results: VerifyResult[], onlyProblems = false): HTMLElement
   );
 }
 
-/** 작게 볼 때의 폭 상한 (높이 상한은 CSS .shot-frame) */
+/** 작게 볼 때의 폭 상한과 틀 높이 (CSS .shot-frame의 max-height는 이것 + 테두리 4px) */
 const SHOT_MAX_W = 520;
+const SHOT_MAX_H = 300;
+/** 틀보다 이만큼(배)까지 긴 그림은 가리지 않고 높이에 맞춰 줄인다 (앱 창처럼 조금 긴 그림). 그보다 길면 전체 페이지라 위쪽만 */
+const SHOT_SHRINK_UPTO = 1.5;
 
 function screenshot(runId: string, file: string): HTMLElement {
   const box = h('div', { class: 'shot' }, h('span', { class: 'hint' }, '스크린샷 읽는 중…'));
@@ -553,10 +556,13 @@ function screenshot(runId: string, file: string): HTMLElement {
       const frame = h('div', { class: 'shot-frame' }, img);
       const note = h('span', { class: 'hint shot-note' });
       // 전체 페이지 스크린샷은 아주 길어서, 높이에 맞춰 줄이면 폭이 수십 px로 줄어 읽을 수 없다.
-      // 비율은 늘 지키고: 작게 볼 때는 폭 SHOT_MAX_W(칸이 좁으면 칸 폭)까지, 틀 높이를 넘는 아래쪽은 가린다. 누르면 전체
+      // 비율은 늘 지키고: 작게 볼 때는 폭 SHOT_MAX_W(칸이 좁으면 칸 폭)까지. 조금 긴 그림은 틀 높이에 맞춰 줄이고,
+      // 아주 긴 그림만 틀 높이를 넘는 아래쪽을 가린다. 누르면 전체
       const fit = () => {
         const zoom = box.classList.contains('zoom');
-        const w = zoom ? img.naturalWidth : Math.min(img.naturalWidth, SHOT_MAX_W);
+        let w = zoom ? img.naturalWidth : Math.min(img.naturalWidth, SHOT_MAX_W);
+        const tall = img.naturalWidth > 0 ? (img.naturalHeight * w) / img.naturalWidth : 0;
+        if (!zoom && tall > SHOT_MAX_H && tall <= SHOT_MAX_H * SHOT_SHRINK_UPTO) w = Math.floor((w * SHOT_MAX_H) / tall);
         if (w > 0) frame.style.width = `min(${w + 4}px, 100%)`; // 테두리 2px씩
         note.textContent = zoom ? '눌러서 줄이기' : img.offsetHeight > frame.clientHeight + 1 ? '위쪽만 보입니다 · 눌러서 전체 보기' : '';
       };
@@ -889,17 +895,14 @@ function span(start: string, end: string | null): string {
   return duration(Date.parse(end) - Date.parse(start));
 }
 
-/** 나눈 의뢰에서 단계마다 되풀이하는 일 */
-const PER_STEP = new Set(['implement', 'checks', 'verify']);
-
 export function stagesTab(d: RunDetail): HTMLElement {
   const tokens = (n: number | null) => (n === null ? '-' : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
   // 나눈 의뢰: 구현·시험·감정의 회차는 단계마다 이어 세므로 몇째 단계의 것인지 함께 (회차 2가 다시 한 것이 아니라 둘째 단계일 수 있다)
   const stepped = d.run.stepCount > 1;
-  const stepCell = (kind: string, round: number) => {
-    if (!PER_STEP.has(kind)) return h('td', null, '');
-    const k = stepOfRound(d.run.steps, round);
-    return h('td', { title: k === null ? '모든 단계가 합격한 뒤 (최종 결재에서 고쳐 오게 함)' : '' }, k === null ? '뒤' : `${k}/${d.run.stepCount}`);
+  const stepOf = stepped ? stepsOfStages(d.stages, d.run.step) : [];
+  const stepCell = (i: number) => {
+    const k = stepOf[i] ?? null;
+    return h('td', null, k === null ? '' : `${k}/${d.run.stepCount}`);
   };
   return h(
     'div',
@@ -912,12 +915,12 @@ export function stagesTab(d: RunDetail): HTMLElement {
       h(
         'tbody',
         null,
-        d.stages.map((s) =>
+        d.stages.map((s, i) =>
           h(
             'tr',
             { class: `st-${s.status}`, title: s.detail ?? '' },
             h('td', null, STAGE_TEXT[s.kind]),
-            stepped ? stepCell(s.kind, s.round) : null,
+            stepped ? stepCell(i) : null,
             h('td', null, String(s.round)),
             h('td', null, resultText(s.status)),
             h('td', { title: s.outcome ?? '' }, resultText(s.outcome)),

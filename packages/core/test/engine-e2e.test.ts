@@ -2,6 +2,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { acquireDevServerPort, git, portInUse, type DesignOutput, type VerifyOutput, type VerifyResult } from '@hq/core';
@@ -145,8 +146,11 @@ describe('E2E 검증', () => {
 
   it('E2E가 실패하면 구현을 재시도하고, 다음 회차에 개발 서버를 다시 띄워 통과한다', async () => {
     const port = await freePort();
-    // 둘째 회차는 통과하지만 콘솔 오류 4개 (감정서에는 앞의 3개 글만, 길면 줄여서)
-    const noisy = ['Failed to load resource: 404 (http://localhost/favicon.ico)', 'x'.repeat(400), 'TypeError: a is undefined (http://localhost/app.js:3:9)', '넷째'];
+    // 둘째 회차는 통과하지만 콘솔 오류 4개 (감정서에는 앞의 3개 글만, 600자로 줄여서).
+    // 경로 가림은 자르기 전에: 600자 자리가 홈 폴더 경로 한가운데라도 사용자 이름 일부가 남지 않는다
+    const home = os.homedir();
+    const withHome = `${'x'.repeat(600 - 1 - (home.length - 2))} ${path.join(home, 'app', 'a.js')}`;
+    const noisy = ['Failed to load resource: 404 (http://localhost/favicon.ico)', withHome, 'y'.repeat(700), '넷째'];
     const fake = new FakeE2e((_t, call) => (call === 1 ? { pass: false, error: "AssertionError: '13,500' !== '15,000'" } : { pass: true, consoleErrors: noisy }));
     const h = await e2eHarness(fake, port);
     const id = await approve(h);
@@ -164,7 +168,11 @@ describe('E2E 검증', () => {
     expect(tests(1).consoleErrorTexts).toBeUndefined();
     const second = tests(2);
     expect(second.consoleErrors).toBe(4);
-    expect(second.consoleErrorTexts).toEqual([noisy[0], `${'x'.repeat(300)}…`, noisy[2]]);
+    expect(second.consoleErrorTexts).toHaveLength(3);
+    expect(second.consoleErrorTexts[0]).toBe(noisy[0]);
+    expect(second.consoleErrorTexts[1]).not.toContain(home.slice(0, -2));
+    expect(second.consoleErrorTexts[1]).toContain('~');
+    expect(second.consoleErrorTexts[2]).toBe(`${'y'.repeat(600)}…`);
   }, 90_000);
 
   it('포트를 다른 프로그램이 쓰고 있으면 인프라 오류로 한 번 더 해 보고 사람에게 넘기며, 비운 뒤 같은 단계를 다시 할 수 있다', async () => {

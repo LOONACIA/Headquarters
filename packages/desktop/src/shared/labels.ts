@@ -54,8 +54,11 @@ export const resultText = (v: string | null | undefined): string => (v ? (RESULT
 
 export const GATE_TEXT: Record<GateKind, string> = { design: '설계 결재', final: '최종 결재', escalation: '길드장 호출' };
 
-/** 앱 데이터의 의뢰 폴더 절대 경로 (…\runs\20261206-bb4e\) */
-const RUN_DIR_PATH = /[A-Za-z]:[\\/][^\s"'<>|]*?[\\/]runs[\\/]\d{8}-[0-9a-z]+[\\/]/g;
+/**
+ * 앱 데이터의 의뢰 폴더 절대 경로 (…\runs\20261206-bb4e\). 의뢰 id는 날짜-16진 4자리.
+ * 드라이브 글자 앞이 글자면 아니다(file:/// 안의 "e:/"). 앞 경로와 이어 붙은 글(cart.ts:12,C:\…)을 삼키지 않게 : , ; 에서 끊는다
+ */
+const RUN_DIR_PATH = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'<>|:,;]*?[\\/]runs[\\/]\d{8}-[0-9a-f]{4}[\\/]/g;
 
 /**
  * 감정서 증거 등에서 의뢰 폴더의 절대 경로를 "…\" 로 줄인다 (그 아래 e2e\round-4\AC-5.png 같은 부분만 남김).
@@ -67,15 +70,26 @@ export function shortRunPaths(text: string): string | null {
 }
 
 /**
- * 나눈 의뢰에서 구현·시험·감정 회차가 몇째 단계의 것인지 (1부터). 단계 k는 앞 단계가 합격한 회차 다음부터 그 단계가 합격한 회차까지.
- * 아직 합격하지 않은 단계는 그 뒤 회차를 모두 맡는다. 모든 단계가 합격한 뒤의 회차(최종 결재에서 고쳐 오게 함)는 null
+ * 나눈 의뢰의 단계 표에서 줄마다 몇째 단계의 일인지 (1부터, 구현·시험·감정만. 나머지는 null).
+ * 회차 번호로는 알 수 없다: 구현·시험 회차는 구현 횟수, 감정 회차는 감정 횟수를 세어 서로 어긋난다
+ * (시험 실패로 다시 구현하면 구현만, 감정 불가로 다시 감정하면 감정만 오른다).
+ * 그래서 시간 순서로 본다: 감정 줄은 감정서에 적힌 단계(output.step), 구현·시험 줄은 그 뒤 첫 감정의 단계를 따른다.
+ * 그 사이에 설계가 끼면(설계 복귀) 알 수 없어 null. 뒤에 감정이 없는 마지막 줄들(진행 중)은 지금 단계(current)
  */
-export function stepOfRound(steps: readonly { passedRound: number | null }[], round: number): number | null {
-  for (let i = 0; i < steps.length; i++) {
-    const passed = steps[i]!.passedRound;
-    if (passed === null || round <= passed) return i + 1;
+export function stepsOfStages(stages: readonly { kind: string; output?: unknown }[], current: number): (number | null)[] {
+  const out: (number | null)[] = stages.map(() => null);
+  let pending: number | null = current;
+  for (let i = stages.length - 1; i >= 0; i--) {
+    const s = stages[i]!;
+    if (s.kind === 'design') pending = null;
+    else if (s.kind === 'verify') {
+      const step = (s.output as { step?: unknown } | null | undefined)?.step;
+      // 감정서가 없는 줄(오류로 끝남)은 같은 단계의 뒤 감정을 따른다
+      if (typeof step === 'number') pending = step;
+      out[i] = pending;
+    } else if (s.kind === 'implement' || s.kind === 'checks') out[i] = pending;
   }
-  return null;
+  return out;
 }
 
 export const STAGE_TEXT: Record<StageKind, string> = {
