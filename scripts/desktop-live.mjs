@@ -1,6 +1,6 @@
 // 데스크톱 앱으로 진짜 에이전트로 의뢰 하나를 끝까지 처리한다 (③ U4).
 // 화면 샘플 저장소(한글 경로, 개발 서버 있음)를 만들고, 앱 화면에서
-// 거래처 등록(엘린의 제안) → 새 의뢰 → 설계 결재(제안안 채택 승인) → 구현·검사·E2E 감정 → 최종 결재(머지)까지 진행한다.
+// 거래처 등록(설정 제안) → 새 의뢰 → 설계 결재(제안안 채택 승인) → 구현·검사·E2E 감정 → 최종 결재(머지)까지 진행한다.
 // 장면이 바뀔 때마다 스크린샷을 남긴다. 실제 에이전트를 부르므로 보통 3~5분, 길면 30분 걸리고 사용 한도를 쓴다.
 // 창은 숨긴 채로 돌린다 (HQ_HIDDEN=1: 창을 보이지 않고 포커스도 가져가지 않음, 스크린샷은 CDP로).
 // usage: node scripts/desktop-live.mjs [--out <폴더>] [--goal "<목표>"] [--timeout-min 45] [--fake] [--roles design=codex,implement=claude-code] [--show]
@@ -114,7 +114,7 @@ try {
   await page.setViewportSize({ width: 1600, height: 960 }).catch(() => {});
   await page.waitForSelector('.welcome', { timeout: 30_000 });
 
-  // 거래처 등록: 엘린의 설정 제안을 그대로 쓴다
+  // 거래처 등록: 전략가의 설정 제안을 그대로 쓴다
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, repo);

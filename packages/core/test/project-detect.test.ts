@@ -79,7 +79,7 @@ describe('detectProjectConfig: Node', () => {
     );
     expect(d.checks).toEqual([]);
     expect(d.notes).not.toHaveLength(0);
-    // 데스크톱 앱(Electron): 개발 서버를 찾지 않고, 앱 실행 명령은 엘린에게
+    // 데스크톱 앱(Electron): 개발 서버를 찾지 않고, 앱 실행 명령은 설정 제안에
     expect(d.devServer).toBeNull();
     expect(d.desktop).toBe('Electron');
     expect(d.kind).toBe('Node (npm) · Electron');

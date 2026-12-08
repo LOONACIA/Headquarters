@@ -13,7 +13,7 @@ function withSubject(name: string): string {
   return name + (c >= 0 && c < 11172 && c % 28 !== 0 ? '이' : '가');
 }
 
-/** 일하는 방식을 채우는 값: 즉시 추정(ProjectDetection)과 엘린 제안(ProjectSuggestionResult)이 같은 모양 */
+/** 일하는 방식을 채우는 값: 즉시 추정(ProjectDetection)과 설정 제안(ProjectSuggestionResult)이 같은 모양 */
 interface WorkFill {
   setupCommand: string | null;
   setupWhy?: string;
@@ -181,7 +181,7 @@ export function projectForm(o: { mode: 'add' | 'edit'; branch?: ProjectConfig['b
         ac
           ? [h('code', null, ac), h('small', { class: 'hint warn why' }, APP_DATA_WARNING)]
           : desktopSeen
-            ? h('span', { class: 'hint warn' }, `비어 있음: ${desktopSeen}으로 보입니다. 실행 명령은 엘린에게 제안을 받으세요 (앱이 데이터를 어디에 쓰는지 확인해야 합니다)`)
+            ? h('span', { class: 'hint warn' }, `비어 있음: ${desktopSeen}으로 보입니다. 실행 명령은 전략가에게 설정 제안을 받으세요 (앱이 데이터를 어디에 쓰는지 확인해야 합니다)`)
             : none('없음'),
       ),
     );

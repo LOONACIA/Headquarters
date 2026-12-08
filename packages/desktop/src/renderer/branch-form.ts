@@ -15,7 +15,7 @@ export interface BranchForm {
 
 const MODES: BranchPrefixMode[] = ['ai', 'user', 'custom', 'none'];
 const MODE_HINT: Record<BranchPrefixMode, string> = {
-  ai: '엘린이 설계하면서 작업 종류(feat, fix, docs …)를 고릅니다. 저장소에서 이미 쓰는 접두사가 있으면 그 관례를 따릅니다.',
+  ai: '설계하는 전략가가 작업 종류(feat, fix, docs …)를 고릅니다. 저장소에서 이미 쓰는 접두사가 있으면 그 관례를 따릅니다.',
   user: 'GitHub 로그인이나 git 사용자 이름(영어)을 접두사로 씁니다. 여럿이 쓰는 저장소에서 누구 브랜치인지 보입니다.',
   custom: '정한 접두사를 늘 씁니다. /로 단계를 나눌 수 있습니다 (예: team/gildong).',
   none: '접두사 없이 이름만 씁니다. 사람이 만든 브랜치와 이름이 겹치면 끝에 -2를 붙입니다.',

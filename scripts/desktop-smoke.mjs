@@ -76,7 +76,7 @@ try {
   await shot(page, 'empty');
 
   // 거래처 등록: 폴더 고르기 창은 주 프로세스에서 바꿔 끼운다 (앱 코드는 그대로).
-  // 폴더를 고르면 파일만 보고 채우고(project-detect 테스트), 엘린 제안을 받은 뒤 검사 명령을 이 저장소에서 통과하는 것으로 바꾼다
+  // 폴더를 고르면 파일만 보고 채우고(project-detect 테스트), 설정 제안을 받은 뒤 검사 명령을 이 저장소에서 통과하는 것으로 바꾼다
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, t.repo);

@@ -1,12 +1,12 @@
 // 거래처 등록: 저장소 파일만 보고 설치 명령·검사·개발 서버를 바로 추정한다 (에이전트를 부르지 않음, 0초, 2026-12-07 길드장 결정).
-// 엘린 제안(project-suggest.ts)과 같은 모양으로 돌려주어 화면이 똑같이 채운다. 더 정확히 하려면 엘린에게 제안을 받는다.
-// 규칙은 엘린 제안과 같다: 명령은 cmd.exe에서 실행, 감시 모드로 끝나지 않는 검사는 빼고, 개발 서버는 흔하지 않은 포트에 고정한다.
-// 데스크톱 앱 실행 명령은 채우지 않는다. 감정 때 앱이 실제 데이터 폴더를 쓰는지는 코드를 읽어야 알 수 있어서 엘린에게 맡긴다 (설계 7.1절).
+// 설정 제안(project-suggest.ts)과 같은 모양으로 돌려주어 화면이 똑같이 채운다. 더 정확히 하려면 설정 제안을 받는다.
+// 규칙은 설정 제안과 같다: 명령은 cmd.exe에서 실행, 감시 모드로 끝나지 않는 검사는 빼고, 개발 서버는 흔하지 않은 포트에 고정한다.
+// 데스크톱 앱 실행 명령은 채우지 않는다. 감정 때 앱이 실제 데이터 폴더를 쓰는지는 코드를 읽어야 알 수 있어서 설정 제안에 맡긴다 (설계 7.1절).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { CheckConfig, DevServerConfig } from './schemas.js';
 
-/** 추정한 개발 서버의 포트 (엘린 제안과 같은 흔하지 않은 포트) */
+/** 추정한 개발 서버의 포트 (설정 제안과 같은 흔하지 않은 포트) */
 export const DETECT_DEV_PORT = 5199;
 
 export interface ProjectDetection {
@@ -219,7 +219,7 @@ function nodeProject(repo: string): Found | null {
       devServerWhy = `package.json의 "${key}" 스크립트(${kind.name})${fixed ? '에 적힌 포트' : `를 포트 ${DETECT_DEV_PORT}에 고정`}`;
       break;
     }
-    if (!devServer && /\breact-scripts\s+start\b/.test(scripts.start ?? '')) notes.push('create-react-app 개발 서버는 포트를 환경 변수로 정해야 해서 비워 두었습니다. 엘린에게 제안을 받아 보세요.');
+    if (!devServer && /\breact-scripts\s+start\b/.test(scripts.start ?? '')) notes.push('create-react-app 개발 서버는 포트를 환경 변수로 정해야 해서 비워 두었습니다. 설정 제안을 받아 보세요.');
   }
 
   return {
@@ -259,7 +259,7 @@ function dotnetProject(repo: string): Found | null {
     })
     .find((x) => x !== null);
   if (target === null) {
-    return { ...base, basis: files.slice(0, 3), desktop: ui ?? null, notes: [`솔루션이나 프로젝트 파일이 여럿이라(${files.slice(0, 3).join(', ')}${files.length > 3 ? ' …' : ''}) 무엇을 빌드할지 정하지 못했습니다. 엘린에게 제안을 받거나 직접 적으세요.`] };
+    return { ...base, basis: files.slice(0, 3), desktop: ui ?? null, notes: [`솔루션이나 프로젝트 파일이 여럿이라(${files.slice(0, 3).join(', ')}${files.length > 3 ? ' …' : ''}) 무엇을 빌드할지 정하지 못했습니다. 설정 제안을 받거나 직접 적으세요.`] };
   }
   const t = target ? ` ${arg(target)}` : '';
   const shown = target || (atRoot[0] as string);
@@ -352,7 +352,7 @@ function pythonProject(repo: string): Found | null {
 export function detectProjectConfig(repo: string): ProjectDetection {
   const found = [nodeProject, dotnetProject, rustProject, goProject, pythonProject].map((f) => f(repo)).filter((x): x is Found => x !== null);
   if (!found.length) {
-    return { setupCommand: null, setupWhy: '', checks: [], devServer: null, devServerWhy: null, desktopApp: null, desktop: null, kind: null, basis: [], notes: ['알아볼 수 있는 빌드 파일(package.json, .sln, Cargo.toml 등)이 없습니다. 엘린에게 제안을 받거나 직접 적으세요.'] };
+    return { setupCommand: null, setupWhy: '', checks: [], devServer: null, devServerWhy: null, desktopApp: null, desktop: null, kind: null, basis: [], notes: ['알아볼 수 있는 빌드 파일(package.json, .sln, Cargo.toml 등)이 없습니다. 설정 제안을 받거나 직접 적으세요.'] };
   }
   // 여럿이면 할 일이 가장 많이 보이는 것 하나로 (먼저 찾은 것이 같으면 앞)
   const best = found.reduce((a, b) => (b.weight > a.weight ? b : a));
@@ -362,7 +362,7 @@ export function detectProjectConfig(repo: string): ProjectDetection {
     ...rest,
     desktopApp: null,
     notes: [
-      ...(rest.desktop ? [`데스크톱 앱(${rest.desktop})으로 보입니다. 앱 실행 명령은 앱이 데이터를 어디에 쓰는지 확인해야 해서 비워 두었습니다. 엘린에게 제안을 받으세요.`] : []),
+      ...(rest.desktop ? [`데스크톱 앱(${rest.desktop})으로 보입니다. 앱 실행 명령은 앱이 데이터를 어디에 쓰는지 확인해야 해서 비워 두었습니다. 설정 제안을 받으세요.`] : []),
       ...rest.notes,
       ...(others.length ? [`${others.join(', ')}도 보이지만 ${rest.kind} 기준으로만 정했습니다.`] : []),
     ],

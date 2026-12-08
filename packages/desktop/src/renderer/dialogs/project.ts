@@ -7,7 +7,7 @@ import { icon } from '../pixel/view.js';
 import { type Toast, ask, modal } from './modal.js';
 import { detectedOrigin, projectForm, advancedForm } from './project-form.js';
 
-/** 거래처 등록: 폴더를 고르면 저장소 파일만 보고 일하는 방식을 바로 채우고, 엘린 제안은 단추로 (2026-12-07 길드장 결정) */
+/** 거래처 등록: 폴더를 고르면 저장소 파일만 보고 일하는 방식을 바로 채우고, 전략가의 설정 제안은 단추로 (2026-12-07 길드장 결정) */
 export function openAddProject(onAdded: (p: Project) => void, toast: Toast): void {
   let draft: ProjectDraft | null = null;
   const form = projectForm({ mode: 'add' });
@@ -16,9 +16,9 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
   const id = h('input', { class: 'input mono', placeholder: '영어 소문자, 숫자, -' }) as HTMLInputElement;
   const suggest = h(
     'button',
-    { class: 'btn small', type: 'button', disabled: true, title: '엘린(Claude)이 README·CI 설정·코드를 읽고 더 정확히 채웁니다 (1~3분, 사용 한도를 조금 씀). 데스크톱 앱 실행 명령은 이 제안으로 받습니다' },
+    { class: 'btn small', type: 'button', disabled: true, title: '전략가가 README·CI 설정·코드를 읽고 더 정확히 채웁니다 (Claude Code, 1~3분, 사용 한도를 조금 씀). 데스크톱 앱 실행 명령은 이 제안으로 받습니다' },
     icon('compass'),
-    '엘린에게 설정 제안 받기',
+    '전략가에게 설정 제안 받기',
   ) as HTMLButtonElement;
   form.actions.append(suggest);
   const add = h('button', { class: 'btn primary', type: 'button', disabled: true }, '등록') as HTMLButtonElement;
@@ -57,7 +57,7 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
     const repoPath = draft.repoPath;
     suggest.disabled = true;
     suggest.classList.add('busy');
-    form.setStatus('엘린이 저장소를 읽는 중입니다 (1~3분)… 기다리는 동안 그대로 등록해도 됩니다.');
+    form.setStatus('전략가가 저장소를 읽는 중입니다 (1~3분)… 기다리는 동안 그대로 등록해도 됩니다.');
     try {
       const r = await api.call('projects.suggest', { repoPath });
       // 기다리는 동안 다른 폴더를 골랐으면 버린다
@@ -67,7 +67,7 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
         return;
       }
       const sg = r.suggestion;
-      form.apply(sg, `엘린이 저장소를 읽고 제안${sg.model ? ` (${sg.model})` : ''}`, [sg.notes ? h('p', null, sg.notes) : null, sg.dropped.length ? h('p', { class: 'hint' }, `뺀 항목: ${sg.dropped.join('; ')}`) : null]);
+      form.apply(sg, `전략가가 저장소를 읽고 제안${sg.model ? ` (${sg.model})` : ''}`, [sg.notes ? h('p', null, sg.notes) : null, sg.dropped.length ? h('p', { class: 'hint' }, `뺀 항목: ${sg.dropped.join('; ')}`) : null]);
       form.setStatus('');
     } catch (e) {
       form.setStatus(errorText(e), true);
