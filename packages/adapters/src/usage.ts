@@ -105,7 +105,7 @@ export async function readClaudeUsage(launch: Launch, o: { now?: () => Date } = 
   const now = o.now ?? (() => new Date());
   if (claudeProbeBlocked) return usageFailure('claude-code', claudeProbeBlocked, now().getTime());
   // 사용자 설정(hook 등)과 MCP는 불러오지 않는다. 작업 폴더도 저장소가 아닌 임시 폴더.
-  // 세션 기록을 남기지 않는다 (남기면 15분마다 사용자의 Claude 세션 목록에 하나씩 쌓임)
+  // 세션 기록을 남기지 않는다 (남기면 몇 분마다 사용자의 Claude 세션 목록에 하나씩 쌓임)
   const r = await runCommand(launch.command, [...launch.args, '-p', '/usage', '--output-format', 'json', '--setting-sources', 'project,local', '--strict-mcp-config', '--no-session-persistence'], {
     cwd: os.tmpdir(),
     timeoutMs: PROBE_TIMEOUT_MS,

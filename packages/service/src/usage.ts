@@ -1,5 +1,6 @@
 // 에이전트 구독 사용량: 읽어 두고 화면에 알린다. 보여 주기만 하고 진행을 막지는 않는다 (사용자 결정).
-// 읽는 때: 화면이 처음 물을 때, 에이전트가 단계를 끝낸 뒤, 15분마다, 에이전트 상태 창의 "다시 확인".
+// 읽는 때: 화면이 처음 물을 때, 에이전트가 단계를 끝낸 뒤, 5분마다, 에이전트 상태 창의 "다시 확인".
+// 토큰은 쓰지 않지만 읽을 때마다 에이전트 CLI를 띄운다 (Claude만 CPU 약 2.5초, 메모리 약 280MB). 그래서 1분마다 읽지 않는다.
 import type { AgentAdapter, SubscriptionUsage } from '@hq/core';
 
 export interface UsageTrackerOptions {
@@ -25,7 +26,7 @@ export class UsageTracker {
   #interval: ReturnType<typeof setInterval> | undefined;
 
   constructor(o: UsageTrackerOptions) {
-    this.#o = { now: Date.now, minIntervalMs: 60_000, staleMs: 10 * 60_000, afterStageMs: 5_000, periodMs: 15 * 60_000, ...o };
+    this.#o = { now: Date.now, minIntervalMs: 60_000, staleMs: 10 * 60_000, afterStageMs: 5_000, periodMs: 5 * 60_000, ...o };
   }
 
   /** 사용량을 읽을 수 있는 에이전트 */
