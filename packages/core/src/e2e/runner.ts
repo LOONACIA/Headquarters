@@ -120,6 +120,8 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
       collectErrors(page, consoleErrors);
       const t0 = Date.now();
       let error: string | null = null;
+      // 테스트가 건 타이머는 테스트가 끝나면 모두 지운다: 남은 타이머의 실패가 다음 테스트의 실패로 잡히지 않게
+      const timers = new Set<NodeJS.Timeout>();
       try {
         await open(page, input.url);
         // 테스트 코드에는 page, assert, 타이머, 주소 다루기(URL·URLSearchParams), console만 보인다 (process, require, import()는 없음).
@@ -127,9 +129,17 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
         const sandbox = vm.createContext({
           page,
           assert: testAssert,
-          setTimeout,
+          setTimeout: (fn: (...a: unknown[]) => void, ms?: number, ...a: unknown[]) => {
+            const id = setTimeout(fn, ms, ...a);
+            timers.add(id);
+            return id;
+          },
           clearTimeout,
-          setInterval,
+          setInterval: (fn: (...a: unknown[]) => void, ms?: number, ...a: unknown[]) => {
+            const id = setInterval(fn, ms, ...a);
+            timers.add(id);
+            return id;
+          },
           clearInterval,
           URL,
           URLSearchParams,
@@ -156,7 +166,8 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
       } catch {
         // 스크린샷 실패는 결과에 영향 없음
       }
-      // 컨텍스트를 닫을 때 끊기는 남은 호출도 이 테스트의 것이다
+      // 컨텍스트를 닫을 때 끊기는 남은 호출도 이 테스트의 것이다. 남은 타이머는 다음 테스트로 넘어가지 않게 지운다 (clearTimeout은 setInterval 것도 지움)
+      for (const id of timers) clearTimeout(id);
       await context.close().catch(() => undefined);
       await new Promise((r) => setImmediate(r));
       const left = stray as { e: unknown } | null;

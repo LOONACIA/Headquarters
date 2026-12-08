@@ -167,7 +167,8 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
   let results: RunnerTestResult[] = [];
   let wpf = false;
   const perTest = run.config.timeouts.e2eTestSec * 1000;
-  const clean = new Set(untrackedAndModified(wt));
+  // 첫 창 찍기로 앱을 한 번 띄운 뒤라 빌드 결과는 이미 있다. 그 뒤 앱이 쓴 것은 무시 목록에 걸린 것까지 치운다 (다음 테스트가 보지 않게)
+  const clean = new Set(untrackedAndModified(wt, { ignored: true }));
   const safe = (label: string) => label.replace(/[^\w.-]+/g, '_');
   const appFor = (part: string): DesktopE2eApp => ({
     command,
@@ -175,7 +176,7 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
     env: (label) => freshAppEnv(path.join(e2eDir, `appdata-s${stage.id}`, part, safe(label))),
     logDir: path.join(e2eDir, `app-s${stage.id}`, part),
     windowTimeoutMs: run.config.timeouts.appWindowSec * 1000,
-    afterStop: (label) => restoreAfterApp(core, run, stage.round, clean, `s${stage.id}-${part}-${safe(label)}`),
+    afterStop: (label) => restoreAfterApp(core, run, stage.round, clean, `s${stage.id}-${part}-${safe(label)}`, { ignored: true }),
   });
   const sig = signal ? { signal } : {};
 
@@ -195,13 +196,14 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
     try {
       snap = await core.desktopE2e.snapshot(appFor('snapshot'), { maxChars: TREE_MAX_CHARS, shotFile: path.join(e2eDir, `ui-s${stage.id}.png`), ...sig });
     } catch (e) {
-      // 이 컴퓨터의 문제가 아니라 앱이 창 없이 끝났다: 테스트 없이 감정사가 판정한다 (인프라 오류로 사람을 부르지 않게)
-      if (e instanceof DesktopE2eError && !e.environment && !isAbort(e)) {
+      // 앱이 창을 띄우기 전에 끝났다(작업 개체 도우미가 끝남): 테스트 없이 감정사가 판정한다 (인프라 오류로 사람을 부르지 않게).
+      // 까닭을 모르는 실패(UIA 도우미 고장, 시간 초과)는 앱 결함으로 넘기지 않고 인프라 오류로
+      if (e instanceof DesktopE2eError && e.appExited && !isAbort(e)) {
         const error = errMessage(e);
-        core.log(run.id, 'warn', `데스크톱 앱 첫 화면의 UI 트리를 뜨지 못해 e2e 테스트 없이 판정합니다: ${oneLine(error, 300)}`);
+        core.log(run.id, 'warn', `데스크톱 앱 첫 화면의 UI 트리를 뜨려고 띄운 앱이 끝나 e2e 테스트 없이 판정합니다: ${oneLine(error, 300)}`);
         const w = context.appWindow;
-        context.appWindow = !w ? { command, error, e2eSkipped: true } : 'error' in w ? { ...w, e2eSkipped: true } : { ...w, e2eAppDown: error };
-        return judgeE2e(core, run, stage, context, signal, { written: undefined, results: [], e2eIds, prior, head: { app: command } });
+        context.appWindow = w ? { ...w, e2eAppDown: error } : { command, error, e2eSkipped: true };
+        return judgeE2e(core, run, stage, context, signal, { written: undefined, results: [], e2eIds, prior, head: { app: command, appDown: error } });
       }
       return failed(core, run, stage, '데스크톱 앱 첫 화면의 UI 트리를 뜨지 못했습니다', e);
     }
@@ -294,7 +296,7 @@ async function judgeE2e(
   stage: Stage,
   context: VerifyPromptInput,
   signal: AbortSignal | undefined,
-  x: { written: Written | undefined; results: RunnerTestResult[]; e2eIds: string[]; prior: E2eReport['prior']; head: Pick<E2eReport, 'url' | 'devServerReadyMs' | 'app' | 'wpf'>; desktop?: { wpf: boolean } },
+  x: { written: Written | undefined; results: RunnerTestResult[]; e2eIds: string[]; prior: E2eReport['prior']; head: Pick<E2eReport, 'url' | 'devServerReadyMs' | 'app' | 'wpf' | 'appDown'>; desktop?: { wpf: boolean } },
 ): Promise<VerifyRun> {
   const wt = core.worktree(run);
   const runRoot = core.paths.run(run.id).root;
@@ -352,18 +354,19 @@ async function judgeE2e(
   };
 }
 
-export function untrackedAndModified(wt: string): string[] {
-  return git(wt, 'status', '--porcelain=v1', '--untracked-files=normal')
+/** git status 줄. ignored면 .gitignore에 걸린 파일·폴더도 (!! 줄, 이미 있던 무시 폴더 안의 새 파일은 폴더 한 줄로 접혀 보이지 않음) */
+export function untrackedAndModified(wt: string, o: { ignored?: boolean } = {}): string[] {
+  return git(wt, 'status', '--porcelain=v1', '--untracked-files=normal', ...(o.ignored ? ['--ignored'] : []))
     .split('\n')
     .filter((l) => l.trim());
 }
 
 /** before 뒤에 바뀐 것을 치운다: 추적 파일은 되돌리고, 새 파일은 dest 폴더로 옮긴다. 치운 줄(git status)을 돌려준다 */
-function cleanWorktree(wt: string, before: Set<string>, dest: string): string[] {
-  const after = untrackedAndModified(wt).filter((l) => !before.has(l));
+function cleanWorktree(wt: string, before: Set<string>, dest: string, o: { ignored?: boolean } = {}): string[] {
+  const after = untrackedAndModified(wt, o).filter((l) => !before.has(l));
   for (const line of after) {
     const file = line.slice(3).replace(/^"|"$/g, '');
-    if (line.startsWith('??')) {
+    if (line.startsWith('??') || line.startsWith('!!')) {
       const to = path.join(dest, file);
       mkdirSync(path.dirname(to), { recursive: true });
       renameSync(path.join(wt, file), to);
@@ -385,11 +388,13 @@ function restoreAfterVerify(core: EngineCore, run: Run, round: number, before: S
 /**
  * 거래처 앱(첫 화면 찍기, 데스크톱 e2e)이 작업 사본에 쓴 것을 치운다: 추적 파일은 되돌리고, 새 파일은 증거 폴더의 app-<label>/로.
  * 상대 경로로 저장하는 앱이면 테스트의 저장이 작업 사본에 파일을 만들고, 그대로 두면 다음 테스트가 보고 다시 구현할 때 커밋된다.
- * 검증자의 위반이 아니므로 기록만 남긴다. 치우다 실패해도(파일 잠김 등) 감정을 멈추지 않는다
+ * 검증자의 위반이 아니므로 기록만 남긴다. 치우다 실패해도(파일 잠김 등) 감정을 멈추지 않는다.
+ * ignored면 .gitignore에 걸린 새 파일도 옮긴다(앱 데이터 파일을 무시 목록에 두는 앱): before를 앱을 한 번 띄운 뒤에 떠야
+ * 첫 띄우기가 만든 빌드 결과(bin/, obj/)를 테스트마다 옮겨 다시 빌드하지 않는다
  */
-export function restoreAfterApp(core: EngineCore, run: Run, round: number, before: Set<string>, label: string): void {
+export function restoreAfterApp(core: EngineCore, run: Run, round: number, before: Set<string>, label: string, o: { ignored?: boolean } = {}): void {
   try {
-    const after = cleanWorktree(core.worktree(run), before, path.join(core.paths.run(run.id).evidence(round), `app-${label}`));
+    const after = cleanWorktree(core.worktree(run), before, path.join(core.paths.run(run.id).evidence(round), `app-${label}`), o);
     if (after.length) core.log(run.id, 'warn', `앱이 작업 사본에 쓴 것을 치웠습니다 (${label}): ${oneLine(after.map((l) => l.slice(3)).join(', '), 300)}`);
   } catch (e) {
     core.log(run.id, 'warn', `앱이 작업 사본에 쓴 것을 치우지 못했습니다 (${label}): ${oneLine(errMessage(e), 300)}`);

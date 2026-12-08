@@ -17,13 +17,18 @@ import { uiaHelper } from './uia-helper.js';
 
 export type { DesktopSnapshotOutput } from './protocol.js';
 
-/** 데스크톱 앱 E2E를 할 수 없음. environment는 앱이 아니라 이 컴퓨터(도우미, 숨은 데스크톱)의 문제 */
+/**
+ * 데스크톱 앱 E2E를 할 수 없음. environment는 앱이 아니라 이 컴퓨터(도우미, 숨은 데스크톱)의 문제.
+ * appExited는 앱이 창을 띄우기 전에 끝났다(작업 개체 도우미가 끝남). 둘 다 거짓이면 까닭을 모른다(UIA 도우미 고장, 시간 초과 등)
+ */
 export class DesktopE2eError extends Error {
   override name = 'DesktopE2eError';
   readonly environment: boolean;
-  constructor(message: string, o: { environment?: boolean } = {}) {
+  readonly appExited: boolean;
+  constructor(message: string, o: { environment?: boolean; appExited?: boolean } = {}) {
     super(message);
     this.environment = o.environment ?? false;
+    this.appExited = o.appExited ?? false;
   }
 }
 
@@ -88,7 +93,11 @@ export class UiaE2e implements DesktopE2eDriver {
         app.windowTimeoutMs + 60_000,
         o.signal,
       );
-      if ('attachError' in out) throw new DesktopE2eError(withTail(`${out.attachError}${exitNote(a.exit())}`, a.tail()));
+      if ('attachError' in out) {
+        // 앱이 끝났는지는 작업 개체 도우미가 끝났는지로 안다. 러너가 먼저 알아챌 수 있어 잠깐 기다린다
+        const x = a.exit() ?? (await Promise.race([a.proc.exited, new Promise<undefined>((r) => setTimeout(() => r(undefined), 1_000))]));
+        throw new DesktopE2eError(withTail(`${out.attachError}${exitNote(x)}`, a.tail()), { appExited: x !== undefined && !x.error });
+      }
       return out;
     } finally {
       await a.stop();

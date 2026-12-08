@@ -536,9 +536,9 @@ export interface VerifyPromptInput {
   priorFailures?: readonly { id: string; step: number; error: string }[];
 }
 
-export type AppWindowContext = { command: string } & (
-  /** e2eAppDown: 첫 창은 찍었지만 e2e 테스트를 쓰려고 다시 띄웠을 때 앱이 창 없이 끝나 테스트를 돌리지 않았다 (그 오류) */
-  | { file: string; title: string; width: number; height: number; blank: boolean; contentBlank?: boolean; hiddenWpf?: boolean; e2eAppDown?: string }
+/** e2eAppDown: 첫 창 찍기 뒤 e2e 테스트를 쓰려고 다시 띄운 앱이 창 없이 끝나 테스트를 돌리지 않았다 (그 오류) */
+export type AppWindowContext = { command: string; e2eAppDown?: string } & (
+  | { file: string; title: string; width: number; height: number; blank: boolean; contentBlank?: boolean; hiddenWpf?: boolean }
   /**
    * e2eSkipped: 데스크톱 앱 e2e 기준이 있었지만 앱 창이 없어 테스트를 돌리지 않았다.
    * priorSkipped: 앞 단계에서 합격한 e2e 기준도 다시 돌리지 못해 이번 감정에 넣었다
@@ -572,6 +572,19 @@ function artifactsSection(a: CollectedArtifacts | undefined, expected: boolean):
 
 function appWindowSection(w: AppWindowContext | undefined): string {
   if (!w) return '';
+  if (!w.e2eAppDown) return appWindowBody(w);
+  return `${appWindowBody(w)}e2e 테스트를 쓰려고 앱을 다시 띄웠더니 앱이 끝나(아래 오류), e2e 기준의 테스트를 돌리지 못했습니다:
+
+\`\`\`
+${w.e2eAppDown.trim()}
+\`\`\`
+
+가끔 시작하다 끝나는 것도 결함일 수 있습니다. 이번 변경 때문으로 보이면 e2e 기준을 fail로, 아니면 코드로 판단하고 판단할 수 없으면 blocked로 두세요.
+
+`;
+}
+
+function appWindowBody(w: AppWindowContext): string {
   if ('error' in w && w.environment) {
     return `## 앱 첫 화면 (띄우지 못함)
 
@@ -603,19 +616,7 @@ ${w.error.trim()}
 Headquarters가 \`${w.command}\`로 앱을 띄워 첫 창을 찍었습니다: ${w.file} (창 제목 "${w.title}", ${w.width}×${w.height})
 ${w.blank ? '그림이 한 가지 색뿐입니다. 제대로 찍히지 않았을 수 있으니 이 그림만으로 판정하지 마세요.\n' : w.hiddenWpf ? 'WPF 창을 화면에 보이지 않는 곳에서 찍었습니다. WPF는 그런 곳에서 내용을 그리지 않는 경우가 많습니다(흰색·검정 바탕이나 창 단추만 보임). 그림에 앱의 내용이 없으면 이 그림으로 판정하지 말고 코드로 확인하세요.\n' : w.contentBlank ? '창의 내용 칸(제목 줄 안쪽)이 한 가지 색입니다. 첫 화면이 정말 비었거나 제대로 찍히지 않았을 수 있습니다. 이 그림만으로 판정하지 말고 코드로도 확인하세요.\n' : ''}
 화면에 관한 기준(배치, 문구, 잘림, 겹침)은 코드와 함께 이 그림을 열어 보고 판정하세요. 조작은 하지 않았습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄웠지만, Windows 폴더 API(.NET의 Environment.GetFolderPath, Electron의 app.getPath 등)로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽으므로 데이터가 없는 첫 실행 화면이 아닐 수 있습니다. 그림에 보이는 내용이 이번 변경 때문인지 저장된 데이터 때문인지 코드로 확인하세요. 데이터를 넣거나 조작해야 보이는 화면은 코드로 판단하세요. 근거로 쓰면 evidence에 그림 경로를 넣으세요.
-${
-  w.e2eAppDown
-    ? `
-e2e 테스트를 쓰려고 앱을 다시 띄웠더니 창이 뜨기 전에 끝나, e2e 기준의 테스트를 돌리지 못했습니다:
 
-\`\`\`
-${w.e2eAppDown}
-\`\`\`
-
-가끔 시작하다 끝나는 것도 결함일 수 있습니다. 이번 변경 때문으로 보이면 e2e 기준을 fail로, 아니면 코드로 판단하고 판단할 수 없으면 blocked로 두세요.
-`
-    : ''
-}
 `;
 }
 

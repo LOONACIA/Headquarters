@@ -21,7 +21,8 @@ const SOURCE = String.raw`// hq-uia: 작업 개체 안의 앱 창을 UI Automati
 //   (같은 숨은 데스크톱에서 돌면 조작마다 약 2초씩 걸렸다. 2026-12-08 시험).
 // - 실제 키보드·마우스 입력(SendInput)은 쓰지 않는다: 사람이 보는 화면으로 간다. 조작은 UIA 패턴과 창 메시지(PostMessage)로만 한다.
 // - Win32·WinForms 단추의 UIA Invoke는 BM_CLICK을 SendMessage로 보내 모달 대화 상자가 닫힐 때까지 막히고, 그 뒤의 UIA 호출도 막힌다.
-//   그래서 창 핸들이 있는 단추는 BM_CLICK을 PostMessage로 보낸다. 그 밖의 패턴 호출도 따로 돌려 제한 시간이 지나면 기다리지 않는다.
+//   그래서 창 핸들이 있는 단추는 BM_CLICK을 다른 스레드에서 보내고, 처리기가 끝나거나 모달 대화 상자가 열릴 때까지만 기다린다.
+//   그 밖의 패턴 호출도 따로 돌려 제한 시간이 지나면 기다리지 않는다.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -179,6 +180,9 @@ static class HqUia {
             MainHwnd = again;
             if (ClassOf(MainHwnd).StartsWith("Chrome_WidgetWin")) { r["chromium"] = true; WaitDocument(MainHwnd); }
           }
+          // 기다리는 동안 창이 모두 사라졌다 (창을 띄우고 곧 끝난 앱): 빈 첫 화면을 돌려주지 않는다
+          if (again == IntPtr.Zero && !(IsWindow(MainHwnd) && IsWindowVisible(MainHwnd)))
+            throw new UiaError(JobPids().Count == 0 ? "앱이 창을 띄운 뒤 곧 끝났습니다" : "앱 창이 띄운 뒤 곧 사라졌습니다 (숨었을 수 있음)");
         }
         var w = WindowInfo(MainHwnd);
         foreach (var kv in w) r[kv.Key] = kv.Value;
@@ -219,6 +223,7 @@ static class HqUia {
           if (h == IntPtr.Zero) throw new UiaError("창을 찾지 못했습니다: " + title);
         }
         if (!InApp(h)) throw new UiaError("앱 창이 없습니다");
+        NotBlocked(h, null);
         PostMessageW(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
         Thread.Sleep(100);
         return r;
@@ -247,7 +252,8 @@ static class HqUia {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (true) {
           foreach (var h in AppWindows()) {
-            if (h == MainHwnd) continue;
+            // 알림 상자(#32770)는 다른 창이 없어 주 창이 됐어도 대화 상자다
+            if (h == MainHwnd && ClassOf(h) != "#32770") continue;
             if (GetWindow(h, 4) == IntPtr.Zero && ClassOf(h) != "#32770") continue;
             var d = WindowInfo(h);
             var el = U.ElementFromHandle(h);
@@ -353,9 +359,10 @@ static class HqUia {
     }
     return IntPtr.Zero;
   }
-  // 주 창: 다른 창에 딸리지 않은 가장 큰 창 (window.ts와 같은 규칙)
+  // 주 창: 보이는 창에 딸리지 않은 가장 큰 창 (window.ts와 거의 같은 규칙. 최소화한 창도 조작은 되므로 빼지 않는다).
+  // 알림 상자(#32770)는 다른 창이 없을 때만 주 창으로 본다 (주 창을 닫은 뒤나 Load에서 띄운 알림이 주 창이 되면 dialog가 못 찾음)
   static IntPtr FindMain(HashSet<uint> pids) {
-    IntPtr best = IntPtr.Zero; long area = 0;
+    IntPtr best = IntPtr.Zero, box = IntPtr.Zero; long area = 0, boxArea = 0;
     foreach (var h in AppWindows(pids)) {
       // 다른 창에 딸린 창(대화 상자)은 빼되, 주인이 보이지 않는 창(WinForms·WPF ShowInTaskbar=false의 숨은 주인)은 주 창으로 본다
       IntPtr owner = GetWindow(h, 4);
@@ -363,9 +370,10 @@ static class HqUia {
       RECT r; GetWindowRect(h, out r);
       long w = r.Right - r.Left, hh = r.Bottom - r.Top;
       if (w < 80 || hh < 60) continue;
+      if (ClassOf(h) == "#32770") { if (w * hh > boxArea) { box = h; boxArea = w * hh; } continue; }
       if (w * hh > area) { best = h; area = w * hh; }
     }
-    return best;
+    return best != IntPtr.Zero ? best : box;
   }
   static bool Wpf(IntPtr h) { return ClassOf(h).StartsWith("HwndWrapper[") && (GetWindowLongW(h, -20) & 0x80000) == 0; }
   static Dictionary<string, object> WindowInfo(IntPtr h) {
@@ -427,14 +435,20 @@ static class HqUia {
   }
   static IUIAutomationElement Usable(IUIAutomationElement el) {
     if (el.CurrentIsEnabled == 0) throw new UiaError("비활성 요소입니다: " + Describe(el));
-    // 모달 대화 상자가 열려 있으면 주인 창이 꺼진다. 사람은 그 창을 누를 수 없으므로 창 메시지로도 누르지 않는다
-    IntPtr root = RootOf(el);
-    if (root != IntPtr.Zero && !IsWindowEnabled(root)) {
-      var open = new List<string>();
-      foreach (var h in AppWindows()) if (h != root && IsWindowEnabled(h)) open.Add("\"" + TitleOf(h) + "\"");
-      throw new UiaError("모달 대화 상자에 막힌 창의 요소입니다: " + Describe(el) + " (창 \"" + TitleOf(root) + "\"). 열린 창: " + (open.Count > 0 ? string.Join(", ", open) : "없음") + ". 대화 상자를 먼저 닫으세요");
-    }
+    // 요소 설명은 막혔을 때만 읽는다 (속성 읽기는 앱 프로세스를 다녀오는 호출이라 조작마다 읽으면 느려짐)
+    NotBlocked(RootOf(el), el);
     return el;
+  }
+  // 모달 대화 상자가 열려 있으면 주인 창이 꺼진다. 사람은 그 창을 누르거나 닫을 수 없으므로 창 메시지로도 하지 않는다.
+  // 대화 상자를 닫은 직후면 처리기가 끝나 주인 창이 다시 켜질 때까지 1초 기다린다
+  static void NotBlocked(IntPtr root, IUIAutomationElement el) {
+    if (root == IntPtr.Zero || IsWindowEnabled(root)) return;
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    while (sw.ElapsedMilliseconds < 1000 && IsWindow(root) && !IsWindowEnabled(root)) Thread.Sleep(50);
+    if (!IsWindow(root) || IsWindowEnabled(root)) return;
+    var open = new List<string>();
+    foreach (var h in AppWindows()) if (h != root && IsWindowEnabled(h)) open.Add("\"" + TitleOf(h) + "\"");
+    throw new UiaError("모달 대화 상자에 막힌 창입니다 (" + (el != null ? Describe(el) : "닫기") + ", 창 \"" + TitleOf(root) + "\"). 열린 창: " + (open.Count > 0 ? string.Join(", ", open) : "없음") + ". 대화 상자를 먼저 닫으세요");
   }
   static string Describe(IUIAutomationElement el) {
     string s = TypeName(el.CurrentControlType);
@@ -562,9 +576,22 @@ static class HqUia {
   }
   // 체크 상자·라디오 단추도 바탕이 button이다. BM_CLICK은 사람이 누른 것과 같다
   static bool IsWin32Button(IntPtr h) { return h != IntPtr.Zero && NativeClass(h) == "button"; }
+  // BM_CLICK을 다른 스레드에서 SendMessage로 보내, 처리기가 끝나거나 모달 대화 상자가 열리거나(그 창이 꺼짐) 3초가 될 때까지 기다린다.
+  // PostMessage로 보내고 바로 돌아오면, 처리기가 일을 한 뒤 띄운 대화 상자보다 다음 조작이 먼저 들어가 그 모달 루프 안에서 처리된다
+  static void ClickButton(IntPtr h) {
+    IntPtr root = GetAncestor(h, 2);
+    var t = new Thread(delegate () { IntPtr res; SendMessageTimeoutW(h, 0x00F5, IntPtr.Zero, IntPtr.Zero, 0, 60000, out res); });
+    t.IsBackground = true;
+    t.Start();
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    while (!t.Join(20)) {
+      if (root != IntPtr.Zero && (!IsWindow(root) || !IsWindowEnabled(root))) break;
+      if (sw.ElapsedMilliseconds > 3000) break;
+    }
+  }
   static string Click(IUIAutomationElement el) {
     IntPtr h = el.CurrentNativeWindowHandle;
-    if (IsWin32Button(h)) { PostMessageW(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(50); return "BM_CLICK"; }
+    if (IsWin32Button(h)) { ClickButton(h); return "BM_CLICK"; }
     var ip = el.GetCurrentPattern(UIA_InvokePatternId) as IUIAutomationInvokePattern;
     if (ip != null) return Call(delegate { ip.Invoke(); }, 2000) ? "Invoke" : "Invoke (돌아오지 않음: 모달 대화 상자가 떴을 수 있음)";
     var tp = el.GetCurrentPattern(UIA_TogglePatternId) as IUIAutomationTogglePattern;

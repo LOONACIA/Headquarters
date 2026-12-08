@@ -27,7 +27,7 @@ export class AppWindowError extends Error {
   override name = 'AppWindowError';
   /** 앱이 아니라 이 컴퓨터(도우미, 숨은 데스크톱, 프로세스 만들기)의 문제다. 감정사가 앱 결함으로 보지 않게 */
   readonly environment: boolean;
-  /** 앱이 창을 띄우지 못했다 (창 없이 끝남, 시간 안에 안 뜸). 거짓이면 창은 있었고 찍기만 실패했거나 이 컴퓨터의 문제다 */
+  /** 앱 창을 볼 수 없다 (창 없이 끝남, 창을 띄우고 곧 끝남, 시간 안에 안 뜸). 거짓이면 창은 있었고 찍기만 실패했거나 이 컴퓨터의 문제다 */
   readonly noWindow: boolean;
   constructor(message: string, o: { environment?: boolean; noWindow?: boolean } = {}) {
     super(message);
@@ -98,7 +98,7 @@ export interface AppWindowDriver {
 const TAIL = 4000;
 
 // 작업 개체(-Job) 안의 프로세스, 작업 개체가 없으면 루트 프로세스의 자손(만든 시각이 루트 뒤인 것만: PID 재사용 방지)이
-// 띄운 창 가운데 보이고, 최소화되지 않고, 다른 창에 딸리지 않은 가장 큰 창. DPI를 인식해야 배율을 쓰는 화면에서 창이 잘리지 않는다.
+// 띄운 창 가운데 보이고, 최소화되지 않고, 보이는 창에 딸리지 않은 가장 큰 창(주인이 숨은 창은 주 창으로 봄). DPI를 인식해야 배율을 쓰는 화면에서 창이 잘리지 않는다.
 // 작업 개체면 루트는 작업 개체 도우미이고, 도우미는 작업 개체가 빌 때 끝난다. 작업 개체는 띄운 쪽(Node)이 끈다.
 // 작업 개체가 없으면 끝날 때 같은 트리의 살아 있는 프로세스를 끈다 (start로 띄워 부모가 먼저 끝난 앱도).
 // Desktop이 있으면 그 숨은 데스크톱도 찾는다 (도우미가 아직 만들지 않았으면 다음 바퀴에 다시 연다). 찍은 창이 어디 있었는지(hidden)와
@@ -269,7 +269,7 @@ try {
   Start-Sleep -Milliseconds $SettleMs
   $t = Get-Tree
   $again = [HqWindow]::Largest($t.Pids)
-  if ($again -ne [IntPtr]::Zero) { $hwnd = $again } elseif ($t.Alive.Count -eq 0) { Finish @{ ok = $false; reason = 'exited' } }
+  if ($again -ne [IntPtr]::Zero) { $hwnd = $again } elseif ($t.Alive.Count -eq 0) { Finish @{ ok = $false; reason = 'exitedAfterWindow' } }
   $title = [HqWindow]::Title($hwnd)
   $r = New-Object HqWindow+RECT
   [void][HqWindow]::GetWindowRect($hwnd, [ref]$r)
@@ -310,7 +310,7 @@ try {
 
 interface ScriptResult {
   ok: boolean;
-  reason?: 'exited' | 'timeout' | 'error';
+  reason?: 'exited' | 'exitedAfterWindow' | 'timeout' | 'error';
   message?: string;
   title?: string;
   width?: number;
@@ -421,8 +421,9 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
   if (!r) throw new AppWindowError(withTail(`창을 찍는 스크립트가 결과를 내지 못했습니다 (앱과 무관한 이 컴퓨터의 문제)${err.trim() ? `: ${err.trim().slice(-500)}` : ''}`), { environment: true });
   if (!r.ok) {
     // 띄우지 못한 까닭(exited.error)은 도우미나 프로세스 만들기의 실패다: 앱이 아니라 이 컴퓨터의 문제
-    if (r.reason === 'exited' && exited?.error) throw new AppWindowError(withTail(`Headquarters가 앱을 띄우지 못했습니다 (앱과 무관한 이 컴퓨터의 문제): ${exited.error}`), { environment: true });
+    if ((r.reason === 'exited' || r.reason === 'exitedAfterWindow') && exited?.error) throw new AppWindowError(withTail(`Headquarters가 앱을 띄우지 못했습니다 (앱과 무관한 이 컴퓨터의 문제): ${exited.error}`), { environment: true });
     if (r.reason === 'exited') throw new AppWindowError(withTail(`앱이 창을 띄우기 전에 끝났습니다${exited ? ` (종료 코드 ${exited.code})` : ''}`), { noWindow: true });
+    if (r.reason === 'exitedAfterWindow') throw new AppWindowError(withTail(`앱이 창을 띄운 뒤 찍기 전에 곧 끝났습니다${exited ? ` (종료 코드 ${exited.code})` : ''}`), { noWindow: true });
     if (r.reason === 'timeout') throw new AppWindowError(withTail(`${Math.round(o.timeoutMs / 1000)}초 안에 앱 창이 나타나지 않았습니다`), { noWindow: true });
     throw new AppWindowError(withTail(`창을 찍지 못했습니다: ${r.message ?? '알 수 없는 오류'}`));
   }

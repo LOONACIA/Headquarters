@@ -170,7 +170,12 @@ async function snapshot(input: Extract<DesktopRunnerInput, { mode: 'snapshot' }>
       // 그림을 못 찍어도 트리로 테스트를 쓸 수 있다
     }
     // 기다리는 동안 주 창이 바뀌었을 수 있다 (시작 화면이 닫힘): 트리·그림과 같은 지금의 주 창
-    const main = ((await h.call('windows')).windows as Record<string, unknown>[]).find((w) => w.main === true) ?? a;
+    let main: Record<string, unknown> = a;
+    try {
+      main = ((await h.call('windows')).windows as Record<string, unknown>[]).find((w) => w.main === true) ?? a;
+    } catch {
+      // 트리는 떴으니 붙을 때의 창 정보로
+    }
     return {
       title: String(main.title ?? ''),
       width: Number(main.width ?? 0),
@@ -237,8 +242,10 @@ async function runTest(input: Extract<DesktopRunnerInput, { mode: 'run' }>): Pro
     // 테스트가 끝난 직후의 주 창 (앱이 끝났거나 창을 닫았으면 없음)
     const file = path.join(input.shotsDir, `${t.id}.png`);
     try {
-      await Promise.race([h.call('shot', { file }), new Promise((_, reject) => setTimeout(() => reject(new Error('시간 초과')), 10_000).unref())]);
+      const s = await Promise.race([h.call('shot', { file }), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('시간 초과')), 10_000).unref())]);
       screenshot = file;
+      // 붙을 때의 창이 시작 화면(WPF가 아님)이었어도 테스트 뒤의 주 창이 WPF면 그림이 비어 있다
+      if (s.wpf === true) wpf = true;
     } catch {
       // 스크린샷 실패는 결과에 영향 없음
     }
