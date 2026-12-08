@@ -1,5 +1,5 @@
 // 진행 줄 (오른쪽 의뢰 머리 아래): 지금 칸, 길드장 차례, 지금 구간에 쓴 시간과 보통 걸리는 시간.
-// 시간 글씨는 20초마다 다시 그린다 (main.ts)
+// 시간 글씨는 20초마다 다시 그린다 (app/detail.ts)
 import type { StoredEvent } from '@hq/core';
 import type { RunDetail, TypicalTimes, WaitingGate } from '@hq/service/protocol';
 import { clock, runLook } from '../shared/labels.js';
