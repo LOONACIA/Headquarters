@@ -955,6 +955,24 @@ function logLines(): (HTMLElement | null)[] {
   });
 }
 
+/**
+ * 상세를 다시 읽은 뒤 기록 탭에서 글이 바뀐 줄만 바꾼다 (스크롤과 다른 줄은 그대로).
+ * 실시간 줄의 자리 글은 그때 가진 상세로 센다: 단계가 합격해 엔진이 다음 단계 구현을 곧바로 시작하면
+ * 상세가 아직 앞 단계라 "단계 1 · 2회차"로 나온다 (상세를 다시 읽으면 "단계 2")
+ */
+function refreshLogLines(): void {
+  const box = els.tabBody.querySelector('.log');
+  if (!box) return;
+  const fresh = logLines().filter((x) => x !== null);
+  const old = [...box.children];
+  // 줄 수가 다르면 어느 줄이 어느 이벤트인지 모른다: 그대로 둔다
+  if (fresh.length !== old.length) return;
+  fresh.forEach((line, i) => {
+    const was = old[i];
+    if (was && was.textContent !== line.textContent) was.replaceWith(line);
+  });
+}
+
 async function renderTabBody(): Promise<void> {
   const d = state.detail;
   if (!d) return;
@@ -1153,6 +1171,7 @@ async function refreshDetail(): Promise<void> {
       renderTabs();
       void renderTabBody();
     } else if (state.tab === 'stages' || state.tab === 'report' || state.tab === 'spec') void renderTabBody();
+    else if (state.tab === 'log') refreshLogLines();
   } catch (e) {
     toast('error', errorText(e));
   }
