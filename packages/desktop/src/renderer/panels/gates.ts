@@ -303,10 +303,15 @@ function verifyPlace(d: RunDetail, report: unknown, withStep: boolean): string {
 function delegationBox(d: RunDetail, ctx: PanelCtx, gate: 'design' | 'final' | 'escalation'): HTMLElement | null {
   if (!d.run.delegated) return null;
   const revoke = revokeDelegationButton(d, ctx);
+  // 세션이 맡지 않는 호출: 고를 게 없거나(되돌려 보내기를 다 씀) 머지·PR이 막혀 최종 결재로 돌려보내기만 할 수 있음
+  const escalation =
+    d.delegate && !d.delegate.handles
+      ? '결재를 세션에 맡긴 의뢰지만, 이 호출은 세션이 다시 시킬 수 있는 일이 없어(되돌려 보내기를 다 썼거나 길드장이 고른 머지·PR이 막힘) 길드장이 정합니다.'
+      : '이 호출은 의뢰를 붙인 세션이 다시 시킬 일을 고릅니다 (의뢰 철회는 빼고). 그 전에 여기서 직접 정해도 됩니다.';
   const text = {
     design: '이 설계 결재는 의뢰를 붙인 세션이 의뢰서를 읽고 승인하거나 수정을 요청합니다. 사용자의 뜻을 물어야 할 질문이면 세션이 대화에서 묻습니다. 그 전에 여기서 직접 결재해도 됩니다.',
     final: '세션은 감정서를 읽고 고쳐 오게 할 수 있지만, 머지·PR·의뢰 철회는 길드장만 합니다. 세션이 고쳐 오게 할 수도 있으니 결재하기 전에 세션에 물어보세요.',
-    escalation: '이 호출은 의뢰를 붙인 세션이 다시 시킬 일을 고릅니다 (의뢰 철회는 빼고). 그 전에 여기서 직접 정해도 됩니다.',
+    escalation,
   }[gate];
   return h('div', { class: 'info-box delegated' }, h('b', null, icon('crew'), ' 결재를 세션에 맡긴 의뢰'), h('p', null, text), revoke);
 }

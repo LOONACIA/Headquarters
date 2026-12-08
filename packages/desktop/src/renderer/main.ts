@@ -641,6 +641,12 @@ function renderHead(): void {
   } else if (!d.run.delegated) dropDelegationBox(els.gate);
 }
 
+/** 결재 패널에 길드장이 쓰는 중인 글이 있나 (처음 값과 다른 칸, 또는 글 칸에 포커스) */
+function gateInputInProgress(panel: HTMLElement): boolean {
+  const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')];
+  return fields.some((f) => f.value !== f.defaultValue || f === document.activeElement);
+}
+
 /** 머리를 새로 그린 뒤 같은 단추를 찾는 표시 (단추는 매번 새로 만든다) */
 function headFocusKey(el: HTMLElement): string {
   return `${el.tagName}#${el.id}:${el.textContent ?? ''}`;
@@ -1244,9 +1250,13 @@ function onPush(p: Push): void {
     // Windows 알림은 주 프로세스가 띄운다 (창을 보고 있지 않을 때). 돌려보낸 납품은 앱 안에서도 알린다: 끝난 의뢰를 다시 들여다보지 않아도 알게
     if (p.notice.kind === 'returned') toast('warn', `의뢰인이 납품을 돌려보냈습니다 (PR을 머지하지 않고 닫음): ${p.notice.title}`);
   } else if (p.type === 'decided') {
-    // 밖(hq decide)에서 결재가 들어옴: 카드의 결재 대기와 결재 패널을 "결재함 · 차례 기다림"으로
+    // 밖(hq decide)에서 결재가 들어옴: 카드의 결재 대기와 결재 패널을 "결재함 · 차례 기다림"으로.
+    // 길드장이 결재 패널에 쓰는 중이면 패널을 지우지 않고 알리기만 한다 (쓰던 글을 잃지 않게. 거두면 그 글로 직접 결재)
     scheduleList();
-    if (p.runId === state.selected) scheduleDetail();
+    if (p.runId === state.selected) {
+      if (gateInputInProgress(els.gate)) toast('warn', '결재를 위임받은 세션이 이 결재를 했습니다. 쓰던 글은 그대로 두었습니다. 직접 결재하려면 먼저 [위임 거두기]를 누르세요');
+      else scheduleDetail();
+    }
   } else if (p.type === 'pr') {
     // 주기 확인이 PR을 확인함: 확인 시각과 "상태를 읽지 못함"은 상세에만 있다 (실패는 이벤트가 없다)
     if (p.runId === state.selected) scheduleDetail();

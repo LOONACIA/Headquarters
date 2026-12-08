@@ -63,6 +63,16 @@ export class Driver {
     this.#pump();
   }
 
+  /** 차례를 기다리던 실행을 뺀다 (반영할 결정이 없어짐). 진행 중이면 그대로 두고 false */
+  dequeue(runId: string): boolean {
+    const i = this.#queue.indexOf(runId);
+    if (i < 0) return false;
+    this.#queue.splice(i, 1);
+    this.options.onChange(runId, null);
+    this.#notifyIdle();
+    return true;
+  }
+
   /** 앱을 끌 때: 진행 중인 실행을 중단한다 (다음에 열면 이어 감) */
   async stopAll(): Promise<void> {
     this.#queue.splice(0);

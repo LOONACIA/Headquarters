@@ -77,15 +77,15 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
     }
     case 'final': {
       abortSync(core, run);
-      commitHookRejected(core, run);
+      commitHookRejected(core, run, who);
       // 통과하지 못한 채 보내도 이 단계의 커밋은 정리한다 (합격한 단계와 같은 모양)
       const tidy = squashStep(core, core.mustRun(run.id));
       const { sync: _s, ...kept } = rest;
       // 단계로 나눈 의뢰를 중간 단계에서 보내면 뒤 단계는 구현하지 않은 상태다 (일부 납품 기능은 두지 않음, 설계 3.3절)
       const left = run.step < run.stepCount ? `단계 ${run.step}/${run.stepCount}에서 멈춰 뒤 단계는 구현하지 않음` : '';
-      // 검사·검증에서 넘어왔으면 통과하지 못한 구현이다 (머지 실패에서 넘어왔으면 통과한 구현 그대로)
+      // 검사·검증에서 넘어왔으면 통과하지 못한 구현이다 (머지 실패에서 넘어왔으면 최종 결재에 왔을 때 그대로)
       const unpassed = run.escalation?.kind === 'checks' || run.escalation?.kind === 'verify';
-      const why = [unpassed ? '검사나 검증을 통과하지 못한 상태' : '', left].filter(Boolean).join(', ');
+      const why = [unpassed || run.stageInput.finalUnpassed ? '검사나 검증을 통과하지 못한 상태' : '', left].filter(Boolean).join(', ');
       core.move(run, 'awaiting_final_approval', { ...tidy, stageInput: { ...kept, ...(unpassed ? { finalUnpassed: true as const } : {}) } }, `${who} 최종 결재로 보냄${why ? ` (${why})` : ''}`);
       return undefined;
     }
@@ -96,7 +96,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
  * 커밋 훅이 막아 커밋하지 못한 구현을, 길드장이 통과하지 못한 채 최종 결재로 보내면 훅 없이 커밋한다.
  * 그대로 두면 머지·PR에서 마지막 구현이 빠진다
  */
-function commitHookRejected(core: EngineCore, run: Run): void {
+function commitHookRejected(core: EngineCore, run: Run, who: string): void {
   const last = core.store.lastStage(run.id, 'implement');
   const out = last?.status === 'succeeded' && last.round === run.implAttempt ? last.output : null;
   if (!out?.hook || !run.worktreePath || !existsSync(run.worktreePath)) return;
@@ -104,7 +104,7 @@ function commitHookRejected(core: EngineCore, run: Run): void {
   const commit = commitAll(run.worktreePath, message, { exclude: run.setupExcludes });
   if (!commit) return;
   core.store.updateRun(run.id, { lastAppCommit: commit });
-  core.log(run.id, 'warn', `커밋 훅을 통과하지 못한 마지막 구현을 훅 없이 커밋했습니다 (${commit.slice(0, 7)}). 사람이 최종 결재로 보냈습니다`);
+  core.log(run.id, 'warn', `커밋 훅을 통과하지 못한 마지막 구현을 훅 없이 커밋했습니다 (${commit.slice(0, 7)}). ${who} 최종 결재로 보냈습니다`);
 }
 
 /** 길드장 호출 화면에 보여 줄 것 */

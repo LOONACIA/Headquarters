@@ -15,11 +15,12 @@ export const MAX_DELEGATED_RETURNS = 3;
  * - 호출: 취소를 뺀 것. 완료 처리(사람이 고른 머지·PR)에서 온 호출은 최종 결재로 돌려보내기만
  *   (같은 작업 다시는 머지·PR을 다시 하고, 재설계·다시 구현은 사람의 결재를 뒤집는다)
  */
-export function delegableActions(run: Pick<Run, 'escalation'>, gate: GateKind, escalationOptions: readonly EscalationAction[]): string[] {
+export function delegableActions(run: Pick<Run, 'escalation' | 'stageInput'>, gate: GateKind, escalationOptions: readonly EscalationAction[]): string[] {
   if (gate === 'design') return ['approve', 'revise'];
   if (gate === 'final') return ['rework'];
   const from = run.escalation?.from;
-  const fromCompletion = run.escalation?.kind === 'merge' || from === 'completing' || from === 'awaiting_final_approval';
+  // 머지하려고 기본 브랜치를 합치던 중(sync: 충돌을 풀거나 합친 코드를 검사)에 막힌 호출도 사람의 머지에서 나왔다
+  const fromCompletion = run.escalation?.kind === 'merge' || from === 'completing' || from === 'awaiting_final_approval' || run.stageInput.sync !== undefined;
   return escalationOptions.filter((a) => (fromCompletion ? a === 'final' : a !== 'cancel'));
 }
 

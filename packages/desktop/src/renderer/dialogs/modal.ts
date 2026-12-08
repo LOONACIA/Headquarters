@@ -13,7 +13,15 @@ export function ask(message: string, o: { ok?: string; danger?: boolean; title?:
     let answer = false;
     ok.onclick = () => ((answer = true), dlg.close());
     no.onclick = () => dlg.close();
-    dlg.addEventListener('close', () => resolve(answer));
+    // 상자가 열린 동안 화면이 다시 그려져 누른 단추가 떨어져 나갔으면, 닫을 때 다시 그린 같은 단추로 포커스를 돌린다 (아니면 body로 빠짐)
+    const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dlg.addEventListener('close', () => {
+      if (back && !back.isConnected) {
+        const same = [...document.querySelectorAll<HTMLElement>(back.tagName)].find((x) => x.id === back.id && x.textContent === back.textContent);
+        same?.focus();
+      }
+      resolve(answer);
+    });
     ok.focus();
   });
 }

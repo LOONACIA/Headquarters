@@ -98,20 +98,23 @@ describe('결재 위임', { timeout: 60_000 }, () => {
 
   it('길드장 호출: 취소는 빼고, 완료 처리(사람이 고른 머지·PR)에서 온 호출은 최종 결재로 돌려보내기만. 세션이 그것밖에 못 하면 알린다', () => {
     const all = ['retry_stage', 'retry_implement', 'restart_step', 'reverify', 'redesign', 'final', 'cancel'] as const;
-    expect(delegableActions({ escalation: { from: 'implementing', kind: 'stage_error' } }, 'escalation', all)).toEqual(all.filter((a) => a !== 'cancel'));
-    for (const escalation of [
-      { from: 'completing', kind: 'stage_error' },
-      { from: 'completing', kind: 'merge' },
-      { from: 'awaiting_final_approval', kind: 'stage_error' },
+    expect(delegableActions({ escalation: { from: 'implementing', kind: 'stage_error' }, stageInput: {} }, 'escalation', all)).toEqual(all.filter((a) => a !== 'cancel'));
+    // 머지하려고 기본 브랜치를 합치다 충돌을 푸는 중에 막힌 호출도 사람의 머지에서 나왔다
+    const sync = { target: 'main', behind: 1, commits: ['abc'], conflicts: ['src/cart.js'], direct: false };
+    for (const [escalation, stageInput] of [
+      [{ from: 'completing', kind: 'stage_error' }, {}],
+      [{ from: 'completing', kind: 'merge' }, {}],
+      [{ from: 'awaiting_final_approval', kind: 'stage_error' }, {}],
+      [{ from: 'implementing', kind: 'stage_error' }, { sync }],
     ] as const) {
-      expect(delegableActions({ escalation }, 'escalation', all)).toEqual(['final']);
+      expect(delegableActions({ escalation, stageInput }, 'escalation', all), JSON.stringify(escalation)).toEqual(['final']);
     }
     // 앱이 알리지 않는 것은 세션이 맡아 정하는 결재뿐: 최종 결재와, 최종 결재로 돌려보내기밖에 없는 결재는 알린다
     expect(delegateHandles('design', ['approve', 'revise'])).toBe(true);
     expect(delegateHandles('escalation', ['retry_implement', 'final'])).toBe(true);
     for (const [gate, actions] of [['final', ['rework']], ['escalation', ['final']], ['escalation', []]] as const) expect(delegateHandles(gate, actions), `${gate} ${actions.join(',')}`).toBe(false);
     for (const gate of ['design', 'final', 'escalation'] as const) {
-      for (const action of NEVER) expect(delegableActions({ escalation: null }, gate, all)).not.toContain(action);
+      for (const action of NEVER) expect(delegableActions({ escalation: null, stageInput: {} }, gate, all)).not.toContain(action);
     }
   });
 });

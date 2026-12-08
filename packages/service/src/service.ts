@@ -193,7 +193,9 @@ export class HqService {
       'runs.list': ({ projectId, statuses, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), ...(statuses?.length ? { statuses } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
       'runs.get': ({ runId }) => {
         const run = this.#run(runId);
-        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id) };
+        const gate = gateOf(run.status);
+        const delegate = run.delegated && gate ? { handles: delegateHandles(gate, this.engine.delegatedActions(run.id)) } : null;
+        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id), delegate };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
       'runs.create': ({ projectId, goal, crew, roles }) => {
@@ -223,7 +225,13 @@ export class HqService {
       },
       'runs.attention': () => (this.#waiting = this.#attention()),
       'runs.cancel': ({ runId }) => this.engine.cancel(this.#run(runId).id),
-      'runs.revokeDelegation': ({ runId }) => this.engine.revokeDelegation(this.#run(runId).id),
+      'runs.revokeDelegation': ({ runId }) => {
+        // 거두면 차례를 기다리던 세션의 결정도 지워진다: 다시 사람의 결재를 기다리므로 대기열에서 빼고 결재 대기를 다시 알린다
+        const run = this.engine.revokeDelegation(this.#run(runId).id);
+        if (gateOf(run.status) && !this.engine.decidedGate(run.id)) this.driver.dequeue(run.id);
+        this.#publishAttention();
+        return run;
+      },
       'runs.tryOut': ({ runId }) => this.engine.startTryOut(this.#run(runId).id),
       'runs.stopTryOut': async ({ runId }) => {
         await this.engine.stopTryOut(this.#run(runId).id);
