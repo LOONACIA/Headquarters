@@ -83,7 +83,7 @@ Headquarters 저장소(<저장소 경로>)의 <범위> 변경이 맞게 동작�
 
 - 재현한 방법으로 고친 뒤 다시 잰다 ("Tab 24번 중 4번 가림 → 다시 재니 0번").
 - 테스트는 AGENTS.md 테스트 지침에 맞을 때만 남긴다(파서, 보안 경계, 저장, 상태 기계, Windows·한글 경로). 남기면 고친 것을 되돌려 실패하는지 확인한다.
-- 확인: `npm test`, 테스트를 고쳤으면 `npm run typecheck:test`, 화면이면 `npm run check:desktop`, 고친 파일에 느린 테스트가 있으면 `HQ_SLOW=1 npm test`.
+- 확인: `npm test`, 테스트를 고쳤으면 `npm run typecheck:test`, 화면이면 `npm run check:desktop`, 고친 파일에 느린 테스트가 있으면 `HQ_SLOW=1 npm test`(PowerShell은 `$env:HQ_SLOW = '1'; npm test`).
 - 고친 것이 새 흐름이나 새 상태를 만들었으면 그 고침 범위로 한 번 더 검토한다.
 
 ## 6. 기록과 보고

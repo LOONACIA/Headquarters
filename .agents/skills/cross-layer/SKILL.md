@@ -66,9 +66,10 @@ AGENTS.md "테스트"가 기준이다: 변경은 직접 돌려서 증명하고, 
 | 엔진 상태 전이·게이트·lease | 엔진 테스트(`packages/core/test/engine*.test.ts`). 가짜 에이전트 `packages/core/src/testing/fake-adapter.ts` |
 | 어댑터 파서 | 녹화 fixture(`packages/adapters/test/fixtures/`)와 가짜 CLI(`packages/adapters/test/fake-cli.mjs`) |
 | 화면 | `npm run look` 스크린샷(hidden-app 스킬). 1480×920과 1100×700, 넓은 탭과 좁은 승인 칸 |
+| 가짜 에이전트(`packages/service/src/fake-agents.ts`) | 바꾼 표식을 `npm run look`의 조작 모듈로 끝까지 돌려 단계 흐름(`runs.get`의 `stages`)을 본다. 그리고 `npm run check:desktop` |
 | 깨지면 앱을 못 쓰는 흐름(등록 → 의뢰 → 승인 → 머지, 사용 한도 휴식, 사용자 호출) | `npm run check:desktop` (약 3분, 숨긴 창) |
 | `hq submit`·`hq wait`·넘기기 | `npm run check:handoff` |
-| 프로세스를 띄우는 것(직접 써 보기, 작업 개체, E2E 러너) | 그 파일의 느린 테스트: `HQ_SLOW=1 npx vitest run <파일>` |
-| 진짜 에이전트가 있어야 보이는 것 | `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건). 사용자가 원할 때만 |
+| 프로세스를 띄우는 것(직접 써 보기, 작업 개체, E2E 러너) | 그 파일의 느린 테스트: `HQ_SLOW=1 npx vitest run <파일>` (PowerShell은 `$env:HQ_SLOW = '1'; npx vitest run <파일>`) |
+| 진짜 에이전트가 있어야 보이는 것 | `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건). 사용자가 원할 때만. `npm run smoke`(CLI로 끝까지)와 `npm run check:cancel`(취소 때 프로세스 정리)도 진짜 에이전트를 부른다 |
 
 여러 층을 건드렸으면 넣기 전에 second-eye 스킬로 한 번 본다.

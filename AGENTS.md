@@ -2,7 +2,7 @@
 
 - 사용자 화면에 창을 띄우지 않는다. 포커스를 가져가거나 창을 활성화하지도 않는다. 창을 띄우는 `npm run desktop`, `npm run desktop:fake`, `hq app`은 사용자가 요청할 때만 쓴다.
 - 화면은 숨긴 앱으로 본다(`npm run look`). 직접 띄울 때는 `scripts/desktop-smoke.mjs`의 `launch()`처럼 `HQ_HIDDEN=1`, `HQ_HOME=<임시 폴더>`, `HQ_FAKE_AGENTS=1`을 준다. 쓰는 법은 [hidden-app 스킬](.agents/skills/hidden-app/SKILL.md)에 있다.
-- `hq` CLI는 따로 주지 않으면 사용자의 앱 데이터(`%APPDATA%\Headquarters`)를 쓰고, 가짜 에이전트가 없다. 읽기만 하는 명령(`status`, `list`, `log`, `usage`, `doctor` 등) 말고는 `HQ_HOME=<임시 폴더>`와 `HQ_HIDDEN=1`을 준다. `run`, `resume`, `agent-run`과 설정 없는 `project add`는 진짜 에이전트를 불러 사용 한도를 쓰므로 사용자가 허락했을 때만 쓴다([real-trial 스킬](.agents/skills/real-trial/SKILL.md)).
+- `hq` CLI는 따로 주지 않으면 사용자의 앱 데이터(`%APPDATA%\Headquarters`)를 쓰고, 가짜 에이전트가 없다. 읽기만 하는 명령(`status`, `list`, `log`, `usage`, `doctor` 등) 말고는 `HQ_HOME=<임시 폴더>`와 `HQ_HIDDEN=1`을 준다. `run`, `resume`, `agent-run`과 설정 없는 `project add`는 진짜 에이전트를 불러 사용 한도를 쓰므로 사용자가 허락했을 때만 쓴다([real-trial 스킬](.agents/skills/real-trial/SKILL.md)). npm 스크립트 `smoke`, `check:cancel`, `check:desktop-live`(`--fake` 없이)도 진짜 에이전트를 부른다.
 - 창 틀과 창 단추(최소화·최대화·닫기)는 `npm run look -- --window`로 본다. 숨은 데스크톱에 보이는 창으로 띄운다.
 - 트레이·Windows 알림·작업 표시줄은 숨긴 앱으로 못 본다. 봐야 하면 창을 띄워도 되는지 먼저 묻는다.
 - 화면 확인에 computer-use(사용자 화면을 찍고 마우스·키보드를 움직이는 도구)를 쓰지 않는다.
@@ -23,3 +23,8 @@
   - 예시 여러 개보다 불변식 하나가 낫다.
 - 테스트하지 않는 것: 화면 동작("단추를 누르면 X"), 배선과 IPC, 가짜 호출 확인, 문구, 상수, 시간.
 - 타입 검사는 `npm run typecheck`로, 테스트를 고쳤으면 `npm run typecheck:test`로 한다. `tsc -b`는 화면 코드(`packages/desktop/src/renderer`)와 테스트 파일을 빼고, vitest는 타입을 보지 않는다.
+- 무엇을 바꾸면 어느 점검을 돌리는지는 [cross-layer 스킬](.agents/skills/cross-layer/SKILL.md) 4절에 있다. 빌드부터 하는 점검(`npm run look`, `npm run check:desktop`)과 `npm test`는 몇 분 걸리므로 도구 시간 제한을 넉넉히 주거나 배경에서 돌린다.
+
+## 작업 사본
+
+- git worktree에서는 먼저 `npm ci`와 `npm run build`를 한다. Electron 실행 파일이 없다고 하면 `node node_modules/electron/install.js`로 푼다. 작업 사본이 이 저장소 안(`.claude/worktrees/`)에 있으면 `npm ci`를 빠뜨려도 바깥 `node_modules`가 잡혀, 원래 작업 사본의 패키지(`@hq/*`)로 돈다.
