@@ -5,7 +5,7 @@ import type { Pose, RoomId } from '../../shared/scene.js';
 import { upscale } from '../pixel/engine.js';
 import { charClip, type CharClip, type CharPose, type Duty } from './chars.js';
 import type { Vox } from './model.js';
-import { BH, BW, drawVox, Frame, fromCam, glow, project, Screen, shadow, type Camera, type Turn } from './render.js';
+import { BH, BW, drawVox, Frame, fromCam, glow, project, Screen, shadow, type Camera } from './render.js';
 import { DOOR, enterRoute, exitRoute, FIRES, fireFrames, FLOOR, GM_SPOT, MAP_D, MAP_W, route, SPOTS, staticScene, VISIT, ZONES, type Spot } from './world.js';
 
 /** 도트 화소 하나의 무대 크기 (px) */
@@ -114,7 +114,8 @@ export class VoxelStage {
   readonly #work = new Frame();
   /** 반투명 길드원만 그리는 층 (있을 때만 만든다) */
   #ghost: Frame | null = null;
-  readonly #static = new Map<Turn, Frame>();
+  /** 정적인 맵 (처음 그릴 때 한 번 만든다) */
+  #static: Frame | null = null;
   readonly #actors = new Map<string, Actor>();
   readonly #fire = fireFrames();
   readonly #reduced: boolean;
@@ -126,8 +127,8 @@ export class VoxelStage {
   drawMs = 0;
   /** 지난 프레임에 걷거나 돈 사람이 있었는지 (없으면 바깥에서 그리는 빈도를 낮춘다) */
   moving = false;
-  /** 방향마다 맵을 처음 그리는 데 걸린 시간 (ms) */
-  readonly buildMs: Partial<Record<Turn, number>> = {};
+  /** 맵을 처음 그리는 데 걸린 시간 (ms, 아직 안 그렸으면 0) */
+  buildMs = 0;
 
   constructor(opts: { reduced?: boolean } = {}) {
     this.#reduced = opts.reduced ?? false;
@@ -135,30 +136,16 @@ export class VoxelStage {
     this.canvas = this.#screen.el;
   }
 
-  get turn(): Turn {
-    return this.cam.turn;
-  }
-
-  setTurn(t: Turn): void {
-    this.cam.turn = t;
-  }
-
-  rotate(by: 1 | -1): void {
-    this.cam.turn = ((((this.cam.turn + by) % 4) + 4) % 4) as Turn;
-  }
-
-  /** 정적인 맵 (방향마다 한 번 그린다) */
-  #staticFor(turn: Turn): Frame {
-    let f = this.#static.get(turn);
-    if (!f) {
+  /** 정적인 맵. 카메라는 한 방향으로 고정이라 한 번만 그린다 (돌리기는 2026-12-08에 뺌) */
+  #staticFrame(): Frame {
+    if (!this.#static) {
       const t = performance.now();
-      f = new Frame();
-      const c = { ...this.cam, turn };
-      for (const p of staticScene(c)) drawVox(f, c, p.vox, p.at);
-      this.buildMs[turn] = Math.round(performance.now() - t);
-      this.#static.set(turn, f);
+      const f = new Frame();
+      for (const p of staticScene(this.cam)) drawVox(f, this.cam, p.vox, p.at);
+      this.buildMs = Math.round(performance.now() - t);
+      this.#static = f;
     }
-    return f;
+    return this.#static;
   }
 
   has(id: string): boolean {
@@ -366,7 +353,7 @@ export class VoxelStage {
     const t = performance.now();
     const w = this.#work;
     const cam = this.cam;
-    w.copyFrom(this.#staticFor(cam.turn));
+    w.copyFrom(this.#staticFrame());
     for (const id of this.#lit) for (const r of ZONES[id].rects) glow(w, cam, r, FLOOR);
     for (const [i, p] of FIRES.entries()) drawVox(w, cam, this.#fire[this.#reduced ? 0 : (Math.floor(now / 130) + i) % this.#fire.length]!, p);
     shadow(w, cam, GM_SPOT.x, GM_SPOT.y, GM_SPOT.z, 5.5);

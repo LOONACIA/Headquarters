@@ -3,7 +3,6 @@
 import type { Pose, RoomId } from '../../shared/scene.js';
 import { skinOf } from '../skin.js';
 import type { CharPose, Duty } from './chars.js';
-import type { Turn } from './render.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './stage.js';
 import { FLOOR, GM_SPOT } from './world.js';
 
@@ -121,24 +120,10 @@ function loop(now: number): void {
     render(now, Math.min(0.1, (now - last) / 1000));
     last = now;
     const avg = times.reduce((s, x) => s + x, 0) / times.length;
-    statsEl.textContent = `그리기 평균 ${avg.toFixed(2)}ms · 최대 ${Math.max(...times).toFixed(2)}ms · 맵 준비 ${Object.entries(stage.buildMs)
-      .map(([k, v]) => `${Number(k) * 90}°:${v}ms`)
-      .join(' ')}`;
+    statsEl.textContent = `그리기 평균 ${avg.toFixed(2)}ms · 최대 ${Math.max(...times).toFixed(2)}ms · 맵 준비 ${stage.buildMs}ms`;
   }
   requestAnimationFrame(loop);
 }
-
-// ---------- 카메라 ----------
-function turn(by: 1 | -1): void {
-  stage.rotate(by);
-  render(performance.now(), 0);
-}
-(document.getElementById('ccw') as HTMLElement).onclick = () => turn(-1);
-(document.getElementById('cw') as HTMLElement).onclick = () => turn(1);
-addEventListener('keydown', (e) => {
-  if (e.key === 'q' || e.key === 'Q') turn(-1);
-  if (e.key === 'e' || e.key === 'E') turn(1);
-});
 
 function fit(): void {
   const k = Math.min(innerWidth / STAGE_W, (innerHeight - 40) / STAGE_H);
@@ -151,14 +136,10 @@ requestAnimationFrame(loop);
 // 자동 점검용
 declare global {
   interface Window {
-    __vox: { turn: (t: Turn) => void; stats: () => { avg: number; max: number; build: typeof stage.buildMs }; agents: () => { id: string; room: RoomId; pose: CharPose }[] };
+    __vox: { stats: () => { avg: number; max: number; build: number }; agents: () => { id: string; room: RoomId; pose: CharPose }[] };
   }
 }
 window.__vox = {
-  turn: (t) => {
-    stage.setTurn(t);
-    render(performance.now(), 0);
-  },
   stats: () => ({ avg: times.reduce((s, x) => s + x, 0) / Math.max(1, times.length), max: Math.max(0, ...times), build: stage.buildMs }),
   agents: () => actors.map((a) => ({ id: a.id, room: stage.info(a.id)!.room, pose: stage.info(a.id)!.shown })),
 };

@@ -1,6 +1,6 @@
 // 길드 본부 화면: 진행 중인 모든 의뢰의 길드원 무리(shared/crowd.ts)와 고른 의뢰의 소품을 3D 도트 한 맵(voxel/)으로 그린다
 // (ui-concept 4, 9절, 설계 결정 46). 맵·길드장·길드원은 캔버스 하나(VoxelStage)에 그리고, 이름표·말풍선·하는 일·결재 종·
-// 도장·깃발 같은 표시는 그 위에 얹는 DOM 겹층이다. 겹층은 세계 좌표에 붙어 있어서 카메라를 돌리면 함께 옮겨 간다.
+// 도장·깃발 같은 표시는 그 위에 얹는 DOM 겹층이다. 겹층은 세계 좌표에 붙여 무대 좌표로 옮겨 놓는다 (카메라는 한 방향으로 고정).
 // 고른 의뢰(또는 마우스를 올린 의뢰, 거래처 필터) 밖의 길드원은 반투명으로 그린다. 소품(도장, 깃발, 축하, 날아가는 아이템 등)은
 // 고르거나 마우스를 올린 의뢰의 것만 그리고, 결재 종은 어느 의뢰든 결재가 기다리면 울린다.
 // 길드원은 직무이고, 일하는 에이전트는 이름표 옆 표식이다 ("엘린 · Codex"). 맡은 의뢰가 없으면 직무를 적는다 ("엘린 · 전략가").
@@ -16,7 +16,6 @@ import { clip, icon, Sprite } from './pixel/view.js';
 import { ITEM_ICON, POSE_ICON, POSE_TEXT, skinOf } from './skin.js';
 import { VISITORS } from './voxel/chars.js';
 import { STAGE_H, STAGE_W, VoxelStage } from './voxel/stage.js';
-import type { Turn } from './voxel/render.js';
 import { FLOOR, GM_SPOT, MARKS, ZONES, zoneAt } from './voxel/world.js';
 
 export { STAGE_H, STAGE_W };
@@ -28,7 +27,6 @@ const FRAME_MS = 32;
 const FLY_GAP = 900;
 const IDLE_FRAME_MS = 80;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const TURN_KEY = 'hq.turn';
 
 /** 마우스를 올린 일터의 쓰임 */
 const ZONE_USE: Record<RoomId, string> = {
@@ -57,12 +55,6 @@ interface AgentEl {
   bubbleTimer: number | undefined;
 }
 
-/** 입력 중일 때는 회전 단축키를 받지 않는다 */
-function typing(e: KeyboardEvent): boolean {
-  const t = e.target as HTMLElement | null;
-  return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest('dialog'));
-}
-
 export class HqView {
   readonly el: HTMLElement;
   readonly #stageEl: HTMLElement;
@@ -70,7 +62,7 @@ export class HqView {
   readonly #stage = new VoxelStage({ reduced });
   readonly #rooms = new Map<RoomId, HTMLElement>();
   readonly #agents = new Map<string, AgentEl>();
-  /** 세계 좌표에 붙인 겹층 (카메라를 돌리면 다시 놓는다) */
+  /** 세계 좌표에 붙인 겹층 */
   readonly #marks: [HTMLElement, Anchor][] = [];
   readonly #dyn: Record<string, HTMLElement> = {};
   #bell: Sprite | null = null;
@@ -90,8 +82,6 @@ export class HqView {
     this.#onAgentClick = onAgentClick;
     this.#onGuildMaster = onGuildMaster;
     this.#onHover = onHover;
-    const saved = Number(localStorage.getItem(TURN_KEY));
-    if (saved >= 1 && saved <= 3) this.#stage.setTurn(saved as Turn);
     this.#overlay = h('div', { class: 'hq-overlay' });
     this.#stage.canvas.classList.add('hq-canvas');
     this.#stageEl = h('div', { class: 'hq-stage', style: `width:${STAGE_W}px;height:${STAGE_H}px` }, this.#stage.canvas, this.#overlay);
@@ -99,11 +89,6 @@ export class HqView {
     this.el = h('div', { class: 'hq-view', role: 'group', 'aria-label': '길드 본부' }, this.#stageEl);
     this.#build();
     new ResizeObserver(() => this.#fit()).observe(this.el);
-    addEventListener('keydown', (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || typing(e) || !this.el.isConnected) return;
-      if (e.key === 'q' || e.key === 'Q') this.rotate(-1);
-      if (e.key === 'e' || e.key === 'E') this.rotate(1);
-    });
     requestAnimationFrame((t) => this.#loop(t));
   }
 
@@ -174,10 +159,6 @@ export class HqView {
       MARKS.celebrate,
     );
 
-    // 카메라 돌리기, 마우스를 올린 일터 이름
-    const turn = (by: 1 | -1, label: string, text: string) =>
-      h('button', { type: 'button', class: 'hq-turn-btn', title: `${label} (${by < 0 ? 'Q' : 'E'})`, 'aria-label': label, onclick: () => this.rotate(by) }, text);
-    this.#stageEl.append(h('div', { class: 'hq-turn' }, turn(-1, '왼쪽으로 돌리기', '◀'), turn(1, '오른쪽으로 돌리기', '▶')));
     // 경고와 검사 중 표지는 의뢰 전체의 일이라 무대 왼쪽 위에 둔다 (시험장은 바닥이 밝아진다)
     this.#dyn.warn = h('div', { class: 'warn-sign' });
     this.#dyn.checking = h('div', { class: 'checking-sign' }, icon('testing'), h('span', null, '시험장에서 검사 돌리는 중'));
@@ -191,14 +172,6 @@ export class HqView {
     this.#stage.canvas.addEventListener('mouseleave', () => this.#dyn.tip?.classList.remove('show'));
     this.#placeMarks();
     this.#fit();
-  }
-
-  /** 카메라를 90도 돌린다 */
-  rotate(by: 1 | -1): void {
-    this.#stage.rotate(by);
-    localStorage.setItem(TURN_KEY, String(this.#stage.turn));
-    this.#placeMarks();
-    this.#draw(performance.now(), 0);
   }
 
   #hover(e: MouseEvent): void {
@@ -488,7 +461,6 @@ export class HqView {
     const delay = Math.max(0, this.#flyAt + FLY_GAP - now);
     this.#flyAt = now + delay;
     if (delay === 0) return this.#launch(hf);
-    // 출발할 때 좌표를 잰다: 기다리는 동안 화면을 돌리면 방 자리가 바뀐다
     const t = setTimeout(() => {
       this.#flyWaits.delete(t);
       this.#launch(hf);
