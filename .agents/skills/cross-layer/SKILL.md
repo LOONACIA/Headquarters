@@ -25,7 +25,7 @@ core (엔진·저장소, 엔진 용어)
 | 이벤트 | `packages/core/src/events.ts` | `HqEvent`에 더한다. 이벤트는 DB에 남아 다시 읽히므로 옛 이벤트에 없는 필드는 `?`로 |
 | 엔진 | `packages/core/src/engine/*`, `packages/core/src/index.ts` | 규칙은 엔진 한 곳에(설계 12절). 밖에서 쓸 이름은 `index.ts`에서 내보낸다 |
 | 서비스 | `packages/service/src/protocol/rpc.ts`(`Methods`, `Push`, `RunSummary`), `packages/service/src/service.ts`(`#handlers`) | 메서드 이름은 `영역.동사`(`runs.followPr`). 앱이 켜져 있는 동안 도는 일은 `packages/service/src/server.ts`에서 시작(`watchHandoffs`, `watchPrs`) |
-| 화면 | `packages/desktop/src/renderer/api.ts`로 부름, `main.ts`의 `onPush`, `shared/labels.ts`(상태·이벤트 글), `panels/*`, `dialogs/*`, `shared/scene.ts`(장면) | 글은 여기서 짓는다. 화면 번들이 엔진 값을 쓰려면 2절 |
+| 화면 | `packages/desktop/src/renderer/api.ts`로 부름, `app/push.ts`의 `onPush`(이벤트를 게시판·상세에 나눔. 칸마다의 모듈은 `renderer/main.ts` 머리 주석), `shared/labels.ts`(상태·이벤트 글), `panels/*`, `dialogs/*`, `shared/scene.ts`(장면) | 글은 여기서 짓는다. 화면 번들이 엔진 값을 쓰려면 2절 |
 | 다른 화면 | `packages/plain-ui/src/index.ts` | 화면에 건네는 것(알림 `Notice`, 거절 까닭)이 늘었으면 여기도 |
 | CLI | `packages/cli/src/format.ts`, `commands/status.ts` | `hq status`·`hq list`·`hq log`에 보일지. `hq log`는 모르는 이벤트를 어떻게 보이는지 본다 |
 | 문서 | `docs/design.md`의 그 절, `README.md`(사용자가 보는 동작), `docs/hq-skill.md`(hq 명령이 바뀌면) | 결정이면 17절 표에 한 줄 |

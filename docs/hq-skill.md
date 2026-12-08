@@ -29,7 +29,7 @@
 | `packages/cli/src/main.ts` | 에이전트 안에서는 읽기 명령(status·list·log·usage·wait·gate·doctor)만. 공통 옵션 `--home` (앱 데이터 폴더) |
 | `packages/service/src/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만), 위임받은 세션이 밖에서 결재한 의뢰를 이어 감. 닫을 때 표시를 지움. `runs.revokeDelegation`(위임 거두기). 위임한 의뢰의 설계 결재·호출은 세션이 고를 행동이 있으면 알림을 띄우지 않음 (`engine.delegatedActions`) |
 | `packages/desktop/src/renderer/panels/gates.ts`, `head.ts` | 위임한 의뢰의 결재 패널에 안내와 [위임 거두기], 결재 중이 아니면 의뢰 머리에 [위임 거두기], 머리에 "결재 위임" 표시. 거두면 안내 상자만 빼고 쓰던 답·메모는 둠. 기록에는 "맡긴 세션이 결재 — 근거" |
-| `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 모르는 거래처의 의뢰면 거래처 목록도 다시 받음 (밖에서 등록한 거래처). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
+| `packages/desktop/src/renderer/app/push.ts`, `app/board.ts`, `app/actions.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 모르는 거래처의 의뢰면 거래처 목록도 다시 받음 (밖에서 등록한 거래처). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
 | `packages/core/src/hq-skill.ts`, 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀). 설치하는 곳 `claude`(`~/.claude/skills`)와 `agents`(`~/.agents/skills`, Codex·Antigravity), 길드 설정의 "에이전트 스킬" 칸(곳마다 한 줄) |
 | `packages/cli/src/commands/app.ts` | `hq app`: 앱을 열거나 열린 창을 앞으로. `--quit`이면 끄기 |
 | `packages/cli/src/commands/project.ts` | `hq project add --config-file <파일> --json`: 스킬이 사용자 확인을 받은 설정으로 거래처 등록. 모르는 칸은 거절, worktree 안이면 원래 저장소를 등록. 터미널이 아니면 설정 없는 등록(Claude 제안)은 `--yes` 없이 거절 |
