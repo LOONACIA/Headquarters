@@ -272,6 +272,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 | 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
 | 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)"]}}'` (결정 50, S11). 이어 가기는 `--conversation`에 같은 옵션 |
+| 설계를 Codex·Antigravity에게 맡길 때 | Codex는 구현 명령과 같고 권한 프로필만 읽기 전용, `--output-schema`는 설계 스키마. agy는 검증 명령과 같은 읽기 전용(deny 규칙)에 설계 스키마. 2026-12-08 설계만 바꾸고 나머지는 기본으로 `check:desktop-live`를 돌려 둘 다 머지까지 지나갔다(설계 Codex 40초·기준 4개, agy 118초·기준 5개, 둘 다 권한 거부 없음) |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.

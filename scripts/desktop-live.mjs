@@ -130,8 +130,8 @@ try {
   });
   log(`제안: ${JSON.stringify(fields)}`);
   await shot(page, 'add-project');
-  check('엘린이 검사 명령을 제안', /엘린이/.test(fields.source) && /npm test|node --test/.test(fields.checks), `${fields.source} · ${fields.checks}`);
-  check('엘린이 개발 서버를 제안', /serve\.mjs/.test(fields.devCmd), `${fields.devCmd} ${fields.devUrl}`);
+  check('전략가가 검사 명령을 제안', /전략가가/.test(fields.source) && /npm test|node --test/.test(fields.checks), `${fields.source} · ${fields.checks}`);
+  check('전략가가 개발 서버를 제안', /serve\.mjs/.test(fields.devCmd), `${fields.devCmd} ${fields.devUrl}`);
   await page.click('dialog >> button:has-text("등록")');
   await page.waitForSelector('dialog', { state: 'detached' });
   // 역할 바꾸기: 거래처 설정의 접힌 고급 칸에서

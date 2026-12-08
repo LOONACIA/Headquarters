@@ -32,10 +32,13 @@ function sameRoles(a: Roles, b: Roles): boolean {
  * 기본 조합 말고 실제 에이전트로 머지까지 지나간 역할 배정
  * - 도른 설계 · 엘린 구현 · 미라 감정 (2026-12-07, `check:desktop-live --roles design=codex,implement=claude-code`로 머지)
  * - 엘린 설계 · 미라 구현 · 도른 감정 (2026-12-07, 설계 결정 50. `check:desktop-live --roles implement=antigravity,verify=codex`로 머지)
+ * - 설계만 Codex 또는 Antigravity, 나머지는 기본 (2026-12-08, `check:desktop-live --roles design=codex`, `--roles design=antigravity`로 머지)
  */
 export const TESTED_ROLES: readonly Roles[] = [
   { design: 'codex', implement: 'claude-code', verify: 'antigravity' },
   { design: 'claude-code', implement: 'antigravity', verify: 'codex' },
+  { design: 'codex', implement: 'codex', verify: 'antigravity' },
+  { design: 'antigravity', implement: 'codex', verify: 'antigravity' },
 ];
 
 export function isTestedRoles(r: Roles): boolean {
