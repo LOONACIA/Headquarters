@@ -416,6 +416,25 @@ describe('무결성과 실패 처리', () => {
     expect(r).toMatchObject({ status: 'escalated' });
     expect(r.reason).toContain('스키마');
     expect(h.claude.requests).toHaveLength(2);
+    // 다시 맡는 설계자는 앞 시도의 오류를 본다
+    expect(h.claude.requests[1]?.prompt).toContain('일시 오류');
+  }, 60_000);
+
+  it('설계의 단계 계획이 틀리면 나누지 않은 의뢰로 넘기지 않고 다시 시키며, 다시 맡은 설계자는 그 오류를 본다', async () => {
+    const steps = [
+      { name: '저장', goal: '개수를 저장한다' },
+      { name: '화면', goal: '개수를 보인다' },
+    ];
+    const criteria = DESIGN.criteria.map((c, i) => ({ ...c, step: i + 1 }));
+    const h = harness({
+      design: (_r, call) => ({ structured: { ...DESIGN, splitReason: '저장과 화면을 따로', criteria, steps: call === 1 ? [steps[0], { name: '', goal: '개수를 보인다' }] : steps } }),
+    });
+    const run = h.engine.createRun('sample', 'x');
+    const r = await h.engine.advance(run.id);
+    expect(r).toMatchObject({ status: 'awaiting_design_approval' });
+    expect(h.claude.requests).toHaveLength(2);
+    expect(h.claude.requests[1]?.prompt).toContain('steps.1.name');
+    expect(h.engine.designForGate(run.id)?.design.steps).toHaveLength(2);
   }, 60_000);
 
   it('저장소가 깨끗하지 않으면 머지하지 않고 최종 결재에 머문다', async () => {

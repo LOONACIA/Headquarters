@@ -14,8 +14,11 @@ export const CriterionSchema = z.object({
 });
 export type Criterion = z.infer<typeof CriterionSchema>;
 
-/** 설계 담당이 내는 기준: 단계 번호는 꼭 쓴다 (나누지 않으면 1) */
-const DesignCriterionSchema = CriterionSchema.extend({ step: z.number().int().min(1).catch(1) });
+/**
+ * 설계 담당이 내는 기준: 단계 번호는 꼭 쓴다 (나누지 않으면 1). 빠지면 1로 읽고, 틀린 값(0, 문자열)은 오류로 돌려보낸다.
+ * 예전에는 틀린 값도 1로 바꿔, 나눈 의뢰의 뒤 단계 기준이 말없이 단계 1로 옮겨졌다
+ */
+const DesignCriterionSchema = CriterionSchema.extend({ step: z.number().int().min(1).default(1) });
 
 /** 단계로 나눈 의뢰의 단계 하나 (설계 3.3절) */
 export const StepPlanSchema = z.object({
@@ -37,8 +40,11 @@ export const DesignOutputSchema = z.object({
   branchPrefix: z.string().regex(BRANCH_PREFIX_RE).max(BRANCH_PREFIX_MAX).nullable().catch(null),
   specMarkdown: z.string().min(1),
   criteria: z.array(DesignCriterionSchema).min(1),
-  /** 구현할 차례대로 단계. 나누지 않으면 1개 (비었거나 규칙에 맞지 않으면 나누지 않은 것으로 본다) */
-  steps: z.array(StepPlanSchema).catch([]),
+  /**
+   * 구현할 차례대로 단계. 나누지 않으면 1개 (빠지거나 비었으면 나누지 않은 것으로 본다).
+   * 단계 하나라도 규칙에 맞지 않으면(이름·목표가 빔) 설계 오류로 돌려보낸다. 예전에는 단계 계획 전체를 버려 말없이 나누지 않은 의뢰가 되었다
+   */
+  steps: z.array(StepPlanSchema).default([]),
   /** 나눈 이유. 나누지 않으면 빈 문자열 */
   splitReason: z.string().catch(''),
   openQuestions: z.array(OpenQuestionSchema),

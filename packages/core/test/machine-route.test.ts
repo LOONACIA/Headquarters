@@ -108,4 +108,22 @@ describe('스키마', () => {
     expect(DesignOutputSchema.safeParse({ ...ok, criteria: [{ id: '1', desc: 'x', verify: 'test' }] }).success).toBe(false);
     expect(DesignOutputSchema.safeParse({ ...ok, criteria: [] }).success).toBe(false);
   });
+
+  it('설계의 단계 계획이 틀리면 나누지 않은 의뢰로 바꾸지 않고 거부한다 (빠진 것만 기본값)', () => {
+    const ok = { slug: 'item-count', specMarkdown: '#', criteria: [{ id: 'AC-1', desc: 'x', verify: 'test' }], openQuestions: [] };
+    // 빠지면 나누지 않은 것: 단계 없음, 기준은 단계 1
+    const plain = DesignOutputSchema.parse(ok);
+    expect(plain.steps).toEqual([]);
+    expect(plain.criteria[0]?.step).toBe(1);
+    const steps = [
+      { name: '저장', goal: '개수를 저장한다' },
+      { name: '화면', goal: '개수를 보인다' },
+    ];
+    const split = { ...ok, steps, criteria: [{ id: 'AC-1', desc: 'x', verify: 'test', step: 1 }, { id: 'AC-2', desc: 'y', verify: 'review', step: 2 }] };
+    expect(DesignOutputSchema.parse(split).criteria.map((c) => c.step)).toEqual([1, 2]);
+    // 단계 하나가 틀리거나 기준의 단계 번호가 틀리면 오류 (이전에는 steps가 []로, step이 1로 바뀌어 말없이 나누지 않은 의뢰가 됨)
+    expect(DesignOutputSchema.safeParse({ ...split, steps: [steps[0], { name: '', goal: '보인다' }] }).success).toBe(false);
+    expect(DesignOutputSchema.safeParse({ ...split, criteria: [split.criteria[0], { ...split.criteria[1], step: 0 }] }).success).toBe(false);
+    expect(DesignOutputSchema.safeParse({ ...split, criteria: [split.criteria[0], { ...split.criteria[1], step: '2' }] }).success).toBe(false);
+  });
 });
