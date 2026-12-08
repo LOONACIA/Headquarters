@@ -44,6 +44,7 @@ export function prepareStage(core: EngineCore, run: Run): AdvanceResult | undefi
 
 export async function designStage(core: EngineCore, run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
   const round = run.designRound;
+  const previousError = core.previousError(run, 'design', round);
   const stage = core.startStage(run, 'design', round, 'design');
   const previous = round > 1 ? core.store.lastSucceededStage(run.id, 'design', round - 1)?.output : undefined;
   const last = round > 1 ? lastDecision(core, run.id, 'design', round - 1) : undefined;
@@ -67,6 +68,7 @@ export async function designStage(core: EngineCore, run: Run, signal: AbortSigna
     ...(run.implAttempt > 0 && run.step > 1 ? { lockedSteps: run.step - 1 } : {}),
     ...branchPromptInput(core, run),
     recentCommits: recentCommits(core, run),
+    ...(previousError ? { previousError } : {}),
   });
   const r = await core.runAgent(run, stage, 'design', prompt, DesignOutputSchema, 'read-only', signal);
   if (r.kind === 'interrupted') return core.interrupted(run, stage);

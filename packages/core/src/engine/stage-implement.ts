@@ -56,6 +56,7 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
               ? 'respec'
               : 'new';
   const resumeSessionId = (mode === 'continue' || mode === 'retry' || mode === 'sync') && run.implSessionId ? run.implSessionId : undefined;
+  const previousError = core.previousError(run, 'implement', attempt);
   const stage = core.startStage(run, 'implement', attempt, 'implement');
   const spec = core.approvedSpec(run);
   const stepped = stepCountOf(spec) > 1;
@@ -66,6 +67,7 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
     guidelines: core.guidelines(run),
     mode,
     ...(retry ? { retry } : {}),
+    ...(previousError ? { previousError } : {}),
     baselineFailures: baselineFailures(core, run),
     ...e2eTargetInput(run, core.stepCriteria(run, spec).some((c) => c.verify === 'e2e')),
     commitGuide: core.commitStyle(run).guide,

@@ -146,6 +146,18 @@ export class EngineCore {
     return this.escalate(run, `${STAGE_LABEL[stage.kind]} 작업이 ${failures}번 실패했습니다: ${message}`, kind);
   }
 
+  /**
+   * 같은 단계·회차의 바로 앞 시도가 작업 오류로 끝났으면 그 오류 (stageFailed의 자동 재시도나 사람이 시킨 재시도).
+   * 새 단계를 시작하기 전에 부른다. 다시 맡는 에이전트가 같은 실패(구조화 출력 형식, 앱의 규칙 검사)를 되풀이하지 않게 프롬프트에 넣는다
+   */
+  previousError(run: Run, kind: StageKind, round: number): string | undefined {
+    const last = this.store
+      .listStages(run.id)
+      .filter((s) => s.kind === kind && s.round === round)
+      .at(-1);
+    return last?.status === 'failed' && last.outcome === 'error' && last.detail?.trim() ? last.detail : undefined;
+  }
+
   interrupted(run: Run, stage: Stage): AdvanceResult {
     this.store.endStage(stage, 'interrupted', 'interrupted');
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'interrupted' });

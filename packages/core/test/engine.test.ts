@@ -226,7 +226,8 @@ describe('엔진 정상 경로', () => {
     expect(gate?.round).toBe(2);
     expect(gate?.previous?.openQuestions.map((q) => q.id)).toEqual(['Q1']);
     expect(gate?.design.openQuestions.map((q) => q.id)).toEqual(['Q2']);
-    expect(h.claude.requests[1]?.prompt).toContain('- Q1: 오류를 던진다');
+    // 다시 설계는 새 세션이라 앞서 낸 질문을 모른다: 질문, 제안안, 사람의 답을 함께 준다
+    expect(h.claude.requests[1]?.prompt).toContain('- Q1: 음수 qty는?\n  - 제안안: 0으로 본다\n  - 사람의 답: 오류를 던진다');
     expect(h.claude.requests[1]?.prompt).toContain('이전 spec');
 
     h.engine.submitDecision(run.id, 'design', { action: 'approve', slug: 'count-items' });

@@ -75,7 +75,7 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
         { id: 'AC-1', desc: 'hq-fake.md 파일이 있다', verify: 'review', step: 1 },
         { id: 'AC-2', desc: respec ? '파일에 의뢰 목표 문장이 그대로 들어 있다' : '파일에 의뢰 내용이 들어 있다', verify: marked(prompt, '[테스트]') ? 'test' : 'review', step: split ? 2 : 1 },
         // 다시 설계할 때 답변이 있으면 기준이 하나 는다 (화면의 "새 기준" 표시를 점검)
-        ...(prompt.includes('### 열린 질문에 대한 답변') ? [{ id: 'AC-3', desc: '사람의 답변을 반영한다', verify: 'review' as const, step: split ? 2 : 1 }] : []),
+        ...(/- 사람의 답: (?!없음)/.test(prompt) ? [{ id: 'AC-3', desc: '사람의 답변을 반영한다', verify: 'review' as const, step: split ? 2 : 1 }] : []),
       ],
       steps: split
         ? [

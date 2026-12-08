@@ -23,6 +23,23 @@ function guidelinesSection(guidelines: readonly Guideline[]): string {
   return `## 저장소 지침\n\n대상 저장소에 있는 지침 파일입니다. 따르세요.\n\n${parts.join('\n\n')}\n\n`;
 }
 
+/** 앞 시도의 오류를 넘길 때 최대 길이 */
+export const PREVIOUS_ERROR_CHARS = 2_000;
+
+/** 같은 단계의 바로 앞 시도가 작업 오류로 끝나 다시 맡길 때 (자동 재시도, 사람이 시킨 재시도) */
+function previousErrorSection(error: string | undefined): string {
+  const text = error?.trim();
+  if (!text) return '';
+  const cut = text.length > PREVIOUS_ERROR_CHARS ? `${text.slice(0, PREVIOUS_ERROR_CHARS)}\n…(뒤는 줄임)` : text;
+  return `## 앞 시도의 오류
+
+이 작업의 바로 앞 시도가 아래 오류로 끝나 다시 맡깁니다. 같은 오류가 나지 않게 하세요. 응답 형식(JSON)이나 앱이 확인하는 규칙 때문이었다면 최종 응답을 낼 때 그 부분을 특히 지키세요.
+
+${cut.replace(/^/gm, '> ')}
+
+`;
+}
+
 function checksSection(checks: readonly CheckConfig[], baselineFailures: readonly BaselineFailure[] = []): string {
   if (checks.length === 0) return '## 정해진 검사\n\n(등록된 검사 없음)\n\n';
   let s = `## 정해진 검사\n\n앱이 구현 뒤에 아래 명령을 실행해 통과 여부를 확인합니다.\n\n${checks.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}\n\n`;
@@ -101,6 +118,8 @@ export interface DesignPromptInput {
   implemented?: boolean;
   /** 단계로 나눈 의뢰에서 이미 합격한 단계 수 (설계 복귀 때, 1..lockedSteps는 잠김) */
   lockedSteps?: number;
+  /** 같은 설계 회차의 앞 시도가 작업 오류로 끝남 (그 오류) */
+  previousError?: string;
 }
 
 /** 브랜치 접두사 고르기: 저장소 관례가 있으면 따르고, 없으면 정해진 종류 가운데서 */
@@ -128,7 +147,7 @@ ${PROGRESS_LANGUAGE}
 
 ${i.goal.trim()}
 
-${guidelinesSection(i.guidelines)}${checksSection(i.checks)}`;
+${guidelinesSection(i.guidelines)}${checksSection(i.checks)}${previousErrorSection(i.previousError)}`;
 
   if (i.previous) {
     const answers = Object.entries(i.answers ?? {}).filter(([, v]) => v.trim());
@@ -155,7 +174,14 @@ ${criteriaList(i.previous.criteria, i.previous.steps.length > 1)}
 
 `;
     }
-    if (answers.length) p += `### 열린 질문에 대한 답변\n\n${answers.map(([id, v]) => `- ${id}: ${v.trim()}`).join('\n')}\n\n`;
+    // 다시 설계는 새 세션이라 앞서 낸 질문과 제안안을 모른다. 질문마다 제안안과 사람의 답을 함께 준다 (답이 없으면 제안안대로)
+    const asked = i.previous.openQuestions.map((q) => {
+      const a = i.answers?.[q.id]?.trim();
+      return `- ${q.id}: ${q.question}\n  - 제안안: ${q.proposal}\n  - 사람의 답: ${a || '없음 (제안안대로 정함)'}`;
+    });
+    // 앞 설계의 질문 목록에 없는 답 (기록이 맞지 않을 때도 버리지 않는다)
+    const stray = answers.filter(([id]) => !i.previous?.openQuestions.some((q) => q.id === id)).map(([id, v]) => `- ${id}: ${v.trim()}`);
+    if (asked.length || stray.length) p += `### 앞서 낸 열린 질문과 사람의 답\n\n${[...asked, ...stray].join('\n')}\n\n`;
     if (i.feedback?.trim()) p += `### 사람의 수정 요청\n\n${i.feedback.trim()}\n\n`;
   }
 
@@ -248,6 +274,8 @@ export interface ImplementPromptInput {
    */
   mode: 'new' | 'continue' | 'retry' | 'respec' | 'sync' | 'restart' | 'handover';
   retry?: RetryInput;
+  /** 같은 구현 회차의 앞 시도가 작업 오류로 끝남 (그 오류. 합치기 실패, 에이전트 비정상 종료 등) */
+  previousError?: string;
   baselineFailures?: readonly BaselineFailure[];
   /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
   devServer?: { command: string; url: string };
@@ -463,7 +491,7 @@ export function implementPrompt(i: ImplementPromptInput): string {
     new: step
       ? `당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요. 이 의뢰는 단계로 나뉘어 있고, 이번에 맡을 것은 단계 ${step.n}입니다.${step.n > 1 ? ' 앞 단계는 이미 작업 폴더에 있습니다.' : ''}`
       : '당신은 구현 담당입니다. 현재 폴더(작업 사본)에서 아래 명세를 구현하세요.',
-    continue: '이전 작업이 중단되었습니다. 지금까지 한 변경은 작업 폴더에 그대로 있습니다. 아래 명세를 다시 확인하고 남은 작업을 마무리하세요.',
+    continue: `이전 작업이 ${i.previousError ? '오류로 멈췄습니다(아래 "앞 시도의 오류")' : '중단되었습니다'}. 지금까지 한 변경은 작업 폴더에 그대로 있습니다. 아래 명세를 다시 확인하고 남은 작업을 마무리하세요.`,
     retry: '이전 구현이 아직 통과하지 못했습니다. 아래 "고쳐야 할 문제"를 해결하세요. 지금까지 한 변경은 작업 폴더에 그대로 있습니다.',
     respec:
       '당신은 구현 담당입니다. 명세가 바뀌었습니다. 작업 폴더에는 이전 명세로 만든 구현이 이미 들어 있습니다. 아래의 새 명세에 맞게 코드와 테스트를 고치세요. 새 명세에 없는 이전 동작은 정리하세요.',
@@ -480,7 +508,7 @@ ${PROGRESS_LANGUAGE}
 
 ${IMPLEMENT_RULES}
 
-${step ? implementStepSection(step, i.mode) : ''}${i.retry ? retrySection(i.retry) : ''}## 명세
+${step ? implementStepSection(step, i.mode) : ''}${i.retry ? retrySection(i.retry) : ''}${previousErrorSection(i.previousError)}## 명세
 
 ${i.specMarkdown.trim()}
 
@@ -534,6 +562,8 @@ export interface VerifyPromptInput {
   step?: StepContext;
   /** 앞 단계에서 합격한 E2E를 앱이 다시 돌렸더니 실패한 기준 (criteria에 더해져 있음) */
   priorFailures?: readonly { id: string; step: number; error: string }[];
+  /** 같은 감정 회차의 앞 시도가 작업 오류로 끝남 (그 오류) */
+  previousError?: string;
 }
 
 /** e2eAppDown: 첫 창 찍기 뒤 e2e 테스트를 쓰려고 다시 띄운 앱이 창 없이 끝나 테스트를 돌리지 않았다 (그 오류) */
@@ -683,7 +713,7 @@ ${prior}${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
-${blocked}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, lockfile 제외)
+${blocked}${previousErrorSection(i.previousError)}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}

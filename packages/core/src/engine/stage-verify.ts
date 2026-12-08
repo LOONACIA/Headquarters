@@ -19,6 +19,7 @@ import { restoreAfterApp, untrackedAndModified, verifyE2e, verifyReview } from '
 
 export async function verifyStage(core: EngineCore, run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
   const round = run.verifyRound;
+  const previousError = core.previousError(run, 'verify', round);
   const stage = core.startStage(run, 'verify', round, 'verify');
   const wt = core.worktree(run);
   const spec = core.approvedSpec(run);
@@ -47,6 +48,7 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
     ...(guildRequests.length ? { guildRequests } : {}),
     ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
     ...(artifacts ? { artifacts } : {}),
+    ...(previousError ? { previousError } : {}),
   };
   // 데스크톱 앱: 감정 전에 첫 창을 찍어 감정사에게 준다. 앱이 작업 사본에 쓴 것은 중단돼도 치운다 (재개하면 기준선을 새로 떠 남은 것을 못 알아봄).
   // 무시 목록에 걸린 것(빌드 결과)은 두어 e2e 테스트마다 다시 빌드하지 않게
