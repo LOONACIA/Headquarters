@@ -33,7 +33,7 @@ core (엔진·저장소, 엔진 용어)
 이벤트를 읽는 곳은 여럿이다. 새 이벤트나 바뀐 이벤트는 다음을 모두 본다: `git grep -n "'<비슷한 이벤트 이름>'" -- packages/*/src`.
 - 기록 글 `packages/desktop/src/shared/labels.ts`, 장면 `shared/scene.ts`, 진행 줄 `shared/progress.ts`
 - 장부 `packages/service/src/protocol/ledger.ts`(`LEDGER_EVENT_TYPES`에 없으면 장부가 그 이벤트를 읽지 않는다), 보통 걸리는 시간 `protocol/typical.ts`(`TYPICAL_EVENT_TYPES`)
-- 결재 대기 `service.ts`의 `#onAttentionEvent`, CLI `format.ts`
+- 승인 대기 `service.ts`의 `#onAttentionEvent`, CLI `format.ts`
 
 ## 2. 경계 (테스트가 지킨다)
 
@@ -46,9 +46,9 @@ core (엔진·저장소, 엔진 용어)
 
 ## 3. 빠뜨리기 쉬운 것 (지난 검토가 찾은 것)
 
-- **옛 데이터**: 마이그레이션 전 행(새 열이 null), 기능 전 이벤트, 화면 저장소(`localStorage`)의 옛 값(파티 번호만 있던 의뢰, 새 의뢰 초안). `npm run look -- --real`(길드장 기록 사본)로 열어 본다.
+- **옛 데이터**: 마이그레이션 전 행(새 열이 null), 기능 전 이벤트, 화면 저장소(`localStorage`)의 옛 값(파티 번호만 있던 의뢰, 새 의뢰 초안). `npm run look -- --real`(사용자 실제 데이터의 사본)로 열어 본다.
 - **다른 프로세스**: `hq` CLI와 앱이 같은 DB를 쓰고, 주기 작업과 사용자 단추가 겹친다. 상태를 바꾸는 쓰기는 지금 값을 조건으로 건다(`setPrState`의 `expected` → `AND pr_state IS ?`, 바꿨을 때만 이벤트). 상태는 한 방향으로만 가게.
-- **끝난 실행**: 끝난 실행의 `status`·`updated_at`을 바꾸면 게시판 순서와 "끝난 의뢰" 묶음이 흔들린다. 보이는 결과만 바꿀 때는 따로 계산한다(`prOutcome`).
+- **끝난 실행**: 끝난 실행의 `status`·`updated_at`을 바꾸면 실행 목록(화면의 게시판) 순서와 "끝난 의뢰" 묶음이 흔들린다. 보이는 결과만 바꿀 때는 따로 계산한다(`prOutcome`).
 - **이벤트 순서**: 가짜 에이전트는 이벤트를 한꺼번에 낸다. 진짜 에이전트처럼 따로따로 오거나, 의뢰를 여는 동안 오거나, 늦게 온 옛 응답이 새 것을 덮는 경우를 생각한다(차례 번호, 순번).
 - **처음 켤 때 쏟아짐**: 기능 전에 쌓인 데이터를 처음 확인하면서 알림·기록을 한꺼번에 내지 않는다(PR 따라가기는 처음 확인한 "열림"을 알리지 않음).
 - **실패를 숨기지 않기**: 바깥 명령(gh, git)이 실패하면 까닭을 남기고 보인다. 실패한 시도의 시각을 성공처럼 보이지 않는다.
@@ -63,12 +63,12 @@ AGENTS.md "테스트"가 기준이다: 변경은 직접 돌려서 증명하고, 
 | 어디든 | `npm run typecheck` (`tsc -b` 빌드와 화면 타입 검사. 화면 코드는 `tsc -b`에 들지 않는다), `npm test` (관련 파일만 먼저: `npx vitest run <파일>`) |
 | 테스트 파일 | `npm run typecheck:test` (테스트는 `tsc -b`에도 vitest에도 타입 검사를 받지 않는다) |
 | 저장소·마이그레이션 | 저장 테스트(`packages/core/test/store*.test.ts`), 옛 DB 사본으로 열기(`npm run look -- --real`) |
-| 엔진 상태 전이·결재·lease | 엔진 테스트(`packages/core/test/engine*.test.ts`). 가짜 에이전트 `packages/core/src/testing/fake-adapter.ts` |
+| 엔진 상태 전이·게이트·lease | 엔진 테스트(`packages/core/test/engine*.test.ts`). 가짜 에이전트 `packages/core/src/testing/fake-adapter.ts` |
 | 어댑터 파서 | 녹화 fixture(`packages/adapters/test/fixtures/`)와 가짜 CLI(`packages/adapters/test/fake-cli.mjs`) |
-| 화면 | `npm run look` 스크린샷(hidden-app 스킬). 1480×920과 1100×700, 넓은 탭과 좁은 결재 칸 |
-| 깨지면 앱을 못 쓰는 흐름(등록 → 의뢰 → 결재 → 머지, 여관, 길드장 호출) | `npm run check:desktop` (약 3분, 숨긴 창) |
+| 화면 | `npm run look` 스크린샷(hidden-app 스킬). 1480×920과 1100×700, 넓은 탭과 좁은 승인 칸 |
+| 깨지면 앱을 못 쓰는 흐름(등록 → 의뢰 → 승인 → 머지, 사용 한도 휴식, 사용자 호출) | `npm run check:desktop` (약 3분, 숨긴 창) |
 | `hq submit`·`hq wait`·넘기기 | `npm run check:handoff` |
 | 프로세스를 띄우는 것(직접 써 보기, 작업 개체, E2E 러너) | 그 파일의 느린 테스트: `HQ_SLOW=1 npx vitest run <파일>` |
-| 진짜 에이전트가 있어야 보이는 것 | `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건). 길드장이 원할 때만 |
+| 진짜 에이전트가 있어야 보이는 것 | `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건). 사용자가 원할 때만 |
 
 여러 층을 건드렸으면 넣기 전에 second-eye 스킬로 한 번 본다.

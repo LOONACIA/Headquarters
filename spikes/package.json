@@ -1,9 +1,0 @@
-{
-  "name": "headquarters-spikes",
-  "private": true,
-  "type": "module",
-  "description": "기술 검증(spike) 스크립트. 앱 코드가 아니다.",
-  "devDependencies": {
-    "playwright-core": "^1.65.2"
-  }
-}

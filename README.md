@@ -92,20 +92,6 @@ HQ가 띄운 에이전트에게는 `HQ_GUILD_AGENT` 환경 변수가 붙고, 그
 
 ## 문서
 
-지금 상태:
-
 - [docs/design.md](docs/design.md): 전체 설계, 패키지 구조(12절), 결정 기록(17절), 열린 일(18절)
 - [docs/ui-concept.md](docs/ui-concept.md): 길드 본부 콘셉트
 - [docs/hq-skill.md](docs/hq-skill.md): 다른 에이전트에서 HQ로 의뢰 넘기기 (hq submit/wait, Claude Code 스킬)
-
-지난 기록 ([docs/history/](docs/history/)). 그때의 계획과 판단이라 지금과 다를 수 있습니다:
-
-- [phase2-plan.md](docs/history/phase2-plan.md): 엔진과 CLI (M0~M7), 실제 실행에서 알게 된 것
-- [phase3-plan.md](docs/history/phase3-plan.md): 데스크톱 앱 (U0~U4)
-- [review-decisions.md](docs/history/review-decisions.md): 사용자 부재 중에 내린 결정과 그 뒤 함께 정한 것
-- [trial-saas.md](docs/history/trial-saas.md): SaaS 시험 운전 (스튜디오 슬롯)
-- [trial-large.md](docs/history/trial-large.md): 큰 의뢰 시험 (단계로 나누기 전후 비교)
-- [autonomy-notes.md](docs/history/autonomy-notes.md): 무인 진행 기록 (사용자가 자리를 비운 동안 어떻게 판단했는지)
-- [overnight-2026-12-07.md](docs/history/overnight-2026-12-07.md): 넷째 밤 기록 (2026-12-06 밤 ~ 12-07 오전)
-- [overnight-2026-12-08.md](docs/history/overnight-2026-12-08.md): 다섯째 밤 기록 (2026-12-08 새벽)
-- [overnight-2026-12-08-2.md](docs/history/overnight-2026-12-08-2.md): 여섯째 밤 기록 (2026-12-08 새벽~오전)
