@@ -1,19 +1,37 @@
 // 감정 담당에게 판정 받기 (설계 7.2절): 리뷰만이면 한 번에, E2E 기준이 있으면 테스트 작성 → 앱이 실행 → 판정. 감정 담당이 바꾼 파일은 되돌린다.
+// E2E는 웹 앱(개발 서버 + 브라우저)과 데스크톱 앱(숨은 데스크톱 + UI Automation) 두 가지다. 첫 화면을 떠 주고, 테스트를 받아 돌리고, 같은 대화에서 판정받는 흐름은 같다.
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { git, gitRaw } from '../git.js';
+import type { DesktopE2eApp } from '../e2e/desktop.js';
 import { acquireDevServerPort, type DevServerHandle, startDevServer } from '../e2e/devserver.js';
 import type { RunnerTestResult } from '../e2e/driver.js';
-import { type Criterion, E2eWriteOutputSchema, VerifyOutputSchema } from '../schemas.js';
+import { freshAppEnv } from '../proc.js';
+import { type Criterion, type E2eWriteOutput, E2eWriteOutputSchema, VerifyOutputSchema } from '../schemas.js';
 import type { Run, Stage } from '../store.js';
 import { stepOf } from '../steps.js';
-import { verifyE2eJudgePrompt, verifyE2eWritePrompt, verifyPrompt, type VerifyPromptInput } from './prompts.js';
-import type { E2eReport, VerifyRun } from './types.js';
-import { errMessage, isAbort, oneLine } from './util.js';
+import { verifyDesktopE2eWritePrompt, verifyE2eJudgePrompt, verifyE2eWritePrompt, verifyPrompt, type VerifyPromptInput } from './prompts.js';
+import type { AdvanceResult, E2eReport, VerifyRun } from './types.js';
+import { e2eTarget, errMessage, isAbort, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
 
 /** 검증자에게 주는 첫 화면 DOM 최대 길이 */
 const DOM_MAX_CHARS = 30_000;
+/** 검증자에게 주는 데스크톱 앱 첫 화면 UIA 트리 최대 길이 */
+const TREE_MAX_CHARS = 30_000;
+
+type Tests = { id: string; code: string }[];
+type Stop = { stop: AdvanceResult | undefined };
+/** ① 테스트 작성의 결과: 실행할 테스트(기준마다 첫 것)와 실행하지 않은 ID */
+interface Written {
+  data: E2eWriteOutput;
+  sessionId: string | undefined;
+  tests: Tests;
+  ignored: string[];
+  /** 작성하는 동안 감정 담당이 파일을 바꿨다 (되돌림) */
+  modified: boolean;
+}
+type E2eOptions = { prior?: readonly { id: string; code: string }[]; criteria?: readonly Criterion[] };
 
 /** 리뷰만: 한 번 호출로 판정 */
 export async function verifyReview(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined): Promise<VerifyRun> {
@@ -26,33 +44,25 @@ export async function verifyReview(core: EngineCore, run: Run, stage: Stage, con
 }
 
 /**
- * E2E (설계 7.2절, S4-P): 개발 서버 → 첫 화면 DOM → ① 검증자가 테스트 작성 → 앱이 별도 프로세스에서 실행 →
- * 개발 서버 끔 → ② 같은 대화를 이어 판정. 개발 서버·러너 실패는 인프라 오류(자동 재시도 1회 후 사람에게).
- * 단계로 나눈 의뢰(설계 3.3절): 개발 서버를 띄운 뒤 앞 단계에서 합격한 E2E 테스트(prior)를 앱이 먼저 다시 돌린다.
- * 실패한 것은 그 기준을 이번 감정에 더해 감정사가 테스트를 새로 쓰고 판정한다. 쓸 e2e 테스트가 없으면 개발 서버를 끄고 한 번에 판정한다.
+ * E2E (설계 7.2절, S4-P): 첫 화면 → ① 검증자가 테스트 작성 → 앱이 별도 프로세스에서 실행 → ② 같은 대화를 이어 판정.
+ * 웹 앱은 개발 서버를 띄운 동안, 데스크톱 앱은 테스트마다 앱을 숨은 데스크톱에 띄워 한다(e2eTarget). 개발 서버·러너 실패는 인프라 오류(자동 재시도 1회 후 사람에게).
+ * 단계로 나눈 의뢰(설계 3.3절): 앞 단계에서 합격한 E2E 테스트(prior)를 앱이 먼저 다시 돌린다.
+ * 실패한 것은 그 기준을 이번 감정에 더해 감정사가 테스트를 새로 쓰고 판정한다. 쓸 e2e 테스트가 없으면 한 번에 판정한다.
  */
-export async function verifyE2e(
-  core: EngineCore,
-  run: Run,
-  stage: Stage,
-  context: VerifyPromptInput,
-  signal: AbortSignal | undefined,
-  opts: { prior?: readonly { id: string; code: string }[]; criteria?: readonly Criterion[] } = {},
-): Promise<VerifyRun> {
-  const round = stage.round;
+export async function verifyE2e(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined, opts: E2eOptions = {}): Promise<VerifyRun> {
+  return e2eTarget(run.config) === 'desktop' ? verifyDesktopE2e(core, run, stage, context, signal, opts) : verifyWebE2e(core, run, stage, context, signal, opts);
+}
+
+/** 웹 앱: 개발 서버 → 첫 화면 DOM → 테스트 작성 → 실행 → 개발 서버 끔 → 판정 */
+async function verifyWebE2e(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined, opts: E2eOptions): Promise<VerifyRun> {
   const wt = core.worktree(run);
   const dev = run.config.devServer as NonNullable<Run['config']['devServer']>;
-  const runRoot = core.paths.run(run.id).root;
-  const e2eDir = core.paths.run(run.id).e2e(round);
+  const e2eDir = core.paths.run(run.id).e2e(stage.round);
   mkdirSync(e2eDir, { recursive: true });
-  let e2eIds = context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
-  const verifier = run.config.roles.verify;
-  let modified = false;
+  let e2eIds = e2eIdsOf(context);
   let server: DevServerHandle | undefined;
-  let write: { data: { tests: { id: string; code: string }[]; review: { id: string; observation: string }[]; notes: string }; sessionId: string | undefined } | undefined;
+  let written: Written | undefined;
   let prior: E2eReport['prior'];
-  let tests: { id: string; code: string }[] = [];
-  let ignored: string[] = [];
   let results: RunnerTestResult[] = [];
   // 같은 주소의 개발 서버를 다른 의뢰(같은 거래처를 함께 진행)가 쓰는 중이면 끝날 때까지 기다린다
   let releasePort: () => void;
@@ -83,8 +93,8 @@ export async function verifyE2e(
     }
     core.emit(run.id, { type: 'devserver', state: 'ready', url: dev.url, detail: `${(server.readyMs / 1000).toFixed(1)}초, HTTP ${server.status}` });
 
+    const perTest = run.config.timeouts.e2eTestSec * 1000;
     if (opts.prior?.length) {
-      const perTest = run.config.timeouts.e2eTestSec * 1000;
       let rerun: RunnerTestResult[];
       try {
         rerun = await core.e2e.run(dev.url, opts.prior, {
@@ -94,24 +104,10 @@ export async function verifyE2e(
           ...(signal ? { signal } : {}),
         });
       } catch (e) {
-        if (isAbort(e)) return { stop: core.interrupted(run, stage) };
-        return { stop: core.stageFailed(run, stage, `앞 단계 E2E 다시 실행: ${errMessage(e)}`) };
+        return failed(core, run, stage, '앞 단계 E2E 다시 실행', e);
       }
-      writeFileSync(path.join(e2eDir, 'prior-results.json'), `${JSON.stringify(rerun, null, 2)}\n`);
-      prior = rerun.map((r) => ({ id: r.id, pass: r.pass, error: r.error, screenshot: r.screenshot ? path.relative(runRoot, r.screenshot).replaceAll('\\', '/') : null }));
-      const failed = rerun.filter((r) => !r.pass);
-      core.log(
-        run.id,
-        failed.length ? 'warn' : 'info',
-        `앞 단계에서 합격한 E2E ${rerun.length}개를 다시 돌렸습니다: ${failed.length ? `${failed.map((r) => r.id).join(', ')} 실패, 이번 검증에서 다시 판정합니다` : '모두 통과'}`,
-      );
-      if (failed.length) {
-        const ids = new Set(failed.map((r) => r.id));
-        const again = (opts.criteria ?? []).filter((c) => ids.has(c.id) && !context.criteria.some((x) => x.id === c.id));
-        context.criteria = [...context.criteria, ...again];
-        context.priorFailures = failed.map((r) => ({ id: r.id, step: stepOf(again.find((c) => c.id === r.id) ?? {}), error: r.error ?? '' }));
-        e2eIds = context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
-      }
+      prior = applyPrior(core, run, context, e2eDir, rerun, opts.criteria);
+      e2eIds = e2eIdsOf(context);
     }
 
     // 쓸 e2e 테스트가 없으면(이번 단계에 e2e 기준이 없고 앞 단계 E2E가 모두 통과) 개발 서버를 끄고 한 번에 판정한다
@@ -120,58 +116,25 @@ export async function verifyE2e(
       try {
         snap = await core.e2e.snapshot(dev.url, { maxChars: DOM_MAX_CHARS, timeoutMs: 120_000, ...(signal ? { signal } : {}) });
       } catch (e) {
-        if (isAbort(e)) return { stop: core.interrupted(run, stage) };
-        return { stop: core.stageFailed(run, stage, `첫 화면 DOM을 뜨지 못했습니다: ${errMessage(e)}`) };
+        return failed(core, run, stage, '첫 화면 DOM을 뜨지 못했습니다', e);
       }
       writeFileSync(path.join(e2eDir, 'dom.html'), snap.html);
-
-      // ① 테스트 작성 (리뷰 메모 포함)
-      const before = new Set(untrackedAndModified(wt));
-      const w = await core.runAgent(
-        run,
-        stage,
-        'verify',
-        verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }),
-        E2eWriteOutputSchema,
-        'read-only',
-        signal,
-        { part: 'write' },
-      );
-      modified = restoreAfterVerify(core, run, round, before) || modified;
-      if (w.kind !== 'ok') return { stop: await core.agentStop(run, stage, w) };
-      write = { data: w.data, sessionId: w.result.sessionId ?? undefined };
-
-      // e2e 기준 ID만, 기준마다 첫 테스트만 실행한다
-      const seen = new Set<string>();
-      for (const t of w.data.tests) {
-        if (!e2eIds.includes(t.id)) ignored.push(t.id);
-        else if (!seen.has(t.id)) {
-          seen.add(t.id);
-          tests.push({ id: t.id, code: t.code });
-        }
-      }
-      ignored = [...new Set(ignored)];
-      writeFileSync(path.join(e2eDir, 'tests.json'), `${JSON.stringify(w.data, null, 2)}
-`);
-      core.emit(run.id, { type: 'artifact.handoff', from: verifier, to: 'checks', artifact: 'e2e_tests', fromRole: 'verify', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
-
-      if (tests.length) {
-        const perTest = run.config.timeouts.e2eTestSec * 1000;
+      const w = await writeTests(core, run, stage, verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }), signal, e2eIds);
+      if ('stop' in w) return w;
+      written = w;
+      if (w.tests.length) {
         try {
-          results = await core.e2e.run(dev.url, tests, {
+          results = await core.e2e.run(dev.url, w.tests, {
             shotsDir: e2eDir,
             testTimeoutMs: perTest,
-            timeoutMs: tests.length * (perTest + 20_000) + 60_000,
+            timeoutMs: w.tests.length * (perTest + 20_000) + 60_000,
             ...(signal ? { signal } : {}),
           });
         } catch (e) {
-          if (isAbort(e)) return { stop: core.interrupted(run, stage) };
-          return { stop: core.stageFailed(run, stage, `E2E 러너: ${errMessage(e)}`) };
+          return failed(core, run, stage, 'E2E 러너', e);
         }
       }
-      for (const r of results) core.emit(run.id, { type: 'e2e.result', id: r.id, pass: r.pass, durationMs: r.durationMs, ...(r.error ? { error: oneLine(r.error, 200) } : {}) });
-      writeFileSync(path.join(e2eDir, 'results.json'), `${JSON.stringify(results, null, 2)}
-`);
+      recordResults(core, run, e2eDir, results);
     }
   } finally {
     try {
@@ -183,24 +146,164 @@ export async function verifyE2e(
       releasePort();
     }
   }
+  return judgeE2e(core, run, stage, context, signal, { written, results, e2eIds, prior, head: { url: dev.url, devServerReadyMs: server?.readyMs ?? 0 } });
+}
 
-  if (!write) {
+/**
+ * 데스크톱 앱: 앱을 띄워 첫 화면 UIA 트리 → 테스트 작성 → 테스트마다 앱을 새로 띄워 실행 → 판정.
+ * 앱은 숨은 데스크톱에서만 띄운다(보이는 화면으로 물러나지 않음). 띄울 때마다 앱 데이터 폴더 환경 변수를 새 빈 폴더로 준다.
+ * 앱이 창을 띄우지 못하는 것(시작하자마자 끝남)은 감정 전 첫 화면 찍기에서 걸러 감정사가 판정한다(stage-verify.ts)
+ */
+async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined, opts: E2eOptions): Promise<VerifyRun> {
+  const wt = core.worktree(run);
+  const command = (run.config.desktopApp as NonNullable<Run['config']['desktopApp']>).command;
+  const e2eDir = core.paths.run(run.id).e2e(stage.round);
+  mkdirSync(e2eDir, { recursive: true });
+  let e2eIds = e2eIdsOf(context);
+  let written: Written | undefined;
+  let prior: E2eReport['prior'];
+  let results: RunnerTestResult[] = [];
+  let wpf = false;
+  const perTest = run.config.timeouts.e2eTestSec * 1000;
+  const appFor = (part: string): DesktopE2eApp => ({
+    command,
+    cwd: wt,
+    env: (label) => freshAppEnv(path.join(e2eDir, `appdata-s${stage.id}`, part, label.replace(/[^\w.-]+/g, '_'))),
+    logDir: path.join(e2eDir, `app-s${stage.id}`, part),
+    windowTimeoutMs: run.config.timeouts.appWindowSec * 1000,
+  });
+  const sig = signal ? { signal } : {};
+
+  if (opts.prior?.length) {
+    let rerun: RunnerTestResult[];
+    try {
+      rerun = await core.desktopE2e.run(appFor('prior'), opts.prior, { shotsDir: path.join(e2eDir, 'prior'), testTimeoutMs: perTest, ...sig });
+    } catch (e) {
+      return failed(core, run, stage, '앞 단계 E2E 다시 실행', e);
+    }
+    prior = applyPrior(core, run, context, e2eDir, rerun, opts.criteria);
+    e2eIds = e2eIdsOf(context);
+  }
+
+  if (e2eIds.length) {
+    let snap;
+    try {
+      snap = await core.desktopE2e.snapshot(appFor('snapshot'), { maxChars: TREE_MAX_CHARS, shotFile: path.join(e2eDir, `ui-s${stage.id}.png`), ...sig });
+    } catch (e) {
+      return failed(core, run, stage, '데스크톱 앱 첫 화면의 UI 트리를 뜨지 못했습니다', e);
+    }
+    writeFileSync(path.join(e2eDir, 'ui-tree.txt'), snap.tree);
+    wpf = snap.wpf;
+    core.log(run.id, 'info', `데스크톱 앱 첫 화면의 UI 트리를 떴습니다: "${snap.title}" ${snap.width}×${snap.height}, ${(snap.readyMs / 1000).toFixed(1)}초${snap.wpf ? ', WPF(숨은 화면이라 그림은 빔)' : ''}`);
+    const w = await writeTests(
+      core,
+      run,
+      stage,
+      verifyDesktopE2eWritePrompt({ ...context, command, tree: snap.tree, treeTruncated: snap.truncated, title: snap.title, screenshot: snap.screenshot, wpf: snap.wpf }),
+      signal,
+      e2eIds,
+    );
+    if ('stop' in w) return w;
+    written = w;
+    if (w.tests.length) {
+      try {
+        results = await core.desktopE2e.run(appFor('test'), w.tests, { shotsDir: e2eDir, testTimeoutMs: perTest, ...sig });
+      } catch (e) {
+        return failed(core, run, stage, '데스크톱 앱 E2E', e);
+      }
+    }
+    recordResults(core, run, e2eDir, results);
+  }
+  return judgeE2e(core, run, stage, context, signal, { written, results, e2eIds, prior, head: { app: command }, desktop: { wpf } });
+}
+
+const e2eIdsOf = (context: VerifyPromptInput) => context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
+
+/** 실행 중 실패: 중단이면 중단, 아니면 인프라 오류로 단계 실패 */
+function failed(core: EngineCore, run: Run, stage: Stage, what: string, e: unknown): Stop {
+  if (isAbort(e)) return { stop: core.interrupted(run, stage) };
+  return { stop: core.stageFailed(run, stage, `${what}: ${errMessage(e)}`) };
+}
+
+/** 앞 단계 E2E를 다시 돌린 결과를 남기고, 실패한 기준을 이번 감정에 더한다 (context를 바꾼다). 감정서의 prior를 돌려준다 */
+function applyPrior(core: EngineCore, run: Run, context: VerifyPromptInput, e2eDir: string, rerun: RunnerTestResult[], criteria: readonly Criterion[] | undefined): E2eReport['prior'] {
+  const runRoot = core.paths.run(run.id).root;
+  writeFileSync(path.join(e2eDir, 'prior-results.json'), `${JSON.stringify(rerun, null, 2)}\n`);
+  const prior = rerun.map((r) => ({ id: r.id, pass: r.pass, error: r.error, screenshot: r.screenshot ? path.relative(runRoot, r.screenshot).replaceAll('\\', '/') : null }));
+  const failedTests = rerun.filter((r) => !r.pass);
+  core.log(
+    run.id,
+    failedTests.length ? 'warn' : 'info',
+    `앞 단계에서 합격한 E2E ${rerun.length}개를 다시 돌렸습니다: ${failedTests.length ? `${failedTests.map((r) => r.id).join(', ')} 실패, 이번 검증에서 다시 판정합니다` : '모두 통과'}`,
+  );
+  if (failedTests.length) {
+    const ids = new Set(failedTests.map((r) => r.id));
+    const again = (criteria ?? []).filter((c) => ids.has(c.id) && !context.criteria.some((x) => x.id === c.id));
+    context.criteria = [...context.criteria, ...again];
+    context.priorFailures = failedTests.map((r) => ({ id: r.id, step: stepOf(again.find((c) => c.id === r.id) ?? {}), error: r.error ?? '' }));
+  }
+  return prior;
+}
+
+/** ① 테스트 작성 (리뷰 메모 포함). e2e 기준 ID만, 기준마다 첫 테스트만 실행한다 */
+async function writeTests(core: EngineCore, run: Run, stage: Stage, prompt: string, signal: AbortSignal | undefined, e2eIds: readonly string[]): Promise<Stop | Written> {
+  const wt = core.worktree(run);
+  const runRoot = core.paths.run(run.id).root;
+  const e2eDir = core.paths.run(run.id).e2e(stage.round);
+  const before = new Set(untrackedAndModified(wt));
+  const w = await core.runAgent(run, stage, 'verify', prompt, E2eWriteOutputSchema, 'read-only', signal, { part: 'write' });
+  const modified = restoreAfterVerify(core, run, stage.round, before);
+  if (w.kind !== 'ok') return { stop: await core.agentStop(run, stage, w) };
+  const tests: Tests = [];
+  const ignored: string[] = [];
+  const seen = new Set<string>();
+  for (const t of w.data.tests) {
+    if (!e2eIds.includes(t.id)) ignored.push(t.id);
+    else if (!seen.has(t.id)) {
+      seen.add(t.id);
+      tests.push({ id: t.id, code: t.code });
+    }
+  }
+  writeFileSync(path.join(e2eDir, 'tests.json'), `${JSON.stringify(w.data, null, 2)}\n`);
+  core.emit(run.id, { type: 'artifact.handoff', from: run.config.roles.verify, to: 'checks', artifact: 'e2e_tests', fromRole: 'verify', ref: path.relative(runRoot, path.join(e2eDir, 'tests.json')).replaceAll('\\', '/') });
+  return { data: w.data, sessionId: w.result.sessionId ?? undefined, tests, ignored: [...new Set(ignored)], modified };
+}
+
+function recordResults(core: EngineCore, run: Run, e2eDir: string, results: RunnerTestResult[]): void {
+  for (const r of results) core.emit(run.id, { type: 'e2e.result', id: r.id, pass: r.pass, durationMs: r.durationMs, ...(r.error ? { error: oneLine(r.error, 200) } : {}) });
+  writeFileSync(path.join(e2eDir, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
+}
+
+/** ② 같은 대화를 이어 판정 (세션 ID가 없으면 맥락을 다시 넣어 새로 묻는다). 쓸 테스트가 없었으면 한 번에 판정한다 */
+async function judgeE2e(
+  core: EngineCore,
+  run: Run,
+  stage: Stage,
+  context: VerifyPromptInput,
+  signal: AbortSignal | undefined,
+  x: { written: Written | undefined; results: RunnerTestResult[]; e2eIds: string[]; prior: E2eReport['prior']; head: Pick<E2eReport, 'url' | 'devServerReadyMs' | 'app'>; desktop?: { wpf: boolean } },
+): Promise<VerifyRun> {
+  const wt = core.worktree(run);
+  const runRoot = core.paths.run(run.id).root;
+  const prior = x.prior ? { prior: x.prior } : {};
+  if (!x.written) {
     const r = await verifyReview(core, run, stage, context, signal);
     if ('stop' in r) return r;
-    return { ...r, criteria: context.criteria, e2e: { url: dev.url, devServerReadyMs: server?.readyMs ?? 0, tests: [], missing: [], ignored: [], notes: '', ...(prior ? { prior } : {}) } };
+    return { ...r, criteria: context.criteria, e2e: { ...x.head, tests: [], missing: [], ignored: [], notes: '', ...prior } };
   }
-  // ② 같은 대화를 이어 판정 (세션 ID가 없으면 맥락을 다시 넣어 새로 묻는다)
-  const missing = e2eIds.filter((id) => !tests.some((t) => t.id === id));
-  core.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: verifier, artifact: 'e2e_tests', toRole: 'verify', ref: path.relative(runRoot, path.join(e2eDir, 'results.json')).replaceAll('\\', '/') });
+  const { tests, ignored } = x.written;
+  const missing = x.e2eIds.filter((id) => !tests.some((t) => t.id === id));
+  core.emit(run.id, { type: 'artifact.handoff', from: 'checks', to: run.config.roles.verify, artifact: 'e2e_tests', toRole: 'verify', ref: path.relative(runRoot, path.join(core.paths.run(run.id).e2e(stage.round), 'results.json')).replaceAll('\\', '/') });
   const before = new Set(untrackedAndModified(wt));
   const judgePrompt = verifyE2eJudgePrompt({
-    results,
+    results: x.results,
     missing,
     ignored,
-    ...(write.sessionId ? {} : { standalone: { context, tests, review: write.data.review } }),
+    ...(x.desktop ? { desktop: x.desktop } : {}),
+    ...(x.written.sessionId ? {} : { standalone: { context, tests, review: x.written.data.review } }),
   });
-  const j = await core.runAgent(run, stage, 'verify', judgePrompt, VerifyOutputSchema, 'read-only', signal, { part: 'judge', ...(write.sessionId ? { resumeSessionId: write.sessionId } : {}) });
-  modified = restoreAfterVerify(core, run, round, before) || modified;
+  const j = await core.runAgent(run, stage, 'verify', judgePrompt, VerifyOutputSchema, 'read-only', signal, { part: 'judge', ...(x.written.sessionId ? { resumeSessionId: x.written.sessionId } : {}) });
+  const modified = restoreAfterVerify(core, run, stage.round, before) || x.written.modified;
   if (j.kind !== 'ok') return { stop: await core.agentStop(run, stage, j) };
   return {
     data: j.data,
@@ -208,9 +311,8 @@ export async function verifyE2e(
     verifierModifiedFiles: modified,
     criteria: context.criteria,
     e2e: {
-      url: dev.url,
-      devServerReadyMs: server?.readyMs ?? 0,
-      tests: results.map((r) => ({
+      ...x.head,
+      tests: x.results.map((r) => ({
         id: r.id,
         pass: r.pass,
         error: r.error,
@@ -231,8 +333,8 @@ export async function verifyE2e(
       })),
       missing,
       ignored,
-      notes: write.data.notes,
-      ...(prior ? { prior } : {}),
+      notes: x.written.data.notes,
+      ...prior,
     },
   };
 }

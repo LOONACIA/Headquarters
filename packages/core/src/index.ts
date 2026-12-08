@@ -27,6 +27,9 @@ export { assertTransition, canTransition, gateOf, isTerminal, STATUS_LABEL } fro
 export { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision, type RouteInput } from './engine/route.js';
 export * from './engine/prompts.js';
 export { ChromeE2e, E2eRunnerError, type E2eCallOptions, type E2eDriver, type RunnerTestResult, type SnapshotOutput } from './e2e/driver.js';
+export { DesktopE2eError, UiaE2e, type DesktopE2eApp, type DesktopE2eCallOptions, type DesktopE2eDriver, type DesktopSnapshotOutput } from './e2e/desktop.js';
+export { uiaHelper, type UiaHelper } from './e2e/uia-helper.js';
+export { jobLauncher, type JobLauncher } from './win-job.js';
 export { AppWindowError, captureAppWindow, hiddenOnlyAppCapture, retryOnVisible, windowsAppCapture, type AppWindowDriver, type AppWindowShot, type CaptureAppWindowOptions } from './e2e/window.js';
 export { acquireDevServerPort, DevServerError, portInUse, startDevServer, type DevServerHandle, type StartDevServerOptions } from './e2e/devserver.js';
 export { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';

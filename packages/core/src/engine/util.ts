@@ -1,11 +1,21 @@
 // 엔진 모듈들이 함께 쓰는 작은 함수와 값 (상태 없음).
 import { showFileAt } from '../git.js';
-import type { Criterion, StepPlan } from '../schemas.js';
+import type { Criterion, ProjectConfig, StepPlan } from '../schemas.js';
 import type { Run } from '../store.js';
 import type { ApprovedSpec } from './types.js';
 
 /** 설계 복귀 최대 횟수 (설계 3.1절) */
 export const MAX_DESIGN_RETURNS = 1;
+
+/**
+ * e2e 기준을 무엇으로 확인하는지 (설계 7.2절): 개발 서버가 있으면 브라우저(web), 없고 데스크톱 앱이 있으면 UI Automation(desktop, Windows만).
+ * 둘 다 있으면 개발 서버를 쓴다(전처럼). 없으면 e2e 기준을 쓸 수 없다
+ */
+export function e2eTarget(config: Pick<ProjectConfig, 'devServer' | 'desktopApp'>, platform: NodeJS.Platform = process.platform): 'web' | 'desktop' | null {
+  if (config.devServer) return 'web';
+  if (config.desktopApp && platform === 'win32') return 'desktop';
+  return null;
+}
 
 export const isAbort = (e: unknown) => (e as { name?: string })?.name === 'AbortError';
 export const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

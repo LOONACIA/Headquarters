@@ -10,7 +10,7 @@ import type { Run, StageInput, StepProgress } from '../store.js';
 import { firstChangedStep, stepCountOf, stepProblem } from '../steps.js';
 import { designPrompt } from './prompts.js';
 import type { AdvanceResult, ApprovedSpec, DesignDecision, DesignGateBranch, DesignGateLock, GateDecision } from './types.js';
-import { errMessage, localDate, oneLine } from './util.js';
+import { e2eTarget, errMessage, localDate, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
 
 /**
@@ -55,7 +55,7 @@ export async function designStage(core: EngineCore, run: Run, signal: AbortSigna
     goal: run.goal,
     guidelines: core.guidelines(run),
     checks: run.config.checks,
-    e2eAvailable: run.config.devServer !== null,
+    e2e: e2eTarget(run.config),
     e2eTestSec: run.config.timeouts.e2eTestSec,
     appWindow: run.config.desktopApp != null,
     ...(previous ? { previous } : {}),
@@ -87,7 +87,7 @@ export async function designStage(core: EngineCore, run: Run, signal: AbortSigna
   return undefined;
 }
 
-/** 앱이 보증해야 하는 규칙: e2e는 개발 서버가 있을 때만, ID 중복 없음, 나눴으면 단계마다 기준이 있음 */
+/** 앱이 보증해야 하는 규칙: e2e는 확인할 곳(개발 서버나 데스크톱 앱)이 있을 때만, ID 중복 없음, 나눴으면 단계마다 기준이 있음 */
 function checkDesign(core: EngineCore, run: Run, design: DesignOutput): DesignOutput | string {
   const ids = design.criteria.map((c) => c.id);
   if (new Set(ids).size !== ids.length) return `완료 기준 ID가 중복됩니다: ${ids.join(', ')}`;
@@ -95,9 +95,9 @@ function checkDesign(core: EngineCore, run: Run, design: DesignOutput): DesignOu
   const d = design.steps.length <= 1 ? { ...design, criteria: design.criteria.map((c) => ({ ...c, step: 1 })) } : design;
   const problem = stepProblem(d);
   if (problem) return problem;
-  if (run.config.devServer === null && d.criteria.some((c) => c.verify === 'e2e')) {
-    // 개발 서버가 없으면 e2e를 review로 바꿔 진행한다 (설계자가 규칙을 어긴 경우)
-    core.log(run.id, 'warn', '개발 서버가 없는데 e2e 기준이 있어 review로 바꿨습니다');
+  if (e2eTarget(run.config) === null && d.criteria.some((c) => c.verify === 'e2e')) {
+    // 확인할 곳이 없으면 e2e를 review로 바꿔 진행한다 (설계자가 규칙을 어긴 경우)
+    core.log(run.id, 'warn', '개발 서버나 데스크톱 앱 설정이 없는데 e2e 기준이 있어 review로 바꿨습니다');
     return { ...d, criteria: d.criteria.map((c) => (c.verify === 'e2e' ? { ...c, verify: 'review' as const } : c)) };
   }
   return d;

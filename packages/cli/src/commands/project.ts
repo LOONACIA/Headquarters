@@ -62,7 +62,8 @@ add 옵션:
   --check <이름>=<명령>     정해진 검사 (여러 번 쓸 수 있음, 예: --check test="npm test")
   --dev-server <명령>       E2E용 개발 서버 명령 (예: "npm run dev -- --port 5199 --strictPort")
   --dev-url <주소>          개발 서버 주소 (예: http://localhost:5199/). --dev-server와 함께
-  --desktop-app <명령>      데스크톱 앱을 띄우는 명령. 감정할 때마다 첫 창을 찍어 감정사에게 보여 줌
+  --desktop-app <명령>      데스크톱 앱을 띄우는 명령. 감정할 때마다 첫 창을 찍어 감정사에게 보여 주고,
+                           --dev-server가 없으면 e2e 기준도 이 앱을 조작해 확인함 (Windows)
                             (예: "dotnet run --project src/App --no-build", Windows 전용)
   --completion <값>         merge | pr (기본: merge)
   --default-branch <이름>   기본 브랜치 (기본: 자동 감지)`;
@@ -292,8 +293,8 @@ async function showSuggestion(s: ProjectSuggestionResult): Promise<void> {
   if (s.devServer) {
     console.log(`  개발 서버: ${s.devServer.command}\n      주소 ${s.devServer.url}`);
     if (await portInUse(s.devServer.url)) console.log('      ! 지금 그 포트를 다른 프로그램이 쓰고 있습니다. 검증할 때 이 포트가 비어 있어야 합니다');
-  } else console.log('  개발 서버: (없음, E2E 검증을 하지 않음)');
-  if (s.desktopApp) console.log(`  데스크톱 앱: ${s.desktopApp.command}\n      감정할 때마다 첫 창을 찍어 감정사에게 보여 줍니다`);
+  } else console.log(`  개발 서버: (없음${s.desktopApp ? '' : ', E2E 검증을 하지 않음'})`);
+  if (s.desktopApp) console.log(`  데스크톱 앱: ${s.desktopApp.command}\n      감정할 때마다 첫 창을 찍어 감정사에게 보여 줍니다${s.devServer ? '' : '. e2e 기준은 이 앱을 띄워 조작해 확인합니다'}`);
   if (s.notes) console.log(`  메모: ${s.notes}`);
   for (const d of s.dropped) console.log(`  ! 뺀 항목 — ${d}`);
 }

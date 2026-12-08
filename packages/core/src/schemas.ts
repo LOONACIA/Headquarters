@@ -162,7 +162,10 @@ export const ProjectConfigSchema = z.object({
   checks: z.array(CheckSchema).default([]),
   /** E2E용 개발 서버. 검증 회차마다 worktree에서 띄우고, url이 응답하면 테스트를 돌린 뒤 끈다 (설계 7.2절) */
   devServer: DevServerSchema.nullable().default(null),
-  /** 데스크톱 앱: 감정 회차마다 worktree에서 띄워 첫 창을 찍고 끈다. 감정사와 길드장이 화면을 본다 */
+  /**
+   * 데스크톱 앱: 감정 회차마다 worktree에서 띄워 첫 창을 찍고 끈다. 감정사와 길드장이 화면을 본다.
+   * 개발 서버가 없으면 e2e 기준도 이 앱으로 확인한다: 테스트마다 숨은 데스크톱에 띄워 UI Automation으로 조작한다 (Windows만, 설계 7.2절)
+   */
   desktopApp: DesktopAppSchema.nullable().default(null),
   roles: z
     .object({ design: AgentIdSchema, implement: AgentIdSchema, verify: AgentIdSchema })

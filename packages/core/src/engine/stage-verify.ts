@@ -1,9 +1,9 @@
 // 감정 단계 (설계 7.2절): 감정에 넘길 맥락을 모으고, 판정을 감정서로 남기고(앱 데이터), 라우팅한다. 판정 받기는 verify-agent.ts.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AppWindowError } from '../e2e/window.js';
 import { diffForReview } from '../git.js';
-import { appEnv } from '../proc.js';
+import { freshAppEnv } from '../proc.js';
 import type { Criterion } from '../schemas.js';
 import { collectArtifacts } from './artifacts.js';
 import type { Run, Stage } from '../store.js';
@@ -12,7 +12,7 @@ import { stepCountOf, stepOf } from '../steps.js';
 import type { AppWindowContext, VerifyPromptInput } from './prompts.js';
 import { countVerdicts, normalizeResults, route, type RouteDecision } from './route.js';
 import type { AdvanceResult, AppWindowReport, FinalDecision } from './types.js';
-import { errMessage, isAbort, MAX_DESIGN_RETURNS, oneLine } from './util.js';
+import { e2eTarget, errMessage, isAbort, MAX_DESIGN_RETURNS, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
 import { applyRoute } from './apply-route.js';
 import { verifyE2e, verifyReview } from './verify-agent.js';
@@ -52,10 +52,16 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
   const shot = await captureWindow(core, run, stage, signal);
   if (shot === 'aborted') return core.interrupted(run, stage);
   if (shot) context.appWindow = shot.context;
-  // 앞 단계에서 합격한 E2E 테스트: 앱이 다시 돌려 깨지지 않았는지 본다. 이번 단계에 e2e 기준이 없어도 개발 서버를 띄운다
-  const prior = stepped && run.config.devServer !== null ? priorE2eTests(core, run, spec.criteria) : [];
-  // e2e 기준(또는 다시 돌릴 앞 단계 E2E)이 있고 개발 서버가 설정되어 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
-  const useE2e = run.config.devServer !== null && (current.some((c) => c.verify === 'e2e') || prior.length > 0);
+  // e2e를 확인할 곳: 개발 서버(web) 또는 데스크톱 앱(desktop, 설계 7.2절)
+  const target = e2eTarget(run.config);
+  // 데스크톱 앱이 첫 창도 띄우지 못했으면 테스트를 돌릴 수 없다. 감정사가 첫 화면 절의 오류로 판정한다
+  const appDown = target === 'desktop' && shot !== undefined && 'error' in shot.context;
+  // 앞 단계에서 합격한 E2E 테스트: 앱이 다시 돌려 깨지지 않았는지 본다. 이번 단계에 e2e 기준이 없어도 개발 서버(데스크톱 앱)를 띄운다
+  const prior = stepped && target !== null && !appDown ? priorE2eTests(core, run, spec.criteria) : [];
+  // e2e 기준(또는 다시 돌릴 앞 단계 E2E)이 있고 확인할 곳이 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
+  const wantsE2e = current.some((c) => c.verify === 'e2e') || prior.length > 0;
+  const useE2e = target !== null && !appDown && wantsE2e;
+  if (appDown && wantsE2e && shot && 'error' in shot.context) context.appWindow = { ...shot.context, e2eSkipped: true };
   const v = useE2e ? await verifyE2e(core, run, stage, context, signal, { prior, criteria: spec.criteria }) : await verifyReview(core, run, stage, context, signal);
   if ('stop' in v) return v.stop;
 
@@ -121,12 +127,7 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
   // 앱 데이터 폴더 환경 변수는 띄울 때마다 빈 폴더로 (WPF를 보이는 화면에서 다시 띄우면 첫 실행이 남긴 것을 보지 않게 새 폴더).
   // 이 환경 변수를 직접 읽는 앱(Node·Python 스크립트 등)만 따른다.
   // .NET(GetFolderPath)·Electron(app.getPath)·Win32(SHGetKnownFolderPath)는 실제 폴더를 쓴다 (2026-12-06 확인, 프롬프트와 설정 안내에 적음)
-  const envIn = (name: string) => {
-    const appData = path.join(dir, name);
-    mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
-    mkdirSync(path.join(appData, 'Local'), { recursive: true });
-    return appEnv(appData);
-  };
+  const envIn = (name: string) => freshAppEnv(path.join(dir, name));
   core.emit(run.id, { type: 'app.window', state: 'starting', command: app.command });
   try {
     const s = await core.appWindow.capture({

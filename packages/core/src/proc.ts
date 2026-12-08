@@ -43,6 +43,13 @@ export function appEnv(appData: string, base: NodeJS.ProcessEnv = process.env): 
   return env;
 }
 
+/** appEnv와 같고, 가리키는 앱 데이터 폴더(Roaming, Local)를 빈 폴더로 만들어 둔다 */
+export function freshAppEnv(appData: string, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  mkdirSync(path.join(appData, 'Roaming'), { recursive: true });
+  mkdirSync(path.join(appData, 'Local'), { recursive: true });
+  return appEnv(appData, base);
+}
+
 /** 실행 파일과 앞에 붙는 인자. 예: Codex는 `{ command: node, args: [codex.js] }`. */
 export interface Launch {
   command: string;

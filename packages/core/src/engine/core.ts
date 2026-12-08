@@ -9,6 +9,7 @@ import type { z } from 'zod';
 import { type AgentAccess, type AgentActivity, type AgentAdapter, type AgentEvent, type AgentRole, DEFAULT_AGENT_MODELS, FULL_ISOLATION } from '../agent.js';
 import { type GateKind, type HqEvent, type RunStatus, STAGE_LABEL, type StageKind, type StoredEvent } from '../events.js';
 import { gitRaw, removeWorktree, showFileAt, syncedBase } from '../git.js';
+import { type DesktopE2eDriver, UiaE2e } from '../e2e/desktop.js';
 import { ChromeE2e, type E2eDriver } from '../e2e/driver.js';
 import { type AppWindowDriver, windowsAppCapture } from '../e2e/window.js';
 import type { AppPaths } from '../paths.js';
@@ -41,6 +42,7 @@ export class EngineCore {
   readonly adapters: Readonly<Record<string, AgentAdapter>>;
   readonly now: () => number;
   readonly e2e: E2eDriver;
+  readonly desktopE2e: DesktopE2eDriver;
   readonly appWindow: AppWindowDriver;
   readonly pr: PrDriver;
   readonly #listeners = new Set<(e: StoredEvent) => void>();
@@ -53,6 +55,7 @@ export class EngineCore {
     this.adapters = deps.adapters;
     this.now = deps.now ?? Date.now;
     this.e2e = deps.e2e ?? new ChromeE2e();
+    this.desktopE2e = deps.desktopE2e ?? new UiaE2e();
     this.appWindow = deps.appWindow ?? windowsAppCapture;
     this.pr = deps.pr ?? new GhCli();
   }

@@ -525,6 +525,17 @@ agy 브라우저를 다시 볼 때 알 것 (S4, agy 1.5.25): 무인 실행에서
 - **리뷰 기준**: 작성 단계에서 e2e가 아닌 기준도 검토 메모(`review`)로 남기고, 판정 단계에서 모든 기준을 함께 판정한다.
 - **파일 위치**: `runs/<run-id>/e2e/round-N/`에 `dom.html`, `tests.json`, `results.json`, `<기준 ID>.png`, 개발 서버 로그.
 
+**데스크톱 앱** (결정 54): 개발 서버가 없고 `desktopApp`이 있는 거래처는 e2e 기준을 Windows UI Automation(UIA)으로 확인한다(Windows만). 첫 화면 → 테스트 작성 → 실행 → 같은 대화에서 판정, 테스트 고르기, 판정 대화, 인프라 오류, 앞 단계 E2E 다시 돌리기는 웹과 같다. 둘 다 있으면 개발 서버를 쓴다(`e2eTarget`).
+- **띄우기**: 첫 화면과 테스트마다 앱을 새로 띄운다. 작업 개체 도우미(결정 44)로 숨은 데스크톱에서만 띄우고 보이는 화면으로 물러나지 않는다(조작이 창 메시지와 UIA 패턴이라 숨은 데스크톱에서도 된다). 앱 데이터 폴더 환경 변수는 띄울 때마다 새 빈 폴더다. 창을 기다리는 시간은 `timeouts.appWindowSec`, 테스트 하나는 `timeouts.e2eTestSec`.
+- **UIA 도우미**: C# 도우미(`hq-uia`, `core/src/e2e/uia-helper.ts`)를 작업 개체 도우미처럼 `csc.exe`로 한 번 컴파일해 `%TEMP%\hq-uia`에 둔다. COM UIA3(`CUIAutomation8`)를 쓰고, COM 형식은 Windows의 `UIAutomationCore.dll` 형식 라이브러리에서 `TypeLibConverter`로 만들어 실행 파일에 넣는다(SDK·NuGet 없음). 관리형 `System.Windows.Automation`(UIA2)은 WinForms 컨트롤을 패턴 없는 Pane으로만 보여 쓰지 않는다. 도우미는 기본 데스크톱에서 돌며 창 핸들로 숨은 데스크톱의 앱을 잡는다(같은 숨은 데스크톱 안에서 돌면 조작마다 약 2초, 밖에서는 수십 ms). 작업 개체 도우미 프로세스가 끝나면 앱이 창 없이 끝난 것으로 바로 안다.
+- **조작**: UIA 패턴(Invoke, Value, Toggle, SelectionItem, ExpandCollapse)과 창 메시지(`PostMessage`)만 쓴다. 실제 입력(`SendInput`)은 사람이 보는 화면으로 가므로 쓰지 않는다. Win32·WinForms 단추는 UIA Invoke가 모달 대화 상자가 닫힐 때까지 막혀 `BM_CLICK`을 보낸다. Win32 드롭다운은 고른 뒤 Enter로 닫아야 확정되고, 열린 채 두면 그 앱의 UIA 호출이 조작마다 약 1초 느려진다. 키는 `WM_KEYDOWN`·`WM_KEYUP` 하나씩이고 조합키는 안 된다(키보드 상태가 따라가지 않음). Chromium(Electron)은 첫 UIA 질의 뒤에 웹 내용의 트리를 만들어, 붙을 때 문서 요소가 생길 때까지 기다린다.
+- **첫 화면**: 검증자에게 DOM 대신 UIA 트리 글(창마다, 한 줄에 `종류 "이름" #AutomationId value="값" (상태)`, 이름 없는 틀은 줄 없이, 최대 30,000자)과 첫 창 그림을 준다.
+- **테스트**: 본문은 `async function (app, assert)`. `app`은 선택자(AutomationId 문자열이나 `{id, name, nameContains, type, window, index}`)로 `click`, `fill`, `select`, `check`, `press`, `text`, `find`, `waitFor`, `waitGone`, `exists`, `count`, `dialog`, `windows`, `close`, `screenshot`을 한다. 러너(`uia-runner.ts`)는 웹과 같이 엔진 밖 Node 자식 프로세스이고 `vm`에 `app`, `assert`, 타이머, `console`만 둔다. 앱 하나에 러너 하나.
+- **결과**: 테스트가 끝난 직후의 주 창 그림. 하드웨어로 그리는 WPF는 숨은 데스크톱에서 그림이 비므로(트리와 조작은 됨) 테스트 뒤의 UIA 트리 글을 판정에 대신 준다. 앱이 창을 띄우지 못하거나 테스트 중에 끝나면 종료 코드와 앱 출력 끝부분을 오류에 붙인다. 감정 전 첫 화면 찍기에서 앱이 창을 띄우지 못하면 e2e를 돌리지 않고, 감정사가 그 오류로 판정한다.
+- **설계·구현 안내**: 설계 담당에게는 UIA로 할 수 없는 것(직접 그린 화면의 내용, 색·위치·크기, 끌기, 조합키, 파일 대화 상자, 앱 밖)을 e2e로 쓰지 말고, e2e 기준의 컨트롤에 AutomationId를 붙이게 명세하라고 한다. 구현 담당에게는 그 컨트롤에 AutomationId를 붙이라고 한다(WinForms `Name`, WPF `x:Name`, HTML `id`).
+- **실제 데이터**: 앱 데이터 폴더 환경 변수를 따르지 않고 Windows 폴더 API로 데이터 위치를 찾는 앱(.NET `GetFolderPath`, Electron `app.getPath`)은 테스트의 저장·삭제가 길드장의 실제 데이터를 바꾼다. 앱 밖에서 막을 방법이 없어 설계 담당과 감정사에게 그런 앱의 저장·삭제를 e2e로 쓰지 말라고 한다.
+- **파일 위치**: `runs/<run-id>/e2e/round-N/`에 `ui-tree.txt`, `ui-s<단계 ID>.png`, `tests.json`, `results.json`, `<기준 ID>.png`, `app-s<단계 ID>/`(띄울 때마다 앱 출력 로그), `appdata-s<단계 ID>/`.
+
 **읽기 전용**은 두 겹으로 강제한다.
 - agy `--settings`의 deny 규칙: `write_file(*)`, `command(*)`
 - 검증이 끝나면 앱이 `git status`로 확인한다. 추적 파일이 바뀌었으면 되돌리고 `verifierModifiedFiles`를 기록한다. 추적되지 않는 새 파일은 증거 폴더로 옮긴다.
@@ -764,6 +775,7 @@ packages/
 | 51 | 사용 한도 넘기기 (2026-12-07) | 길드장 제안. 담당이 한도에 걸리면 쉬지 않고 다른 에이전트가 같은 단계를 새 세션으로 이어받는다. 기본 켬, 길드 설정에서 끔. 구현한 에이전트는 감정을 받지 않고 감정사는 구현을 받지 않는다(가설 유지, 받을 에이전트가 없으면 쉼). 길드장이 직접 쓰는 에이전트(기본 Claude Code)는 사용률 80% 아래일 때만 받는다. 넘긴 역할은 의뢰 끝까지 유지. 자세한 것은 11절 |
 | 52 | 의뢰 기록은 앱 데이터에 (2026-12-08) | 길드장 결정. 대상 저장소에는 코드 커밋만 남긴다. 승인한 의뢰서는 `runs.approved_spec_json`, 감정서는 verify 단계 출력(DB). 머지 본문에 완료 기준, PR 본문에 판정 표와 접어 넣은 의뢰서를 적는다. 그래서 기록 폴더 보호 검사, Codex·agy의 기록 폴더 권한 규칙, 기록 커밋을 걷어 냈다. 저장소에 두는 안(공유·감사에 유리)은 `.gitignore`와 충돌하고 보호 장치가 셋 필요해서 버렸다. 예전 의뢰는 처음 읽을 때 기록 폴더 커밋에서 옮긴다. 자세한 것은 5.1절 |
 | 53 | hq 스킬을 Codex·Antigravity에도 (2026-12-08) | 길드장 요청. 두 CLI가 함께 읽는 `~/.agents/skills`에 Claude Code와 같은 스킬 글을 설치한다(길드 설정·`hq skill install`, 곳은 Claude Code와 Codex·Antigravity 둘). hq는 읽기 명령도 앱 데이터에 써서 에이전트 샌드박스 안에서는 실패하므로, 스킬 글이 처음부터 샌드박스 밖 실행을 요청하게 한다. `hq app`은 두 CLI가 명령에 붙이는 세션 표시를 앱에 넘기지 않는다. 같은 날 설계 역할도 Codex·Antigravity로 실제 머지까지 확인했다(4.2절). 자세한 것은 [hq-skill.md](hq-skill.md) |
+| 54 | 데스크톱 앱 e2e는 UI Automation (2026-12-08) | 길드장 결정. 개발 서버가 없는 데스크톱 앱 거래처도 `e2e` 기준을 쓴다(종류를 늘리지 않음). 테스트마다 앱을 숨은 데스크톱에 띄우고, 기본 데스크톱의 C# 도우미가 COM UIA3와 창 메시지로 조작한다. 검증자는 DOM 대신 UIA 트리를 받고 `async function (app, assert)`를 쓴다. WinForms·WPF·Electron 시험 앱으로 입력·고르기·체크·키·모달 대화 상자까지 포커스를 가져가지 않고 됨을 확인했다. WPF는 그림이 비어 테스트 뒤 트리 글을 준다. 버린 것: 관리형 UIA2(WinForms를 읽지 못함), 같은 숨은 데스크톱 안의 도우미(조작마다 약 2초), 보이는 화면으로 물러나기(포커스를 가져감), `SendInput`. 자세한 것은 7.2절 |
 
 문서를 쓰면서 추가로 정한 기본값:
 - 정해진 검사가 실패하면 검증 에이전트 없이 바로 구현 재시도
@@ -797,8 +809,8 @@ packages/
 | 설치 파일 (Node를 함께 담을지, 코드 서명). 엔진이 시스템 Node에서 도는 것은 better-sqlite3를 Electron ABI로 다시 빌드하지 않으려고다. Node를 함께 담거나 `@electron/rebuild`로 주 프로세스에서 돌린다. 배포 전에 시험하지 못한 환경: MXC가 안 되는 Windows, elevated를 설치하지 않은 컴퓨터, `requirements.toml` 회사 정책, macOS·Linux | 배포를 정할 때 | 결정 45, 12절 |
 | 사설 npm 저장소: 샌드박스가 `~/.npmrc`를 막아 안에서는 인증이 안 된다. 앱의 설치 명령은 샌드박스 밖이라 된다 | 필요해지면 | 4.2절 |
 | 무인 목표 완수(자동 승인): 지금은 개발용 CLI의 `--auto-approve-design`·`--auto-final`뿐이다. 관찰한 자동 승인 후보는 설계는 제안안이 기획서 원칙과 맞을 때(질문이 의뢰 자체의 모순을 짚었거나 설계 담당이 적은 단점이 사용자 눈에 띌 일이면 사람에게), 최종은 모든 기준 합격·조심할 파일 없음·기본 브랜치 변화 없음일 때다. 필요한 것: 판단 기준 문서(기획서와 점검표), 승인 근거 기록(`decisions`에는 고른 것만 남음), 멈춤 조건(비용·연속 실패·조심할 파일), 서로 기대는 의뢰의 순서 | 미룸 | 2절 |
-| 데스크톱 앱 감정의 조작: 지금은 첫 화면만 찍는다(UI Automation 없음) | 미룸 | 결정 44 |
-| 작업 개체 도우미 exe: 망가진 채 남으면 백엔드를 다시 켤 때까지 `spawn UNKNOWN`(지금은 파일이 있는지만 봄). 옛 도우미가 `%TEMP%\hq-job`에 소스 해시마다 쌓인다 | 필요해지면 | 결정 44, `core/src/win-job.ts` |
+| 데스크톱 앱 e2e의 미확인 범위: 진짜 에이전트가 쓴 UIA 테스트(가짜 감정사로만 확인), WinUI·Avalonia·Qt·Java 같은 다른 UI 틀, 화면 배율이 100%가 아닐 때, 한 번에 하나만 뜨는 앱(같은 앱을 두 의뢰가 함께 감정하거나 길드장이 켜 둔 앱이 있으면 둘째가 바로 끝남, 잠금 없음), 실제 데이터 폴더를 쓰는 앱의 저장·삭제(프롬프트로만 막음) | 실제 거래처가 생기면 | 결정 54, 7.2절 |
+| 작업 개체 도우미 exe: 망가진 채 남으면 백엔드를 다시 켤 때까지 `spawn UNKNOWN`(지금은 파일이 있는지만 봄). 옛 도우미가 `%TEMP%\hq-job`에 소스 해시마다 쌓인다. UI Automation 도우미(`%TEMP%\hq-uia`)도 같다(이쪽은 시험 요청에 답하는지까지 봄) | 필요해지면 | 결정 44·54, `core/src/win-job.ts`, `core/src/e2e/uia-helper.ts` |
 | 숨은 데스크톱 창 찍기의 미확인 범위: Qt Quick·Flutter·Avalonia·Java, 화면 배율이 100%가 아닐 때의 좌표, 진짜 Squirrel·Electron 실행기형 앱, WPF를 보이는 화면에서 다시 찍는 길(`HQ_SLOW_VISIBLE`, 창을 띄우므로 사용자 허락 필요). 창을 띄우기 전에 작업 개체를 빠져나간 프로세스는 끄지 못한다 | 실제 거래처에서 만나면 | 결정 44 |
 | 진짜 GitHub PR로 PR 따라가기 확인 | PR로 끝내는 의뢰가 생기면 | 9절 |
 | `renderer/main.ts` 나누기(약 1,200줄): state와 이벤트가 얽혀 줄 범위로 옮기기만으로는 안 되고, 취향이 섞인 큰 변경이라 별도 브랜치로 | 미룸 | 12절 |

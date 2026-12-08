@@ -9,7 +9,7 @@ import { stepCountOf } from '../steps.js';
 import { implementPrompt, type RetryInput } from './prompts.js';
 import { commitBody, commitTitle } from '../commit-message.js';
 import type { AdvanceResult, CommitHookFailure } from './types.js';
-import { oneLine, RETRY_TAIL_CHARS, trimTail } from './util.js';
+import { e2eTarget, oneLine, RETRY_TAIL_CHARS, trimTail } from './util.js';
 import type { EngineCore } from './core.js';
 import { baselineFailures, baselineStage } from './stage-checks.js';
 import { stepHasMerge } from './step-commits.js';
@@ -67,7 +67,7 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
     mode,
     ...(retry ? { retry } : {}),
     baselineFailures: baselineFailures(core, run),
-    ...(run.config.devServer && core.stepCriteria(run, spec).some((c) => c.verify === 'e2e') ? { devServer: run.config.devServer } : {}),
+    ...e2eTargetInput(run, core.stepCriteria(run, spec).some((c) => c.verify === 'e2e')),
     commitGuide: core.commitStyle(run).guide,
     commitHooks: commitHooks(core.worktree(run)),
     // 기본 브랜치를 합쳤으면 단계를 마칠 때 커밋을 정리하지 않는다 (squashStep). 받은 제목이 그대로 남으니 이번 것만 쓰게
@@ -194,4 +194,13 @@ function undoAgentCommit(core: EngineCore, run: Run): { agentCommitted: boolean 
     git(wt, 'switch', '-q', run.branch);
   }
   return { agentCommitted };
+}
+
+/** e2e 기준이 있을 때 구현 담당에게 알릴 확인 방법: 검증 담당이 띄울 개발 서버, 없으면 데스크톱 앱 (설계 7.2절) */
+function e2eTargetInput(run: Run, hasE2e: boolean): { devServer?: { command: string; url: string }; desktopApp?: { command: string } } {
+  if (!hasE2e) return {};
+  const target = e2eTarget(run.config);
+  if (target === 'web' && run.config.devServer) return { devServer: run.config.devServer };
+  if (target === 'desktop' && run.config.desktopApp) return { desktopApp: { command: run.config.desktopApp.command } };
+  return {};
 }

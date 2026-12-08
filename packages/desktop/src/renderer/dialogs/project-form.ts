@@ -119,8 +119,8 @@ export function projectForm(o: { mode: 'add' | 'edit'; branch?: ProjectConfig['b
     field(
       '데스크톱 앱: 실행 명령',
       appCmd,
-      '감정할 때마다 작업 사본에서 앱을 띄워 첫 창을 찍고 끕니다 (Windows). 데스크톱 앱이 아니면 비웁니다.',
-      { title: '감정사와 최종 결재에서 그 화면을 봅니다. APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄웁니다 (찍은 화면은 감정사에게도 보입니다)' },
+      '감정할 때마다 작업 사본에서 앱을 띄워 첫 창을 찍고 끕니다 (Windows). 웹 화면이 없으면 e2e 기준도 이 앱을 띄워 조작해 확인합니다. 데스크톱 앱이 아니면 비웁니다.',
+      { title: '감정사와 최종 결재에서 그 화면을 봅니다. e2e 기준은 테스트마다 화면에 보이지 않는 곳에 띄워 UI Automation으로 조작합니다. APPDATA·LOCALAPPDATA 환경 변수는 빈 폴더로 바꿔 띄웁니다 (찍은 화면은 감정사에게도 보입니다)' },
       h('small', { class: 'hint', dataset: { appDataWarning: '' } }, APP_DATA_WARNING),
     ),
   ];

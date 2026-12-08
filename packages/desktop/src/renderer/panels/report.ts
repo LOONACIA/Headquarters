@@ -115,7 +115,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       ? h(
           'details',
           { class: 'e2e', open: !o.compact },
-          h('summary', null, `E2E 시험 ${r.e2e.tests.length}개`),
+          h('summary', r.e2e.app ? { title: `테스트마다 화면에 보이지 않는 곳에 띄워 조작: ${r.e2e.app}` } : null, `E2E 시험 ${r.e2e.tests.length}개${r.e2e.app ? ' · 앱을 띄워 조작' : ''}`),
           r.e2e.tests.map((t) =>
             h(
               'div',

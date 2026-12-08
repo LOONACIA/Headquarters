@@ -2,6 +2,7 @@
 import type { AgentAdapter, AgentRunResult } from '../agent.js';
 import type { GateKind, RunStatus } from '../events.js';
 import type { BranchNaming } from '../branch-name.js';
+import type { DesktopE2eDriver } from '../e2e/desktop.js';
 import type { E2eDriver } from '../e2e/driver.js';
 import type { AppWindowDriver } from '../e2e/window.js';
 import type { AppPaths } from '../paths.js';
@@ -148,6 +149,8 @@ export interface EngineDeps {
   processImage?: (pid: number) => string | undefined;
   /** E2E 러너 (기본: 자식 프로세스 + 설치된 Chrome) */
   e2e?: E2eDriver;
+  /** 데스크톱 앱 E2E (기본: 숨은 데스크톱 + UI Automation) */
+  desktopE2e?: DesktopE2eDriver;
   /** PR 만들기 (기본: 설치된 gh) */
   pr?: PrDriver;
   /** 데스크톱 앱 첫 화면 찍기 (기본: Windows PrintWindow) */
@@ -156,10 +159,12 @@ export interface EngineDeps {
   tryOut?: { maxMs?: number; pollMs?: number; watchMs?: number; hidden?: boolean };
 }
 
-/** 감정서의 e2e 절 */
+/** 감정서의 e2e 절. 웹 앱은 url·devServerReadyMs, 데스크톱 앱은 app (설계 7.2절) */
 export interface E2eReport {
-  url: string;
-  devServerReadyMs: number;
+  url?: string;
+  devServerReadyMs?: number;
+  /** 데스크톱 앱: 테스트마다 숨은 데스크톱에 띄운 명령 */
+  app?: string;
   /** consoleErrors는 개수, consoleErrorTexts는 앞의 3개 글 (예전 감정서에는 없음) */
   tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number; consoleErrorTexts?: string[] }[];
   missing: string[];

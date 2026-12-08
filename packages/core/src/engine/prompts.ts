@@ -83,8 +83,8 @@ export interface DesignPromptInput {
   recentCommits?: { branch: string; subjects: readonly string[] };
   guidelines: readonly Guideline[];
   checks: readonly CheckConfig[];
-  /** 개발 서버가 설정된 프로젝트만 e2e 기준을 쓸 수 있다 */
-  e2eAvailable: boolean;
+  /** e2e 기준을 확인하는 방법: 개발 서버(web) 또는 데스크톱 앱 UI Automation(desktop). null이면 e2e를 쓸 수 없다 */
+  e2e: 'web' | 'desktop' | null;
   /** E2E 테스트 하나의 시간 제한(초). 설계자가 기다려야 하는 시나리오를 e2e로 쓰지 않게 알려 준다 */
   e2eTestSec?: number;
   /** 데스크톱 앱 첫 화면을 찍어 검증에 쓰는 프로젝트 */
@@ -113,9 +113,12 @@ function branchPrefixRule(prefixes: DesignPromptInput['branchPrefixes']): string
 }
 
 export function designPrompt(i: DesignPromptInput): string {
-  const verifyKinds = i.e2eAvailable
-    ? 'test(자동 테스트로 확인), e2e(실행 중인 앱을 브라우저로 확인), review(코드를 읽어 확인)'
-    : 'test(자동 테스트로 확인), review(코드를 읽어 확인). 이 프로젝트는 개발 서버가 없어 e2e는 쓸 수 없습니다';
+  const verifyKinds =
+    i.e2e === 'web'
+      ? 'test(자동 테스트로 확인), e2e(실행 중인 앱을 브라우저로 확인), review(코드를 읽어 확인)'
+      : i.e2e === 'desktop'
+        ? 'test(자동 테스트로 확인), e2e(앱을 띄워 창의 컨트롤을 조작하고 읽어 확인), review(코드를 읽어 확인)'
+        : 'test(자동 테스트로 확인), review(코드를 읽어 확인). 이 프로젝트는 개발 서버나 데스크톱 앱 설정이 없어 e2e는 쓸 수 없습니다';
   let p = `당신은 소프트웨어 설계 담당입니다. 현재 폴더는 대상 저장소의 작업 사본입니다.
 저장소를 읽고, 아래 목표를 구현하기 위한 설계를 작성하세요.
 **파일은 절대 수정하지 마세요.** 구현은 다른 에이전트가 이 설계 문서만 보고 합니다. 그 에이전트는 당신과의 대화를 볼 수 없습니다.
@@ -192,8 +195,12 @@ ${SPLIT_GUIDE}
 - steps: 구현할 차례대로 단계 목록. 각 항목은 {name: 짧은 이름, goal: 그 단계의 목표 한 줄}. 나누지 않으면 항목 하나(이 작업 전체).
 - splitReason: 나눈 이유 한두 문장. 나누지 않으면 빈 문자열.
 - criteria: 검증 가능한 완료 기준. id는 AC-1부터. verify는 ${verifyKinds} 중 하나. step은 그 기준을 확인할 단계 번호(1부터, 나누지 않으면 모두 1). 나누면 단계마다 기준이 하나 이상 있어야 합니다.
-${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
-` : ''}${i.appWindow ? `- 검증 담당은 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
+${i.e2e === 'web' ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 확인할 수 있는 것만 쓰세요. E2E 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하고, 테스트는 서버의 현재 시각을 바꿀 수 없습니다. 몇 초 기다려서 만들 수 없는 상황(예: 하루 뒤, 24시간 전)은 현재 시각을 주입하는 test 기준으로 확인하세요.
+` : ''}${i.e2e === 'desktop' ? `- e2e 기준은 앱을 띄워 창의 컨트롤(단추, 입력 칸, 목록, 체크 상자, 메뉴, 탭, 메시지 상자)을 찾아 누르고, 값을 넣고, 글을 읽어 바로 확인할 수 있는 것만 쓰세요. 검증 담당이 Windows UI Automation으로 조작합니다. 테스트마다 앱을 새로 띄우고, 테스트 하나는 ${i.e2eTestSec ?? 30}초 안에 끝나야 하며, 앱의 현재 시각은 바꿀 수 없습니다.
+- UI Automation으로 읽거나 할 수 없는 것은 e2e로 쓰지 말고 test나 review로 확인하세요: 직접 그리는 화면(캔버스, 차트, 게임 화면)의 내용, 색·위치·크기, 마우스 끌기, 조합키(Ctrl+S 등), 파일 열기·저장 대화 상자, 앱 밖의 것(트레이, 알림, 다른 프로그램).
+- e2e 기준에 쓰는 컨트롤은 창 안에서 고유한 AutomationId를 붙이도록 명세하세요(WinForms는 컨트롤 Name, WPF는 x:Name이나 AutomationProperties.AutomationId, Electron 화면은 HTML id). 결과를 보여 주는 글도 이름 있는 컨트롤(Label, TextBlock 등)로 두게 하세요.
+- 앱이 데이터를 Windows 폴더 API(.NET의 Environment.GetFolderPath, Electron의 app.getPath)로 찾은 폴더에 쓰면, e2e 테스트의 저장·삭제가 이 컴퓨터의 실제 데이터를 바꿉니다. 그런 앱에서 데이터를 저장하거나 지우는 동작은 e2e로 쓰지 말고 test로 확인하세요.
+` : ''}${i.appWindow ? `- 검증 담당은 코드와 함께 앱을 띄운 첫 화면 스크린샷도 봅니다(조작 없이 띄운 직후의 창 하나). 첫 화면에서 바로 보이는 배치, 문구, 잘림은 review 기준으로 쓰고 기준에 "첫 화면에서"라고 적으세요. 데이터를 넣거나 조작해야 보이는 화면은 스크린샷으로 확인할 수 없습니다${i.e2e === 'desktop' ? '(그런 동작은 e2e 기준으로 쓰세요)' : ''}. 앱 데이터 폴더 환경 변수(APPDATA, LOCALAPPDATA)는 빈 폴더로 바꿔 띄우지만, .NET의 Environment.GetFolderPath나 Electron의 app.getPath처럼 Windows 폴더 API로 위치를 찾는 앱은 이 컴퓨터에 저장된 데이터를 읽습니다. 그런 앱이면 첫 화면이 데이터가 없는 상태라고 가정하지 마세요.
 ` : ''}${i.checks.length ? `- 결과가 그림(렌더, 차트, 이미지 처리 등)이라 숫자만으로는 맞는지 알기 어려우면, 정해진 검사의 테스트가 \`${ARTIFACTS_ENV}\` 폴더에 그림을 남기게 명세하세요(파일 이름까지). 그 그림으로 확인할 기준은 review로 쓰고, 기준에 파일 이름과 그림에서 볼 것을 적으세요(예: "\`sphere-front.png\`에서 구가 원으로 보이고 극점이 위아래에 있다"). 숫자로 확인할 수 있는 것은 그대로 test 기준으로 쓰세요.
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
 - commit: 이 의뢰가 저장소에 남길 커밋의 형식. ${i.recentCommits?.subjects.length ? '위 최근 커밋 제목의 관례(형식, 언어, type·scope 쓰는 법)를 따르세요. 관례가 뚜렷하지 않으면' : '관례를 알 수 없으니'} \`type(scope): 한국어 메시지\` 형식을 쓰세요(type은 feat, fix, docs, refactor, test, chore 가운데 하나). 몇 번째 구현·검증인지(회차)나 의뢰 번호는 넣지 마세요.
@@ -244,6 +251,8 @@ export interface ImplementPromptInput {
   baselineFailures?: readonly BaselineFailure[];
   /** e2e 기준이 있을 때: 검증 담당이 띄울 개발 서버 */
   devServer?: { command: string; url: string };
+  /** e2e 기준이 있고 개발 서버 대신 데스크톱 앱으로 확인할 때: 검증 담당이 띄울 앱 */
+  desktopApp?: { command: string };
   /** 설계 담당이 정한 커밋 형식 안내 (결정 47) */
   commitGuide: string;
   /** 앱이 커밋할 때 돌아갈 저장소의 커밋 훅 (pre-commit 등). 없으면 빈 배열 */
@@ -307,9 +316,21 @@ function steppedCriteria(criteria: readonly Criterion[], n: number): string {
   return out;
 }
 
-function e2eSection(dev: { command: string; url: string } | undefined, criteria: readonly Criterion[]): string {
+function e2eSection(dev: { command: string; url: string } | undefined, desktop: { command: string } | undefined, criteria: readonly Criterion[]): string {
   const e2e = criteria.filter((c) => c.verify === 'e2e');
-  if (!dev || e2e.length === 0) return '';
+  if (e2e.length === 0) return '';
+  if (!dev && desktop) {
+    return `## 화면 확인 (e2e 기준: ${e2e.map((c) => c.id).join(', ')})
+
+검증 담당이 작업 폴더에서 앱(\`${desktop.command}\`)을 화면에 보이지 않게 띄우고, Windows UI Automation으로 컨트롤을 찾아 조작하며 이 기준들을 확인합니다. 테스트마다 앱을 새로 띄웁니다.
+- 기준에 나오는 컨트롤(누를 단추, 입력 칸, 고를 목록, 결과를 보여 주는 글)에 창 안에서 고유한 AutomationId를 붙이세요. WinForms는 컨트롤의 Name, WPF는 x:Name(또는 AutomationProperties.AutomationId), Electron 화면은 HTML id입니다. 명세가 이름을 정했으면 그대로 쓰세요.
+- 결과는 읽을 수 있는 컨트롤의 글로 보여 주세요(Label, TextBlock, 입력 칸의 값 등). 직접 그린 그림 속 글은 읽을 수 없습니다.
+- 화면에 보이는 동작(누른 뒤 표시 값, 대화 상자 등)이 명세대로인지 코드를 따라가며 꼼꼼히 확인하세요.
+- 실행 명령을 바꾸지 마세요.
+
+`;
+  }
+  if (!dev) return '';
   return `## 화면 확인 (e2e 기준: ${e2e.map((c) => c.id).join(', ')})
 
 검증 담당이 작업 폴더에서 개발 서버(\`${dev.command}\`, ${dev.url})를 띄우고 브라우저로 이 기준들을 확인합니다.
@@ -467,7 +488,7 @@ ${i.specMarkdown.trim()}
 
 ${step ? steppedCriteria(i.criteria, step.n) : criteriaList(i.criteria)}
 
-${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide, i.commitHooks, i.commitsKept)}## 최종 응답
+${checksSection(i.checks, i.baselineFailures)}${e2eSection(i.devServer, i.desktopApp, step ? criteriaOfStep(i.criteria, step.n) : i.criteria)}${guidelinesSection(i.guidelines)}${commitSection(i.commitGuide, i.commitHooks, i.commitsKept)}## 최종 응답
 
 JSON 하나로 답하세요.
 - summary: 한 일 요약
@@ -517,7 +538,8 @@ export interface VerifyPromptInput {
 
 export type AppWindowContext = { command: string } & (
   | { file: string; title: string; width: number; height: number; blank: boolean; contentBlank?: boolean; hiddenWpf?: boolean }
-  | { error: string; environment?: boolean }
+  /** e2eSkipped: 데스크톱 앱 e2e 기준이 있었지만 앱 창이 없어 테스트를 돌리지 않았다 */
+  | { error: string; environment?: boolean; e2eSkipped?: boolean }
 );
 
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))}KB`;
@@ -551,7 +573,7 @@ Headquarters가 \`${w.command}\`로 앱을 띄우지 못했습니다. 앱이나 
 ${w.error.trim()}
 \`\`\`
 
-이것을 근거로 fail하지 마세요. 화면에 관한 기준은 코드로 판단하세요.
+이것을 근거로 fail하지 마세요. 화면에 관한 기준은 코드로 판단하세요.${w.e2eSkipped ? ' e2e 기준도 같은 까닭으로 테스트를 돌리지 못했습니다. 코드로 판단할 수 없으면 blocked로 두세요.' : ''}
 
 `;
   }
@@ -564,7 +586,7 @@ Headquarters가 \`${w.command}\`로 앱을 띄웠지만 첫 창을 찍지 못했
 ${w.error.trim()}
 \`\`\`
 
-앱이 시작하자마자 끝났거나 창을 띄우지 못했다면 이번 변경 때문인지 코드로 확인하고, 그렇다면 관련 기준을 fail로 판정하세요. 실행 명령이나 환경 문제로 보이면 notes에 적고, 화면에 관한 기준은 코드로 판단하세요.
+앱이 시작하자마자 끝났거나 창을 띄우지 못했다면 이번 변경 때문인지 코드로 확인하고, 그렇다면 관련 기준을 fail로 판정하세요. 실행 명령이나 환경 문제로 보이면 notes에 적고, 화면에 관한 기준은 코드로 판단하세요.${w.e2eSkipped ? ' e2e 기준도 앱 창이 없어 테스트를 돌리지 못했습니다. 앱이 이번 변경 때문에 뜨지 않으면 e2e 기준도 fail입니다.' : ''}
 
 `;
   }
@@ -730,6 +752,80 @@ ${i.domTruncated ? '\n(DOM이 커서 뒷부분을 잘랐습니다. 화면 코드
 `;
 }
 
+// 데스크톱 앱 E2E (설계 7.2절 "데스크톱 앱"): 앱이 숨은 데스크톱에 띄운 앱을 UI Automation 도우미로 조작한다. app API는 e2e/uia-runner.ts
+export interface VerifyDesktopE2eWriteInput extends VerifyPromptInput {
+  /** 앱을 띄운 명령 */
+  command: string;
+  /** 앱을 띄워 뜬 첫 화면 UIA 트리 */
+  tree: string;
+  treeTruncated: boolean;
+  /** 첫 창 제목 */
+  title: string;
+  /** 첫 화면 그림 (못 찍었으면 null) */
+  screenshot: string | null;
+  /** WPF 창: 숨은 데스크톱에서는 그림이 빈다 */
+  wpf: boolean;
+}
+
+export function verifyDesktopE2eWritePrompt(i: VerifyDesktopE2eWriteInput): string {
+  const e2e = i.criteria.filter((c) => c.verify === 'e2e');
+  return `당신은 검증 담당입니다. 다른 에이전트가 아래 명세를 구현했습니다. 검증은 두 단계로 합니다.
+1. 지금: 모든 완료 기준을 검토하고, e2e 기준마다 데스크톱 앱 테스트 코드를 작성합니다.
+2. 다음: 앱이 테스트를 실행한 결과(스크린샷 포함)를 이 대화에 이어서 주면, 그때 기준별로 판정합니다.
+${VERIFY_HANDS_OFF} 앱도 직접 띄우지 마세요. 필요하면 현재 폴더의 파일을 읽어 확인하세요.
+앱이 \`${i.command}\`로 이 구현의 앱을 화면에 보이지 않는 곳에 띄워, Windows UI Automation(UIA)으로 컨트롤 트리를 떠 두었습니다. 아래 "첫 화면 UIA 트리"와 저장소 코드로 화면 구조를 파악하세요.
+${PROGRESS_LANGUAGE}
+
+${verifyContext(i)}
+## 첫 화면 UIA 트리 (창 "${i.title}")
+
+한 줄이 요소 하나입니다: \`종류 "이름" #AutomationId value="값" (상태)\`. 들여쓰기가 포함 관계입니다. 이름 없는 틀(Pane, Group)은 줄 없이 그 안만 보입니다. 창마다 "## 창" 줄로 나눕니다.
+
+\`\`\`
+${i.tree.trim()}
+\`\`\`
+${i.treeTruncated ? '\n(트리가 커서 뒷부분을 잘랐습니다. 화면 코드는 저장소에서 읽으세요.)\n' : ''}${i.screenshot ? `\n첫 화면 그림: ${i.screenshot}${i.wpf ? ' (WPF 창이라 화면에 보이지 않는 곳에서는 내용이 그려지지 않아 비어 있을 수 있습니다. 트리를 믿으세요)' : ''}\n` : ''}
+## E2E 테스트 작성 규칙
+
+테스트할 기준: ${e2e.map((c) => c.id).join(', ')}
+
+- 기준마다 테스트 하나. id는 기준 ID(예: ${e2e[0]?.id ?? 'AC-1'}) 그대로.
+- code는 \`async function (app, assert)\`의 **본문**입니다. 앱은 이미 떠서 첫 창이 나타난 상태입니다. assert는 Node의 assert/strict입니다.
+- import, require, process, 파일·네트워크 접근은 쓸 수 없습니다. app, assert, setTimeout·setInterval, console.log만 쓰세요.
+- 테스트마다 앱을 새로 띄워 상태를 공유하지 않습니다(앱 데이터 폴더 환경 변수 APPDATA, LOCALAPPDATA도 빈 폴더). 앞선 상태가 필요하면 테스트 안에서 다시 만드세요.
+- 선택자(sel)는 AutomationId 문자열(예: \`'saveButton'\`)이거나 객체 \`{ id, name, nameContains, type, window, index }\`입니다. 트리에 #이 있으면 id를 쓰고, 없으면 name과 type(Button, Edit, Text, CheckBox, RadioButton, ComboBox, List, ListItem, Menu, MenuItem, Tab, TabItem, DataGrid, DataItem, TreeItem 등)을 쓰세요. window는 창 제목의 일부로 창을 좁힙니다(대화 상자). 여럿이 맞으면 index(0부터)로 고릅니다.
+- app의 메서드 (모두 await). 요소를 찾는 메서드는 나타나기를 5초까지 기다립니다(마지막 인자 \`{ timeoutMs }\`로 바꿈).
+  - \`app.click(sel)\`: 누르기 (단추, 메뉴 항목, 목록 항목, 링크)
+  - \`app.fill(sel, text)\`: 입력 칸의 값을 바꾸기 (키를 하나씩 치지 않고 값을 넣음)
+  - \`app.select(sel, option)\`: 콤보 상자·목록에서 보이는 글이 option인 항목 고르기. 고른 뒤의 글을 돌려줌
+  - \`app.check(sel, on = true)\`: 체크 상자 켜기·끄기, 라디오 단추 고르기
+  - \`app.press(key, sel?)\`: 키 하나 보내기. key는 Enter, Escape, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown, Up, Down, Left, Right, F1~F12, 글자 하나. sel을 주면 그 요소에 초점을 준 뒤 보냄. 조합키(Ctrl+S 등)는 안 됩니다
+  - \`app.text(sel)\`: 요소의 글 (입력 칸은 값, 콤보 상자는 고른 항목, 그 밖은 이름이나 안의 글)
+  - \`app.find(sel)\`: 요소 정보 \`{ type, name, id, value, enabled, focused, toggled('on'|'off'), selected, expanded, rect }\`
+  - \`app.waitFor(sel)\`: 나타날 때까지 (기본 10초). \`app.waitGone(sel)\`: 사라질 때까지
+  - \`app.exists(sel)\`, \`app.count(sel)\`: 기다리지 않고 지금 있는지, 몇 개인지
+  - \`app.dialog()\`: 새로 뜬 대화 상자(메시지 상자 등) \`{ title, text, buttons }\`. 단추는 \`app.click({ window: title, name: '예(Y)' })\`처럼 누르세요(Windows 메시지 상자의 단추 이름에는 (Y) 같은 바로 가기 글자가 붙습니다)
+  - \`app.windows()\`: 앱의 창 목록 \`{ title, width, height, main }\`. \`app.close(window?)\`: 창 닫기 (닫기 단추와 같음)
+  - \`app.screenshot(name)\`: 중간 화면을 그림으로 남기기
+- 예:
+\`\`\`js
+await app.fill('nameBox', '홍길동');
+await app.click('greetButton');
+assert.equal(await app.text('result'), '안녕하세요, 홍길동');
+\`\`\`
+- 조작 뒤 화면이 바뀌는 데 시간이 걸릴 수 있습니다. 바뀐 결과를 기다려 읽으세요(app.waitFor, 또는 원하는 글이 될 때까지 짧게 되풀이해 읽기).
+- 값은 화면에 표시된 문자열 그대로 비교하세요(예: '7,000').
+- 저장·삭제처럼 데이터를 바꾸는 조작은 앱이 데이터를 어디에 쓰는지 코드로 확인한 뒤에만 하세요. APPDATA·LOCALAPPDATA 환경 변수를 따르지 않고 Windows 폴더 API(.NET의 Environment.GetFolderPath, Electron의 app.getPath)로 찾은 실제 폴더나 문서 폴더, 레지스트리에 쓰는 앱이면 이 컴퓨터의 실제 데이터가 바뀝니다. 그런 조작이 필요한 기준은 테스트를 쓰지 말고 까닭을 notes에 적으세요.
+- 테스트 하나의 시간 제한은 짧습니다(수십 초). 스크린샷은 테스트가 끝난 뒤 앱이 주 창을 찍습니다.
+
+## 출력
+
+- tests: e2e 기준마다 {id, code}
+- review: e2e가 아닌 기준마다 {id, observation}. 코드와 검사 결과를 보고 확인한 내용(판정은 다음 단계에서).
+- notes: 테스트를 쓰면서 본 위험이나 확인하지 못한 점 (없으면 빈 문자열)
+`;
+}
+
 export interface E2eResultForJudge {
   id: string;
   pass: boolean;
@@ -738,6 +834,8 @@ export interface E2eResultForJudge {
   screenshot: string | null;
   consoleErrors: string[];
   logs: string[];
+  /** 데스크톱 앱의 WPF 창: 테스트가 끝난 직후의 UIA 트리 (그림이 비어서) */
+  uiTree?: string;
 }
 
 export interface VerifyE2eJudgeInput {
@@ -746,6 +844,8 @@ export interface VerifyE2eJudgeInput {
   missing: readonly string[];
   /** 기준이 아닌 ID로 와서 실행하지 않은 테스트 */
   ignored: readonly string[];
+  /** 데스크톱 앱 E2E (UI Automation). wpf면 스크린샷이 비어 uiTree를 본다 */
+  desktop?: { wpf: boolean };
   /** 1단계 대화를 이어 가지 못할 때(세션 ID 없음) 앞 단계 맥락 전체 */
   standalone?: { context: VerifyPromptInput; tests: readonly { id: string; code: string }[]; review: readonly { id: string; observation: string }[] };
 }
@@ -771,9 +871,17 @@ ${i.standalone.review.map((r) => `- ${r.id}: ${r.observation}`).join('\n') || '(
     error: r.error,
     durationMs: r.durationMs,
     screenshot: r.screenshot,
-    consoleErrors: r.consoleErrors,
+    // 데스크톱 앱에는 콘솔이 없다
+    ...(i.desktop ? {} : { consoleErrors: r.consoleErrors }),
     ...(r.logs.length ? { logs: r.logs } : {}),
   }));
+  // WPF의 테스트 뒤 UIA 트리는 JSON 밖에 그대로 (줄바꿈이 이스케이프되지 않게)
+  const trees = i.results.filter((r) => r.uiTree);
+  const shots = !i.desktop
+    ? '스크린샷은 테스트가 끝난 직후의 화면입니다. 필요하면 경로의 이미지를 열어 확인하세요.'
+    : i.desktop.wpf
+      ? '스크린샷은 테스트가 끝난 직후의 앱 주 창입니다. 다만 이 앱은 WPF라 화면에 보이지 않는 곳에서는 내용이 그려지지 않아 그림이 비어 있을 수 있습니다. 그림 대신 아래 "테스트 뒤 UIA 트리"를 보세요.'
+      : '스크린샷은 테스트가 끝난 직후의 앱 주 창입니다. 필요하면 경로의 이미지를 열어 확인하세요.';
   return `${head}
 ## 실행 결과
 
@@ -781,14 +889,19 @@ ${i.standalone.review.map((r) => `- ${r.id}: ${r.observation}`).join('\n') || '(
 ${JSON.stringify(results, null, 2)}
 \`\`\`
 ${i.missing.length ? `\n테스트가 없어 실행하지 못한 e2e 기준: ${i.missing.join(', ')}\n` : ''}${i.ignored.length ? `\n기준 ID가 아니어서 실행하지 않은 테스트: ${i.ignored.join(', ')}\n` : ''}
-스크린샷은 테스트가 끝난 직후의 화면입니다. 필요하면 경로의 이미지를 열어 확인하세요.
-
+${shots}
+${trees.length ? `\n## 테스트 뒤 UIA 트리\n\n${trees.map((r) => `### ${r.id}\n\n\`\`\`\n${(r.uiTree ?? '').trim()}\n\`\`\``).join('\n\n')}\n` : ''}
 ## 판정 규칙
 
 ${VERDICT_RULES}
 - e2e 기준: 테스트가 통과했고 스크린샷이 기준과 맞으면 pass. 제품이 기준을 어겨 실패했으면 fail.
 - **테스트 코드 자체의 실수**(선택자 오류, 잘못된 기다림, 문법 오류 등)로 실패했으면 fail이 아니라 blocked로 하고, reason에 테스트를 어떻게 고쳐야 하는지 적으세요. 테스트가 없는 기준도 blocked.
-- 기준과 상관없는 콘솔 오류(예: favicon 404)는 무시하세요.
+${
+  i.desktop
+    ? `- "UiaError: 요소를 찾지 못했습니다"는 선택자가 틀렸거나(테스트 실수) 그 컨트롤이 화면에 없는 것(제품 결함)입니다. 오류에 나온 앱 창 목록과 코드로 어느 쪽인지 가리세요. 명세가 정한 AutomationId를 구현이 붙이지 않았으면 제품 결함입니다.
+- "앱 창을 잡지 못했습니다"로 시작하는 오류는 앱이 창을 띄우지 못한 것입니다. 오류에 붙은 앱 출력과 코드로 이번 변경 때문인지 확인하세요.`
+    : '- 기준과 상관없는 콘솔 오류(예: favicon 404)는 무시하세요.'
+}
 - reason: 판단 근거를 한국어로 구체적으로. evidence: 근거(파일 경로, 테스트 ID, 스크린샷 경로).
 - notes: 기준과 별개로 눈에 띈 위험 (없으면 빈 문자열)
 `;
@@ -823,7 +936,7 @@ package.json의 scripts와 lockfile, README, CI 설정(.github/workflows 등), �
   - 사용자가 평소 띄우는 개발 서버와 겹치지 않게 흔하지 않은 포트(예: 5199)를 씁니다.
   - 브라우저를 자동으로 열지 않게 합니다. url은 그 포트의 첫 화면 주소입니다(예: http://localhost:5199/).
 - **desktopApp**: 창을 띄우는 데스크톱 앱(WPF, WinForms, WinUI, Avalonia, Electron 등)이면 앱을 띄우는 명령. 아니면 null.
-  - Headquarters가 검증할 때마다 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다(조작은 하지 않음). 검증 담당과 사람이 그 화면을 봅니다.
+  - Headquarters가 검증할 때마다 이 명령으로 앱을 띄워 첫 창을 찍고 끕니다. 검증 담당과 사람이 그 화면을 봅니다. 개발 서버가 없으면 e2e 기준도 이 명령으로 띄운 앱을 Windows UI Automation으로 조작해 확인합니다(화면에 보이지 않는 곳에서, 테스트마다 새로 띄움).
   - 정해진 검사(빌드)가 끝난 작업 사본에서 실행하므로 빌드를 건너뛰는 명령이 좋습니다(예: dotnet run --project src/App --no-build).
   - 실행 파일이 여럿이면 사용자가 처음 보는 주 창을 띄우는 것 하나만.
   - 앱 데이터: Headquarters는 APPDATA, LOCALAPPDATA 환경 변수를 빈 폴더로 바꿔 띄웁니다. 앱이 이 환경 변수를 직접 읽으면 처음 실행한 화면이 찍히지만, .NET의 Environment.GetFolderPath, Electron의 app.getPath, Win32의 SHGetKnownFolderPath처럼 Windows 폴더 API로 위치를 찾으면 사용자의 실제 데이터 폴더를 그대로 씁니다(검증 전의 코드가 그 데이터를 읽고, 시작할 때 쓰는 앱이면 고칠 수도 있습니다). 코드에서 데이터 위치를 어떻게 찾는지 확인해서, 위치를 바꾸는 옵션(명령줄 인자나 환경 변수)이 있으면 명령에 넣고, 없으면 notes에 실제 데이터 경로와 이 점을 적습니다. 문서 폴더나 레지스트리에 쓰는 앱도 notes에 적습니다.

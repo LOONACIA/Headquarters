@@ -11,7 +11,7 @@ import {
   WINDOWS_SANDBOX_SETTINGS,
   type WindowsSandboxSelector,
 } from '@hq/adapters';
-import { AGENT_IDS, appDataRoot, appPaths, Store } from '@hq/core';
+import { AGENT_IDS, appDataRoot, appPaths, Store, uiaHelper } from '@hq/core';
 import { cliAdapters, cliSandboxSelector, CliError } from '../context.js';
 
 type Level = 'ok' | 'warn' | 'fail';
@@ -109,6 +109,17 @@ function chromeCheck(): Check {
     : { name: 'Chrome', level: 'warn', summary: '찾지 못함', detail: 'E2E 검증(Playwright, channel=chrome)에 필요합니다.' };
 }
 
+/** 데스크톱 앱 거래처의 e2e: UI Automation 도우미를 처음 한 번 컴파일하고 시험해 본다 (Windows만) */
+async function uiaCheck(): Promise<Check[]> {
+  if (process.platform !== 'win32') return [];
+  const h = await uiaHelper();
+  return [
+    h.exe
+      ? { name: '데스크톱 앱 조작', level: 'ok', summary: h.exe }
+      : { name: '데스크톱 앱 조작', level: 'warn', summary: '준비하지 못함', detail: `데스크톱 앱 거래처의 e2e 검증(UI Automation)에 필요합니다. ${h.problem ?? ''}`.trim() },
+  ];
+}
+
 async function ghCheck(): Promise<Check> {
   const v = await runCommand('gh', ['--version']);
   if (v.error || v.code !== 0) return { name: 'GitHub CLI', level: 'warn', summary: '없음', detail: '완료 방식이 PR일 때만 필요합니다.' };
@@ -146,6 +157,7 @@ export async function doctor(args: string[]): Promise<number> {
     await codexSandboxCheck(sandbox),
     codexSessionsCheck(),
     chromeCheck(),
+    ...(await uiaCheck()),
     await ghCheck(),
     appDataCheck(),
   ];
