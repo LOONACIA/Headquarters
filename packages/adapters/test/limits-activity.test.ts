@@ -10,14 +10,29 @@ describe('parseResetTime', () => {
     expect(parseResetTime('resets in 1 day and 3 hours', now)).toBe(now.getTime() + 27 * 3_600_000);
   });
 
-  it('시각만: 오늘, 지났으면 내일', () => {
-    expect(parseResetTime('Try again at 3:05 PM.', now)).toBe(new Date(2026, 11, 5, 15, 5).getTime());
-    expect(parseResetTime('resets 9am', now)).toBe(new Date(2026, 11, 6, 9, 0).getTime());
-    expect(parseResetTime('resets at 13:30', now)).toBe(new Date(2026, 11, 6, 13, 30).getTime());
+  it('시각만: 오늘, 지났으면 내일 (그 분이 끝날 때)', () => {
+    expect(parseResetTime('Try again at 3:05 PM.', now)).toBe(new Date(2026, 11, 5, 15, 6).getTime());
+    expect(parseResetTime('resets 9am', now)).toBe(new Date(2026, 11, 6, 9, 1).getTime());
+    expect(parseResetTime('resets at 13:30', now)).toBe(new Date(2026, 11, 6, 13, 31).getTime());
   });
 
   it('날짜가 있는 시각', () => {
-    expect(parseResetTime('Try again at Dec 6th, 2026 3:05 PM.', now)).toBe(new Date(2026, 11, 6, 15, 5).getTime());
+    expect(parseResetTime('Try again at Dec 6th, 2026 3:05 PM.', now)).toBe(new Date(2026, 11, 6, 15, 6).getTime());
+    expect(parseResetTime('resets at 2026-12-06T15:05:30', now)).toBe(new Date(2026, 11, 6, 15, 5, 30).getTime());
+  });
+
+  it('리셋 전에 받은 Codex 문구에서 고른 재개 시각은 실제 리셋부터 1분 안이다', () => {
+    // 2026-12-09 실제 5시간 한도: 리셋 01:31:40, 문구 "try again at 1:31 AM" (초를 버림).
+    // 리셋 날이 아니면 날짜를 붙인다 (codex-cli 0.174.0의 형식 문자열 "%b %-d<접미사>, %Y %-I:%M %p").
+    const reset = new Date(2026, 11, 9, 1, 31, 40).getTime();
+    const message = (shown: string) => `You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at ${shown}.`;
+    for (const before of [5 * 3_600_000, 3_600_000, 60_000, 35_000, 1_000]) {
+      const received = new Date(reset - before);
+      const shown = received.getDate() === 9 ? '1:31 AM' : 'Dec 9th, 2026 1:31 AM';
+      const at = parseResetTime(message(shown), received);
+      expect(at).toBeGreaterThanOrEqual(reset);
+      expect(at).toBeLessThanOrEqual(reset + 60_000);
+    }
   });
 
   it('읽을 수 없으면 undefined', () => {

@@ -151,6 +151,17 @@ describe('parseCodex (녹화)', () => {
     expect(s.limit?.resetAt).toBeGreaterThan(Date.now() + 2.9 * 3_600_000);
   });
 
+  it('실제 5시간 한도 거부(error 뒤 turn.failed)를 한도로, 문구의 분이 끝날 때를 재개 시각으로', async () => {
+    const s = codexState();
+    const events = replay('codex/s7-codex-limit.jsonl', parseCodex, s);
+    expect(events.filter((e) => e.type === 'limit_reached')).toHaveLength(1);
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'hq-codex-'));
+    const v = await decideCodex(s, cleanExit, { req: implement(), codexHome: dir, lastFile: path.join(dir, 'none') });
+    expect(v.outcome).toBe('limit');
+    const at = new Date(s.limit?.resetAt ?? 0);
+    expect([at.getHours(), at.getMinutes(), at.getSeconds()]).toEqual([1, 32, 0]);
+  });
+
   it('일시 오류 이벤트의 한도 문구는 턴이 끝내 실패했을 때만 한도', async () => {
     const ok = codexState();
     parseCodex({ type: 'error', message: 'rate limited, retrying' }, ok);

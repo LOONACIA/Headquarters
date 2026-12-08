@@ -28,6 +28,7 @@
 | `m1-codex-impl.jsonl` | M1 `hq agent-run`: pwsh 전체 경로로 감싼 명령, `npm test`가 실행 정책으로 실패해 `npm.cmd test`로 다시 실행 |
 | `m1-codex-resume.jsonl` | 위 스레드를 resume (rollout에 workspace-write로 기록됨) |
 | `m1-codex-timeout.jsonl` | 시간 제한(25초)으로 끊긴 실행 (`turn.completed` 없음) |
+| `s7-codex-limit.jsonl` | 2026-12-09, codex-cli 0.174.0의 실제 5시간 한도 거부. HQ 구현 단계의 stdout 그대로: `error` 뒤 `turn.failed`, "… or try again at 1:31 AM." (실제 리셋 01:31:40) |
 | `rollout/*.jsonl` | rollout 파일에서 `session_meta`(일부 필드)와 `turn_context`만 남긴 것. `s9b-iso-nowin-read-only`는 `-s workspace-write`를 줬는데 `sandbox_policy`가 read-only인 사례 |
 
 ## agy/ (`stream-json`, 키는 `type`이 아니라 `event`)

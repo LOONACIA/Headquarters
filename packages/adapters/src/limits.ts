@@ -1,9 +1,8 @@
 // 사용 한도 신호 (설계 11절, 기술 검증 S7).
 // Claude는 rate_limit_event로 알려 주지만, Codex와 agy는 오류 메시지 텍스트로만 알 수 있다.
-// 실제로 한도에 걸렸을 때의 형태는 아직 직접 관찰하지 못했으므로, 텍스트 규칙은 넓게 잡고 원본은 로그에 남긴다.
-// Codex의 "usage limit … Try again at <시각>"은 공식 문서가 아니라 2차 자료에서 왔다:
-// https://docs.rs/zag-agent/0.18.0/zag_agent/providers/codex_usage_limits/
-// https://codex.danielvaughan.com/2026/06/12/codex-cli-exit-codes-error-handling-resilient-shell-scripts-ci-pipeline-automation/
+// Codex는 2026-12-09 codex-cli 0.174.0의 실제 5시간 한도에서 확인했다 (fixtures/codex/s7-codex-limit.jsonl):
+// "You’ve hit your usage limit. … or try again at 1:31 AM." 시각은 같은 날이면 "%-I:%M %p",
+// 다른 날이면 "%b %-d<접미사>, %Y %-I:%M %p"다 (바이너리의 형식 문자열). agy는 아직 보지 못해 텍스트 규칙을 넓게 잡는다.
 import type { LimitInfo } from '@hq/core';
 
 const LIMIT_TEXT_RE =
@@ -41,10 +40,15 @@ const UNIT_MS: Record<string, number> = {
   seconds: 1_000,
 };
 
+const MINUTE_MS = 60_000;
+
 /**
  * 메시지에서 재개 시각(epoch ms)을 읽는다.
  * - "try again in 2 hours 5 minutes", "retry in 30s"
  * - "try again at 3:05 PM", "resets at Dec 6th, 2026 3:05 PM", "resets 3pm"
+ *
+ * 초가 없는 시각은 초를 버린 것이라(Codex: 실제 리셋 01:31:40 → "1:31 AM") 그 분이 끝날 때로 잡는다.
+ * 분의 시작으로 잡으면 리셋 전에 재개해 다시 막히고, 그때 받은 같은 문구의 시각은 이미 지나 내일로 읽힌다.
  */
 export function parseResetTime(text: string, now: Date = new Date()): number | undefined {
   const rel = /(?:try again|retry|resets?)\s+in\s+((?:\d+\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(text);
@@ -63,7 +67,7 @@ export function parseResetTime(text: string, now: Date = new Date()): number | u
   // 날짜가 들어 있는 형식 (예: "Dec 6, 2026 3:05 PM", ISO 문자열)
   if (/\d{4}|[a-z]{3,}\s+\d{1,2}/i.test(when)) {
     const t = Date.parse(when.replace(/\s+at\s+/i, ' '));
-    if (!Number.isNaN(t)) return t;
+    if (!Number.isNaN(t)) return /:\d{2}:\d{2}/.test(when) ? t : t + MINUTE_MS;
   }
   // 시각만 있는 형식 (예: "3:05 PM", "3pm", "15:05") → 오늘, 이미 지났으면 내일
   const tm = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i.exec(when);
@@ -76,7 +80,7 @@ export function parseResetTime(text: string, now: Date = new Date()): number | u
   if (ampm === 'am' && hour === 12) hour = 0;
   if (hour > 23 || minute > 59) return undefined;
   const d = new Date(now);
-  d.setHours(hour, minute, 0, 0);
+  d.setHours(hour, minute + 1, 0, 0);
   if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
   return d.getTime();
 }
