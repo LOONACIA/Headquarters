@@ -39,7 +39,7 @@ npm run check:desktop-live -- --out <스크래치 폴더>\live
 ```powershell
 $env:HQ_HIDDEN = '1'                       # 데스크톱 앱 프로젝트: 검증의 앱 창 찍기를 숨은 화면에서만 (WPF 앱이 사용자 화면에 뜨지 않게)
 $env:HQ_HOME = "<스크래치 폴더>\hq-home"     # 사용자의 앱 데이터에 남기려면 빼고, 그러려면 사용자에게 먼저 묻는다
-node packages/cli/dist/main.js project add <시험 저장소>
+node packages/cli/dist/main.js project add <시험 저장소> --yes   # 터미널이 아니면 --yes가 있어야 Claude 제안을 그대로 등록
 node packages/cli/dist/main.js run --project <ID> --goal-file <의뢰.md> --json > run.jsonl
 ```
 

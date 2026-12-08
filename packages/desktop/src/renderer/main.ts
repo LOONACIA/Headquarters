@@ -492,6 +492,8 @@ async function loadProjects(): Promise<void> {
 
 async function loadRuns(): Promise<void> {
   state.runs = await api.call('runs.list', { ...(state.filter ? { projectId: state.filter } : {}), limit: 200 });
+  // 앱 밖(hq project add, 다른 에이전트)에서 등록한 거래처의 의뢰가 오면 거래처 목록도 다시 받는다 (이름·필터에 보이게)
+  if (state.runs.some((s) => !state.projects.some((p) => p.id === s.run.projectId))) await loadProjects();
   for (const s of state.runs) rememberCrew(s.run);
   // 필터를 건 목록이 비어도 다른 거래처에 의뢰가 있으면 처음 쓰는 길드장이 아니다
   if (state.runs.length) state.anyRun = true;

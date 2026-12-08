@@ -13,6 +13,7 @@ import {
   ProjectInputError,
   projectIdFrom,
   projectIdProblem,
+  ProjectConfigSchema,
   projectRemovalBlockers,
   registerProject,
   removeProject,
@@ -25,7 +26,7 @@ import {
   type ProjectSuggestionResult,
   type Store,
 } from '@hq/core';
-import { cliAdapters, CliError, normalizeRepoPath, openContext, openEditor, type Context } from '../context.js';
+import { cliAdapters, CliError, mainRepoRoot, normalizeRepoPath, openContext, openEditor, type Context } from '../context.js';
 import { displayWidth, padDisplay } from './doctor.js';
 
 export const PROJECT_HELP = `사용법:
@@ -43,13 +44,20 @@ edit: branch 칸은 브랜치 이름 규칙입니다. null이면 길드 설정(�
   (Claude: Co-Authored-By: Claude <noreply@anthropic.com>, Codex: Co-authored-by: Codex <noreply@openai.com>).
   커밋 형식은 의뢰마다 설계 담당이 저장소의 최근 커밋을 보고 정합니다.
 
-add: 설정 옵션(--setup, --check, --dev-server, --desktop-app)을 주지 않으면 Claude가 저장소를 읽고(읽기 전용)
+add: 설정(--config-file 또는 --setup, --check, --dev-server, --desktop-app)을 주지 않으면 Claude가 저장소를 읽고(읽기 전용)
 설치 명령, 검사, 개발 서버, 데스크톱 앱 실행 명령을 제안합니다. 확인하고 고친 뒤 등록합니다.
+터미널이 아니면 제안을 확인받을 수 없어 거절합니다 (--yes면 제안을 그대로 등록).
+연결된 작업 사본(git worktree) 안이면 원래 저장소를 등록합니다.
 
 add 옵션:
   --id <ID>                 프로젝트 ID (기본: 폴더 이름에서 만듦)
+  --config-file <파일>      설정 JSON 파일 (hq project edit과 같은 모양, 예:
+                            {"setupCommand": "npm ci", "checks": [{"name": "test", "command": "npm test"}],
+                             "devServer": null, "desktopApp": null, "completion": "merge"})
+                            모르는 칸은 거절합니다. 아래 설정 옵션과 함께 쓰지 않습니다
+  --json                    등록한 프로젝트를 JSON으로 (설정을 줄 때나 --no-suggest와 함께)
   --no-suggest              Claude 제안 없이 빈 설정으로 등록
-  --yes                     제안을 묻지 않고 그대로 등록 (터미널이 아닐 때도 그대로)
+  --yes                     제안을 묻지 않고 그대로 등록
   --setup <명령>            worktree를 만든 뒤 먼저 실행할 설치 명령 (예: "npm ci")
   --check <이름>=<명령>     정해진 검사 (여러 번 쓸 수 있음, 예: --check test="npm test")
   --dev-server <명령>       E2E용 개발 서버 명령 (예: "npm run dev -- --port 5199 --strictPort")
@@ -108,23 +116,43 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
       'dev-server': { type: 'string' },
       'dev-url': { type: 'string' },
       'desktop-app': { type: 'string' },
+      'config-file': { type: 'string' },
+      json: { type: 'boolean' },
       'no-suggest': { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
     },
   });
   if (!values['dev-server'] !== !values['dev-url']) throw new CliError('--dev-server와 --dev-url은 함께 지정하세요');
+  const options = values.setup !== undefined || (values.check?.length ?? 0) > 0 || values['dev-server'] !== undefined || values['desktop-app'] !== undefined;
+  const fromFile = values['config-file'];
+  if (fromFile !== undefined && (options || values.completion !== undefined || values['default-branch'] !== undefined)) {
+    throw new CliError('--config-file은 설정 옵션(--setup, --check, --dev-server, --desktop-app, --completion, --default-branch)과 함께 쓸 수 없습니다. 파일에 적으세요');
+  }
+  const manual = options || fromFile !== undefined;
+  // 제안은 사람이 확인해야 등록한다: JSON으로 내보낼 곳에는 확인을 물을 수 없다
+  if (values.json && !manual && !values['no-suggest']) throw new CliError('--json은 설정(--config-file 등)이나 --no-suggest와 함께 쓰세요');
   // 검사 규칙은 엔진의 것 (앱과 같다). 제안을 받기 전에 저장소와 ID를 먼저 본다
-  const draft = asCli(() => inspectRepo(store, positionals[0] ?? process.cwd()));
+  const target = registrationTarget(positionals[0] ?? process.cwd());
+  const draft = asCli(() => inspectRepo(store, target.dir));
   if (draft.existing) throw new CliError(`이미 등록된 저장소입니다: ${draft.existing} (hq project edit ${draft.existing})`);
   const repo = draft.repoPath;
   const id = values.id ?? draft.id;
   const idProblem = projectIdProblem(store, id);
   if (idProblem) throw new CliError(idProblem);
   const completion = values.completion ? { completion: values.completion } : {};
-
+  // 터미널이 아니면 제안을 보여 주고 물을 수 없다. 사용 한도를 쓰기 전에 거절한다 (사람이 확인하지 않은 명령이 등록되지 않게)
+  if (!manual && !values['no-suggest'] && values.yes !== true && process.stdin.isTTY !== true) {
+    throw new CliError(
+      '터미널이 아니라 Claude 제안을 확인받을 수 없어 등록하지 않았습니다. 설정을 --config-file이나 --setup·--check로 주거나(빈 설정: --no-suggest), 제안을 확인 없이 그대로 등록하려면 --yes를 붙이세요',
+    );
+  }
   let config: ProjectConfig;
-  const manual = values.setup !== undefined || (values.check?.length ?? 0) > 0 || values['dev-server'] !== undefined || values['desktop-app'] !== undefined;
-  if (manual || values['no-suggest']) {
+  let defaultBranch = values['default-branch'];
+  if (fromFile !== undefined) {
+    const file = readConfigFile(fromFile);
+    config = parseConfig(file.config);
+    defaultBranch = file.defaultBranch;
+  } else if (manual || values['no-suggest']) {
     const checks = (values.check ?? []).map((c) => {
       const i = c.indexOf('=');
       if (i <= 0) throw new CliError(`--check는 <이름>=<명령> 형식: ${c}`);
@@ -138,7 +166,7 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
       ...completion,
     });
   } else {
-    const picked = await suggestAndConfirm(ctx, repo, id, values.yes === true || process.stdin.isTTY !== true);
+    const picked = await suggestAndConfirm(ctx, repo, id, values.yes === true);
     if (picked === 'quit') {
       console.log('등록하지 않았습니다.');
       return 1;
@@ -146,11 +174,50 @@ async function add(ctx: Context, argv: string[]): Promise<number> {
     config = parseConfig({ ...picked, ...completion });
   }
 
-  const project = asCli(() => registerProject(store, { repoPath: repo, id, ...(values['default-branch'] ? { defaultBranch: values['default-branch'] } : {}), config }));
+  const project = asCli(() => registerProject(store, { repoPath: repo, id, ...(defaultBranch ? { defaultBranch } : {}), config }));
+  const noChecks = '정해진 검사가 없습니다. 검사 없이는 검증자가 코드만 읽고 판정합니다 (hq project edit로 추가).';
+  const fromWorktree = target.from ? `연결된 작업 사본(${target.from}) 대신 원래 저장소를 등록했습니다: ${project.repoPath}` : '';
+  if (values.json) {
+    // stdout에는 JSON만
+    console.log(JSON.stringify(project, null, 2));
+    if (fromWorktree) console.error(fromWorktree);
+    if (config.checks.length === 0) console.error(`! ${noChecks}`);
+    return 0;
+  }
+  if (fromWorktree) console.log(`\n${fromWorktree}`);
   console.log(`\n프로젝트 ${project.id}를 등록했습니다.\n`);
   printProject(project);
-  if (config.checks.length === 0) console.log('\n! 정해진 검사가 없습니다. 검사 없이는 검증자가 코드만 읽고 판정합니다 (hq project edit로 추가).');
+  if (config.checks.length === 0) console.log(`\n! ${noChecks}`);
   return 0;
+}
+
+/** 등록할 폴더. 연결된 작업 사본(git worktree) 안이면 원래 저장소 (hq submit이 거래처를 찾는 것과 같게: 작업 사본은 지워지고, 머지는 원래 저장소에서 한다) */
+function registrationTarget(dir: string): { dir: string; from?: string } {
+  if (!isGitRepo(dir)) return { dir };
+  const here = path.resolve(repoRoot(dir));
+  const main = mainRepoRoot(dir);
+  return main && main !== here ? { dir: main, from: here } : { dir };
+}
+
+/** --config-file: hq project edit과 같은 모양 ({ defaultBranch?, ...설정 }). 모르는 칸은 거절한다 (스키마는 모르는 칸을 조용히 버려서, 이름을 틀리면 빈 설정으로 등록된다) */
+function readConfigFile(file: string): { config: Record<string, unknown>; defaultBranch?: string } {
+  let raw: unknown;
+  try {
+    const text = readFileSync(file, 'utf8');
+    // 메모장·PowerShell 5.1이 붙이는 BOM은 떼고 읽는다
+    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (e) {
+    throw new CliError(`설정 파일을 읽지 못했습니다: ${file}\n  ${(e as Error).message}`);
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new CliError(`설정 파일은 JSON 객체여야 합니다: ${file}`);
+  const { defaultBranch, ...config } = raw as Record<string, unknown>;
+  const known = new Set(Object.keys(ProjectConfigSchema.shape));
+  const unknown = Object.keys(config).filter((k) => !known.has(k));
+  if (unknown.length) throw new CliError(`설정 파일에 모르는 칸이 있습니다: ${unknown.join(', ')}\n  쓸 수 있는 칸: defaultBranch, ${[...known].join(', ')}`);
+  if (defaultBranch !== undefined && defaultBranch !== null && (typeof defaultBranch !== 'string' || !defaultBranch.trim())) {
+    throw new CliError('설정 파일의 defaultBranch는 브랜치 이름(문자열)이어야 합니다');
+  }
+  return { config, ...(typeof defaultBranch === 'string' ? { defaultBranch: defaultBranch.trim() } : {}) };
 }
 
 type PartialConfig = Pick<ProjectConfig, 'setupCommand' | 'checks' | 'devServer' | 'desktopApp'>;

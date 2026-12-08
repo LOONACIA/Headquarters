@@ -83,7 +83,7 @@ export function resolveProject(store: Store, id: string | undefined, cwd = proce
     if (q) return q;
   }
   const all = store.listProjects();
-  if (o.strict) throw new CliError(`현재 폴더(${cwd})의 저장소가 HQ 거래처로 등록되어 있지 않습니다. 앱의 "거래처 등록"으로 등록하거나 --project로 지정하세요 (hq project list)`);
+  if (o.strict) throw new CliError(`현재 폴더(${cwd})의 저장소가 HQ 거래처로 등록되어 있지 않습니다. 앱의 "거래처 등록"이나 hq project add --config-file로 등록하거나 --project로 지정하세요 (hq project list)`);
   if (all.length === 1 && all[0]) return all[0];
   throw new CliError(
     all.length === 0

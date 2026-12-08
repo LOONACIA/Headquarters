@@ -23,9 +23,10 @@
 | `packages/cli/src/context.ts` | `resolveProject`에 `strict`: 현재 폴더가 등록된 거래처가 아니면 거래처가 하나뿐이어도 고르지 않음 (submit만 씀). 연결된 worktree 안이면 공유 .git 폴더로 원래 저장소를 찾음 |
 | `packages/cli/src/main.ts` | 에이전트 안에서는 읽기 명령(status·list·log·usage·wait·doctor)만. 공통 옵션 `--home` (앱 데이터 폴더) |
 | `packages/service/src/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만). 닫을 때 표시를 지움 |
-| `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
+| `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 모르는 거래처의 의뢰면 거래처 목록도 다시 받음 (밖에서 등록한 거래처). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
 | `packages/core/src/hq-skill.ts`, 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀), 길드 설정의 "Claude Code 스킬" 칸 |
 | `packages/cli/src/commands/app.ts` | `hq app`: 앱을 열거나 열린 창을 앞으로 |
+| `packages/cli/src/commands/project.ts` | `hq project add --config-file <파일> --json`: 스킬이 사용자 확인을 받은 설정으로 거래처 등록. 모르는 칸은 거절, worktree 안이면 원래 저장소를 등록. 터미널이 아니면 설정 없는 등록(Claude 제안)은 `--yes` 없이 거절 |
 
 ### 정한 것과 이유
 
@@ -33,6 +34,7 @@
 - **앱이 맡는 조건에 "붙인 지 2초"**: `hq run`은 의뢰를 만들자마자 스스로 잡는다. 그 사이에 앱이 끼어들지 않게. (끼어들어도 엔진의 소유권 잠금이 막지만 기록이 지저분해진다)
 - **앱이 닫혀 있으면**: 의뢰는 접수 상태로 남고, 앱을 열면 기존 "끝나지 않은 의뢰 이어 가기"가 맡는다. `submit`과 `wait`가 "앱이 열려 있지 않다"고 알린다.
 - **에이전트 표시**: HQ가 띄운 에이전트(Claude Code 등)에 길드장의 전역 스킬이 보여도, `HQ_GUILD_AGENT`가 있으면 스킬 글이 쓰지 말라고 하고 hq도 읽기 명령(status·list·log·usage·wait·doctor) 말고는 거절한다 (의뢰가 의뢰를 낳는 고리 방지. 처음에는 `hq submit`만 막았는데, `hq run --auto-*`·`hq resume`도 결재 없이 머지까지 갈 수 있어 넓혔다).
+- **거래처 등록은 채팅에서 확인받고** (12-08 길드장 결정): 처음에는 submit이 거절되면 앱에서 등록해 달라고 하고 멈췄다. 첫 의뢰마다 흐름이 끊기고, 세션의 에이전트는 이미 저장소를 읽고 있어 앱이 Claude를 따로 불러 제안받을 까닭도 없다. 그래서 스킬이 설정을 제안하고, 명령을 그대로 보여 주어 사용자가 확정하면 `--config-file`로 등록한다. 등록한 명령은 HQ가 의뢰마다 샌드박스 밖에서 돌리므로 확정은 사람이 한다 (앱에서 승인받는 단계를 엔진에 두는 안은 일이 커서 버렸다). 설정 파일은 모르는 칸을 거절한다: 스키마가 모르는 칸을 조용히 버려, 이름을 틀리면 빈 설정으로 등록되기 때문이다. 터미널이 아닌 곳의 설정 없는 `hq project add`는 예전에 Claude 제안을 묻지 않고 그대로 등록했다 (에이전트가 부르면 사람 확인 없이 등록됨). 이제 `--yes` 없이는 사용 한도를 쓰기 전에 거절한다.
 - **결재 명령은 없음**: `hq wait`는 읽기만 한다. 스킬 글도 `--auto-approve-design`, `--auto-final`, `hq resume`을 금한다.
 - **설치는 길드장이**: `hq skill install`은 기본으로 `~/.claude/skills/hq`에 쓴다. 같은 이름의 남의 스킬은 `--force` 없이 덮어쓰지 않는다. 설치한 파일은 고정된 표시 `<!-- hq-skill:managed`로 알아본다 (설명 글이 바뀌어도 이전 설치를 "이전 것"으로 알아보게).
 - **앱 데이터 폴더를 바꿔 쓰면 `--home`**: 앱을 `HQ_HOME`으로 열고 설치하면 스킬의 hq 명령에 `--home`이 붙는다 (스킬이 앱과 같은 DB를 보게).
@@ -67,7 +69,7 @@ npm run hq -- skill status             # 상태
 npm run hq -- skill uninstall          # 제거 (이 앱이 설치한 것만, 폴더가 비면 폴더도)
 ```
 
-설치는 길드장이 직접 한다 (점검·테스트는 임시 폴더에만 설치한다: 서비스 테스트는 `skillsDir`, 화면 스모크는 `CLAUDE_CONFIG_DIR`). 그 뒤 Claude Code 세션에서 대상 저장소(앱에 거래처로 등록된 것)를 열고 "이 일은 HQ에 맡겨"처럼 말하면 된다.
+설치는 길드장이 직접 한다 (점검·테스트는 임시 폴더에만 설치한다: 서비스 테스트는 `skillsDir`, 화면 스모크는 `CLAUDE_CONFIG_DIR`). 그 뒤 Claude Code 세션에서 대상 저장소를 열고 "이 일은 HQ에 맡겨"처럼 말하면 된다. 거래처로 등록되지 않은 저장소면 세션이 설정을 제안하고, 확인받은 뒤 등록한다.
 
 **앱을 열 때 이전 스킬 알림**: 설치한 스킬이 지금 스킬 글과 다르면(코드를 받아 스킬 글이 바뀌었거나 저장소를 옮겨 hq 경로가 바뀜) 앱을 열 때
 "Claude Code 스킬 "hq"가 이전 것입니다" 알림이 [업데이트] 단추와 함께 뜬다 (30초). 알림의 단추는 다른 곳에서도 쓸 수 있다 (`toast(level, message, action)`).

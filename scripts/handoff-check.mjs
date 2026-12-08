@@ -1,5 +1,5 @@
 // 넘기기 점검: 실제 앱 백엔드 프로세스(가짜 에이전트, 임시 앱 데이터) + 실제 hq CLI로
-// submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --after → 최종 결재 → 머지 → 준비 실패는 길드장 호출 → 앱을 닫으면 알림 (약 30초, 에이전트를 부르지 않음)
+// 등록 전 submit 거절 → 설정 파일로 등록(worktree에서) → submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --after → 최종 결재 → 머지 → 준비 실패는 길드장 호출 → 앱을 닫으면 알림 (약 30초, 에이전트를 부르지 않음)
 // 사용: npm run check:handoff
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -54,9 +54,9 @@ const call = (method, params) =>
     backend.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
   });
 // 비동기로: spawnSync는 이벤트 루프를 막아 백엔드 알림을 읽지 못하게 한다
-const hq = (args, extraEnv = {}) =>
+const hq = (args, extraEnv = {}, cwd = repo) =>
   new Promise((resolve) => {
-    const c = spawn(process.execPath, [path.join(HQ, 'packages/cli/dist/main.js'), ...args], { cwd: repo, env: { ...env, ...extraEnv } });
+    const c = spawn(process.execPath, [path.join(HQ, 'packages/cli/dist/main.js'), ...args], { cwd, env: { ...env, ...extraEnv } });
     let out = '';
     let err = '';
     c.stdout.on('data', (d) => (out += d));
@@ -67,8 +67,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
   await ready;
-  const draft = await call('projects.inspect', { path: repo });
-  const project = await call('projects.add', { repoPath: draft.repoPath, id: draft.id, config: {} });
+  // 스킬처럼 등록: 등록 전 submit은 거절 → 사용자가 확인한 설정 파일로 hq project add (worktree 세션에서 불러도 원래 저장소가 등록됨)
+  const wt = path.join(root, '작업 사본');
+  git('worktree', 'add', '-q', wt, '-b', 'side');
+  const before = await hq(['submit', '--json', '의뢰'], {}, wt);
+  check('등록 전 submit 거절', before.code !== 0 && before.err.includes('거래처로 등록되어 있지 않습니다'), `코드 ${before.code}`);
+  writeFileSync(path.join(root, 'project.json'), JSON.stringify({ setupCommand: null, checks: [], completion: 'merge' }));
+  const add = await hq(['project', 'add', '--config-file', path.join(root, 'project.json'), '--json'], {}, wt);
+  const project = add.code === 0 ? JSON.parse(add.out) : {};
+  check('hq project add --config-file: worktree에서 불러도 원래 저장소를 등록', add.code === 0 && path.resolve(project.repoPath) === path.resolve(repo), add.code === 0 ? project.repoPath : add.err.trim());
+  git('worktree', 'remove', wt);
   await sleep(300); // 살아 있다는 표시가 써지도록
 
   // HQ가 띄운 에이전트 안에서는 거절
