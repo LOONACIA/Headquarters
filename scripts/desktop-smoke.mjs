@@ -34,9 +34,10 @@ const ghDir = path.join(t.root, 'gh-config');
 mkdirSync(ghDir, { recursive: true });
 const gitGlobal = path.join(t.root, 'gitconfig');
 writeFileSync(gitGlobal, '[user]\n\tname = Hong Gildong\n\temail = gildong@example.invalid\n');
-// Claude Code 스킬 설치 버튼이 길드장의 ~/.claude를 건드리지 않게
+// 스킬 설치 버튼이 길드장의 ~/.claude·~/.agents를 건드리지 않게 (앱을 열 때 "이전 스킬" 알림도 뜨지 않게)
 const claudeConfig = path.join(t.root, 'claude-config');
-const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal, CLAUDE_CONFIG_DIR: claudeConfig };
+const agentsSkills = path.join(t.root, 'agents-skills');
+const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal, CLAUDE_CONFIG_DIR: claudeConfig, HQ_AGENTS_SKILLS_DIR: agentsSkills };
 delete env.ELECTRON_RUN_AS_NODE;
 if (values.show) delete env.HQ_HIDDEN;
 else env.HQ_HIDDEN = '1';

@@ -6,6 +6,8 @@ import {
   currentHqSkill,
   DESKTOP_ALIVE_KEY,
   hqSkillDirs,
+  HQ_SKILL_TARGETS,
+  isHqSkillTarget,
   hqSkillStatuses,
   installHqSkill,
   uninstallHqSkill,
@@ -144,12 +146,14 @@ export class HqService {
       // 스킬 글은 부를 때마다 다시 읽는다 (앱을 업데이트하면 "이전 것"으로 보이게)
       'skill.status': () => hqSkillStatuses(hqSkillDirs(o.skillsDirs), currentHqSkill()),
       'skill.install': ({ target }) => {
+        if (!isHqSkillTarget(target)) throw new Error(`스킬을 설치하는 곳은 ${HQ_SKILL_TARGETS.join(', ')} 중 하나입니다: ${String(target)}`);
         const dirs = hqSkillDirs(o.skillsDirs);
         const wanted = currentHqSkill();
         installHqSkill(dirs[target], wanted);
         return hqSkillStatuses(dirs, wanted);
       },
       'skill.uninstall': ({ target }) => {
+        if (!isHqSkillTarget(target)) throw new Error(`스킬을 설치하는 곳은 ${HQ_SKILL_TARGETS.join(', ')} 중 하나입니다: ${String(target)}`);
         const dirs = hqSkillDirs(o.skillsDirs);
         const wanted = currentHqSkill();
         uninstallHqSkill(dirs[target], wanted);

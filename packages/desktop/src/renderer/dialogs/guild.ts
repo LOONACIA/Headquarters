@@ -1,5 +1,5 @@
 // 길드 설정(동시 진행, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, 에이전트 스킬)과 에이전트 상태 창.
-import type { HqSkillStatus, HqSkillTarget, HqSkillTargetStatus } from '@hq/core';
+import type { HqSkillTarget, HqSkillTargetStatus } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
 import type { CodexSandboxSetting, CodexSandboxView } from '@hq/service/protocol';
 import { api } from '../api.js';
@@ -33,7 +33,8 @@ export function sandboxSummary(v: CodexSandboxView): { text: string; bad: boolea
 export const SKILL_TARGET_TEXT: Readonly<Record<HqSkillTarget, string>> = { claude: 'Claude Code', agents: 'Codex·Antigravity' };
 
 /** 길드 설정에 보여 줄 스킬 상태(한 곳)와 쓸 수 있는 버튼 */
-export function skillSummary(s: HqSkillStatus): { text: string; bad: boolean; install: string | null; uninstall: boolean } {
+export function skillSummary(s: Pick<HqSkillTargetStatus, 'state' | 'file' | 'error'>): { text: string; bad: boolean; install: string | null; uninstall: boolean } {
+  if (s.state === 'unreadable') return { text: `${s.error ?? `스킬 파일을 읽지 못했습니다: ${s.file}`} · 건드리지 않습니다`, bad: true, install: null, uninstall: false };
   if (s.state === 'missing') return { text: '설치하지 않았습니다.', bad: false, install: '설치', uninstall: false };
   if (s.state === 'current') return { text: `설치됨: ${s.file}`, bad: false, install: null, uninstall: true };
   if (s.state === 'outdated') return { text: `설치됨 · 앱의 스킬 글과 달라 업데이트가 필요합니다: ${s.file}`, bad: true, install: '업데이트', uninstall: true };
@@ -107,8 +108,10 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
   // 에이전트 스킬: 설치하는 곳마다 한 줄. 버튼은 바로 적용 (저장과 따로)
   const skillRows = h('div', { class: 'skill-rows', id: 'hq-skill' }, h('p', { class: 'hint' }, '에이전트 스킬을 확인하는 중…'));
   const skillButtons: HTMLButtonElement[] = [];
+  const skillNotes = new Map<HqSkillTarget, HTMLElement>();
   const showSkills = (list: HqSkillTargetStatus[]) => {
     skillButtons.length = 0;
+    skillNotes.clear();
     replace(
       skillRows,
       ...list.map((s) => {
@@ -121,25 +124,31 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
         install.onclick = () => skillCall('skill.install', s.target, `${name} 스킬 "hq"를 ${sum.install === '업데이트' ? '업데이트' : '설치'}했습니다. 새 세션부터 씁니다`);
         remove.onclick = () => skillCall('skill.uninstall', s.target, `${name} 스킬 "hq"를 제거했습니다`);
         skillButtons.push(install, remove);
+        // 단추가 실패하면 이 줄의 안내를 오류로 바꿔 쓴다 (쌓이지 않게, 어느 곳의 오류인지 보이게)
+        const note = h('p', { class: sum.bad ? 'hint bad' : 'hint', 'data-skill-note': s.target }, sum.text);
+        skillNotes.set(s.target, note);
         return h(
           'div',
           { class: 'skill-row', 'data-skill-target': s.target, 'data-state': s.state },
           h('div', { class: 'fields' }, h('div', { class: 'field inline' }, h('span', null, `${name} 스킬`), install, remove)),
-          h('p', { class: sum.bad ? 'hint bad' : 'hint' }, sum.text),
+          note,
         );
       }),
     );
   };
-  const skillFailed = (e: unknown) => {
+  const skillFailed = (target: HqSkillTarget, e: unknown) => {
     for (const b of skillButtons) b.disabled = false;
-    skillRows.append(h('p', { class: 'hint bad' }, errorText(e)));
+    const note = skillNotes.get(target);
+    if (!note) return void toast('error', errorText(e));
+    note.className = 'hint bad';
+    replace(note, errorText(e));
   };
   const skillCall = (method: 'skill.install' | 'skill.uninstall', target: HqSkillTarget, done: string) => {
     for (const b of skillButtons) b.disabled = true;
     api.call(method, { target }).then((list) => {
       showSkills(list);
       toast('info', done);
-    }, skillFailed);
+    }, (e: unknown) => skillFailed(target, e));
   };
   api.call('skill.status', {}).then(showSkills, (e: unknown) => replace(skillRows, h('p', { class: 'hint bad' }, errorText(e))));
   const save = h('button', { class: 'btn primary', type: 'button' }, '저장') as HTMLButtonElement;

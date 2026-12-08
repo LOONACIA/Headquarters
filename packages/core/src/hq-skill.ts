@@ -29,9 +29,21 @@ export type HqSkillTarget = (typeof HQ_SKILL_TARGETS)[number];
 /** 그곳의 스킬을 읽는 에이전트 */
 export const HQ_SKILL_READERS: Readonly<Record<HqSkillTarget, readonly AgentId[]>> = Object.freeze({ claude: ['claude-code'], agents: ['codex', 'antigravity'] });
 
-export interface HqSkillTargetStatus extends HqSkillStatus {
+/** 곳마다 상태. unreadable: 스킬 파일을 읽지 못함(폴더이거나 권한 없음). 그곳은 건드리지 않고 다른 곳은 그대로 보인다 */
+export interface HqSkillTargetStatus {
   target: HqSkillTarget;
+  state: HqSkillState | 'unreadable';
+  file: string;
+  /** unreadable일 때 까닭 */
+  error?: string;
 }
+
+export function isHqSkillTarget(v: unknown): v is HqSkillTarget {
+  return typeof v === 'string' && (HQ_SKILL_TARGETS as readonly string[]).includes(v);
+}
+
+/** 점검용: Codex·Antigravity 곳을 이 폴더로 (화면 점검이 길드장의 ~/.agents/skills를 읽고 쓰지 않게. Claude Code 곳은 CLAUDE_CONFIG_DIR) */
+export const HQ_AGENTS_SKILLS_DIR_ENV = 'HQ_AGENTS_SKILLS_DIR';
 
 /** 스킬 글과 hq 명령 (core의 src와 dist 어디서 불러도 같은 곳: packages/cli) */
 export function hqSkillSource(): { template: string; mainJs: string } {
@@ -40,11 +52,14 @@ export function hqSkillSource(): { template: string; mainJs: string } {
 }
 
 /**
- * 사용자 스킬 폴더. claude: CLAUDE_CONFIG_DIR(있으면) 또는 ~/.claude 아래 skills. agents: ~/.agents/skills.
- * 홈은 os.homedir() (Windows에서는 USERPROFILE을 먼저 본다. 점검이 임시 홈을 줄 때 이것을 쓴다)
+ * 사용자 스킬 폴더. claude: CLAUDE_CONFIG_DIR(있으면) 또는 ~/.claude 아래 skills. agents: HQ_AGENTS_SKILLS_DIR(점검용, 있으면) 또는 ~/.agents/skills.
+ * 홈은 os.homedir() (Windows에서는 USERPROFILE을 먼저 본다)
  */
 export function defaultSkillsDir(target: HqSkillTarget = 'claude', env: NodeJS.ProcessEnv = process.env): string {
-  if (target === 'agents') return path.join(os.homedir(), '.agents', 'skills');
+  if (target === 'agents') {
+    const over = env[HQ_AGENTS_SKILLS_DIR_ENV];
+    return over ? path.resolve(over) : path.join(os.homedir(), '.agents', 'skills');
+  }
   return path.join(env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude'), 'skills');
 }
 
@@ -53,9 +68,15 @@ export function hqSkillDirs(over: Readonly<Partial<Record<HqSkillTarget, string>
   return { claude: over.claude ?? defaultSkillsDir('claude', env), agents: over.agents ?? defaultSkillsDir('agents', env) };
 }
 
-/** 모든 곳의 설치 상태 (앱의 길드 설정과 hq skill status) */
+/** 모든 곳의 설치 상태 (앱의 길드 설정). 한 곳을 읽지 못해도 다른 곳은 보인다 */
 export function hqSkillStatuses(dirs: Record<HqSkillTarget, string>, wanted: string): HqSkillTargetStatus[] {
-  return HQ_SKILL_TARGETS.map((target) => ({ target, ...hqSkillStatus(dirs[target], wanted) }));
+  return HQ_SKILL_TARGETS.map((target) => {
+    try {
+      return { target, ...hqSkillStatus(dirs[target], wanted) };
+    } catch (e) {
+      return { target, state: 'unreadable', file: skillFile(dirs[target]), error: e instanceof Error ? e.message : String(e) };
+    }
+  });
 }
 
 /**
@@ -94,7 +115,13 @@ const skillFile = (skillsDir: string) => path.join(path.resolve(skillsDir), 'hq'
 export function hqSkillStatus(skillsDir: string, wanted: string): HqSkillStatus {
   const file = skillFile(skillsDir);
   if (!existsSync(file)) return { state: 'missing', file };
-  const text = readFileSync(file, 'utf8');
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    throw new Error(`스킬 파일을 읽지 못했습니다: ${file}${typeof code === 'string' ? ` (${code})` : ''}`);
+  }
   if (!text.includes(`<!-- ${HQ_SKILL_MANAGED}`)) return { state: 'foreign', file };
   return { state: text === wanted ? 'current' : 'outdated', file };
 }

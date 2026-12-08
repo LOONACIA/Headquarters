@@ -250,7 +250,7 @@ try {
     }
   }
 
-  // 이 컴퓨터의 gh 로그인·git 이름·Claude Code 설정을 쓰지 않게 (사본에서 PR을 만들거나 스킬 설치 단추가 ~/.claude를 건드리지 않게)
+  // 이 컴퓨터의 gh 로그인·git 이름·Claude Code 설정을 쓰지 않게 (사본에서 PR을 만들거나 스킬 설치 단추가 ~/.claude·~/.agents를 건드리지 않게)
   const ghDir = path.join(work, 'gh-config');
   mkdirSync(ghDir, { recursive: true });
   const gitGlobal = path.join(work, 'gitconfig');
@@ -265,6 +265,8 @@ try {
     GH_CONFIG_DIR: ghDir,
     GIT_CONFIG_GLOBAL: gitGlobal,
     CLAUDE_CONFIG_DIR: path.join(work, 'claude-config'),
+    // Codex·Antigravity 스킬 곳(기본 ~/.agents/skills)도 임시로
+    HQ_AGENTS_SKILLS_DIR: path.join(work, 'agents-skills'),
   };
   delete env.ELECTRON_RUN_AS_NODE;
 

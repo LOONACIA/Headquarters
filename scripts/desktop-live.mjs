@@ -44,7 +44,8 @@ if (!values.fake && (await portInUse(DEV_URL))) {
   process.exit(1);
 }
 
-const env = { ...process.env, HQ_HOME: hqHome, HQ_QUIET: '1' };
+// Codex·Antigravity 스킬 곳은 임시로 (앱을 열 때 길드장의 ~/.agents/skills를 "이전 것"으로 알리지 않게. Claude Code 곳은 로그인 때문에 그대로)
+const env = { ...process.env, HQ_HOME: hqHome, HQ_QUIET: '1', HQ_AGENTS_SKILLS_DIR: path.join(work, 'agents-skills') };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.HQ_FAKE_AGENTS;
 if (values.show) delete env.HQ_HIDDEN;

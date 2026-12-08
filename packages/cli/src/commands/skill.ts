@@ -57,7 +57,9 @@ export async function skillCommand(argv: string[]): Promise<number> {
     console.log(SKILL_HELP);
     return values.help ? 0 : 2;
   }
-  const targets = AGENT_TARGETS[values.agent ?? 'all'];
+  const agent = values.agent ?? 'all';
+  // 객체 자신의 키만 (constructor, toString 같은 이름을 값으로 받지 않게)
+  const targets = Object.hasOwn(AGENT_TARGETS, agent) ? AGENT_TARGETS[agent] : undefined;
   if (!targets) throw new CliError(`--agent는 ${Object.keys(AGENT_TARGETS).join(', ')} 중 하나입니다: ${values.agent}`);
   if (values.dir && values.agent) throw new CliError('--dir와 --agent는 함께 쓰지 않습니다 (--dir는 정한 폴더 하나에만 설치)');
   // --dir면 그 폴더 하나 (이름표 없이)
@@ -75,11 +77,18 @@ export async function skillCommand(argv: string[]): Promise<number> {
   }
   const head = (label: string | null) => (label ? `${label}: ` : '');
   if (sub === 'status') {
+    // 한 곳을 읽지 못해도 나머지는 보인다
+    let unreadable = false;
     for (const p of places) {
-      const s = hqSkillStatus(p.dir, wanted);
-      console.log(`${head(p.label)}${STATE_TEXT[s.state]} · ${s.file}`);
+      try {
+        const s = hqSkillStatus(p.dir, wanted);
+        console.log(`${head(p.label)}${STATE_TEXT[s.state]} · ${s.file}`);
+      } catch (e) {
+        unreadable = true;
+        console.log(`${head(p.label)}${e instanceof Error ? e.message : String(e)}`);
+      }
     }
-    return 0;
+    return unreadable ? 2 : 0;
   }
   // 한 곳이 실패해도 나머지는 한다 (남의 hq 스킬이 한 곳에만 있을 수 있음)
   const failed: string[] = [];
