@@ -46,12 +46,13 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const dchip = drivingChip(d);
   if (dchip) chips.push(dchip);
   chips.push(h('span', { class: 'chip mono', title: '실행 ID' }, r.id));
-  const meta: [string, string | null][] = [
+  // 셋째 값: 시각 줄 (작은 창에서 결재를 기다리는 동안은 숨겨 결재 칸에 자리를 준다. 날짜는 실행 ID와 기록 탭에도 있음)
+  const meta: [string, string | null, 'when'?][] = [
     ['거래처', project ? project.name : r.projectId],
     ['브랜치', r.branch],
     ...progressMeta(d, terminal),
-    ['접수', new Date(r.createdAt).toLocaleString()],
-    ['끝', r.finishedAt ? new Date(r.finishedAt).toLocaleString() : null],
+    ['접수', new Date(r.createdAt).toLocaleString(), 'when'],
+    ['끝', r.finishedAt ? new Date(r.finishedAt).toLocaleString() : null, 'when'],
   ];
   const cancel = h('button', { class: 'btn danger small' }, '의뢰 철회') as HTMLButtonElement;
   cancel.onclick = async () => {
@@ -63,7 +64,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const canResume = !terminal && !d.gate && d.driving === null;
   return h(
     'div',
-    { class: 'detail-head' },
+    // 결재 대기(아직 결재하지 않음): 작은 창에서 머리를 줄인다 (detail.css)
+    { class: `detail-head${d.gate && !d.decided ? ' gating' : ''}` },
     h('div', { class: 'chips' }, chips),
     h('h2', { class: 'goal', title: r.goal }, goalTitle(r.goal)),
     goalRest(r.goal) ? h('details', { class: 'goal-more' }, h('summary', null, '의뢰 내용 전체'), h('p', { class: 'goal-full' }, r.goal)) : null,
@@ -74,7 +76,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
     h(
       'dl',
       { class: 'meta' },
-      meta.filter(([, v]) => v).map(([k, v]) => [h('dt', null, k), h('dd', { title: v ?? '' }, v)]),
+      meta.filter(([, v]) => v).map(([k, v, cls]) => [h('dt', { class: cls ?? null }, k), h('dd', { class: cls ?? null, title: v ?? '' }, v)]),
     ),
     terminal
       ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost

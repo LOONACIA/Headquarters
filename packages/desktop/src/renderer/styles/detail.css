@@ -252,6 +252,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 작은 창(높이 820px 이하, 예: 1100×700)에서는 결재 칸이 첫눈에 더 보이게 머리를 줄인다.
+   정보 표는 두 쌍씩 한 줄에(시각은 길어서 한 줄을 다 씀), 결재를 기다리는 동안은 시각 줄을 숨긴다(날짜는 실행 ID와 기록 탭에도 있음).
+   결재가 올라올 때 표 모양이 바뀌지 않게 두 쌍씩 놓기는 결재와 상관없이 한다 */
+@media (max-height: 820px) {
+  .meta {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .meta dt.when {
+    grid-column: 1;
+  }
+  .meta dd.when {
+    grid-column: 2 / -1;
+  }
+  .detail-head.gating .meta .when {
+    display: none;
+  }
+}
 /* 진행 줄 (설계 → 결재 → 구현 → 시험 → 감정 → 결재 → 완료) */
 .progress {
   margin: 6px 0 12px;
@@ -378,6 +395,18 @@
   padding: 8px 10px 8px;
   background: #3a2e20;
   border-top: 2px solid #6b4e1c;
+}
+/* 작은 창: 단추의 옆 여백을 줄여 한 줄에 더 놓는다 (최종 결재 네 단추가 세 줄 → 두 줄, 설계 결재 세 단추가 두 줄 → 한 줄).
+   눌렀을 때(.btn:active)도 같은 여백이어야 단추가 커지며 줄이 바뀌지 않는다 */
+@media (max-height: 820px) {
+  .gate-actions {
+    gap: 6px;
+  }
+  .gate-actions .btn,
+  .gate-actions .btn:active:not(:disabled) {
+    padding-inline: 7px;
+    gap: 4px;
+  }
 }
 .results-fold {
   margin: 8px 0;
