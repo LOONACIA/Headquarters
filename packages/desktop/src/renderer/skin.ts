@@ -1,4 +1,4 @@
-// 기본 스킨: 길드원 이름·성격·대표 색과 몸짓·산출물 아이콘. 그림은 pixel/ 아래의 도트 엔진이 그린다.
+// 기본 스킨: 길드원 이름·성격·대표 색과 몸짓·산출물 아이콘. 길드원 그림은 voxel/ 아래의 복셀 모델(chars.ts)이 그린다.
 // 길드원은 오리지널 캐릭터다. 회사 로고·마스코트나 기존 작품의 캐릭터를 흉내 내지 않는다 (ui-concept 3, 9절).
 // 길드원은 직무다(엘린은 늘 전략가). 어느 에이전트가 그 길드원의 손으로 일하는지는 거래처의 역할 배정과 사용 한도에 따라 바뀐다.
 import type { ArtifactKind } from '@hq/core';
@@ -6,7 +6,6 @@ import { characterOf, dutyOfLook, type CrewPick } from '../shared/crowd.js';
 import { agentText, AGENT_DUTY_TEXT, type Names } from '../shared/labels.js';
 import { dutyOf, handoffDuty, type Duty, type DutyContext, type Pose } from '../shared/scene.js';
 import type { IconName } from './pixel/icons.js';
-import { CHARACTER_COLOR } from './pixel/sprites.js';
 
 export interface CharacterSkin {
   name: string;
@@ -15,24 +14,27 @@ export interface CharacterSkin {
   color: string;
 }
 
+/** 이름표 색은 직무 색이다: 전략가는 호박색, 대장장이는 청록, 감정사는 보라. 명단 둘째부터의 길드원도 색으로 직무를 안다 */
+const DUTY_COLOR: Record<Duty, string> = { design: '#de8f34', implement: '#2a9d8f', verify: '#7f5fc9' };
+
 /** 명단 첫 사람: 직무마다 한 명 (늘 홀에 있다) */
 export const CHARACTERS: Record<Duty, CharacterSkin> = {
-  design: { name: '엘린', bio: '차분한 전략가. 지도를 펴 놓고 의뢰서를 꼼꼼히 쓴다.', color: CHARACTER_COLOR.design as string },
-  implement: { name: '도른', bio: '말수 적은 대장장이. 망치 소리로 대답한다.', color: CHARACTER_COLOR.implement as string },
-  verify: { name: '미라', bio: '깐깐한 감정사. 외눈 안경 너머로 하나하나 확인한다.', color: CHARACTER_COLOR.verify as string },
+  design: { name: '엘린', bio: '차분한 전략가. 지도를 펴 놓고 의뢰서를 꼼꼼히 쓴다.', color: DUTY_COLOR.design },
+  implement: { name: '도른', bio: '말수 적은 대장장이. 망치 소리로 대답한다.', color: DUTY_COLOR.implement },
+  verify: { name: '미라', bio: '깐깐한 감정사. 외눈 안경 너머로 하나하나 확인한다.', color: DUTY_COLOR.verify },
 };
 
-/** 명단 둘째부터의 길드원 (shared/crowd.ts). 이름표 색은 직무 색이다 */
+/** 명단 둘째부터의 길드원 (shared/crowd.ts) */
 export const PARTY_MEMBERS: Record<string, CharacterSkin> = {
-  'design#1': { name: '세나', bio: '말이 빠른 전략가. 지도 귀퉁이까지 메모로 채운다.', color: CHARACTER_COLOR.design as string },
-  'design#2': { name: '오렌', bio: '젊은 전략가. 갈림길마다 두 길을 함께 그려 온다.', color: CHARACTER_COLOR.design as string },
-  'design#3': { name: '하루', bio: '느긋한 전략가. 의뢰인의 말을 끝까지 듣고 쓴다.', color: CHARACTER_COLOR.design as string },
-  'implement#1': { name: '카이', bio: '손이 빠른 대장장이. 불똥이 튀어도 눈을 깜빡이지 않는다.', color: CHARACTER_COLOR.implement as string },
-  'implement#2': { name: '테오', bio: '꼼꼼한 대장장이. 망치를 들기 전에 치수를 두 번 잰다.', color: CHARACTER_COLOR.implement as string },
-  'implement#3': { name: '단비', bio: '힘센 대장장이. 무거운 모루를 혼자 옮긴다.', color: CHARACTER_COLOR.implement as string },
-  'verify#1': { name: '노엘', bio: '조용한 감정사. 이음매 하나를 오래 들여다본다.', color: CHARACTER_COLOR.verify as string },
-  'verify#2': { name: '리타', bio: '잘 웃는 감정사. 그래도 흠은 놓치지 않는다.', color: CHARACTER_COLOR.verify as string },
-  'verify#3': { name: '제드', bio: '무뚝뚝한 감정사. 합격 도장을 아낀다.', color: CHARACTER_COLOR.verify as string },
+  'design#1': { name: '세나', bio: '말이 빠른 전략가. 지도 귀퉁이까지 메모로 채운다.', color: DUTY_COLOR.design },
+  'design#2': { name: '오렌', bio: '젊은 전략가. 갈림길마다 두 길을 함께 그려 온다.', color: DUTY_COLOR.design },
+  'design#3': { name: '하루', bio: '느긋한 전략가. 의뢰인의 말을 끝까지 듣고 쓴다.', color: DUTY_COLOR.design },
+  'implement#1': { name: '카이', bio: '손이 빠른 대장장이. 불똥이 튀어도 눈을 깜빡이지 않는다.', color: DUTY_COLOR.implement },
+  'implement#2': { name: '테오', bio: '꼼꼼한 대장장이. 망치를 들기 전에 치수를 두 번 잰다.', color: DUTY_COLOR.implement },
+  'implement#3': { name: '단비', bio: '힘센 대장장이. 무거운 모루를 혼자 옮긴다.', color: DUTY_COLOR.implement },
+  'verify#1': { name: '노엘', bio: '조용한 감정사. 이음매 하나를 오래 들여다본다.', color: DUTY_COLOR.verify },
+  'verify#2': { name: '리타', bio: '잘 웃는 감정사. 그래도 흠은 놓치지 않는다.', color: DUTY_COLOR.verify },
+  'verify#3': { name: '제드', bio: '무뚝뚝한 감정사. 합격 도장을 아낀다.', color: DUTY_COLOR.verify },
 };
 
 const FALLBACK: CharacterSkin = { name: '길드원', bio: '새로 들어온 길드원', color: '#8c8c99' };

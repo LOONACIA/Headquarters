@@ -143,7 +143,7 @@
   }
 }
 .crew-avatar {
-  height: 70px;
+  height: 84px;
   overflow: hidden;
 }
 /* 순서를 기다리는 의뢰의 고르지 않은 직무: 아직 누가 맡을지 모른다 (흐린 그림자) */
@@ -212,16 +212,19 @@
   opacity: 0.35;
   cursor: not-allowed;
 }
+/* 명단처럼 서 있는 몸짓만 */
 .pick-avatar {
-  height: 34px;
+  height: 39px;
   overflow: hidden;
 }
 .pick-avatar .crew-sprite {
-  margin-top: -6px;
+  margin-top: -4px;
 }
+/* 길드원 초상 (voxel/portrait.ts, 28×46 도트): 맨 윗줄과 발밑 그림자 아래쪽은 비어 있어 가린다.
+   그림 칸 높이는 42 도트(축하 점프 꼭대기부터 발끝까지) */
 .crew-sprite {
   display: block;
-  margin-top: -12px;
+  margin-top: -2px;
 }
 .crew-name b {
   font-family: var(--px);

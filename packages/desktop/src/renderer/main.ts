@@ -15,8 +15,9 @@ import { $, errorText, h, replace } from './dom.js';
 import { Hall, type BusyMembers, type PartyRow } from './hall.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
-import { CharacterSprite, icon } from './pixel/view.js';
+import { icon } from './pixel/view.js';
 import { progressView } from './progress-view.js';
+import { Portrait } from './voxel/portrait.js';
 import { memberOf, namesFor, pickedMember, POSE_ICON, POSE_TEXT, rememberCrew, skinOf } from './skin.js';
 import { setUsage, usageSlot } from './usage-view.js';
 import './style.css';
@@ -723,13 +724,15 @@ function roster(busy: BusyMembers): HTMLElement {
   );
 }
 
-/** 길드원 그림: 다시 그릴 때마다 새로 만들지 않고 같은 캔버스를 옮긴다. 길드원 판과 길드원 카드는 함께 보이지 않지만 칸이 달라 따로 둔다 */
-const crewSprites = new Map<string, CharacterSprite>();
-function sprite(key: string, look: string, pose: Pose, scale?: number): CharacterSprite {
+/**
+ * 길드원 그림: 맵과 같은 복셀 모델의 초상. 다시 그릴 때마다 새로 만들지 않고 같은 캔버스를 옮긴다.
+ * 길드원 판과 길드원 카드는 함께 보이지 않지만 칸이 달라 따로 둔다
+ */
+const crewSprites = new Map<string, Portrait>();
+function sprite(key: string, look: string, pose: Pose, scale?: number): Portrait {
   let sp = crewSprites.get(key);
   if (!sp) {
-    const duty = dutyOfLook(look);
-    sp = new CharacterSprite(look, duty ? [duty] : [], 'crew-sprite', scale);
+    sp = new Portrait(look, dutyOfLook(look), 'crew-sprite', scale);
     crewSprites.set(key, sp);
   }
   sp.set(pose);

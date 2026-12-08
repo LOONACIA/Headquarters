@@ -2,7 +2,8 @@
 import type { Project, Run } from '@hq/core';
 import { api } from '../api.js';
 import { errorText, h, replace } from '../dom.js';
-import { CharacterSprite, icon } from '../pixel/view.js';
+import { icon } from '../pixel/view.js';
+import { Portrait } from '../voxel/portrait.js';
 import { characterOf, ROSTER, type CrewPick } from '../../shared/crowd.js';
 import { DUTIES, type Duty } from '../../shared/scene.js';
 import type { BusyMembers } from '../hall.js';
@@ -46,7 +47,7 @@ function crewPicker(busy: BusyMembers): { el: HTMLDetailsElement; picks: () => C
       'label',
       { class: `pick-chip${b ? ' busy' : ''}${look ? '' : ' auto'}`, dataset: look ? { look } : {}, title, ...(skin ? { style: `--agent-color:${skin.color}` } : {}) },
       input,
-      look ? h('span', { class: 'pick-avatar' }, new CharacterSprite(look, [duty], 'crew-sprite', 1).el) : null,
+      look ? h('span', { class: 'pick-avatar' }, new Portrait(look, duty, 'crew-sprite', 1).el) : null,
       h('span', null, skin ? skin.name : '자동'),
     );
   };

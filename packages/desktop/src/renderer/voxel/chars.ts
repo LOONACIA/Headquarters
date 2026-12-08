@@ -1,5 +1,5 @@
 // 길드원 복셀 모델: 2등신, 키 약 32칸. 몸짓마다 프레임별 모델을 만든다.
-// 생김새는 2D 도트(pixel/sprites.ts의 DEFS)와 같은 색과 특징을 쓴다. 모두 이 앱의 오리지널 캐릭터다.
+// 본부 맵(stage.ts)과 길드원 판·카드의 초상(portrait.ts)이 이 모델 하나를 쓴다. 모두 이 앱의 오리지널 캐릭터다.
 // 모델의 앞은 +y, 발 중심은 (CX, CY, 0)이다.
 import type { Pose } from '../../shared/scene.js';
 import { mix, ramp } from '../pixel/engine.js';
@@ -58,10 +58,11 @@ Object.assign(LOOK, {
   // 마을 사람: 푸른 옷, 땋지 않은 긴 머리
   'visitor-villager': { robe: '#5f78a8', trim: '#eee4cf', belt: '#eee4cf', boots: '#4a3a30', hair: '#2f2a3a', hairStyle: 'long', iris: '#3a3a5a' },
 } satisfies Record<(typeof VISITORS)[number], Look>);
-// 명단 둘째부터의 길드원 (pixel/sprites.ts의 같은 이름과 같은 색). 직무 표시는 직무마다 같다:
+// 명단 둘째부터의 길드원 (이름은 skin.ts). 머리 모양은 위 넷을 다시 쓰고 색과 장신구를 바꾼다. 직무 표시는 직무마다 같다:
 // 전략가는 깃펜, 대장장이는 머리띠와 앞치마, 감정사는 외눈 안경과 금빛 단
+// 세나 검은 단발 · 오렌 붉은 삐죽 머리 · 하루 짧은 금발 / 카이 짧은 갈색 머리 · 테오 검은 긴 머리 · 단비 주황 단발 / 노엘 짧은 은발 · 리타 분홍 긴 머리 · 제드 짙은 삐죽 머리
 Object.assign(LOOK, {
-  'design#1': { robe: '#e07a3a', trim: '#f6e6c4', belt: '#f6e6c4', boots: '#4a2f2a', hair: '#2c2433', hairStyle: 'bob', iris: '#5a3a2a', quill: true },
+  'design#1':{ robe: '#e07a3a', trim: '#f6e6c4', belt: '#f6e6c4', boots: '#4a2f2a', hair: '#2c2433', hairStyle: 'bob', iris: '#5a3a2a', quill: true },
   'design#2': { robe: '#c9782c', trim: '#efd9a8', belt: '#7a4a2a', boots: '#4a3326', hair: '#b8442e', hairStyle: 'spiky', iris: '#7a3a22', quill: true, brows: true },
   'design#3': { robe: '#e3a24a', trim: '#fbeed2', belt: '#fbeed2', boots: '#5b3a2b', hair: '#e2c27a', hairStyle: 'short', iris: '#6a5a2a', quill: true, buckle: true },
   'implement#1': { robe: '#3a7a6e', trim: '#2f5f57', apron: '#7a4e34', boots: '#3a2a20', hair: '#5a3a26', band: '#3fb5a0', hairStyle: 'short', iris: '#3a6a5a' },

@@ -5,15 +5,22 @@
 // 방식 참고: danielwh2/sprite-stacking (MIT). 코드는 가져오지 않았다.
 import { MATS, type Vox } from './model.js';
 
-/** 그림 버퍼 크기 (도트 화소). 화면에서는 1화소 = 무대 2px */
+/** 맵 그림 버퍼 크기 (도트 화소). 화면에서는 1화소 = 무대 2px */
 export const BW = 500;
 export const BH = 320;
 
+/** 그림 버퍼. 기본은 맵 크기이고, 길드원 초상(portrait.ts)은 작은 버퍼를 쓴다 */
 export class Frame {
-  readonly col = new Uint32Array(BW * BH);
-  readonly dep = new Float32Array(BW * BH);
-  readonly mat = new Uint16Array(BW * BH);
-  constructor() {
+  readonly col: Uint32Array;
+  readonly dep: Float32Array;
+  readonly mat: Uint16Array;
+  constructor(
+    readonly w = BW,
+    readonly h = BH,
+  ) {
+    this.col = new Uint32Array(w * h);
+    this.dep = new Float32Array(w * h);
+    this.mat = new Uint16Array(w * h);
     this.clear();
   }
   clear(): void {
@@ -113,7 +120,7 @@ export function drawVox(f: Frame, cam: Camera, m: Vox, p: Place): void {
   const lx = LIGHT[0] * ca + LIGHT[1] * sa;
   const ly = -LIGHT[0] * sa + LIGHT[1] * ca;
   const { w, d, v: vox, nrm, bounds } = m;
-  const { col, dep, mat } = f;
+  const { col, dep, mat, w: FW, h: FH } = f;
   for (let z = 0; z < m.h; z++) {
     const x0 = bounds[z * 4]!;
     const y0 = bounds[z * 4 + 1]!;
@@ -143,9 +150,9 @@ export function drawVox(f: Frame, cam: Camera, m: Vox, p: Place): void {
       if (sy > maxY) maxY = sy;
     }
     const X0 = Math.max(0, Math.floor(minX));
-    const X1 = Math.min(BW - 1, Math.ceil(maxX));
+    const X1 = Math.min(FW - 1, Math.ceil(maxX));
     const Y0 = Math.max(0, Math.floor(minY));
-    const Y1 = Math.min(BH - 1, Math.ceil(maxY));
+    const Y1 = Math.min(FH - 1, Math.ceil(maxY));
     const zBase = z * d;
     for (let Y = Y0; Y <= Y1; Y++) {
       const syc = Y + 0.5 - cam.oy + wz;
@@ -162,7 +169,7 @@ export function drawVox(f: Frame, cam: Camera, m: Vox, p: Place): void {
         const mm = vox[i]!;
         if (!mm) continue;
         const depth = u + v + wz;
-        const pi = Y * BW + X;
+        const pi = Y * FW + X;
         if (depth < dep[pi]!) continue;
         const info = MATS[mm]!;
         const j = i * 3;
@@ -179,9 +186,9 @@ export function shadow(f: Frame, cam: Camera, x: number, y: number, z: number, r
   const [uo, vo] = toCam(cam, x, y);
   const [cx, cy] = [cam.ox + uo - vo, cam.oy + (uo + vo) / 2 - z];
   const X0 = Math.max(0, Math.floor(cx - r * 1.5));
-  const X1 = Math.min(BW - 1, Math.ceil(cx + r * 1.5));
+  const X1 = Math.min(f.w - 1, Math.ceil(cx + r * 1.5));
   const Y0 = Math.max(0, Math.floor(cy - r));
-  const Y1 = Math.min(BH - 1, Math.ceil(cy + r));
+  const Y1 = Math.min(f.h - 1, Math.ceil(cy + r));
   for (let Y = Y0; Y <= Y1; Y++) {
     const syc = Y + 0.5 - cam.oy + z;
     for (let X = X0; X <= X1; X++) {
@@ -189,7 +196,7 @@ export function shadow(f: Frame, cam: Camera, x: number, y: number, z: number, r
       const u = sxc / 2 + syc;
       const v = syc - sxc / 2;
       if ((u - uo) ** 2 + (v - vo) ** 2 > r * r) continue;
-      const pi = Y * BW + X;
+      const pi = Y * f.w + X;
       const m = f.mat[pi]!;
       // 바닥 높이의 화소만 (앞에 선 벽이나 가구는 그대로)
       if (!m || Math.abs(f.dep[pi]! - (u + v + z)) > 3) continue;
@@ -219,15 +226,15 @@ export function glow(f: Frame, cam: Camera, rect: readonly [number, number, numb
     Y0 = Math.min(Y0, sy);
     Y1 = Math.max(Y1, sy);
   }
-  for (let Y = Math.max(0, Math.floor(Y0)); Y <= Math.min(BH - 1, Math.ceil(Y1)); Y++) {
+  for (let Y = Math.max(0, Math.floor(Y0)); Y <= Math.min(f.h - 1, Math.ceil(Y1)); Y++) {
     const syc = Y + 0.5 - cam.oy + z;
-    for (let X = Math.max(0, Math.floor(X0)); X <= Math.min(BW - 1, Math.ceil(X1)); X++) {
+    for (let X = Math.max(0, Math.floor(X0)); X <= Math.min(f.w - 1, Math.ceil(X1)); X++) {
       const sxc = X + 0.5 - cam.ox;
       const u = sxc / 2 + syc;
       const v = syc - sxc / 2;
       const [wx, wy] = fromCam(cam, u, v);
       if (wx < x0 || wx >= x1 || wy < y0 || wy >= y1) continue;
-      const pi = Y * BW + X;
+      const pi = Y * f.w + X;
       const m = f.mat[pi]!;
       if (!m || Math.abs(f.dep[pi]! - (u + v + z)) > 3) continue;
       const c = MATS[m]!.c;
@@ -241,10 +248,10 @@ export function glow(f: Frame, cam: Camera, rect: readonly [number, number, numb
 
 /** 외곽선을 넣어 최종 색을 만든다. 둘레보다 깊이가 T 넘게 가까운 화소가 테두리다 */
 export function compose(f: Frame, out: Uint32Array, bg: number, T = 4): void {
-  const { col, dep, mat } = f;
-  for (let Y = 0; Y < BH; Y++)
-    for (let X = 0; X < BW; X++) {
-      const p = Y * BW + X;
+  const { col, dep, mat, w: FW, h: FH } = f;
+  for (let Y = 0; Y < FH; Y++)
+    for (let X = 0; X < FW; X++) {
+      const p = Y * FW + X;
       const m = mat[p]!;
       if (!m) {
         out[p] = bg;
@@ -258,9 +265,9 @@ export function compose(f: Frame, out: Uint32Array, bg: number, T = 4): void {
       const lim = dep[p]! - T;
       const edge =
         (X > 0 && (!mat[p - 1] || dep[p - 1]! < lim)) ||
-        (X < BW - 1 && (!mat[p + 1] || dep[p + 1]! < lim)) ||
-        (Y > 0 && (!mat[p - BW] || dep[p - BW]! < lim)) ||
-        (Y < BH - 1 && (!mat[p + BW] || dep[p + BW]! < lim));
+        (X < FW - 1 && (!mat[p + 1] || dep[p + 1]! < lim)) ||
+        (Y > 0 && (!mat[p - FW] || dep[p - FW]! < lim)) ||
+        (Y < FH - 1 && (!mat[p + FW] || dep[p + FW]! < lim));
       out[p] = edge ? info.c[0]! : col[p]!;
     }
 }

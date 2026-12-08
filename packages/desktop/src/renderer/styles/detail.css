@@ -73,7 +73,7 @@
   font-size: 12px;
 }
 .party-member .crew-avatar {
-  height: 58px;
+  height: 84px;
 }
 .party-member b {
   font-family: var(--px);
@@ -116,12 +116,13 @@
   text-shadow: 2px 2px 0 var(--edge);
   white-space: nowrap;
 }
+/* 명단은 늘 서 있는 몸짓이라 점프 자리(위 네 줄)까지 가린다 */
 .roster-avatar {
-  height: 34px;
+  height: 39px;
   overflow: hidden;
 }
 .roster-avatar .crew-sprite {
-  margin-top: -6px;
+  margin-top: -4px;
 }
 .roster-member.busy {
   opacity: 0.35;

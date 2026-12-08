@@ -1,13 +1,12 @@
 // 도트를 화면에 올리는 쪽: 캔버스 만들기, 프레임 재생기(한 타이머로 모두 돌림), 아이콘 요소.
 // 캔버스는 화면보다 크게(U배) 그리고 CSS로 줄여 보여 준다. 그래서 무대 배율이 정수가 아니어도 화소 폭이 고르다.
-import type { Pose } from '../../shared/scene.js';
 import { toCanvas, upscale, type Pix } from './engine.js';
 import { iconPix, type IconName } from './icons.js';
-import { FRAME, poseFrames, propOf, type PropKind } from './sprites.js';
 
 /** 무대에서 도트 화소 하나의 크기 (무대 px) */
 export const ART = 2;
-const U = upscale(ART);
+/** 캔버스 확대 배수: 프레임 캔버스는 도트 1화소를 U×U로 그린다 */
+export const U = upscale(ART);
 
 /** 정적인 그림 */
 export function pixCanvas(p: Pix, cls: string, scale = ART): HTMLCanvasElement {
@@ -19,7 +18,8 @@ export function pixCanvas(p: Pix, cls: string, scale = ART): HTMLCanvasElement {
 }
 
 // ---------- 프레임 재생 ----------
-interface Clip {
+/** 프레임 캔버스(U배)와 프레임마다 보일 시간 */
+export interface Clip {
   frames: HTMLCanvasElement[];
   ms: number[];
 }
@@ -102,29 +102,6 @@ export function clip(key: string, make: () => { frames: Pix[]; ms: number[] }): 
     clipCache.set(key, c);
   }
   return c;
-}
-
-/** 길드원 그림 (몸짓에 따라 프레임이 바뀜) */
-export class CharacterSprite {
-  readonly sprite: Sprite;
-  readonly #kind: PropKind;
-  constructor(
-    readonly agent: string,
-    duties: readonly string[],
-    cls = 'px-char',
-    scale = ART,
-  ) {
-    this.#kind = propOf(duties);
-    this.sprite = new Sprite(FRAME, FRAME, cls, scale);
-    this.set('idle');
-  }
-  get el(): HTMLCanvasElement {
-    return this.sprite.el;
-  }
-  set(pose: Pose | 'walk'): void {
-    const key = `${this.agent}|${this.#kind}|${pose}`;
-    this.sprite.play(key, () => clip(key, () => poseFrames(this.agent, this.#kind, pose)));
-  }
 }
 
 // ---------- 아이콘 ----------
