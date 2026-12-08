@@ -37,6 +37,8 @@ export interface DesktopE2eApp {
   logDir: string;
   /** 창이 나타나기를 기다리는 시간 */
   windowTimeoutMs: number;
+  /** 띄운 앱을 끈 뒤마다 부른다 (label은 env와 같음): 앱이 작업 폴더에 쓴 것을 치워 다음 테스트와 구현 커밋에 남지 않게 */
+  afterStop?: (label: string) => void;
 }
 
 export interface DesktopE2eCallOptions {
@@ -90,6 +92,7 @@ export class UiaE2e implements DesktopE2eDriver {
       return out;
     } finally {
       await a.stop();
+      app.afterStop?.('snapshot');
     }
   }
 
@@ -113,6 +116,7 @@ export class UiaE2e implements DesktopE2eDriver {
         results.push(r);
       } finally {
         await a.stop();
+        app.afterStop?.(t.id);
       }
     }
     return results;

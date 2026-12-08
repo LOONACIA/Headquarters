@@ -3,7 +3,7 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { git, gitRaw } from '../git.js';
-import type { DesktopE2eApp } from '../e2e/desktop.js';
+import { type DesktopE2eApp, DesktopE2eError } from '../e2e/desktop.js';
 import { acquireDevServerPort, type DevServerHandle, startDevServer } from '../e2e/devserver.js';
 import type { RunnerTestResult } from '../e2e/driver.js';
 import { freshAppEnv } from '../proc.js';
@@ -152,7 +152,9 @@ async function verifyWebE2e(core: EngineCore, run: Run, stage: Stage, context: V
 /**
  * 데스크톱 앱: 앱을 띄워 첫 화면 UIA 트리 → 테스트 작성 → 테스트마다 앱을 새로 띄워 실행 → 판정.
  * 앱은 숨은 데스크톱에서만 띄운다(보이는 화면으로 물러나지 않음). 띄울 때마다 앱 데이터 폴더 환경 변수를 새 빈 폴더로 준다.
- * 앱이 창을 띄우지 못하는 것(시작하자마자 끝남)은 감정 전 첫 화면 찍기에서 걸러 감정사가 판정한다(stage-verify.ts)
+ * 앱이 창을 띄우지 못하는 것(시작하자마자 끝남)은 감정 전 첫 화면 찍기에서 걸러 감정사가 판정한다(stage-verify.ts).
+ * 그 뒤 UIA 첫 화면을 뜨려고 다시 띄웠을 때 창 없이 끝나도(가끔 시작하다 죽는 앱) 테스트 없이 감정사가 판정한다.
+ * 앱이 작업 사본에 쓴 것은 띄울 때마다 치운다 (다음 테스트와 다음 구현 커밋에 남지 않게)
  */
 async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined, opts: E2eOptions): Promise<VerifyRun> {
   const wt = core.worktree(run);
@@ -165,12 +167,15 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
   let results: RunnerTestResult[] = [];
   let wpf = false;
   const perTest = run.config.timeouts.e2eTestSec * 1000;
+  const clean = new Set(untrackedAndModified(wt));
+  const safe = (label: string) => label.replace(/[^\w.-]+/g, '_');
   const appFor = (part: string): DesktopE2eApp => ({
     command,
     cwd: wt,
-    env: (label) => freshAppEnv(path.join(e2eDir, `appdata-s${stage.id}`, part, label.replace(/[^\w.-]+/g, '_'))),
+    env: (label) => freshAppEnv(path.join(e2eDir, `appdata-s${stage.id}`, part, safe(label))),
     logDir: path.join(e2eDir, `app-s${stage.id}`, part),
     windowTimeoutMs: run.config.timeouts.appWindowSec * 1000,
+    afterStop: (label) => restoreAfterApp(core, run, stage.round, clean, `s${stage.id}-${part}-${safe(label)}`),
   });
   const sig = signal ? { signal } : {};
 
@@ -190,6 +195,14 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
     try {
       snap = await core.desktopE2e.snapshot(appFor('snapshot'), { maxChars: TREE_MAX_CHARS, shotFile: path.join(e2eDir, `ui-s${stage.id}.png`), ...sig });
     } catch (e) {
+      // 이 컴퓨터의 문제가 아니라 앱이 창 없이 끝났다: 테스트 없이 감정사가 판정한다 (인프라 오류로 사람을 부르지 않게)
+      if (e instanceof DesktopE2eError && !e.environment && !isAbort(e)) {
+        const error = errMessage(e);
+        core.log(run.id, 'warn', `데스크톱 앱 첫 화면의 UI 트리를 뜨지 못해 e2e 테스트 없이 판정합니다: ${oneLine(error, 300)}`);
+        const w = context.appWindow;
+        context.appWindow = !w ? { command, error, e2eSkipped: true } : 'error' in w ? { ...w, e2eSkipped: true } : { ...w, e2eAppDown: error };
+        return judgeE2e(core, run, stage, context, signal, { written: undefined, results: [], e2eIds, prior, head: { app: command } });
+      }
       return failed(core, run, stage, '데스크톱 앱 첫 화면의 UI 트리를 뜨지 못했습니다', e);
     }
     writeFileSync(path.join(e2eDir, 'ui-tree.txt'), snap.tree);
@@ -214,7 +227,7 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
     }
     recordResults(core, run, e2eDir, results);
   }
-  return judgeE2e(core, run, stage, context, signal, { written, results, e2eIds, prior, head: { app: command }, desktop: { wpf } });
+  return judgeE2e(core, run, stage, context, signal, { written, results, e2eIds, prior, head: { app: command, ...(wpf ? { wpf: true } : {}) }, desktop: { wpf } });
 }
 
 const e2eIdsOf = (context: VerifyPromptInput) => context.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
@@ -281,7 +294,7 @@ async function judgeE2e(
   stage: Stage,
   context: VerifyPromptInput,
   signal: AbortSignal | undefined,
-  x: { written: Written | undefined; results: RunnerTestResult[]; e2eIds: string[]; prior: E2eReport['prior']; head: Pick<E2eReport, 'url' | 'devServerReadyMs' | 'app'>; desktop?: { wpf: boolean } },
+  x: { written: Written | undefined; results: RunnerTestResult[]; e2eIds: string[]; prior: E2eReport['prior']; head: Pick<E2eReport, 'url' | 'devServerReadyMs' | 'app' | 'wpf'>; desktop?: { wpf: boolean } },
 ): Promise<VerifyRun> {
   const wt = core.worktree(run);
   const runRoot = core.paths.run(run.id).root;
@@ -339,28 +352,46 @@ async function judgeE2e(
   };
 }
 
-function untrackedAndModified(wt: string): string[] {
+export function untrackedAndModified(wt: string): string[] {
   return git(wt, 'status', '--porcelain=v1', '--untracked-files=normal')
     .split('\n')
     .filter((l) => l.trim());
 }
 
-/** 검증자가 바꾼 추적 파일은 되돌리고, 새 파일은 증거 폴더로 옮긴다 (설계 7.2절) */
-function restoreAfterVerify(core: EngineCore, run: Run, round: number, before: Set<string>): boolean {
-  const wt = core.worktree(run);
+/** before 뒤에 바뀐 것을 치운다: 추적 파일은 되돌리고, 새 파일은 dest 폴더로 옮긴다. 치운 줄(git status)을 돌려준다 */
+function cleanWorktree(wt: string, before: Set<string>, dest: string): string[] {
   const after = untrackedAndModified(wt).filter((l) => !before.has(l));
-  if (after.length === 0) return false;
-  const evidence = core.paths.run(run.id).evidence(round);
   for (const line of after) {
     const file = line.slice(3).replace(/^"|"$/g, '');
     if (line.startsWith('??')) {
-      const dest = path.join(evidence, file);
-      mkdirSync(path.dirname(dest), { recursive: true });
-      renameSync(path.join(wt, file), dest);
+      const to = path.join(dest, file);
+      mkdirSync(path.dirname(to), { recursive: true });
+      renameSync(path.join(wt, file), to);
     } else {
       gitRaw(wt, ['checkout', 'HEAD', '--', file]);
     }
   }
+  return after;
+}
+
+/** 검증자가 바꾼 추적 파일은 되돌리고, 새 파일은 증거 폴더로 옮긴다 (설계 7.2절) */
+function restoreAfterVerify(core: EngineCore, run: Run, round: number, before: Set<string>): boolean {
+  const after = cleanWorktree(core.worktree(run), before, core.paths.run(run.id).evidence(round));
+  if (after.length === 0) return false;
   core.emit(run.id, { type: 'integrity.violation', kind: 'verifier_modified', detail: `검증자가 바꾼 파일을 정리했습니다: ${after.map((l) => l.slice(3)).join(', ')}` });
   return true;
+}
+
+/**
+ * 거래처 앱(첫 화면 찍기, 데스크톱 e2e)이 작업 사본에 쓴 것을 치운다: 추적 파일은 되돌리고, 새 파일은 증거 폴더의 app-<label>/로.
+ * 상대 경로로 저장하는 앱이면 테스트의 저장이 작업 사본에 파일을 만들고, 그대로 두면 다음 테스트가 보고 다시 구현할 때 커밋된다.
+ * 검증자의 위반이 아니므로 기록만 남긴다. 치우다 실패해도(파일 잠김 등) 감정을 멈추지 않는다
+ */
+export function restoreAfterApp(core: EngineCore, run: Run, round: number, before: Set<string>, label: string): void {
+  try {
+    const after = cleanWorktree(core.worktree(run), before, path.join(core.paths.run(run.id).evidence(round), `app-${label}`));
+    if (after.length) core.log(run.id, 'warn', `앱이 작업 사본에 쓴 것을 치웠습니다 (${label}): ${oneLine(after.map((l) => l.slice(3)).join(', '), 300)}`);
+  } catch (e) {
+    core.log(run.id, 'warn', `앱이 작업 사본에 쓴 것을 치우지 못했습니다 (${label}): ${oneLine(errMessage(e), 300)}`);
+  }
 }

@@ -44,6 +44,8 @@ static class HqUia {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
@@ -126,6 +128,7 @@ static class HqUia {
   static Dictionary<string, object> Handle(Dictionary<string, object> req) {
     string op = Str(req, "op");
     if (U == null) U = new CUIAutomation8();
+    if (op != "attach" && op != "ping") RefreshMain();
     var r = new Dictionary<string, object>();
     switch (op) {
       case "ping": return r;
@@ -165,14 +168,18 @@ static class HqUia {
           if (launcher != IntPtr.Zero) CloseHandle(launcher);
         }
         // Chromium(Electron, WebView2)은 UIA 클라이언트가 처음 물을 때 웹 내용의 접근성 트리를 만든다. 문서 요소가 생길 때까지 기다린다
-        if (ClassOf(MainHwnd).StartsWith("Chrome_WidgetWin")) {
-          r["chromium"] = true;
-          var doc = U.CreatePropertyCondition(UIA_ControlTypePropertyId, 50030);
-          var root = U.ElementFromHandle(MainHwnd);
-          var dw = System.Diagnostics.Stopwatch.StartNew();
-          while (dw.ElapsedMilliseconds < 5000 && root.FindFirst(TreeScope.TreeScope_Descendants, doc) == null) Thread.Sleep(100);
-        }
+        if (ClassOf(MainHwnd).StartsWith("Chrome_WidgetWin")) { r["chromium"] = true; WaitDocument(MainHwnd); }
         r["readyMs"] = sw.ElapsedMilliseconds;
+        // 첫 화면 뜨기(settleMs): 창이 생긴 뒤 잠시 기다려 가장 큰 창을 다시 고른다 (시작 화면 뒤 주 창. window.ts와 같음)
+        int settle = Int(req, "settleMs", 0);
+        if (settle > 0) {
+          Thread.Sleep(settle);
+          var again = FindMain(JobPids());
+          if (again != IntPtr.Zero && again != MainHwnd) {
+            MainHwnd = again;
+            if (ClassOf(MainHwnd).StartsWith("Chrome_WidgetWin")) { r["chromium"] = true; WaitDocument(MainHwnd); }
+          }
+        }
         var w = WindowInfo(MainHwnd);
         foreach (var kv in w) r[kv.Key] = kv.Value;
         return r;
@@ -211,7 +218,7 @@ static class HqUia {
           foreach (var w in AppWindows()) if (TitleOf(w).IndexOf(title, StringComparison.OrdinalIgnoreCase) >= 0) { h = w; break; }
           if (h == IntPtr.Zero) throw new UiaError("창을 찾지 못했습니다: " + title);
         }
-        if (h == IntPtr.Zero || !IsWindow(h)) throw new UiaError("앱 창이 없습니다");
+        if (!InApp(h)) throw new UiaError("앱 창이 없습니다");
         PostMessageW(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
         Thread.Sleep(100);
         return r;
@@ -318,11 +325,41 @@ static class HqUia {
     else EnumWindows(look, IntPtr.Zero);
     return list;
   }
+  static void WaitDocument(IntPtr h) {
+    var doc = U.CreatePropertyCondition(UIA_ControlTypePropertyId, 50030);
+    var root = U.ElementFromHandle(h);
+    var dw = System.Diagnostics.Stopwatch.StartNew();
+    while (dw.ElapsedMilliseconds < 5000 && root.FindFirst(TreeScope.TreeScope_Descendants, doc) == null) Thread.Sleep(100);
+  }
+  // 붙을 때 고른 주 창이 사라졌거나 숨었으면(시작 화면 뒤 주 창) 다시 고른다. 앱 창이 하나도 없으면 그대로 둔다 (쓰는 곳이 IsWindow로 거른다)
+  static void RefreshMain() {
+    if (Job.Length == 0) return;
+    if (MainHwnd != IntPtr.Zero && IsWindow(MainHwnd) && IsWindowVisible(MainHwnd)) return;
+    var m = FindMain(JobPids());
+    if (m != IntPtr.Zero) MainHwnd = m;
+  }
+  // 앱(작업 개체)의 창인지. 창 핸들은 창이 없어진 뒤 다른 프로그램에 다시 쓰일 수 있다
+  static bool InApp(IntPtr h) {
+    if (h == IntPtr.Zero || !IsWindow(h)) return false;
+    uint p; GetWindowThreadProcessId(h, out p);
+    return p != 0 && JobPids().Contains(p);
+  }
+  // 요소가 든 최상위 창 (WPF·Chromium 요소는 자기 창 핸들이 없어 조상에서 찾는다)
+  static IntPtr RootOf(IUIAutomationElement el) {
+    var w = U.RawViewWalker;
+    for (var e = el; e != null; e = w.GetParentElement(e)) {
+      IntPtr h = e.CurrentNativeWindowHandle;
+      if (h != IntPtr.Zero) return GetAncestor(h, 2);
+    }
+    return IntPtr.Zero;
+  }
   // 주 창: 다른 창에 딸리지 않은 가장 큰 창 (window.ts와 같은 규칙)
   static IntPtr FindMain(HashSet<uint> pids) {
     IntPtr best = IntPtr.Zero; long area = 0;
     foreach (var h in AppWindows(pids)) {
-      if (GetWindow(h, 4) != IntPtr.Zero) continue;
+      // 다른 창에 딸린 창(대화 상자)은 빼되, 주인이 보이지 않는 창(WinForms·WPF ShowInTaskbar=false의 숨은 주인)은 주 창으로 본다
+      IntPtr owner = GetWindow(h, 4);
+      if (owner != IntPtr.Zero && IsWindowVisible(owner)) continue;
       RECT r; GetWindowRect(h, out r);
       long w = r.Right - r.Left, hh = r.Bottom - r.Top;
       if (w < 80 || hh < 60) continue;
@@ -390,6 +427,13 @@ static class HqUia {
   }
   static IUIAutomationElement Usable(IUIAutomationElement el) {
     if (el.CurrentIsEnabled == 0) throw new UiaError("비활성 요소입니다: " + Describe(el));
+    // 모달 대화 상자가 열려 있으면 주인 창이 꺼진다. 사람은 그 창을 누를 수 없으므로 창 메시지로도 누르지 않는다
+    IntPtr root = RootOf(el);
+    if (root != IntPtr.Zero && !IsWindowEnabled(root)) {
+      var open = new List<string>();
+      foreach (var h in AppWindows()) if (h != root && IsWindowEnabled(h)) open.Add("\"" + TitleOf(h) + "\"");
+      throw new UiaError("모달 대화 상자에 막힌 창의 요소입니다: " + Describe(el) + " (창 \"" + TitleOf(root) + "\"). 열린 창: " + (open.Count > 0 ? string.Join(", ", open) : "없음") + ". 대화 상자를 먼저 닫으세요");
+    }
     return el;
   }
   static string Describe(IUIAutomationElement el) {
@@ -613,14 +657,19 @@ static class HqUia {
       Thread.Sleep(100);
       target = el.CurrentNativeWindowHandle;
     }
-    if (target == IntPtr.Zero && MainHwnd != IntPtr.Zero) {
-      // 초점을 가진 창 (WPF는 최상위 창, Chromium은 내용 창). 다른 데스크톱의 스레드도 읽힌다
+    if (target == IntPtr.Zero) {
+      // 초점을 가진 창 (WPF는 최상위 창, Chromium은 내용 창). 다른 데스크톱의 스레드도 읽힌다.
+      // 기준 창이 없으면 멈춘다: 스레드 0의 GetGUIThreadInfo는 사용자 화면의 맨 앞 창을 돌려준다
+      IntPtr basis = el != null ? RootOf(el) : MainHwnd;
+      if (!InApp(basis)) throw new UiaError("키를 보낼 앱 창이 없습니다 (앱이 창을 닫았거나 끝났을 수 있음)");
       uint pid;
-      uint tid = GetWindowThreadProcessId(MainHwnd, out pid);
+      uint tid = GetWindowThreadProcessId(basis, out pid);
       var gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
-      if (GetGUIThreadInfo(tid, ref gi)) target = gi.hwndFocus != IntPtr.Zero ? gi.hwndFocus : gi.hwndActive;
-      if (target == IntPtr.Zero) target = MainHwnd;
+      if (tid != 0 && GetGUIThreadInfo(tid, ref gi)) target = gi.hwndFocus != IntPtr.Zero ? gi.hwndFocus : gi.hwndActive;
+      if (!InApp(target)) target = basis;
     }
+    // 키는 앱의 창에만 보낸다 (사람이 보는 화면으로 가지 않게)
+    if (!InApp(target)) throw new UiaError("키를 보낼 앱 창이 없습니다 (앱이 창을 닫았거나 끝났을 수 있음)");
     PostKey(target, vk);
     return ClassOf(target);
   }

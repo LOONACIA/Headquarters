@@ -20,6 +20,9 @@ const MAX_LIST = 20;
 const MAX_TEXT = 1_500;
 /** WPF 테스트 뒤에 남기는 UIA 트리 글 길이 */
 const TREE_AFTER_TEST = 6_000;
+/** 첫 화면 뜨기: 창이 생긴 뒤 주 창을 다시 고르기까지 (window.ts와 같음), 트리가 멈추기를 기다리는 최대 시간 (desktop.ts의 시간 제한 "창 기다림 + 60초" 안) */
+const SNAPSHOT_SETTLE = 2_000;
+const SNAPSHOT_STABLE_MAX = 5_000;
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** 도우미가 거절한 요청 (요소를 못 찾음, 누를 수 없는 요소 등). 테스트 오류 이름으로 보인다 */
@@ -131,9 +134,10 @@ function appApi(h: Helper, shot: (name: string) => string) {
   });
 }
 
-async function attach(h: Helper, input: DesktopRunnerInput): Promise<Record<string, unknown>> {
+/** settleMs: 창이 생긴 뒤 그만큼 기다려 주 창을 다시 고른다 (첫 화면 뜨기. 시작 화면 뒤 주 창) */
+async function attach(h: Helper, input: DesktopRunnerInput, settleMs = 0): Promise<Record<string, unknown>> {
   try {
-    return await h.call('attach', { job: input.app.job, desktop: input.app.desktop ?? '', launcherPid: input.app.launcherPid, timeoutMs: input.windowTimeoutMs });
+    return await h.call('attach', { job: input.app.job, desktop: input.app.desktop ?? '', launcherPid: input.app.launcherPid, timeoutMs: input.windowTimeoutMs, settleMs });
   } catch (e) {
     throw new Error(`${ATTACH_FAILED}${(e as Error).message}`);
   }
@@ -144,11 +148,19 @@ async function snapshot(input: Extract<DesktopRunnerInput, { mode: 'snapshot' }>
   try {
     let a: Record<string, unknown>;
     try {
-      a = await attach(h, input);
+      a = await attach(h, input, SNAPSHOT_SETTLE);
     } catch (e) {
       return { attachError: (e as Error).message.slice(ATTACH_FAILED.length) };
     }
-    const t = await h.call('tree', { maxChars: input.maxChars });
+    // 첫 화면이 다 그려질 때까지 (불러오는 중 화면을 뜨지 않게): 트리가 0.5초 사이에 바뀌지 않으면. 늘 바뀌는 화면(시계 등)은 끝에 뜬 것
+    let t = await h.call('tree', { maxChars: input.maxChars });
+    for (const end = Date.now() + SNAPSHOT_STABLE_MAX; Date.now() < end; ) {
+      await new Promise((r) => setTimeout(r, 500));
+      const again = await h.call('tree', { maxChars: input.maxChars });
+      const same = again.text === t.text;
+      t = again;
+      if (same) break;
+    }
     let screenshot: string | null = null;
     try {
       mkdirSync(path.dirname(input.shotFile), { recursive: true });
@@ -157,15 +169,17 @@ async function snapshot(input: Extract<DesktopRunnerInput, { mode: 'snapshot' }>
     } catch {
       // 그림을 못 찍어도 트리로 테스트를 쓸 수 있다
     }
+    // 기다리는 동안 주 창이 바뀌었을 수 있다 (시작 화면이 닫힘): 트리·그림과 같은 지금의 주 창
+    const main = ((await h.call('windows')).windows as Record<string, unknown>[]).find((w) => w.main === true) ?? a;
     return {
-      title: String(a.title ?? ''),
-      width: Number(a.width ?? 0),
-      height: Number(a.height ?? 0),
+      title: String(main.title ?? ''),
+      width: Number(main.width ?? 0),
+      height: Number(main.height ?? 0),
       readyMs: Number(a.readyMs ?? 0),
       tree: String(t.text ?? ''),
       truncated: t.truncated === true,
       screenshot,
-      wpf: a.wpf === true,
+      wpf: main.wpf === true,
     };
   } finally {
     h.close();
@@ -181,6 +195,14 @@ async function runTest(input: Extract<DesktopRunnerInput, { mode: 'run' }>): Pro
   let error: string | null = null;
   let attached = false;
   let wpf = false;
+  // 테스트가 await하지 않은 호출의 실패: 러너가 죽어 다른 테스트 결과까지 잃지 않게 이 테스트의 오류로 남긴다
+  let stray: unknown;
+  let strayed = false;
+  const onStray = (e: unknown) => {
+    if (!strayed) [stray, strayed] = [e, true];
+  };
+  process.on('unhandledRejection', onStray);
+  process.on('uncaughtException', onStray);
   try {
     wpf = (await attach(h, input)).wpf === true;
     attached = true;
@@ -230,6 +252,12 @@ async function runTest(input: Extract<DesktopRunnerInput, { mode: 'run' }>): Pro
     } catch {
       // 없어도 결과에 영향 없음
     }
+  }
+  // 거부는 다음 틱에 알려진다. 그림·트리를 뜨는 동안 끝난 것까지 본다 (아직 답이 없는 호출은 보지 않음)
+  await new Promise((r) => setImmediate(r));
+  if (error === null && strayed) {
+    const err = stray as { name?: string; message?: string };
+    error = clip(`${err?.name ?? 'Error'}: ${String(err?.message ?? stray)} (await하지 않은 호출에서 남)`);
   }
   h.close();
   return { id: t.id, pass: error === null, error, durationMs, screenshot, consoleErrors: [], logs, ...(uiTree ? { uiTree } : {}) };

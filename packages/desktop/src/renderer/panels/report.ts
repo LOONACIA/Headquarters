@@ -116,6 +116,7 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
           'details',
           { class: 'e2e', open: !o.compact },
           h('summary', r.e2e.app ? { title: `테스트마다 화면에 보이지 않는 곳에 띄워 조작: ${r.e2e.app}` } : null, `E2E 시험 ${r.e2e.tests.length}개${r.e2e.app ? ' · 앱을 띄워 조작' : ''}`),
+          r.e2e.wpf ? h('p', { class: 'hint' }, 'WPF 앱이라 화면에 보이지 않는 곳에서는 그림이 비어 있습니다. 감정사는 테스트 뒤 창의 컨트롤 글로 판정했습니다 (의뢰 폴더 e2e 결과의 uiTree).') : null,
           r.e2e.tests.map((t) =>
             h(
               'div',

@@ -15,7 +15,7 @@ import type { AdvanceResult, AppWindowReport, FinalDecision } from './types.js';
 import { e2eTarget, errMessage, isAbort, MAX_DESIGN_RETURNS, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
 import { applyRoute } from './apply-route.js';
-import { verifyE2e, verifyReview } from './verify-agent.js';
+import { restoreAfterApp, untrackedAndModified, verifyE2e, verifyReview } from './verify-agent.js';
 
 export async function verifyStage(core: EngineCore, run: Run, signal: AbortSignal | undefined): Promise<AdvanceResult | undefined> {
   const round = run.verifyRound;
@@ -48,25 +48,33 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
     ...(stepped ? { step: { n: run.step, plan: spec.steps } } : {}),
     ...(artifacts ? { artifacts } : {}),
   };
-  // 데스크톱 앱: 감정 전에 첫 창을 찍어 감정사에게 준다
+  // 데스크톱 앱: 감정 전에 첫 창을 찍어 감정사에게 준다. 앱이 작업 사본에 쓴 것은 치운다
+  const appBefore = run.config.desktopApp ? new Set(untrackedAndModified(wt)) : null;
   const shot = await captureWindow(core, run, stage, signal);
   if (shot === 'aborted') return core.interrupted(run, stage);
+  if (appBefore) restoreAfterApp(core, run, round, appBefore, `s${stage.id}-window`);
   if (shot) context.appWindow = shot.context;
   // e2e를 확인할 곳: 개발 서버(web) 또는 데스크톱 앱(desktop, 설계 7.2절)
   const target = e2eTarget(run.config);
-  // 데스크톱 앱이 첫 창도 띄우지 못했으면 테스트를 돌릴 수 없다. 감정사가 첫 화면 절의 오류로 판정한다
-  const appDown = target === 'desktop' && shot !== undefined && 'error' in shot.context;
+  // 데스크톱 앱이 창을 띄우지 못했으면(창 없이 끝남, 시간 안에 안 뜸) 테스트를 돌릴 수 없다. 감정사가 첫 화면 절의 오류로 판정한다.
+  // 그림만 못 찍었거나 이 컴퓨터의 문제면 e2e는 다른 길(UIA 도우미)이라 그대로 돌린다
+  const appDown = target === 'desktop' && shot?.appDown === true;
   // 앞 단계에서 합격한 E2E 테스트: 앱이 다시 돌려 깨지지 않았는지 본다. 이번 단계에 e2e 기준이 없어도 개발 서버(데스크톱 앱)를 띄운다
-  const prior = stepped && target !== null && !appDown ? priorE2eTests(core, run, spec.criteria) : [];
+  const priorAll = stepped && target !== null ? priorE2eTests(core, run, spec.criteria) : [];
   // e2e 기준(또는 다시 돌릴 앞 단계 E2E)이 있고 확인할 곳이 있으면 2단계(테스트 작성 → 실행 → 판정), 아니면 한 번에 판정
-  const wantsE2e = current.some((c) => c.verify === 'e2e') || prior.length > 0;
+  const wantsE2e = current.some((c) => c.verify === 'e2e') || priorAll.length > 0;
   const useE2e = target !== null && !appDown && wantsE2e;
-  if (appDown && wantsE2e && shot && 'error' in shot.context) context.appWindow = { ...shot.context, e2eSkipped: true };
-  const v = useE2e ? await verifyE2e(core, run, stage, context, signal, { prior, criteria: spec.criteria }) : await verifyReview(core, run, stage, context, signal);
+  if (appDown && wantsE2e && shot && 'error' in shot.context) {
+    // 앞 단계에서 합격한 e2e도 다시 돌려 보지 못했다: 말없이 넘어가지 않게 이번 감정에서 함께 판정한다
+    const again = spec.criteria.filter((c) => priorAll.some((p) => p.id === c.id) && !current.some((x) => x.id === c.id));
+    context.criteria = [...current, ...again];
+    context.appWindow = { ...shot.context, e2eSkipped: true, ...(again.length ? { priorSkipped: again.map((c) => c.id) } : {}) };
+  }
+  const v = useE2e ? await verifyE2e(core, run, stage, context, signal, { prior: priorAll, criteria: spec.criteria }) : await verifyReview(core, run, stage, context, signal);
   if ('stop' in v) return v.stop;
 
-  // 앞 단계 E2E가 다시 실패하면 그 기준도 이번에 판정했다
-  const judged = v.criteria ?? current;
+  // 앞 단계 E2E가 다시 실패했거나 앱이 뜨지 않아 다시 돌리지 못했으면 그 기준도 이번에 판정했다
+  const judged = v.criteria ?? context.criteria;
   const results = normalizeResults(judged, v.data.results);
   const counts = countVerdicts(results);
   const decision: RouteDecision = route({
@@ -116,7 +124,12 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
  * 데스크톱 앱: 실행 명령으로 앱을 띄워 첫 창을 찍고 끈다. 찍지 못하면 이유(앱 출력 끝부분 포함)를 감정사에게 넘긴다.
  * 시작하자마자 죽는 것도 결함일 수 있어 단계를 실패시키지 않고 감정사가 판정하게 한다.
  */
-async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: AbortSignal | undefined): Promise<{ context: AppWindowContext; report: AppWindowReport } | 'aborted' | undefined> {
+async function captureWindow(
+  core: EngineCore,
+  run: Run,
+  stage: Stage,
+  signal: AbortSignal | undefined,
+): Promise<{ context: AppWindowContext; report: AppWindowReport; appDown?: boolean } | 'aborted' | undefined> {
   const app = run.config.desktopApp;
   if (!app) return undefined;
   const runRoot = core.paths.run(run.id).root;
@@ -153,7 +166,12 @@ async function captureWindow(core: EngineCore, run: Run, stage: Stage, signal: A
     // 앱이 아니라 이 컴퓨터의 문제(도우미, 숨은 데스크톱): 감정사와 결재 화면이 앱 결함·실행 명령 문제로 보지 않게
     const environment = e instanceof AppWindowError && e.environment;
     core.emit(run.id, { type: 'app.window', state: 'failed', command: app.command, detail: oneLine(error, 300) });
-    return { context: { command: app.command, error, ...(environment ? { environment: true } : {}) }, report: { command: app.command, log: rel(logFile), error, ...(environment ? { environment: true } : {}) } };
+    return {
+      context: { command: app.command, error, ...(environment ? { environment: true } : {}) },
+      report: { command: app.command, log: rel(logFile), error, ...(environment ? { environment: true } : {}) },
+      // 앱이 창을 띄우지 못했다 (이 컴퓨터의 문제가 아니고 창이 없었음)
+      appDown: e instanceof AppWindowError && e.noWindow && !environment,
+    };
   }
 }
 

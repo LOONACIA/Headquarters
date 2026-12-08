@@ -27,9 +27,12 @@ export class AppWindowError extends Error {
   override name = 'AppWindowError';
   /** 앱이 아니라 이 컴퓨터(도우미, 숨은 데스크톱, 프로세스 만들기)의 문제다. 감정사가 앱 결함으로 보지 않게 */
   readonly environment: boolean;
-  constructor(message: string, o: { environment?: boolean } = {}) {
+  /** 앱이 창을 띄우지 못했다 (창 없이 끝남, 시간 안에 안 뜸). 거짓이면 창은 있었고 찍기만 실패했거나 이 컴퓨터의 문제다 */
+  readonly noWindow: boolean;
+  constructor(message: string, o: { environment?: boolean; noWindow?: boolean } = {}) {
     super(message);
     this.environment = o.environment ?? false;
+    this.noWindow = o.noWindow ?? false;
   }
 }
 
@@ -161,7 +164,9 @@ public static class HqWindow {
     IntPtr best = IntPtr.Zero; long bestArea = 0;
     EnumProc look = delegate (IntPtr h, IntPtr l) {
       uint p; GetWindowThreadProcessId(h, out p);
-      if (!pids.Contains(p) || !IsWindowVisible(h) || IsIconic(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+      // 다른 창에 딸린 창은 빼되, 주인이 보이지 않는 창(ShowInTaskbar=false의 숨은 주인)은 주 창으로 본다
+      IntPtr owner = GetWindow(h, 4);
+      if (!pids.Contains(p) || !IsWindowVisible(h) || IsIconic(h) || (owner != IntPtr.Zero && IsWindowVisible(owner))) return true;
       RECT r; GetWindowRect(h, out r);
       long w = r.Right - r.Left, hh = r.Bottom - r.Top;
       if (w < 80 || hh < 60) return true;
@@ -417,8 +422,8 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
   if (!r.ok) {
     // 띄우지 못한 까닭(exited.error)은 도우미나 프로세스 만들기의 실패다: 앱이 아니라 이 컴퓨터의 문제
     if (r.reason === 'exited' && exited?.error) throw new AppWindowError(withTail(`Headquarters가 앱을 띄우지 못했습니다 (앱과 무관한 이 컴퓨터의 문제): ${exited.error}`), { environment: true });
-    if (r.reason === 'exited') throw new AppWindowError(withTail(`앱이 창을 띄우기 전에 끝났습니다${exited ? ` (종료 코드 ${exited.code})` : ''}`));
-    if (r.reason === 'timeout') throw new AppWindowError(withTail(`${Math.round(o.timeoutMs / 1000)}초 안에 앱 창이 나타나지 않았습니다`));
+    if (r.reason === 'exited') throw new AppWindowError(withTail(`앱이 창을 띄우기 전에 끝났습니다${exited ? ` (종료 코드 ${exited.code})` : ''}`), { noWindow: true });
+    if (r.reason === 'timeout') throw new AppWindowError(withTail(`${Math.round(o.timeoutMs / 1000)}초 안에 앱 창이 나타나지 않았습니다`), { noWindow: true });
     throw new AppWindowError(withTail(`창을 찍지 못했습니다: ${r.message ?? '알 수 없는 오류'}`));
   }
   if (!existsSync(o.outFile)) throw new AppWindowError('찍은 그림 파일이 없습니다');

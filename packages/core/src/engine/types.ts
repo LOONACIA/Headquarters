@@ -165,6 +165,8 @@ export interface E2eReport {
   devServerReadyMs?: number;
   /** 데스크톱 앱: 테스트마다 숨은 데스크톱에 띄운 명령 */
   app?: string;
+  /** 데스크톱 앱이 WPF: 숨은 데스크톱에서 그림이 비어 감정사는 테스트 뒤 UIA 트리 글로 판정했다 */
+  wpf?: boolean;
   /** consoleErrors는 개수, consoleErrorTexts는 앞의 3개 글 (예전 감정서에는 없음) */
   tests: { id: string; pass: boolean; error: string | null; durationMs: number; screenshot: string | null; consoleErrors: number; consoleErrorTexts?: string[] }[];
   missing: string[];

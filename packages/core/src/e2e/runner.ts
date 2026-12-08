@@ -102,8 +102,16 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
   mkdirSync(input.shotsDir, { recursive: true });
   const browser = await launch();
   const results: RunnerTestResult[] = [];
+  // 테스트가 await하지 않은 호출의 실패(page.click 등): 러너가 죽어 모든 결과를 잃지 않게 그때 돌던 테스트의 오류로 남긴다
+  let stray: { e: unknown } | null = null;
+  const onStray = (e: unknown) => {
+    stray ??= { e };
+  };
+  process.on('unhandledRejection', onStray);
+  process.on('uncaughtException', onStray);
   try {
     for (const t of input.tests) {
+      stray = null;
       const context = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1280, height: 800 } });
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
@@ -148,8 +156,15 @@ async function runTests(input: Extract<RunnerInput, { mode: 'run' }>): Promise<R
       } catch {
         // 스크린샷 실패는 결과에 영향 없음
       }
-      results.push({ id: t.id, pass: error === null, error, durationMs, screenshot, consoleErrors, logs });
+      // 컨텍스트를 닫을 때 끊기는 남은 호출도 이 테스트의 것이다
       await context.close().catch(() => undefined);
+      await new Promise((r) => setImmediate(r));
+      const left = stray as { e: unknown } | null;
+      if (error === null && left) {
+        const err = left.e as { name?: string; message?: string };
+        error = clip(`${err?.name ?? 'Error'}: ${String(err?.message ?? left.e)} (await하지 않은 호출에서 남)`);
+      }
+      results.push({ id: t.id, pass: error === null, error, durationMs, screenshot, consoleErrors, logs });
     }
   } finally {
     await browser.close().catch(() => undefined);
