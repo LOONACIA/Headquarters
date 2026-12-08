@@ -2,7 +2,7 @@
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StageKind, StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, describeStored, placeText, roundsOf, runLook, tokenText, waitedText, type RoundOf } from '../shared/labels.js';
-import { AGENTS } from '../shared/agents.js';
+import { AGENTS, type RoleOverride } from '../shared/agents.js';
 import { characterOf, dutyOfLook, rosterIndex, ROSTER } from '../shared/crowd.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
 import { windowTitle } from '../shared/attention.js';
@@ -350,11 +350,11 @@ const ctx: PanelCtx = {
   toast,
   refresh: () => scheduleDetail(0),
   select: (runId) => void select(runId),
-  // 역할 배정도 그 의뢰의 것으로 (사용 한도로 넘기기 전, 처음 맡긴 배정)
+  // 그 의뢰가 접수할 때 거래처 설정과 다르게 고른 역할도 (접수 이벤트에 남음). 고르지 않은 역할은 지금 거래처 설정대로
   repost: (run) =>
     openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, {
       goal: run.goal,
-      roles: startRoles(run.config.roles, run.id === state.detail?.run.id ? logEvents : []),
+      roles: pickedRoles(run.id === state.detail?.run.id ? logEvents : []),
       busy: () => hall.busy(),
     }),
   openAgents: () => void openAgentsCheck(toast),
@@ -903,6 +903,12 @@ function renderTabs(): void {
 }
 
 let logEvents: StoredEvent[] = [];
+
+/** 의뢰가 접수할 때 거래처 설정과 다르게 고른 역할 (접수 이벤트의 roles. 없으면 거래처 설정대로 붙인 의뢰) */
+function pickedRoles(events: readonly StoredEvent[]): RoleOverride {
+  for (const se of events) if (se.event.type === 'run.status' && se.event.status === 'queued') return se.event.roles ?? {};
+  return {};
+}
 
 /** 기록 한 줄. ctx: 이 이벤트를 지난 뒤의 직무 배정 (에이전트의 일을 그때 그 직무를 맡은 길드원 이름으로) */
 function logLine(se: StoredEvent, ctx: DutyContext): HTMLElement | null {

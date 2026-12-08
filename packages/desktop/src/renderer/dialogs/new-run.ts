@@ -9,14 +9,14 @@ import { DUTIES, type Duty } from '../../shared/scene.js';
 import type { BusyMembers } from '../hall.js';
 import { skinOf } from '../skin.js';
 import { AGENT_DUTY_TEXT } from '../../shared/labels.js';
-import { AGENTS, rolesProblem, RUN_ROLES, type Roles } from '../../shared/agents.js';
+import { AGENTS, roleDiff, rolesProblem, RUN_ROLES, type RoleOverride, type Roles } from '../../shared/agents.js';
 import { rolePicker } from './role-picker.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { type Toast, modal } from './modal.js';
 
 const DRAFT_KEY = 'hq.newRunDraft';
 
-function readDraft(): { projectId: string; goal: string; roles: Roles | null } | null {
+function readDraft(): { projectId: string; goal: string; roles: RoleOverride } | null {
   try {
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as { projectId?: unknown; goal?: unknown; roles?: unknown } | null;
     return d && typeof d.goal === 'string' && d.goal.trim() && typeof d.projectId === 'string' ? { projectId: d.projectId, goal: d.goal, roles: draftRoles(d.roles) } : null;
@@ -25,13 +25,20 @@ function readDraft(): { projectId: string; goal: string; roles: Roles | null } |
   }
 }
 
-/** 초안에 남긴 역할 배정 (역할 칸 전에 저장한 초안이나 지금은 없는 에이전트면 null: 거래처 설정으로 채움) */
-function draftRoles(v: unknown): Roles | null {
-  if (!v || typeof v !== 'object') return null;
+/** 초안에 남긴, 거래처 설정과 다르게 고른 역할 (역할 칸 전에 저장한 초안이면 없음, 지금은 없는 에이전트는 버림) */
+function draftRoles(v: unknown): RoleOverride {
+  if (!v || typeof v !== 'object') return {};
   const r = v as Record<string, unknown>;
-  if (!RUN_ROLES.every((k) => typeof r[k] === 'string' && AGENTS.includes(r[k] as (typeof AGENTS)[number]))) return null;
-  const roles = { design: r.design, implement: r.implement, verify: r.verify } as Roles;
-  return rolesProblem(roles) ? null : roles;
+  return Object.fromEntries(RUN_ROLES.flatMap((k) => (typeof r[k] === 'string' && AGENTS.includes(r[k] as (typeof AGENTS)[number]) ? [[k, r[k] as string]] : [])));
+}
+
+/**
+ * 거래처 배정에 이 의뢰만 고른 역할을 덮는다. 고른 역할만 남기므로(초안, 접수 이벤트) 그 뒤 거래처 설정을 바꿨으면
+ * 고르지 않은 역할은 새 설정을 따른다. 구현을 맡지 못하는 배정이 되면 덮지 않는다
+ */
+function withPicked(base: Roles, picked: RoleOverride): Roles {
+  const r = { ...base, ...picked } as Roles;
+  return rolesProblem(r) ? base : r;
 }
 
 /**
@@ -81,10 +88,11 @@ function crewPicker(busy: BusyMembers): { el: HTMLDetailsElement; picks: () => C
 }
 
 /**
- * 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal·o.roles: 처음 채울 내용과 역할 배정 (다시 붙이기).
+ * 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal: 처음 채울 내용 (다시 붙이기).
+ * o.roles: 그 의뢰가 거래처 설정과 다르게 고른 역할 (다시 붙이기, 거래처 배정 위에 덮음).
  * o.busy: 지금 고를 수 없는 길드원 (있으면 파티를 고르는 칸을 보인다)
  */
-export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string; roles?: Roles; busy?: () => BusyMembers } = {}): void {
+export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string; roles?: RoleOverride; busy?: () => BusyMembers } = {}): void {
   if (!projects.length) {
     toast('warn', '먼저 거래처(대상 저장소)를 등록하세요');
     return;
@@ -102,7 +110,9 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   const ownsDraft = !o.goal;
   const saveDraft = () => {
     if (!ownsDraft) return;
-    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value, roles: roles.read() }));
+    // 역할은 거래처 설정과 다르게 고른 것만 (건드리지 않은 칸의 그때 기본값을 남기면, 그 뒤 거래처 설정을 바꿔도 옛 값이 되살아난다)
+    const base = project()?.config.roles;
+    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value, roles: base ? roleDiff(roles.read(), base) : {} }));
     else localStorage.removeItem(DRAFT_KEY);
   };
   const restored = draft
@@ -110,7 +120,24 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
         'p',
         { class: 'hint draft-note' },
         '쓰다가 닫은 내용을 되살렸습니다. ',
-        h('button', { class: 'linkish', type: 'button', onclick: () => ((goal.value = ''), saveDraft(), showMany(), restored?.remove(), goal.focus()) }, '비우기'),
+        h(
+          'button',
+          {
+            class: 'linkish',
+            type: 'button',
+            // 글과 함께 초안의 역할도 비우고 거래처 설정으로
+            onclick: () => {
+              goal.value = '';
+              const p = project();
+              if (p) roles.fill(p.config.roles);
+              saveDraft();
+              showMany();
+              restored?.remove();
+              goal.focus();
+            },
+          },
+          '비우기',
+        ),
       )
     : null;
   const many = h('div', { class: 'many-goals' });
@@ -127,9 +154,10 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   };
   select.onchange = () => (showProject(), saveDraft());
   showProject();
-  // 다시 붙이면 그 의뢰의 배정, 초안을 되살리면 초안의 배정 (거래처를 바꾸면 그 거래처의 배정으로)
-  const startRoles = o.roles ?? (draft?.roles && draft.projectId === select.value ? draft.roles : null);
-  if (startRoles) roles.fill(startRoles);
+  // 다시 붙이면 그 의뢰가, 초안을 되살리면 초안이 따로 고른 역할을 지금 거래처 배정 위에 (거래처를 바꾸면 그 거래처의 배정으로)
+  const picked = o.roles ?? (draft && draft.projectId === select.value ? draft.roles : {});
+  const p0 = project();
+  if (p0 && Object.keys(picked).length) roles.fill(withPicked(p0.config.roles, picked));
   const submit = h('button', { class: 'btn primary', type: 'button', title: 'Ctrl+Enter' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
   const label = submit.lastChild as Text;
   const goals = () => splitGoals(goal.value);

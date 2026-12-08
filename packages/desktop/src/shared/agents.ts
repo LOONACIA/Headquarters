@@ -1,8 +1,8 @@
 // 거래처 설정의 역할 배정·모델 칸이 쓰는 에이전트 정보. 목록·기본값·저장 규칙은 엔진의 것(@hq/core/agents)을 그대로 쓴다.
 // 화면 번들에도 들어가므로 엔진 전체(@hq/core)가 아니라 의존이 없는 그 파일만 가져온다.
-import { AGENT_IDS, DEFAULT_AGENT_MODELS, DEFAULT_AGENT_ROLES, rolesProblem, RUN_ROLES, WRITE_AGENTS } from '@hq/core/agents';
+import { AGENT_IDS, DEFAULT_AGENT_MODELS, DEFAULT_AGENT_ROLES, roleDiff, rolesProblem, RUN_ROLES, WRITE_AGENTS, type RoleOverride } from '@hq/core/agents';
 
-export { rolesProblem, RUN_ROLES };
+export { roleDiff, rolesProblem, RUN_ROLES, type RoleOverride };
 
 export const AGENTS = AGENT_IDS;
 

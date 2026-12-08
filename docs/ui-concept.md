@@ -147,7 +147,7 @@
 
 | 이벤트 | 필드 | 화면에서 쓰는 곳 |
 |---|---|---|
-| `run.status` | runId, status, reason | 방 배치, 집무실 종, 여관 |
+| `run.status` | runId, status, reason, roles(접수 때 거래처 설정과 다르게 고른 역할만) | 방 배치, 집무실 종, 여관, 다시 붙이기의 역할 칸 |
 | `stage.started` / `stage.ended` | stage, role, agent, round, outcome | 캐릭터가 어느 방에 있는지 |
 | `agent.activity` | agent, activity, detail | 동작 애니메이션 (같은 에이전트는 초당 1회 정도로 묶음) |
 | `agent.message` | agent, text(약 200자) | 말풍선 |

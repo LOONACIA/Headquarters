@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { GateKind, HqEvent, StoredEvent } from '../events.js';
 import { BRANCH_NAMING_SETTING_KEY, type BranchNaming, DEFAULT_BRANCH_NAMING } from '../branch-name.js';
-import { type RoleOverride, withRoleOverride } from '../agent.js';
+import { roleDiff, type RoleOverride, withRoleOverride } from '../agent.js';
 import type { AppPaths } from '../paths.js';
 import { BranchNamingSchema, type DesignOutput, formatZodError } from '../schemas.js';
 import type { Run, RunCrew, Store } from '../store.js';
@@ -153,7 +153,9 @@ export class Engine {
     // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
     const config = { ...project.config, roles, branch: project.config.branch ?? this.guildBranchNaming() };
     const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}) });
-    this.emit(id, { type: 'run.status', status: 'queued' });
+    // 설정 사본에는 세 역할이 다 들어가 고른 것과 그때의 기본값을 가를 수 없으므로, 프로젝트 설정과 다른 역할만 접수 이벤트에 남긴다
+    const changed = roleDiff(roles, project.config.roles);
+    this.emit(id, { type: 'run.status', status: 'queued', ...(Object.keys(changed).length ? { roles: changed } : {}) });
     return run;
   }
 

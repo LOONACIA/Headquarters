@@ -45,6 +45,11 @@ export function withRoleOverride(base: Readonly<Record<RunRole, AgentId>>, overr
   return out;
 }
 
+/** base와 다른 역할만 (실행이 프로젝트 설정과 다르게 맡긴 역할) */
+export function roleDiff(roles: Readonly<Record<RunRole, string>>, base: Readonly<Record<RunRole, string>>): RoleOverride {
+  return Object.fromEntries(RUN_ROLES.filter((r) => roles[r] !== base[r]).map((r) => [r, roles[r]]));
+}
+
 export type AgentRole = 'design' | 'implement' | 'verify' | 'suggest';
 export type AgentAccess = 'read-only' | 'workspace-write';
 

@@ -390,8 +390,11 @@ export function describe(e: HqEvent, names: Names = PLAIN): string | null {
   const name = names.member;
   const place = (kind: StageKind, round: number) => (round > 0 ? (names.place?.(kind, round) ?? '') : '');
   switch (e.type) {
-    case 'run.status':
-      return `상태: ${STATUS_TEXT[e.status]}${e.reason ? ` — ${e.reason}` : ''}`;
+    case 'run.status': {
+      // 접수할 때 거래처 설정과 다르게 맡긴 역할 (예: "이 의뢰만 감정사 Claude Code")
+      const roles = Object.entries(e.roles ?? {}).flatMap(([r, a]) => (a ? [`${AGENT_DUTY_TEXT[r] ?? r} ${names.agent(a)}`] : []));
+      return `상태: ${STATUS_TEXT[e.status]}${e.reason ? ` — ${e.reason}` : ''}${roles.length ? ` · 이 의뢰만 ${roles.join(', ')}` : ''}`;
+    }
     case 'stage.started':
       return `${STAGE_TEXT[e.stage]} 시작${place(e.stage, e.round) ? ` (${place(e.stage, e.round)})` : ''}${e.agent ? ` — ${e.role === 'design' || e.role === 'implement' || e.role === 'verify' ? names.duty(e.role) : name(e.agent)}(${names.agent(e.agent)})` : ''}`;
     case 'stage.ended':

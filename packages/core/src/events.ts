@@ -1,6 +1,6 @@
 // 엔진이 발행하는 화면용 이벤트 (docs/ui-concept.md 8절).
 // ②에서는 hq run과 hq log --follow가 출력하고, ③에서는 길드 본부 화면이 그린다.
-import type { AgentActivity, AgentRole } from './agent.js';
+import type { AgentActivity, AgentRole, RoleOverride } from './agent.js';
 
 export const RUN_STATUSES = [
   'queued',
@@ -35,7 +35,8 @@ export type GateKind = 'design' | 'final' | 'escalation';
 export type ArtifactKind = 'spec' | 'build' | 'check_result' | 'e2e_tests' | 'report';
 
 export type HqEvent =
-  | { type: 'run.status'; status: RunStatus; from?: RunStatus; reason?: string }
+  /** roles: 접수(queued)할 때 프로젝트 설정과 다르게 맡긴 역할만 (없으면 프로젝트 설정대로. 다시 붙일 때 이것만 되살린다) */
+  | { type: 'run.status'; status: RunStatus; from?: RunStatus; reason?: string; roles?: RoleOverride }
   | { type: 'stage.started'; stage: StageKind; round: number; role?: AgentRole; agent?: string }
   | { type: 'stage.ended'; stage: StageKind; round: number; outcome: string; role?: AgentRole; agent?: string; detail?: string }
   | { type: 'agent.activity'; agent: string; activity: AgentActivity; detail?: string }
