@@ -1,4 +1,4 @@
-// 다른 터미널에서 hq cancel로 취소할 때 프로세스 트리가 정리되는지 실제 에이전트로 확인한다 (②계획 M5).
+// 다른 터미널에서 hq cancel로 취소할 때 프로세스 트리가 정리되는지 실제 에이전트로 확인한다.
 // usage: npm run build && node scripts/check-cancel.mjs [--stage design|implement] [--after <초>] [--keep]
 //
 // 1. 샘플 저장소에서 hq run을 띄운다 (설계 자동 승인)

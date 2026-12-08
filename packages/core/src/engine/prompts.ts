@@ -1,4 +1,4 @@
-// 단계별 프롬프트 (설계 6절, ②계획 "단계별 프롬프트"). 순수 함수만 둔다. 사본은 엔진이 저장한다.
+// 단계별 프롬프트 (설계 6절). 순수 함수만 둔다. 사본은 엔진이 저장한다.
 import { COMMIT_HOOK_CHECK } from '../checks.js';
 import type { CheckConfig, Criterion, DesignOutput, StepPlan, VerifyResult } from '../schemas.js';
 import { criteriaOfStep, stepOf } from '../steps.js';
@@ -802,7 +802,7 @@ export function promptTitle(p: string): string {
   return p.split('\n')[0]?.slice(0, 80) ?? '';
 }
 
-// ---------- 프로젝트 등록 제안 (②계획 "단계별 프롬프트") ----------
+// ---------- 프로젝트 등록 제안 (설계 7.1절) ----------
 export function projectSuggestPrompt(i: { repoName: string }): string {
   return `당신은 저장소 "${i.repoName}"를 Headquarters에 등록하기 위한 실행 설정을 제안합니다. 현재 폴더가 그 저장소입니다.
 **파일은 절대 수정하지 마세요.** 읽기만 합니다.

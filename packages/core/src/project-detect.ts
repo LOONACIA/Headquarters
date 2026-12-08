@@ -1,7 +1,7 @@
 // 거래처 등록: 저장소 파일만 보고 설치 명령·검사·개발 서버를 바로 추정한다 (에이전트를 부르지 않음, 0초, 2026-12-07 길드장 결정).
 // 엘린 제안(project-suggest.ts)과 같은 모양으로 돌려주어 화면이 똑같이 채운다. 더 정확히 하려면 엘린에게 제안을 받는다.
 // 규칙은 엘린 제안과 같다: 명령은 cmd.exe에서 실행, 감시 모드로 끝나지 않는 검사는 빼고, 개발 서버는 흔하지 않은 포트에 고정한다.
-// 데스크톱 앱 실행 명령은 채우지 않는다. 감정 때 앱이 실제 데이터 폴더를 쓰는지는 코드를 읽어야 알 수 있어서 엘린에게 맡긴다 (P40).
+// 데스크톱 앱 실행 명령은 채우지 않는다. 감정 때 앱이 실제 데이터 폴더를 쓰는지는 코드를 읽어야 알 수 있어서 엘린에게 맡긴다 (설계 7.1절).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { CheckConfig, DevServerConfig } from './schemas.js';

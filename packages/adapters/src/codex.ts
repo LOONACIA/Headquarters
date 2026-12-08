@@ -1,4 +1,4 @@
-// Codex 어댑터 (설계 4.2절 구현 단계, spikes S3·S9·S9-B).
+// Codex 어댑터 (설계 4.2절 구현 단계, 기술 검증 S3·S9·S9-B).
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';

@@ -1,4 +1,4 @@
-// 실제 세 CLI로 샘플 저장소를 끝까지 돌려 보는 스모크 점검 (②계획 테스트 전략 5).
+// 실제 세 CLI로 샘플 저장소를 끝까지 돌려 보는 스모크 점검.
 // 한글 경로에 샘플을 만들고, 별도 HQ_HOME에서 hq run → (다른 프로세스) hq log --follow → 머지까지 확인한다.
 //
 // usage: node scripts/smoke.mjs [--kill-during-implement] [--known-failure] [--keep] [--goal "<목표>"]

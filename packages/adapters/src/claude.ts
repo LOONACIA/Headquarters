@@ -1,4 +1,4 @@
-// Claude Code 어댑터 (설계 4.2절 설계 단계, spikes S2·S9).
+// Claude Code 어댑터 (설계 4.2절 설계 단계, 기술 검증 S2·S9).
 import { writeFileSync } from 'node:fs';
 import type { AgentAdapter, AgentEvent, AgentRunHandle, AgentRunRequest, Launch, ReadyStatus } from '@hq/core';
 import { claudeToolActivity, claudeToolDetail } from './activity.js';

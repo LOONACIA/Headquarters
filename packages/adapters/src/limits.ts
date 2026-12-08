@@ -1,6 +1,9 @@
-// 사용 한도 신호 (설계 9절, spikes/RESULTS.md S7).
+// 사용 한도 신호 (설계 11절, 기술 검증 S7).
 // Claude는 rate_limit_event로 알려 주지만, Codex와 agy는 오류 메시지 텍스트로만 알 수 있다.
 // 실제로 한도에 걸렸을 때의 형태는 아직 직접 관찰하지 못했으므로, 텍스트 규칙은 넓게 잡고 원본은 로그에 남긴다.
+// Codex의 "usage limit … Try again at <시각>"은 공식 문서가 아니라 2차 자료에서 왔다:
+// https://docs.rs/zag-agent/0.18.0/zag_agent/providers/codex_usage_limits/
+// https://codex.danielvaughan.com/2026/06/12/codex-cli-exit-codes-error-handling-resilient-shell-scripts-ci-pipeline-automation/
 import type { LimitInfo } from '@hq/core';
 
 const LIMIT_TEXT_RE =

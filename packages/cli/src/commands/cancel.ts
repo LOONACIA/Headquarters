@@ -1,4 +1,4 @@
-// hq cancel: 실행 취소 (설계 11절, ②계획 M5).
+// hq cancel: 실행 취소 (설계 11절).
 // 진행 중인 프로세스가 없으면 바로 취소하고, 있으면 요청을 남긴 뒤 그 프로세스가 멈출 때까지 기다린다.
 import { parseArgs } from 'node:util';
 import { STATUS_LABEL, isTerminal, type Run } from '@hq/core';

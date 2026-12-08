@@ -12,7 +12,7 @@ import { RETRY_TAIL_CHARS, trimTail } from './util.js';
 import type { EngineCore } from './core.js';
 import { applyRoute } from './apply-route.js';
 
-/** 검사 로그에서 실패 항목을 찾을 때 읽는 끝부분 */
+/** 검사 로그에서 실패 항목을 찾을 때 읽는 끝부분. 출력 끝 8KB만으로는 앞쪽 실패를 놓쳤다 */
 const CHECK_LOG_SCAN_BYTES = 2 * 1024 * 1024;
 
 /** 큰 로그 파일의 끝부분만 읽는다 */

@@ -1,4 +1,4 @@
-// 터미널 게이트 (②계획: 터미널에서 바로 묻고, 긴 답변은 편집기로).
+// 터미널 게이트 (설계 결정 30: 터미널에서 바로 묻고, 긴 답변은 편집기로).
 // 결정은 engine.submitDecision()으로 저장하고, 실제 반영은 다음 advance()에서 한다.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

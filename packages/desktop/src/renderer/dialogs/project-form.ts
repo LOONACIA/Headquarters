@@ -25,7 +25,7 @@ interface WorkFill {
   desktop?: string | null;
 }
 
-// 마우스를 올려야 보이던 경고를 늘 보이게 (P40, 2026-12-06 길드장 결정)
+// 마우스를 올려야 보이던 경고를 늘 보이게 (2026-12-06 길드장 결정)
 const APP_DATA_WARNING = '주의: .NET·Electron처럼 Windows 폴더 API로 데이터 위치를 찾는 앱은 감정 때 이 컴퓨터의 실제 데이터 폴더를 읽고 씁니다. 그런 앱이면 데이터 위치를 바꾸는 옵션을 명령에 넣으세요.';
 
 /** 즉시 추정을 무엇으로 보았는지 */
@@ -277,7 +277,7 @@ const ROLE_TEXT: [keyof Roles, string][] = [
   ['verify', '감정 (감정사)'],
 ];
 
-/** 거래처 설정의 접힌 "고급" 칸: 역할 배정·모델·시간 제한 (P13 다시 봄, 2026-12-06 길드장 결정) */
+/** 거래처 설정의 접힌 "고급" 칸: 역할 배정·모델·시간 제한 (2026-12-06 길드장 결정) */
 export function advancedForm() {
   const roleSel = Object.fromEntries(
     ROLE_TEXT.map(([role]) => [

@@ -1,4 +1,4 @@
-// Antigravity CLI(agy) 어댑터 (설계 4.2절, spikes S1·S4-P·S5·S9-B·S11).
+// Antigravity CLI(agy) 어댑터 (설계 4.2절, 기술 검증 S1·S4-P·S5·S9-B·S11).
 // stream-json 이벤트의 키는 `type`이 아니라 `event`다.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

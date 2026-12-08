@@ -1,6 +1,6 @@
 # 어댑터 테스트 픽스처
 
-기술 검증(`spikes/`) 때 실제 CLI에서 녹화한 원본 출력이다. 실행 방법과 결과는 [spikes/RESULTS.md](../../../../spikes/RESULTS.md)에 있다.
+기술 검증 때 실제 CLI에서 녹화한 원본 출력이다. 결과는 [설계 문서](../../../../docs/design.md) 15절과 거기서 가리키는 절에 있다. 검증 기록 원문과 스크립트는 커밋 `e0a3c01`의 `spikes/`(`git show e0a3c01:spikes/RESULTS.md`)에 있다.
 녹화 환경: Claude Code 2.1.337, codex-cli 0.172.0, agy 1.5.25 (2026-12-05). `m1-*`은 M1에서 `hq agent-run`으로 녹화했다.
 
 ## claude/ (`stream-json`)

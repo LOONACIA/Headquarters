@@ -55,7 +55,7 @@ export async function probeVersion(launch: Launch, args: readonly string[] = ['-
   return { ok: true, version, path, detail: r.stdout.trim().split('\n')[0] ?? '' };
 }
 
-/** 기술 검증(spikes/RESULTS.md)에서 확인한 CLI 버전. 다르면 격리와 출력 형식을 다시 점검하라고 알린다. */
+/** 기술 검증(설계 15절)에서 확인한 CLI 버전. 다르면 격리와 출력 형식을 다시 점검하라고 알린다. */
 export const VERIFIED_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
   'claude-code': '2.1.337',
   codex: '0.172.0',

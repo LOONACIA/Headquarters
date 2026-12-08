@@ -1,4 +1,4 @@
-// hq run/resume의 진행 루프: 게이트에서 기다리는 중의 취소 (②계획 M5). 사용 한도 재개는 코어 drive.test.ts가 본다
+// hq run/resume의 진행 루프: 게이트에서 기다리는 중의 취소. 사용 한도 재개는 코어 drive.test.ts가 본다
 import { writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import path from 'node:path';

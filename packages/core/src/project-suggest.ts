@@ -1,4 +1,4 @@
-// 프로젝트 등록 제안 (②계획 M5): Claude가 저장소를 읽기만 하고 설치 명령, 검사, 개발 서버를 제안한다.
+// 프로젝트 등록 제안 (설계 7.1절): Claude가 저장소를 읽기만 하고 설치 명령, 검사, 개발 서버를 제안한다.
 // 사람이 확인한 뒤에 등록한다 (hq project add).
 import path from 'node:path';
 import { FULL_ISOLATION, type AgentAdapter, type AgentEvent, type IsolationOptions, type LimitInfo } from './agent.js';

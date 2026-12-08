@@ -1,4 +1,4 @@
-// hq run / hq resume: 파이프라인을 게이트, 일시정지, 종료 상태까지 진행한다 (②계획 M2).
+// hq run / hq resume: 파이프라인을 게이트, 일시정지, 종료 상태까지 진행한다 (설계 11절).
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { driveRun, LeaseError, STATUS_LABEL, type DriveStop, type Engine, type Run } from '@hq/core';

@@ -295,7 +295,7 @@ export function commitCount(cwd: string, from: string, to = 'HEAD'): number {
   return Number(git(cwd, 'rev-list', '--count', `${from}..${to}`));
 }
 
-/** 검증자에게 줄 diff. `.headquarters/`와 lockfile은 뺀다 (②계획 프롬프트 절). */
+/** 검증자에게 줄 diff. `.headquarters/`와 lockfile은 뺀다 (설계 6절). */
 export const DIFF_EXCLUDES = ['.headquarters', '**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/bun.lockb', '**/Cargo.lock', '**/poetry.lock', '**/go.sum'];
 
 export function diffForReview(cwd: string, base: string, maxBytes = 120_000): { diff: string; truncated: boolean; stat: string } {

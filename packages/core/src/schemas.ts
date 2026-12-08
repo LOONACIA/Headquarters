@@ -130,7 +130,7 @@ export type CheckConfig = z.infer<typeof CheckSchema>;
 export const DevServerSchema = z.object({
   /** worktree에서 실행할 명령 (예: "npm run dev -- --port 5199 --strictPort") */
   command: z.string().min(1),
-  /** 테스트가 열 주소. 응답하면 준비된 것으로 본다 */
+  /** 테스트가 열 주소. 응답하면 준비된 것으로 본다. zod url()은 `localhost:5199`처럼 스킴 없는 주소도 통과시켜 http(s)만 받게 한다 */
   url: z.string().url().regex(/^https?:\/\/[^/\s]+/, 'http:// 또는 https:// 주소'),
 });
 export type DevServerConfig = z.infer<typeof DevServerSchema>;

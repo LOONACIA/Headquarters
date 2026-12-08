@@ -1,4 +1,4 @@
-// 프로젝트 등록 제안 (②계획 M5): 가짜 Claude로 호출 방식과 정리 규칙 확인
+// 프로젝트 등록 제안: 가짜 Claude로 호출 방식과 정리 규칙 확인
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

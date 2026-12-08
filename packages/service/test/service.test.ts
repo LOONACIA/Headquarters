@@ -229,7 +229,7 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     await service.driver.whenIdle();
     expect(store.getRun(c.id)?.baseCommit).toBe(main1);
 
-    // 먼저 갈라진 둘째 의뢰의 최종 결재는 기본 브랜치가 앞으로 간 것을 알려 준다 (P24)
+    // 먼저 갈라진 둘째 의뢰의 최종 결재는 기본 브랜치가 앞으로 간 것을 알려 준다
     await service.call('runs.decide', { runId: b.id, gate: 'design', decision: { action: 'approve' } });
     await service.driver.whenIdle();
     const d = await service.call('runs.get', { runId: b.id });
@@ -336,7 +336,7 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     await expect(service.call('projects.update', { id: project.id, config: { maxImplRetries: 99 } })).rejects.toThrow(/올바르지 않습니다/);
     await expect(service.call('projects.update', { id: 'nope', config: {} })).rejects.toThrow(/없는 프로젝트/);
 
-    // 고급 칸: 역할 배정·모델·시간 제한 (P13 다시 봄)
+    // 고급 칸: 역할 배정·모델·시간 제한
     const adv = await service.call('projects.update', {
       id: project.id,
       config: { roles: { design: 'codex', implement: 'claude-code', verify: 'antigravity' }, models: { 'claude-code': 'opus' }, timeouts: { ...project.config.timeouts, implementSec: 3600 } },

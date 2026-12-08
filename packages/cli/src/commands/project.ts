@@ -1,5 +1,5 @@
 // hq project add|list|show|edit: 프로젝트 등록과 설정 (설계 7.1절).
-// add는 설정 옵션이 없으면 Claude가 저장소를 읽고 제안한 설정을 사람이 확인한 뒤 등록한다 (②계획 M5).
+// add는 설정 옵션이 없으면 Claude가 저장소를 읽고 제안한 설정을 사람이 확인한 뒤 등록한다 (설계 7.1절).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';

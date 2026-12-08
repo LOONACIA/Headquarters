@@ -54,7 +54,7 @@ export function routeChecksFailure(implRetries: number, maxImplRetries: number, 
 }
 
 /**
- * 검증자 출력 정규화 (②계획 프롬프트 절):
+ * 검증자 출력 정규화 (설계 5.4절):
  * 빠진 기준은 blocked, fail이 아닌 항목의 defect는 none, fail인데 defect가 none이면 implementation.
  * 기준에 없는 ID는 버린다.
  */
