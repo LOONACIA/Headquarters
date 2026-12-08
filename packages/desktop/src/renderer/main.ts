@@ -411,7 +411,7 @@ function renderList(): void {
         // 마우스를 올리면 본부 화면에서 그 의뢰의 길드원만 또렷하게
         onmouseenter: () => hall.setHover(r.id),
         onmouseleave: () => hall.setHover(null),
-        title: r.goal,
+        // 의뢰 글은 툴팁으로 띄우지 않는다: 긴 의뢰는 툴팁이 화면을 덮는다 (고르면 오른쪽에 다 보임, 2026-12-09 길드장)
         // 키보드로도: Tab으로 오고 Enter·스페이스로 고르고 ↑↓로 옮긴다
         tabindex: 0,
         role: 'button',
@@ -683,7 +683,8 @@ function partyCard(row: PartyRow): HTMLElement {
       dataset: { run: row.runId },
       role: 'button',
       tabindex: 0,
-      title: `${project ? `${project.name} · ` : ''}${row.goal}\n누르면 이 의뢰를 봅니다`,
+      // 게시판 카드처럼 의뢰 글 전체는 툴팁에 넣지 않는다 (긴 의뢰는 툴팁이 화면을 덮음)
+      title: `${project ? `${project.name} · ` : ''}누르면 이 의뢰를 봅니다`,
       onclick: pick,
       onkeydown: (e: KeyboardEvent) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -858,23 +859,26 @@ function renderCrew(): void {
         : nobody
           ? { ...skinOf(look), name: '없음', bio: '이 직무의 일을 하기 전에 끝난 의뢰입니다' }
           : skinOf(look);
+      // 소개는 그림과 이름에만: 카드 전체에 걸면 하는 일·말 위에서도 소개가 떠서 그 글을 툴팁으로 볼 수 없다
+      const bio = `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}`;
       return h(
         'div',
-        { class: `crew-card pose-${a.pose}${undecided || nobody ? ' undecided' : ''}`, dataset: { duty, look: undecided || nobody ? '' : look, agent: a.agent }, style: `--agent-color:${skin.color}`, title: `${skin.name} (${AGENT_DUTY_TEXT[duty]}): ${skin.bio}` },
-        h('div', { class: 'crew-avatar' }, crewSprite(look, a.pose).el),
+        { class: `crew-card pose-${a.pose}${undecided || nobody ? ' undecided' : ''}`, dataset: { duty, look: undecided || nobody ? '' : look, agent: a.agent }, style: `--agent-color:${skin.color}` },
+        h('div', { class: 'crew-avatar', title: bio }, crewSprite(look, a.pose).el),
         h(
           'div',
           { class: 'crew-info' },
           h(
             'div',
             { class: 'crew-name' },
-            h('b', null, skin.name),
+            h('b', { title: bio }, skin.name),
             h('span', { class: 'hint' }, ` ${AGENT_DUTY_TEXT[duty]} · ${ROOM_LABEL[a.room]} `),
             h('span', { class: 'agent-mark', title: `${agentText(a.agent)}로 일합니다 (${a.agent})` }, agentText(a.agent)),
           ),
-          h('div', { class: 'crew-pose' }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
+          // 하는 일은 한 줄로 잘리므로 툴팁에 전부
+          h('div', { class: 'crew-pose', title: a.detail ? `${POSE_TEXT[a.pose]}: ${a.detail}` : null }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
           // 마지막 말: 일하는 동안은 계속, 일이 끝나면 잠깐 뒤에 숨긴다 (끝난 의뢰에 지난 말이 남지 않게)
-          a.message && messageShown(a, now) ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
+          a.message && messageShown(a, now) ? h('div', { class: 'crew-msg', title: a.message.text }, `“${a.message.text}”`) : null,
           usage(duty),
           usageSlot(a.agent),
         ),
