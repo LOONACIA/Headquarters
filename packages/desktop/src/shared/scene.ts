@@ -340,3 +340,38 @@ export function startRoles(current: Roles, events: readonly StoredEvent[]): Role
 export function buildScene(base: SceneState, events: readonly StoredEvent[]): SceneState {
   return events.reduce(reduceScene, base);
 }
+
+/** 일하는 몸짓인지: 쉬거나(여관 포함) 축하하거나 결재를 기다리는 것은 일이 아니다. 말을 계속 보일지 가른다 */
+export function isWorking(pose: Pose): boolean {
+  return pose !== 'idle' && pose !== 'resting' && pose !== 'celebrating' && pose !== 'waiting';
+}
+
+/** 일이 끝난 길드원의 마지막 말을 남겨 두는 시간 (일하는 동안은 계속 보인다) */
+export const MESSAGE_KEEP_MS = 60_000;
+
+/** 길드원의 마지막 말을 지금 보일지: 일하는 중이면 늘, 아니면 말한 뒤 MESSAGE_KEEP_MS 동안만 */
+export function messageShown(m: Pick<MemberScene, 'pose' | 'message'>, now: number): boolean {
+  return !!m.message && (isWorking(m.pose) || now - m.message.ts < MESSAGE_KEEP_MS);
+}
+
+/**
+ * 맵에 보일 결과 표시: 감정 도장, 검사 깃발, E2E 핀. 그 결과로 판단하는 동안만 보인다.
+ * - 깃발은 검사(사전 점검)부터 그 뒤 감정까지, 도장과 핀은 감정 동안. 결과를 보고 결재나 길드장 호출을 기다리는 동안은 그대로다.
+ * - 불합격·실패처럼 다시 하게 만든 결과는 고치는 동안(다시 구현, 설계 복귀)도 남긴다: 무엇 때문에 다시 하는지. 고친 것을 검사하면 지운다.
+ * - 합격한 결과는 다음 단계로 넘어가거나 완료 처리를 시작하면 지난 결과라 숨긴다. 끝난 의뢰도 숨긴다 (주점에서 축하하는데 감정소에 도장이 남지 않게)
+ */
+export function shownResults(s: SceneState): Pick<SceneState, 'verdict' | 'checks' | 'e2e'> {
+  const live = s.status !== 'done' && s.status !== 'cancelled' && s.status !== 'failed';
+  const kind = live ? s.stage?.kind : undefined;
+  const verifying = kind === 'verify';
+  const reworking = kind === 'implement' || kind === 'design' || kind === 'setup';
+  const v = s.verdict;
+  const verdictBad = !!v && (v.fail > 0 || v.blocked > 0);
+  // 사전 점검의 실패는 원래 있던 것이라 다시 하게 만든 결과가 아니다
+  const checksBad = s.checks.some((c) => !c.passed && !c.baseline);
+  return {
+    verdict: verifying || (verdictBad && reworking) ? v : null,
+    checks: verifying || kind === 'checks' || kind === 'baseline' || (checksBad && reworking) ? s.checks : [],
+    e2e: verifying || (verdictBad && reworking) ? s.e2e : [],
+  };
+}

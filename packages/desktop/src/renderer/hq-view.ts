@@ -9,7 +9,7 @@
 import type { StoredEvent } from '@hq/core';
 import { AGENT_DUTY_TEXT, ARTIFACT_TEXT, GATE_TEXT, agentText, clock, josa, runLook } from '../shared/labels.js';
 import { layoutCrowd, type Crowd, type Member } from '../shared/crowd.js';
-import { ROOM_LABEL, type Handoff, type MemberScene, type RoomId, type SceneState } from '../shared/scene.js';
+import { ROOM_LABEL, isWorking, shownResults, type Handoff, type MemberScene, type RoomId, type SceneState } from '../shared/scene.js';
 import { h, replace } from './dom.js';
 import { bellFrames, flagFrames, lampPix } from './pixel/props.js';
 import { clip, icon, Sprite } from './pixel/view.js';
@@ -309,9 +309,9 @@ export class HqView {
     cur.name.replaceChildren(skin.name, h('span', { class: `duty${a.agent ? ' by-agent' : ''}` }, ` · ${a.agent ? agentText(a.agent) : duty}`));
     cur.detail.textContent = a.detail ?? '';
     cur.root.title = `${skin.name} (${duty}${a.agent ? ` · ${agentText(a.agent)}로 일함` : ''})\n${skin.bio}\n${POSE_TEXT[a.pose]}${a.detail ? `: ${a.detail}` : ''}${a.message ? `\n“${a.message.text}”` : ''}`;
-    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하할 때는 숨김. 주점에서 겹치지 않게).
+    // 말풍선: 일하는 중인 길드원의 최근 메시지만 (쉬거나 축하하거나 결재를 기다릴 때는 숨김. 주점에서 겹치지 않게).
     // 여러 의뢰를 또렷하게 그릴 때도 숨긴다 (Member.talk)
-    const quiet = a.pose === 'idle' || a.pose === 'resting' || a.pose === 'celebrating' || !a.talk;
+    const quiet = !isWorking(a.pose) || !a.talk;
     if (a.message && a.message.ts !== cur.bubbleTs && !quiet) {
       cur.bubbleTs = a.message.ts;
       const age = Date.now() - a.message.ts;
@@ -359,8 +359,10 @@ export class HqView {
       replace(d.innSign, sc?.limit ? [icon('clock'), h('span', null, sc.limit.resetAt ? `${clock(sc.limit.resetAt)}에 일어남` : '길드장이 깨워야 함')] : []);
       d.innSign.classList.toggle('show', !!sc?.limit);
     }
+    // 도장·깃발·핀은 그 결과를 낸 일이 지금 일일 때만 (지난 결과는 숨김)
+    const results = sc ? shownResults(sc) : null;
     if (d.stamp) {
-      const v = sc?.verdict ?? null;
+      const v = results?.verdict ?? null;
       d.stamp.className = `stamp${v ? ` show ${v.fail ? 'fail' : v.blocked ? 'blocked' : 'pass'}` : ''}`;
       replace(d.stamp, v ? [h('b', null, v.fail ? '불합격' : v.blocked ? '감정 불가' : '합격'), h('small', null, `${v.round}회차`)] : []);
       d.stamp.title = v ? `감정 ${v.round}회차: 합격 ${v.pass} · 불합격 ${v.fail} · 감정 불가 ${v.blocked}` : '';
@@ -368,7 +370,7 @@ export class HqView {
     if (d.flags) {
       replace(
         d.flags,
-        (sc?.checks ?? []).map((c) => {
+        (results?.checks ?? []).map((c) => {
           const kind = c.baseline ? 'baseline' : c.passed ? 'pass' : 'fail';
           const flag = new Sprite(16, 26, 'flag-art');
           flag.play(`flag-${kind}`, () => clip(`flag-${kind}`, () => ({ frames: flagFrames(kind), ms: [420, 420] })));
@@ -383,7 +385,7 @@ export class HqView {
       const key = `lamp-${st}`;
       this.#lamp.play(key, () => clip(key, () => (st === 'starting' ? { frames: [lampPix(st, true), lampPix(st, false)], ms: [300, 300] } : { frames: [lampPix(st)], ms: [1000] })));
     }
-    if (d.e2e) replace(d.e2e, (sc?.e2e ?? []).map((t) => h('span', { class: `pin ${t.pass ? 'pass' : 'fail'}`, title: `E2E ${t.id}: ${t.pass ? '통과' : '실패'}` }, t.id)));
+    if (d.e2e) replace(d.e2e, (results?.e2e ?? []).map((t) => h('span', { class: `pin ${t.pass ? 'pass' : 'fail'}`, title: `E2E ${t.id}: ${t.pass ? '통과' : '실패'}` }, t.id)));
     d.checking?.classList.toggle('show', sc?.status === 'checking');
     const done = sc?.status === 'done';
     // PR로 납품했으면 의뢰인이 머지해야 의뢰 완료 (그 전에는 납품 요청서만, 닫으면 돌려보냄)

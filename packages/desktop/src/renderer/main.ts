@@ -8,7 +8,7 @@ import { runMatches, searchWords } from '../shared/run-search.js';
 import { windowTitle } from '../shared/attention.js';
 import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
 import type { Push, RunDetail, RunSummary, TryOutState, TypicalTimes } from '@hq/service/protocol';
-import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, nextDuties, reduceScene, ROOM_LABEL, startRoles, type DutyContext, type Pose, type SceneState } from '../shared/scene.js';
+import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, isWorking, MESSAGE_KEEP_MS, messageShown, nextDuties, reduceScene, ROOM_LABEL, startRoles, type DutyContext, type Pose, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun, SKILL_TARGET_TEXT } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
@@ -791,13 +791,23 @@ function staleOne(projectId: string): void {
   if (state.detail?.run.projectId === projectId) loadTypical(projectId);
 }
 
+/** 길드원 카드의 말이 사라질 때 다시 그린다 (일이 끝난 길드원의 말은 MESSAGE_KEEP_MS 뒤에 숨김) */
+let crewMsgTimer: ReturnType<typeof setTimeout> | undefined;
+
 function renderCrew(): void {
   const d = state.detail;
   const sc = state.scene;
+  clearTimeout(crewMsgTimer);
   if (!d) {
     replace(els.crew);
     return;
   }
+  const now = Date.now();
+  const fading = DUTIES.flatMap((duty) => {
+    const m = sc.members[duty];
+    return m.message && !isWorking(m.pose) && messageShown(m, now) ? [m.message.ts + MESSAGE_KEEP_MS - now] : [];
+  });
+  if (fading.length) crewMsgTimer = setTimeout(renderCrew, Math.min(...fading) + 50);
   const usage = (duty: string) => {
     const list = d.attempts.filter((a) => a.role === duty);
     const cost = list.reduce((n, a) => n + (a.costUsd ?? 0), 0);
@@ -838,7 +848,8 @@ function renderCrew(): void {
             h('span', { class: 'agent-mark', title: `${agentText(a.agent)}로 일합니다 (${a.agent})` }, agentText(a.agent)),
           ),
           h('div', { class: 'crew-pose' }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
-          a.message ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
+          // 마지막 말: 일하는 동안은 계속, 일이 끝나면 잠깐 뒤에 숨긴다 (끝난 의뢰에 지난 말이 남지 않게)
+          a.message && messageShown(a, now) ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
           h('div', { class: 'hint' }, usage(duty)),
           usageSlot(a.agent),
         ),
