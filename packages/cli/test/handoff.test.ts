@@ -141,9 +141,12 @@ describe('hq wait', () => {
 });
 
 describe('hq app', () => {
-  it('앱에는 부른 쪽(Claude Code 세션·HQ가 띄운 에이전트)의 표시를 넘기지 않는다', () => {
+  it('앱에는 부른 쪽(에이전트 세션·HQ가 띄운 에이전트)의 표시를 넘기지 않는다 (사용자 설정은 둔다)', () => {
     const env = appEnv({ PATH: 'p', HQ_HOME: 'h', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', claude_code_sse_port: '1', CLAUDE_CONFIG_DIR: 'c', HQ_GUILD_AGENT: 'design', ELECTRON_RUN_AS_NODE: '1' });
     expect(env).toEqual({ PATH: 'p', HQ_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' });
+    // Codex·Antigravity 세션이 명령에 붙이는 것 (앱이 띄우는 agy가 사용자 세션의 언어 서버를, Codex가 "네트워크 꺼짐"을 물려받지 않게)
+    const fromAgents = appEnv({ CODEX_HOME: 'ch', CODEX_THREAD_ID: 't', codex_sandbox_network_disabled: '1', CODEX_CI: '1', ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1', ANTIGRAVITY_CSRF_TOKEN: 's' });
+    expect(fromAgents).toEqual({ CODEX_HOME: 'ch' });
   });
 
   it('에이전트 안에서는 거절', async () => {

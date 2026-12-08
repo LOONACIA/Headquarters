@@ -1,9 +1,11 @@
-// Claude Code 스킬 "hq" 설치 (다른 세션이 HQ에 의뢰를 넘기는 법). CLI(hq skill)와 앱(길드 설정)이 함께 쓴다.
+// 에이전트 스킬 "hq" 설치 (다른 세션이 HQ에 의뢰를 넘기는 법). CLI(hq skill)와 앱(길드 설정)이 함께 쓴다.
 // 스킬 글은 packages/cli/skill/SKILL.md, 그 안의 {{HQ}} 자리에 이 컴퓨터의 hq 명령(절대 경로)을 넣는다.
+// 설치하는 곳은 둘: Claude Code의 사용자 스킬 폴더, Codex와 Antigravity가 함께 읽는 사용자 스킬 폴더(~/.agents/skills). 글은 같다.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AgentId } from './agent.js';
 
 /** 설치한 파일에 남기는 표시 (남의 hq 스킬을 덮어쓰거나 지우지 않게). 알아보는 데는 앞의 고정된 부분만 쓴다: 설명 글을 고쳐도 이전 설치를 알아보게 */
 export const HQ_SKILL_MANAGED = 'hq-skill:managed';
@@ -17,15 +19,43 @@ export interface HqSkillStatus {
   file: string;
 }
 
+/**
+ * 스킬을 설치하는 곳. claude: Claude Code(~/.claude/skills), agents: Codex와 Antigravity가 함께 읽는 ~/.agents/skills.
+ * 둘을 따로 둘 수 없다: 두 CLI 모두 그 폴더를 직접 읽는다 (설계 4.4절, 기술 검증 S9)
+ */
+export const HQ_SKILL_TARGETS = ['claude', 'agents'] as const;
+export type HqSkillTarget = (typeof HQ_SKILL_TARGETS)[number];
+
+/** 그곳의 스킬을 읽는 에이전트 */
+export const HQ_SKILL_READERS: Readonly<Record<HqSkillTarget, readonly AgentId[]>> = Object.freeze({ claude: ['claude-code'], agents: ['codex', 'antigravity'] });
+
+export interface HqSkillTargetStatus extends HqSkillStatus {
+  target: HqSkillTarget;
+}
+
 /** 스킬 글과 hq 명령 (core의 src와 dist 어디서 불러도 같은 곳: packages/cli) */
 export function hqSkillSource(): { template: string; mainJs: string } {
   const at = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
   return { template: at('../../cli/skill/SKILL.md'), mainJs: at('../../cli/dist/main.js') };
 }
 
-/** Claude Code의 사용자 스킬 폴더: CLAUDE_CONFIG_DIR(있으면) 또는 ~/.claude 아래 skills */
-export function defaultSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * 사용자 스킬 폴더. claude: CLAUDE_CONFIG_DIR(있으면) 또는 ~/.claude 아래 skills. agents: ~/.agents/skills.
+ * 홈은 os.homedir() (Windows에서는 USERPROFILE을 먼저 본다. 점검이 임시 홈을 줄 때 이것을 쓴다)
+ */
+export function defaultSkillsDir(target: HqSkillTarget = 'claude', env: NodeJS.ProcessEnv = process.env): string {
+  if (target === 'agents') return path.join(os.homedir(), '.agents', 'skills');
   return path.join(env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude'), 'skills');
+}
+
+/** 곳마다 스킬 폴더 (주지 않은 곳은 기본 폴더) */
+export function hqSkillDirs(over: Readonly<Partial<Record<HqSkillTarget, string>>> = {}, env: NodeJS.ProcessEnv = process.env): Record<HqSkillTarget, string> {
+  return { claude: over.claude ?? defaultSkillsDir('claude', env), agents: over.agents ?? defaultSkillsDir('agents', env) };
+}
+
+/** 모든 곳의 설치 상태 (앱의 길드 설정과 hq skill status) */
+export function hqSkillStatuses(dirs: Record<HqSkillTarget, string>, wanted: string): HqSkillTargetStatus[] {
+  return HQ_SKILL_TARGETS.map((target) => ({ target, ...hqSkillStatus(dirs[target], wanted) }));
 }
 
 /**

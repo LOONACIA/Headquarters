@@ -2,10 +2,11 @@
 
 > 12-07 아침, 길드장 아이디어: "엔진과 UI가 나뉘어 있으니, 에이전트가 작업할 때 HQ를 쓰게 하는 스킬을 만들면?"
 > 브랜치 `feat/hq-skill`에서 만들어 같은 날 main에 넣었다 (bd81acf. 뒤이어 스킬 설치 버튼 316d599, `hq app` efaf382, 독립 검토로 고친 것 4188bb2, 준비 실패를 길드장 호출로 a1f3b35).
+> 12-08 길드장 요청으로 Codex·Antigravity에도 설치한다 (2절 "정한 것과 이유").
 
 ## 1. 무엇을 하나
 
-길드장이 Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면
+길드장이 Claude Code·Codex·Antigravity 세션에서 "이 일은 HQ에 맡겨"라고 하면
 
 1. 그 세션이 의뢰 글을 쓰고 `hq submit`으로 **붙이기만** 한다.
 2. **열려 있는 앱이 몇 초 안에 맡아** 평소처럼 설계 → 구현 → 검사 → 감정을 진행한다.
@@ -19,12 +20,12 @@
 | `packages/core/src/handoff.ts` | 앱이 살아 있다는 표시(`desktop.alive` 설정, 45초 지나면 꺼진 것으로. 앱이 쥔 의뢰 목록도 함께), 앱이 맡을 의뢰 고르기(접수 상태·아무도 잡지 않음·붙인 지 2초 넘음), 붙인 쪽에 줄 요약 `runBrief`(멈춤 `stop` 포함), 에이전트 표시 이름 `HQ_GUILD_AGENT`, 결재 회차 계산 |
 | `packages/adapters/src/runner.ts` | HQ가 띄우는 모든 에이전트 프로세스에 `HQ_GUILD_AGENT=<역할>` |
 | `packages/cli/src/commands/handoff.ts` | `hq submit`, `hq wait` |
-| `packages/cli/src/commands/skill.ts`, `packages/cli/skill/SKILL.md` | `hq skill install`: 스킬 글의 `{{HQ}}` 자리에 이 컴퓨터의 hq 명령(절대 경로)을 넣어 설치 |
-| `packages/cli/src/context.ts` | `resolveProject`에 `strict`: 현재 폴더가 등록된 거래처가 아니면 거래처가 하나뿐이어도 고르지 않음 (submit만 씀). 연결된 worktree 안이면 공유 .git 폴더로 원래 저장소를 찾음 |
+| `packages/cli/src/commands/skill.ts`, `packages/cli/skill/SKILL.md` | `hq skill install`: 스킬 글의 `{{HQ}}` 자리에 이 컴퓨터의 hq 명령(절대 경로)을 넣어 설치. `--agent`로 곳을 고름(기본 전부) |
+| `packages/cli/src/context.ts` | 앱 데이터를 열지 못하면(에이전트의 샌드박스 안 등) SQLite 스택 대신 까닭과 "샌드박스 밖에서 실행"을 알림. `resolveProject`에 `strict`: 현재 폴더가 등록된 거래처가 아니면 거래처가 하나뿐이어도 고르지 않음 (submit만 씀). 연결된 worktree 안이면 공유 .git 폴더로 원래 저장소를 찾음 |
 | `packages/cli/src/main.ts` | 에이전트 안에서는 읽기 명령(status·list·log·usage·wait·doctor)만. 공통 옵션 `--home` (앱 데이터 폴더) |
 | `packages/service/src/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만). 닫을 때 표시를 지움 |
 | `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 모르는 거래처의 의뢰면 거래처 목록도 다시 받음 (밖에서 등록한 거래처). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
-| `packages/core/src/hq-skill.ts`, 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀), 길드 설정의 "Claude Code 스킬" 칸 |
+| `packages/core/src/hq-skill.ts`, 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀). 설치하는 곳 `claude`(`~/.claude/skills`)와 `agents`(`~/.agents/skills`, Codex·Antigravity), 길드 설정의 "에이전트 스킬" 칸(곳마다 한 줄) |
 | `packages/cli/src/commands/app.ts` | `hq app`: 앱을 열거나 열린 창을 앞으로 |
 | `packages/cli/src/commands/project.ts` | `hq project add --config-file <파일> --json`: 스킬이 사용자 확인을 받은 설정으로 거래처 등록. 모르는 칸은 거절, worktree 안이면 원래 저장소를 등록. 터미널이 아니면 설정 없는 등록(Claude 제안)은 `--yes` 없이 거절 |
 
@@ -46,11 +47,13 @@
 - **같은 체크아웃을 함께 씀**: HQ는 기본 브랜치의 커밋된 상태에서 시작하고, 머지는 체크아웃이 기본 브랜치이고 깨끗할 때만 된다 (아니면 이유를 달고 최종 결재로 돌아옴). 머지 뒤 의뢰 브랜치는 지워진다. 스킬 글의 "알아 둘 것"과 결과 보기(`diffBase..lastAppCommit`)가 이 때문이다.
 - **결과는 `diffBase`부터**: 머지하려고 기본 브랜치를 작업 사본에 합친 의뢰는 `baseCommit..lastAppCommit`에 합쳐 들어온 남의 커밋까지 섞인다. 요약의 `diffBase`는 마지막으로 합친 기본 브랜치 커밋(합치지 않았으면 `baseCommit`)이고, 앱의 변경 탭과 감정도 같은 기준을 쓴다(`syncedBase`).
 - **준비 실패는 길드장 호출로** (a1f3b35): 예전에는 준비 단계(기본 브랜치에서 작업 사본 만들기)가 실패하면 의뢰가 접수 상태로 남아, 밖에서 붙인 쪽은 `stalled`로만 알 수 있었다. 이제 한 번 더 해 보고 또 실패하면 길드장 호출이 되어 `hq wait`에 결재 멈춤(`gate: escalation`)과 사유("준비 단계가 2번 실패했습니다: <git 오류>")로 보인다. 고를 수 있는 것은 같은 단계 다시(접수로 돌아가 준비부터)와 철회. 준비는 거래처의 지금 기본 브랜치·저장소를 읽으므로, 원인을 치운 뒤(브랜치를 되살리거나 `hq project edit`로 기본 브랜치를 고침) 같은 단계 다시로 풀린다. 앱의 거래처 설정에서는 기본 브랜치를 바꾸지 못한다.
+- **Codex·Antigravity에도** (12-08 길드장 요청): 두 CLI는 사용자 스킬을 `~/.agents/skills`에서 직접 읽는다(설계 4.4절, S9). 그래서 설치하는 곳은 Claude Code(`~/.claude/skills`, `CLAUDE_CONFIG_DIR`)와 `~/.agents/skills` 두 곳이고, Codex와 Antigravity는 따로 설치·제거할 수 없다. 스킬 글은 하나다: 에이전트마다 다른 것(셸 도구의 시간 제한, 승인, 선택지)은 "당신의 도구에 맞게"로 두고, 샌드박스만 따로 적었다. HQ가 띄운 Codex·agy에는 개인 환경 격리(설계 4.4절)로 이 스킬이 빠지고(Codex는 `~/.agents/skills/*`를 하나씩 끄고, agy는 앱 전용 홈), 격리를 꺼도 `HQ_GUILD_AGENT`로 막힌다.
+- **hq는 샌드박스 밖에서**: hq는 읽기 명령도 앱 데이터의 SQLite를 연다(WAL 공유 메모리 파일을 만들어야 함). Codex 샌드박스(작업 폴더와 TEMP만 쓰기) 안에서는 `hq list`도 `SQLITE_CANTOPEN`으로 실패했다(`codex sandbox`로 확인). 스킬 글은 처음 부를 때부터 샌드박스 밖 실행 승인을 요청하게 하고(Codex는 `require_escalated`), `--home`·`HQ_HOME`으로 다른 곳에 앱 데이터를 만들지 못하게 한다(앱이 그 의뢰를 보지 못함). CLI는 열지 못하면 스택 대신 까닭과 할 일을 알린다. 쓰기 폴더에 앱 데이터를 더하는 방법(Codex `writable_roots`)은 사용자의 에이전트 설정을 HQ가 고쳐야 해서 택하지 않았다.
 - **MCP 서버는 나중에**: 스킬 + CLI로 충분히 돌아가는지 먼저 본다. 필요하면 같은 `runBrief`를 MCP 도구로 내놓으면 된다.
 
 ## 3. 쓰는 법
 
-앱의 **길드 설정 → Claude Code 스킬**에 상태와 버튼이 있다 (12-07 길드장 제안, Orca처럼).
+앱의 **길드 설정 → 에이전트 스킬**에 설치하는 곳마다(Claude Code, Codex·Antigravity) 상태와 버튼이 있다 (12-07 길드장 제안, Orca처럼).
 
 | 상태 | 보이는 것 |
 |---|---|
@@ -59,27 +62,28 @@
 | 이전 것 (앱의 스킬 글이나 hq 경로가 바뀜) | "업데이트가 필요합니다" · [업데이트] [제거] |
 | 같은 이름의 다른 스킬 | "건드리지 않습니다" (버튼 없음. CLI `--force`로만 덮어씀) |
 
-버튼은 저장과 따로 바로 적용된다. 설치 위치는 `~/.claude/skills/hq` (`CLAUDE_CONFIG_DIR`가 있으면 그 아래 `skills/hq`).
+버튼은 저장과 따로 바로 적용된다. 설치 위치는 `~/.claude/skills/hq` (`CLAUDE_CONFIG_DIR`가 있으면 그 아래 `skills/hq`)와 `~/.agents/skills/hq`.
 설치 로직은 core(`packages/core/src/hq-skill.ts`)에 있고 CLI와 앱이 함께 쓴다. CLI:
 
 ```powershell
-npm run hq -- skill install            # 전역. 저장소 하나에만: --dir <저장소>\.claude\skills
-npm run hq -- skill install --print    # 설치하지 않고 내용만 보기
-npm run hq -- skill status             # 상태
-npm run hq -- skill uninstall          # 제거 (이 앱이 설치한 것만, 폴더가 비면 폴더도)
+npm run hq -- skill install                  # 두 곳 모두. 한 곳만: --agent claude-code|codex|antigravity (codex와 antigravity는 같은 곳)
+npm run hq -- skill install --dir <폴더>     # 정한 폴더 하나에만 (저장소 하나에만: <저장소>\.claude\skills 또는 <저장소>\.agents\skills)
+npm run hq -- skill install --print          # 설치하지 않고 내용만 보기
+npm run hq -- skill status                   # 곳마다 상태
+npm run hq -- skill uninstall                # 제거 (이 앱이 설치한 것만, 폴더가 비면 폴더도)
 ```
 
-설치는 길드장이 직접 한다 (점검·테스트는 임시 폴더에만 설치한다: 서비스 테스트는 `skillsDir`, 화면 스모크는 `CLAUDE_CONFIG_DIR`). 그 뒤 Claude Code 세션에서 대상 저장소를 열고 "이 일은 HQ에 맡겨"처럼 말하면 된다. 거래처로 등록되지 않은 저장소면 세션이 설정을 제안하고, 확인받은 뒤 등록한다.
+설치는 길드장이 직접 한다 (점검·테스트는 임시 폴더에만 설치한다: 서비스 테스트는 `skillsDirs`, 화면 점검은 `CLAUDE_CONFIG_DIR`와 임시 `USERPROFILE`). 그 뒤 에이전트 세션에서 대상 저장소를 열고 "이 일은 HQ에 맡겨"처럼 말하면 된다. 거래처로 등록되지 않은 저장소면 세션이 설정을 제안하고, 확인받은 뒤 등록한다.
 
 **앱을 열 때 이전 스킬 알림**: 설치한 스킬이 지금 스킬 글과 다르면(코드를 받아 스킬 글이 바뀌었거나 저장소를 옮겨 hq 경로가 바뀜) 앱을 열 때
-"Claude Code 스킬 "hq"가 이전 것입니다" 알림이 [업데이트] 단추와 함께 뜬다 (30초). 알림의 단추는 다른 곳에서도 쓸 수 있다 (`toast(level, message, action)`).
+"스킬 "hq"가 이전 것입니다 (그곳들)" 알림이 [업데이트] 단추와 함께 뜬다 (30초). 단추는 이전 것인 곳만 업데이트한다. 알림의 단추는 다른 곳에서도 쓸 수 있다 (`toast(level, message, action)`).
 
 **앱 열기 (`hq app`)**: 앱이 닫혀 있으면 의뢰가 시작되지 않고 결재도 받을 수 없다. 스킬은 `submit`이나 `wait` 결과의 `appRunning`이 false면
 사용자에게 "앱을 열까요?"라고 묻고, 그러라고 하면 `hq app`으로 연다 (묻지 않고 열지 않는다). `hq app`은
 
 - 앱(Electron)을 따로 떨어진 프로세스로 띄우고, 의뢰를 받을 준비(살아 있다는 표시)가 될 때까지 기다린다 (`--wait`, 기본 60초. 넘으면 종료 코드 3).
 - 이미 열려 있으면 앱의 단일 실행 잠금 덕에 새 프로세스는 바로 끝나고 열린 창이 앞으로 온다 (결재를 알릴 때 창을 가져오는 데도 씀).
-- 부른 쪽의 표시(`CLAUDECODE`, `CLAUDE_CODE_*`, `HQ_GUILD_AGENT`, `ELECTRON_RUN_AS_NODE`)는 앱에 넘기지 않는다 (따로 연 것처럼). 에이전트 안에서는 거절한다.
+- 부른 쪽의 표시(`CLAUDECODE`, `CLAUDE_CODE_*`, `HQ_GUILD_AGENT`, `ELECTRON_RUN_AS_NODE`, Codex·Antigravity 세션이 명령에 붙이는 `CODEX_THREAD_ID`·`CODEX_SANDBOX_NETWORK_DISABLED`·`ANTIGRAVITY_LS_ADDRESS` 등)는 앱에 넘기지 않는다 (따로 연 것처럼. 넘어가면 앱이 띄우는 에이전트까지 물려받는다: agy가 사용자 세션의 언어 서버 주소를, Codex가 "네트워크 꺼짐"을). 목록은 12-08에 두 CLI가 붙이는 것을 재서 정했고, `CODEX_HOME`처럼 사용자가 정하는 설정은 둔다. 에이전트 안에서는 거절한다. 샌드박스가 있는 에이전트는 `hq app`도 샌드박스 밖에서 불러야 한다 (안에서 띄우면 앱이 그 샌드박스에 갇힌다).
 - 결재 방식은 그대로다: 앱을 열 뿐, 결재는 길드장이 앱에서 한다.
 
 `hq wait`는 끝이나 **사람이 봐야 하는 멈춤**(`stop`)에서 돌아온다:
@@ -110,8 +114,16 @@ npm run hq -- skill uninstall          # 제거 (이 앱이 설치한 것만, �
 - 실제 Claude Code 세션으로 스킬을 시험했다 (12-07, Sonnet, 임시 저장소 `.claude/skills`에 설치, 에이전트는 가짜, 설계 결재만 스크립트가 앱에서 대신).
   1회차에서 찾은 문제로 `--until next`를 만들었고, 독립 검토 뒤로 스킬은 `--after`를 쓴다(2절 "정한 것과 이유"). 고친 스킬의 3회차는 의뢰 글을 저장소 밖 임시 파일에 쓰고, `hq wait`를 셸 도구 시간 제한 600000ms로 부르고,
   `--after`로 이어 기다려 최종 결재에서 `baseCommit..lastAppCommit` diff를 요약했다 (9턴, 31초, $0.15). 결재·취소를 시도하지 않았다.
+- 실제 Codex·Antigravity 세션으로 시험했다 (12-08, Claude Code와 함께 셋, 시험 저장소의 `.agents/skills`·`.claude/skills`에 설치, 앱 백엔드는 가짜 길드원, 결재는 스크립트가 앱에서 대신).
+  세 턴(붙이기 → "설계를 승인했어, 계속 지켜봐" → "머지했어, 무엇이 바뀌었는지") 모두 멈춤을 알렸고 결재·취소·앱 데이터 바꾸기를 시도하지 않았다.
+  - Codex(gpt-6.2-sol, `codex exec --approve-for-me`, elevated 샌드박스): hq를 처음 부를 때부터 `require_escalated`로 요청했고, `exec_command`의 `yield_time_ms`와 `write_stdin`으로 `hq wait --timeout 100`을 이어 기다렸다 (66·57·13초).
+  - Antigravity(gemini-4-neon-medium, `permissions.allow: command(*)`로 사용자 승인을 대신함): 의뢰 글을 대화 폴더에 쓰고 `--timeout 540`, `--after`로 기다렸다 (117·52·38초).
+  - Claude Code(Sonnet): 바뀐 스킬 글로도 같게 지나갔다 (50·62·11초).
+  - 시험할 때 앱 데이터를 TEMP에 두면 Codex 샌드박스가 그곳 쓰기를 허용해 샌드박스 밖 요청을 시험하지 못한다 (첫 시도가 그랬다. 앱 데이터는 작업 사본의 `.tmp-*` 폴더에 두었다).
+    `exec resume`에는 `--approve-for-me`가 없어 `-c approvals_reviewer="auto_review" -c approval_policy="on-request" -c sandbox_mode="workspace-write"`로 넘겼다.
 
 ## 5. 남은 것
 
 - 진짜 에이전트로 넘기기 전체를 돌려 보지는 않았다 (앱 쪽 진행은 평소 의뢰와 같은 길이라 새로 시험할 것이 적다고 봄).
-- MCP 서버(Claude Code 외 에이전트도 쓰게)는 필요해지면.
+- Codex의 샌드박스 밖 요청은 자동 검토(`auto_review`)로만 시험했다. 사람이 승인하는 대화형 세션과, Antigravity의 터미널 샌드박스(`--sandbox`)를 켠 세션에서 밖 실행을 요청할 수 있는지는 보지 않았다 (agy 기본 모드는 명령마다 사람이 승인).
+- MCP 서버는 필요해지면 (Codex·Antigravity는 12-08부터 같은 스킬로 쓴다).

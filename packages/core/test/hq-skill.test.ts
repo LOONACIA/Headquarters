@@ -42,7 +42,7 @@ describe('Claude Code 스킬 hq', () => {
 
   // 화면 점검이 이것으로 스킬 설치·제거 단추가 길드장의 ~/.claude를 건드리지 않게 나눈다
   it('스킬 폴더: CLAUDE_CONFIG_DIR가 있으면 그 아래', () => {
-    expect(defaultSkillsDir({ CLAUDE_CONFIG_DIR: 'C:\\cfg' })).toBe(path.join(path.resolve('C:\\cfg'), 'skills'));
+    expect(defaultSkillsDir('claude', { CLAUDE_CONFIG_DIR: 'C:\\cfg' })).toBe(path.join(path.resolve('C:\\cfg'), 'skills'));
   });
 
   it('상태와 설치·업데이트·제거, 남의 hq 스킬은 덮어쓰거나 지우지 않는다', () => {

@@ -33,7 +33,7 @@ function setup(o: { concurrency?: number | 'setting'; adapters?: ReturnType<type
     push: (p) => pushes.push(p),
     engine: { isAlive: (pid: number) => pid === process.pid },
     // 길드장의 ~/.claude를 건드리지 않게
-    skillsDir: path.join(t.root, 'claude-skills'),
+    skillsDirs: { claude: path.join(t.root, 'claude-skills'), agents: path.join(t.root, 'agents-skills') },
   });
   cleanups.push(async () => {
     await service.close();

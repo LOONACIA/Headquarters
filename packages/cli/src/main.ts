@@ -40,7 +40,7 @@ const COMMANDS: Command[] = [
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
   { name: 'cancel', summary: '실행을 취소한다 (다른 터미널에서 진행 중이어도, 자식 프로세스 트리 종료)', run: cancelCommand },
   { name: 'usage', summary: '세 에이전트의 구독 사용량(5시간·주간 비율과 리셋 시각)을 본다. 토큰을 쓰지 않음', run: usageCommand },
-  { name: 'skill', summary: 'Claude Code 스킬 "hq"를 설치·제거한다 (다른 세션이 HQ에 의뢰를 넘기는 법. hq skill install)', run: skillCommand },
+  { name: 'skill', summary: '에이전트 스킬 "hq"를 설치·제거한다 (Claude Code·Codex·Antigravity 세션이 HQ에 의뢰를 넘기는 법. hq skill install)', run: skillCommand },
   { name: 'prune', summary: '끝난 실행에 남은 worktree를 정리한다 (기본은 미리 보기, --yes로 제거)', run: pruneCommand },
 ];
 

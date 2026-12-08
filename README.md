@@ -78,6 +78,6 @@ npm run hq -- --help   # 개발용 CLI
 
 ## 다른 에이전트에서 의뢰 넘기기
 
-Claude Code 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고 결과를 기다립니다. 진행은 열려 있는 앱이 맡고, **결재는 언제나 길드장이 앱에서** 합니다. 거래처로 등록하지 않은 저장소면 세션이 설정을 제안하고, 채팅에서 확인받은 뒤 등록합니다.
+Claude Code·Codex·Antigravity 세션에서 "이 일은 HQ에 맡겨"라고 하면 그 세션이 의뢰를 붙이고 결과를 기다립니다. 진행은 열려 있는 앱이 맡고, **결재는 언제나 길드장이 앱에서** 합니다. 거래처로 등록하지 않은 저장소면 세션이 설정을 제안하고, 채팅에서 확인받은 뒤 등록합니다.
 
-스킬은 앱의 **길드 설정 → Claude Code 스킬**에서 설치합니다. CLI로는 `npm run hq -- skill install`입니다. 자세한 내용: [docs/hq-skill.md](docs/hq-skill.md)
+스킬은 앱의 **길드 설정 → 에이전트 스킬**에서 에이전트마다 설치합니다(Codex와 Antigravity는 같은 폴더 `~/.agents/skills`를 읽어 함께 설치됩니다). CLI로는 `npm run hq -- skill install`입니다. Codex·Antigravity 세션은 hq를 샌드박스 밖에서 실행하도록 승인을 요청합니다. 자세한 내용: [docs/hq-skill.md](docs/hq-skill.md)

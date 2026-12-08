@@ -18,12 +18,40 @@ hq submit으로 붙인 의뢰는 열린 앱이 진행하고, 결재도 앱에서
   --wait <초>   앱이 의뢰를 받을 준비가 될 때까지 기다림 (기본 60, 0이면 띄우기만). 넘으면 종료 코드 3
   --json        {"alreadyRunning", "ready"}를 출력`;
 
-/** 앱 프로세스에 넘기지 않을 환경 변수: 이 명령을 부른 Claude Code 세션·HQ가 띄운 에이전트의 표시 (앱은 따로 연 것처럼) */
+/**
+ * Codex·Antigravity 세션이 셸 명령에 붙이는 표시 (2026-12-08 실측: Codex 0.174.0은 샌드박스 밖으로 올려 실행해도 붙이고, agy 1.5.25).
+ * 앱에 넘어가면 앱이 띄우는 에이전트까지 물려받는다 (agy의 언어 서버 주소·토큰, Codex의 "네트워크 꺼짐"과 스레드 id).
+ * CODEX_HOME처럼 사용자가 정하는 설정은 둔다
+ */
+const AGENT_SESSION_ENV = new Set([
+  'CODEX_CI',
+  'CODEX_THREAD_ID',
+  'CODEX_SESSION_ID',
+  'CODEX_TOOL_CALL_ID',
+  'CODEX_SANDBOX',
+  'CODEX_SANDBOX_NETWORK_DISABLED',
+  'CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS',
+  'CODEX_MANAGED_BY_NPM',
+  'CODEX_MANAGED_PACKAGE_ROOT',
+  'CODEX_VERSION',
+  'ANTIGRAVITY_AGENT',
+  'ANTIGRAVITY_AGENTAPI_EXE',
+  'ANTIGRAVITY_APP_DATA_DIR',
+  'ANTIGRAVITY_CONVERSATION_ID',
+  'ANTIGRAVITY_CSRF_TOKEN',
+  'ANTIGRAVITY_LS_ADDRESS',
+  'ANTIGRAVITY_LS_VERSION',
+  'ANTIGRAVITY_PROJECT_ID',
+  'ANTIGRAVITY_SOURCE_METADATA',
+  'ANTIGRAVITY_TRAJECTORY_ID',
+]);
+
+/** 앱 프로세스에 넘기지 않을 환경 변수: 이 명령을 부른 에이전트 세션(Claude Code·Codex·Antigravity)·HQ가 띄운 에이전트의 표시 (앱은 따로 연 것처럼) */
 export function appEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
     const u = k.toUpperCase();
-    if (u === 'CLAUDECODE' || u.startsWith('CLAUDE_CODE_') || u === GUILD_AGENT_ENV || u === 'ELECTRON_RUN_AS_NODE') continue;
+    if (u === 'CLAUDECODE' || u.startsWith('CLAUDE_CODE_') || u === GUILD_AGENT_ENV || u === 'ELECTRON_RUN_AS_NODE' || AGENT_SESSION_ENV.has(u)) continue;
     out[k] = v;
   }
   return out;

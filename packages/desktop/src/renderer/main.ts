@@ -10,7 +10,7 @@ import { nextWaiting, type WaitingGate } from '@hq/service/protocol';
 import type { Push, RunDetail, RunSummary, TryOutState, TypicalTimes } from '@hq/service/protocol';
 import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, nextDuties, reduceScene, ROOM_LABEL, startRoles, type DutyContext, type Pose, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
-import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun } from './dialogs.js';
+import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun, SKILL_TARGET_TEXT } from './dialogs.js';
 import { $, errorText, h, replace } from './dom.js';
 import { Hall, type BusyMembers, type PartyRow } from './hall.js';
 import { HqView } from './hq-view.js';
@@ -307,19 +307,23 @@ export function toast(level: 'info' | 'warn' | 'error', message: string, action?
   window.setTimeout(() => t.remove(), action ? 30_000 : level === 'error' ? 12_000 : level === 'warn' ? 8_000 : 4_000);
 }
 
-/** 설치한 Claude Code 스킬이 이전 것이면(앱의 스킬 글이나 hq 경로가 바뀜) 앱을 열 때 알리고 버튼으로 업데이트 */
+/** 설치한 스킬이 이전 것이면(앱의 스킬 글이나 hq 경로가 바뀜) 앱을 열 때 알리고 버튼으로 그곳들을 업데이트 */
 function checkSkill(): void {
   api.call('skill.status', {}).then(
-    (s) => {
-      if (s.state !== 'outdated') return;
-      toast('warn', 'Claude Code 스킬 "hq"가 이전 것입니다. 새 세션이 바뀐 사용법을 쓰려면 업데이트하세요.', {
+    (list) => {
+      const old = list.filter((s) => s.state === 'outdated');
+      if (!old.length) return;
+      const names = old.map((s) => SKILL_TARGET_TEXT[s.target]).join(', ');
+      toast('warn', `스킬 "hq"가 이전 것입니다 (${names}). 새 세션이 바뀐 사용법을 쓰려면 업데이트하세요.`, {
         label: '업데이트',
         id: 'skill-update',
         run: () =>
-          void api.call('skill.install', {}).then(
-            () => toast('info', 'Claude Code 스킬 "hq"를 업데이트했습니다. 새 세션부터 씁니다'),
-            (e: unknown) => toast('error', `스킬 업데이트 실패: ${errorText(e)}`),
-          ),
+          void old
+            .reduce<Promise<unknown>>((p, s) => p.then(() => api.call('skill.install', { target: s.target })), Promise.resolve())
+            .then(
+              () => toast('info', `스킬 "hq"를 업데이트했습니다 (${names}). 새 세션부터 씁니다`),
+              (e: unknown) => toast('error', `스킬 업데이트 실패: ${errorText(e)}`),
+            ),
       });
     },
     () => {}, // 빌드 전 등: 길드 설정에서 다시 볼 수 있음

@@ -14,7 +14,8 @@ import type {
   FinalGateInfo,
   FinalDecision,
   GateKind,
-  HqSkillStatus,
+  HqSkillTarget,
+  HqSkillTargetStatus,
   LimitHandoverSettings,
   PrState,
   Project,
@@ -130,9 +131,10 @@ export interface Methods {
   /** Codex 샌드박스 설정을 바꾸고 다시 점검한다 */
   'codex.setSandbox': { params: { setting: CodexSandboxSetting }; result: CodexSandboxView | null };
   /** Claude Code 스킬 "hq" (다른 세션이 HQ에 의뢰를 넘기는 법): 설치 상태, 설치·업데이트, 제거 */
-  'skill.status': { params: Record<string, never>; result: HqSkillStatus };
-  'skill.install': { params: Record<string, never>; result: HqSkillStatus };
-  'skill.uninstall': { params: Record<string, never>; result: HqSkillStatus };
+  /** 설치하는 곳마다 상태 (Claude Code, Codex·Antigravity). 설치·제거는 한 곳에 하고 모든 곳의 상태를 돌려준다 */
+  'skill.status': { params: Record<string, never>; result: HqSkillTargetStatus[] };
+  'skill.install': { params: { target: HqSkillTarget }; result: HqSkillTargetStatus[] };
+  'skill.uninstall': { params: { target: HqSkillTarget }; result: HqSkillTargetStatus[] };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.inspect': { params: { path: string }; result: ProjectDraft };
   'projects.suggest': { params: { repoPath: string }; result: { ok: true; suggestion: ProjectSuggestionResult } | { ok: false; error: string } };

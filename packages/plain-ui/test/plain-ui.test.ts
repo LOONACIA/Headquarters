@@ -43,7 +43,7 @@ function setup() {
       ui?.receive(p);
     },
     engine: { isAlive: (pid: number) => pid === process.pid },
-    skillsDir: path.join(t.root, 'claude-skills'),
+    skillsDirs: { claude: path.join(t.root, 'claude-skills'), agents: path.join(t.root, 'agents-skills') },
   });
   const transport: Transport = {
     async call<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {

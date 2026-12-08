@@ -4,9 +4,9 @@ import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, isWindowsSandboxSetting, secretPaths, type WindowsSandboxSelector, type WindowsSandboxStatus } from '@hq/adapters';
 import {
   currentHqSkill,
-  defaultSkillsDir,
   DESKTOP_ALIVE_KEY,
-  hqSkillStatus,
+  hqSkillDirs,
+  hqSkillStatuses,
   installHqSkill,
   uninstallHqSkill,
   desktopAlive,
@@ -27,6 +27,7 @@ import {
   updateProjectSettings,
   suggestProjectConfig,
   type AgentAdapter,
+  type HqSkillTarget,
   type AppPaths,
   type Run,
   type Store,
@@ -57,8 +58,8 @@ export interface ServiceOptions {
   /** 엔진 옵션 (테스트용) */
   engine?: Partial<ConstructorParameters<typeof Engine>[0]>;
   resumeMarginMs?: number;
-  /** Claude Code 스킬 폴더 (테스트용). 없으면 ~/.claude/skills (CLAUDE_CONFIG_DIR가 있으면 그 아래) */
-  skillsDir?: string;
+  /** 스킬 폴더 (테스트용). 주지 않은 곳은 기본: ~/.claude/skills(CLAUDE_CONFIG_DIR가 있으면 그 아래), ~/.agents/skills */
+  skillsDirs?: Partial<Record<HqSkillTarget, string>>;
 }
 
 /** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
@@ -141,9 +142,19 @@ export class HqService {
         ),
       'agents.usage': ({ refresh }) => (refresh ? this.usage.refresh({ force: true }) : this.usage.current()),
       // 스킬 글은 부를 때마다 다시 읽는다 (앱을 업데이트하면 "이전 것"으로 보이게)
-      'skill.status': () => hqSkillStatus(o.skillsDir ?? defaultSkillsDir(), currentHqSkill()),
-      'skill.install': () => installHqSkill(o.skillsDir ?? defaultSkillsDir(), currentHqSkill()),
-      'skill.uninstall': () => uninstallHqSkill(o.skillsDir ?? defaultSkillsDir(), currentHqSkill()),
+      'skill.status': () => hqSkillStatuses(hqSkillDirs(o.skillsDirs), currentHqSkill()),
+      'skill.install': ({ target }) => {
+        const dirs = hqSkillDirs(o.skillsDirs);
+        const wanted = currentHqSkill();
+        installHqSkill(dirs[target], wanted);
+        return hqSkillStatuses(dirs, wanted);
+      },
+      'skill.uninstall': ({ target }) => {
+        const dirs = hqSkillDirs(o.skillsDirs);
+        const wanted = currentHqSkill();
+        uninstallHqSkill(dirs[target], wanted);
+        return hqSkillStatuses(dirs, wanted);
+      },
       'codex.sandbox': async ({ refresh }) => {
         if (!o.codexSandbox) return null;
         if (refresh) o.codexSandbox.invalidate();

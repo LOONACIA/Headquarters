@@ -1,19 +1,34 @@
-// hq skill: Claude Code 스킬 "hq"(다른 세션이 HQ에 의뢰를 넘기는 법)를 설치·제거한다. 앱의 길드 설정에도 같은 버튼이 있다.
+// hq skill: 에이전트 스킬 "hq"(다른 세션이 HQ에 의뢰를 넘기는 법)를 설치·제거한다. 앱의 길드 설정에도 같은 버튼이 있다.
+// 설치하는 곳은 둘: Claude Code(~/.claude/skills), Codex와 Antigravity가 함께 읽는 ~/.agents/skills.
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { currentHqSkill, defaultSkillsDir, hqSkillStatus, installHqSkill, uninstallHqSkill, type HqSkillState } from '@hq/core';
+import {
+  currentHqSkill,
+  HQ_SKILL_TARGETS,
+  hqSkillDirs,
+  hqSkillStatus,
+  installHqSkill,
+  uninstallHqSkill,
+  type HqSkillState,
+  type HqSkillTarget,
+} from '@hq/core';
 import { CliError } from '../context.js';
 
 export const SKILL_HELP = `사용법: hq skill <install|uninstall|status> [옵션]
 
-Claude Code 스킬 "hq"를 설치합니다. 설치하면 Claude Code 세션에서 "HQ에 맡겨"라고 할 때
+에이전트 스킬 "hq"를 설치합니다. 설치하면 Claude Code·Codex·Antigravity 세션에서 "HQ에 맡겨"라고 할 때
 의뢰를 붙이고(hq submit) 결재나 끝을 기다려(hq wait) 결과를 전합니다. 결재는 앱에서 길드장이 합니다.
 앱의 길드 설정에서도 설치·제거할 수 있습니다.
 
+설치하는 곳:
+  claude-code            ~/.claude/skills (CLAUDE_CONFIG_DIR가 있으면 그 아래)
+  codex, antigravity     ~/.agents/skills (두 에이전트가 같은 폴더를 읽어 함께 설치·제거됩니다)
+
 옵션:
-  --dir <폴더>   스킬 폴더 (기본: ~/.claude/skills, CLAUDE_CONFIG_DIR가 있으면 그 아래. 저장소 하나에만: <저장소>/.claude/skills)
-  --print        설치하지 않고 내용만 출력 (install)
-  --force        같은 이름의 다른 스킬이 있어도 덮어씀 (install)`;
+  --agent <이름>   claude-code, codex, antigravity, all 중 하나 (기본: all)
+  --dir <폴더>     정한 스킬 폴더 하나에만 (예: 저장소 하나에만 <저장소>/.claude/skills 또는 <저장소>/.agents/skills)
+  --print          설치하지 않고 내용만 출력 (install)
+  --force          같은 이름의 다른 스킬이 있어도 덮어씀 (install)`;
 
 const STATE_TEXT: Record<HqSkillState, string> = {
   missing: '설치하지 않음',
@@ -22,18 +37,32 @@ const STATE_TEXT: Record<HqSkillState, string> = {
   foreign: '같은 이름의 다른 스킬이 있음',
 };
 
+const TARGET_TEXT: Record<HqSkillTarget, string> = { claude: 'Claude Code', agents: 'Codex·Antigravity' };
+
+const AGENT_TARGETS: Record<string, readonly HqSkillTarget[]> = {
+  all: HQ_SKILL_TARGETS,
+  'claude-code': ['claude'],
+  codex: ['agents'],
+  antigravity: ['agents'],
+};
+
 export async function skillCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { dir: { type: 'string' }, print: { type: 'boolean' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { agent: { type: 'string' }, dir: { type: 'string' }, print: { type: 'boolean' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   const sub = positionals[0];
   if (values.help || (sub !== 'install' && sub !== 'uninstall' && sub !== 'status')) {
     console.log(SKILL_HELP);
     return values.help ? 0 : 2;
   }
-  const dir = values.dir ? path.resolve(values.dir) : defaultSkillsDir();
+  const targets = AGENT_TARGETS[values.agent ?? 'all'];
+  if (!targets) throw new CliError(`--agent는 ${Object.keys(AGENT_TARGETS).join(', ')} 중 하나입니다: ${values.agent}`);
+  if (values.dir && values.agent) throw new CliError('--dir와 --agent는 함께 쓰지 않습니다 (--dir는 정한 폴더 하나에만 설치)');
+  // --dir면 그 폴더 하나 (이름표 없이)
+  const dirs = hqSkillDirs();
+  const places: { label: string | null; dir: string }[] = values.dir ? [{ label: null, dir: path.resolve(values.dir) }] : targets.map((t) => ({ label: TARGET_TEXT[t], dir: dirs[t] }));
   let wanted: string;
   try {
     wanted = currentHqSkill();
@@ -44,24 +73,32 @@ export async function skillCommand(argv: string[]): Promise<number> {
     console.log(wanted);
     return 0;
   }
-  try {
-    if (sub === 'status') {
-      const s = hqSkillStatus(dir, wanted);
-      console.log(`${STATE_TEXT[s.state]}: ${s.file}`);
-      return 0;
+  const head = (label: string | null) => (label ? `${label}: ` : '');
+  if (sub === 'status') {
+    for (const p of places) {
+      const s = hqSkillStatus(p.dir, wanted);
+      console.log(`${head(p.label)}${STATE_TEXT[s.state]} · ${s.file}`);
     }
-    if (sub === 'uninstall') {
-      const before = hqSkillStatus(dir, wanted).state;
-      const s = uninstallHqSkill(dir, wanted);
-      console.log(before === 'missing' ? `설치되어 있지 않습니다: ${s.file}` : `제거했습니다: ${s.file}`);
-      return 0;
-    }
-    const s = installHqSkill(dir, wanted, { force: values.force ?? false });
-    console.log(`설치했습니다: ${s.file}`);
-    console.log('새 Claude Code 세션부터 "HQ에 맡겨"처럼 말하면 씁니다. 결재는 앱에서 합니다.');
     return 0;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new CliError(sub === 'install' && msg.includes('다른 "hq" 스킬') ? `${msg} (덮어쓰려면 --force)` : msg);
   }
+  // 한 곳이 실패해도 나머지는 한다 (남의 hq 스킬이 한 곳에만 있을 수 있음)
+  const failed: string[] = [];
+  for (const p of places) {
+    try {
+      if (sub === 'uninstall') {
+        const before = hqSkillStatus(p.dir, wanted).state;
+        const s = uninstallHqSkill(p.dir, wanted);
+        console.log(`${head(p.label)}${before === 'missing' ? '설치되어 있지 않습니다' : '제거했습니다'} · ${s.file}`);
+      } else {
+        const s = installHqSkill(p.dir, wanted, { force: values.force ?? false });
+        console.log(`${head(p.label)}설치했습니다 · ${s.file}`);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      failed.push(`${head(p.label)}${sub === 'install' && msg.includes('다른 "hq" 스킬') ? `${msg} (덮어쓰려면 --force)` : msg}`);
+    }
+  }
+  if (sub === 'install' && failed.length < places.length) console.log('새 세션부터 "HQ에 맡겨"처럼 말하면 씁니다. 결재는 앱에서 합니다.');
+  if (failed.length) throw new CliError(failed.join('\n'));
+  return 0;
 }

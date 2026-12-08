@@ -22,7 +22,24 @@ export interface Context {
 
 export function openContext(): Context {
   const paths = appPaths();
-  return { store: Store.open(paths.db), paths };
+  try {
+    return { store: Store.open(paths.db), paths };
+  } catch (e) {
+    throw openFailure(e, paths.db) ?? e;
+  }
+}
+
+/**
+ * 앱 데이터(DB)를 열지 못한 까닭. 에이전트의 샌드박스(Codex, Antigravity의 터미널 샌드박스)는 작업 폴더 밖 쓰기를 막아
+ * 읽기 명령까지 여기서 실패한다 (SQLite가 WAL 공유 메모리 파일을 만들어야 함). 스킬이 샌드박스 밖 실행을 요청하게 까닭을 적는다
+ */
+function openFailure(e: unknown, db: string): CliError | null {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string' || !/^(SQLITE_(CANTOPEN|READONLY|PERM|AUTH|IOERR)|EPERM|EACCES)/.test(code)) return null;
+  const message = e instanceof Error ? e.message : String(e);
+  return new CliError(
+    `앱 데이터를 열 수 없습니다: ${db} (${code}: ${message})\n에이전트의 샌드박스 안에서 불렀다면 hq를 샌드박스 밖에서 실행하세요. hq는 읽기 명령도 앱 데이터 폴더에 씁니다.`,
+  );
 }
 
 /** 길드 설정의 Codex 샌드박스를 따르는 고르기. 저장소를 열지 않은 명령은 앱 데이터에 DB가 있을 때만 읽는다 */

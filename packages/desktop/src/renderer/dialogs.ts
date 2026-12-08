@@ -3,5 +3,5 @@
 export { ask } from './dialogs/modal.js';
 export { openNewRun } from './dialogs/new-run.js';
 export { openAddProject, openEditProject } from './dialogs/project.js';
-export { sandboxSummary, skillSummary, openGuildSettings, openAgentsCheck } from './dialogs/guild.js';
+export { sandboxSummary, skillSummary, SKILL_TARGET_TEXT, openGuildSettings, openAgentsCheck } from './dialogs/guild.js';
 export { openLedger } from './dialogs/ledger.js';
