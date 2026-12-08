@@ -43,12 +43,19 @@
     inset 0 -3px 0 var(--wood-d);
   text-shadow: 2px 2px 0 var(--edge);
 }
-.pick-row,
-.suggest-row {
+/* 거래처 등록 창의 "저장소 폴더 고르기" 줄. 새 의뢰 창의 파티 고르기 줄(.pick-row, 6칸 그리드)과 이름을 나눈다 */
+.folder-row {
   display: flex;
   gap: 10px;
   align-items: center;
   margin: 8px 0;
+}
+.folder-row > .btn {
+  flex: none;
+}
+.folder-row > .path {
+  flex: 1;
+  min-width: 0;
 }
 .path {
   word-break: break-all;

@@ -26,7 +26,7 @@ export function openAddProject(onAdded: (p: Project) => void, toast: Toast): voi
   const fields = h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', null, '거래처 ID'), id), ...form.fields);
   const dlg = modal(
     '거래처(대상 저장소) 등록',
-    h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드가 일할 git 저장소를 고르세요. 의뢰마다 따로 만든 작업 사본에서 일하고, 결재한 것만 기본 브랜치에 머지합니다.'), h('div', { class: 'pick-row' }, pick, pathText), fields),
+    h('div', { class: 'dialog-body' }, h('p', { class: 'hint' }, '길드가 일할 git 저장소를 고르세요. 의뢰마다 따로 만든 작업 사본에서 일하고, 결재한 것만 기본 브랜치에 머지합니다.'), h('div', { class: 'folder-row' }, pick, pathText), fields),
     h('div', { class: 'buttons' }, add, close),
   );
   close.onclick = () => dlg.close();
