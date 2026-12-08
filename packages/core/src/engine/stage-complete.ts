@@ -10,7 +10,7 @@ import { mergeBody } from '../commit-message.js';
 import type { AdvanceResult, FinalDecision, FinalGateInfo, StepGateInfo } from './types.js';
 import { errMessage, isAbort, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
-import { decidedBy } from './delegate.js';
+import { cancelReason, decidedBy } from './delegate.js';
 
 /** PR 완료에서 원격 git(fetch, push)과 gh 호출의 시간 제한 */
 const GIT_NETWORK_TIMEOUT_MS = 300_000;
@@ -39,7 +39,7 @@ export function applyFinalDecision(core: EngineCore, run: Run): AdvanceResult | 
   core.store.consumeDecision(pending.id);
   const d = pending.decision as FinalDecision;
   core.emit(run.id, { type: 'gate.decided', gate: 'final', round: run.verifyRound, action: d.action, ...decidedBy(pending) });
-  if (d.action === 'cancel') return core.cancel(run, '최종 결재에서 취소');
+  if (d.action === 'cancel') return core.cancel(run, cancelReason(pending, '최종 결재에서 취소'));
   if (d.action === 'rework') {
     // 머지하려고 기본 브랜치를 합치던 중이었으면 그 합치기는 접는다 (고친 뒤 머지할 때 다시 합친다)
     abortSync(core, run);

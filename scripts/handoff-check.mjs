@@ -1,6 +1,7 @@
 // 넘기기 점검: 실제 앱 백엔드 프로세스(가짜 에이전트, 임시 앱 데이터) + 실제 hq CLI로
 // 등록 전 submit 거절 → 설정 파일로 등록(worktree에서) → submit → 열린 앱이 맡음 → 설계 결재(앱에서) → --after → 최종 결재 → 머지 →
-// 결재 위임(hq gate·hq decide, 머지·PR·취소 거절, 앱이 집어 감, 거두기) → 준비 실패는 길드장 호출 → 앱을 닫으면 알림 (약 40초, 에이전트를 부르지 않음)
+// 결재 위임(hq gate·hq decide, 머지·PR·취소 거절, 앱이 집어 감, 거두기) → 전부 맡김(세션이 머지, 세션의 철회와 알림) →
+// 준비 실패는 길드장 호출 → 앱을 닫으면 알림 (약 50초, 에이전트를 부르지 않음)
 // 사용: npm run check:handoff
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -171,6 +172,43 @@ try {
   await call('runs.decide', { runId: dsub.id, gate: 'final', decision: { action: 'cancel' } });
   const d5 = JSON.parse((await hq(['wait', dsub.id, '--until', 'end', '--timeout', '60', '--json'])).out);
   check('사람은 앱에서 그대로 결재 (철회)', d5.status === 'cancelled', d5.status);
+
+  // 결재 전부 맡김 (설계 결정 58): --delegate-all로 붙인 의뢰는 조건이 맞으면 세션이 거래처의 완료 방식(여기서는 머지)까지 하고, 앱이 집어 가 끝낸다.
+  // 가짜 구현 담당은 앞 의뢰와 같은 파일을 쓰므로 main에서 지워 둔다 (그대로면 머지할 변경이 없어 main이 그대로다)
+  git('rm', '-q', 'hq-fake.md');
+  git('commit', '-qm', '가짜 파일 지우기');
+  const asub = JSON.parse((await hq(['submit', '--delegate-all', '--goal-file', path.join(root, 'goal.txt'), '--json'])).out);
+  check('submit --delegate-all: 전부 맡겨 붙임', asub.delegated === true && asub.delegatedAll === true, JSON.stringify(asub));
+  const a1 = JSON.parse((await hq(['wait', asub.id, '--timeout', '60', '--json'])).out);
+  const ga1 = JSON.parse((await hq(['gate', asub.id, '--json'])).out);
+  check('전부 맡김: 설계 결재에서 철회도 고를 수 있음', a1.delegate?.all === true && JSON.stringify(ga1.delegate?.actions) === '["approve","revise","cancel"]', JSON.stringify(ga1.delegate));
+  await decideWith(asub.id, ga1.key, { action: 'approve', note: '의뢰서가 요청과 맞음' });
+  const a2 = JSON.parse((await hq(['wait', asub.id, '--after', a1.stop.key, '--timeout', '60', '--json'])).out);
+  const ga2 = JSON.parse((await hq(['gate', asub.id, '--json'])).out);
+  check(
+    '전부 맡김: 조건이 맞는 최종 결재는 세션이 머지를 고를 수 있고 앱이 알리지 않음',
+    a2.gate === 'final' && JSON.stringify(ga2.delegate?.actions) === '["rework","merge","cancel"]' && JSON.stringify(ga2.delegate?.completion) === '{"action":"merge","blockers":[]}' && !pushes.some((p) => p.type === 'notice' && p.notice?.runId === asub.id),
+    JSON.stringify(ga2.delegate),
+  );
+  const prTry = await decideWith(asub.id, ga2.key, { action: 'pr', note: 'PR로' });
+  check('거래처의 완료 방식이 아닌 PR은 거절', prTry.code === 2 && prTry.err.includes('완료 방식은 merge'), prTry.err.trim());
+  const mainBefore = git('rev-parse', 'main');
+  const merge = await decideWith(asub.id, ga2.key, { action: 'merge', note: '모든 기준 합격, 요청 범위 안' });
+  check('hq decide: 세션이 머지', merge.code === 0 && JSON.parse(merge.out).action === 'merge', merge.out.trim() || merge.err.trim());
+  const a3 = JSON.parse((await hq(['wait', asub.id, '--until', 'end', '--timeout', '60', '--json'])).out);
+  check('앱이 세션의 머지를 집어 가 끝냄 (main에 들어감)', a3.status === 'done' && git('rev-parse', 'main') !== mainBefore, `${a3.status} ${a3.reason ?? ''} · 전 ${mainBefore.slice(0, 7)} · 뒤 ${git('rev-parse', 'main').slice(0, 7)} · ${git('log', '--oneline', '-3', 'main').replaceAll('\n', ' | ')}`);
+  check('세션의 머지도 완료 알림', pushes.some((p) => p.type === 'notice' && p.notice?.runId === asub.id && p.notice?.kind === 'done'));
+  // 세션의 철회: 사유와 앱 알림에 세션과 근거가 남는다
+  const csub = JSON.parse((await hq(['submit', '--delegate-all', '--goal-file', path.join(root, 'goal.txt'), '--json'])).out);
+  const c1 = JSON.parse((await hq(['wait', csub.id, '--timeout', '60', '--json'])).out);
+  const why = '같은 일을 사용자가 직접 끝냄';
+  const cancel = await decideWith(csub.id, c1.stop.key, { action: 'cancel', note: why });
+  const c2 = JSON.parse((await hq(['wait', csub.id, '--until', 'end', '--timeout', '60', '--json'])).out);
+  check(
+    '세션의 철회: 사유와 앱 알림에 세션과 근거',
+    cancel.code === 0 && c2.status === 'cancelled' && c2.reason === `결재를 위임받은 세션이 설계 결재에서 취소 (근거: ${why})` && pushes.some((p) => p.type === 'notice' && p.notice?.kind === 'cancelled' && p.notice?.runId === csub.id && p.notice?.reason === why),
+    `${cancel.err.trim()} ${c2.status} ${c2.reason}`,
+  );
 
   // 준비(작업 사본 만들기) 실패: 접수 상태로 남지 않고 길드장 호출로 → 원인을 치우고 같은 단계 다시
   git('branch', '-m', 'main', 'trunk'); // 기본 브랜치 이름이 바뀐 것처럼

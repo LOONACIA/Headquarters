@@ -35,8 +35,14 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const reasonTone = look.outcome && look.outcome !== 'accepted' ? 'review' : look.tone;
   if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
   if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
-  // 결재를 의뢰를 붙인 세션에 맡김 (설계 결정 56). 거두기는 결재 중이면 결재 패널에서, 아니면 아래 단추로 (언제든 거둘 수 있게)
-  if (r.delegated && !terminal) chips.push(h('span', { class: 'chip', title: '의뢰를 붙인 세션이 설계 결재·고쳐 오게 하기·호출을 정합니다. 머지·PR·의뢰 철회는 길드장만 합니다' }, '결재 위임'));
+  // 결재를 의뢰를 붙인 세션에 맡김 (설계 결정 56, 전부 맡김은 58). 거두기는 결재 중이면 결재 패널에서, 아니면 아래 단추로 (언제든 거둘 수 있게)
+  if (r.delegated && !terminal) {
+    chips.push(
+      r.delegatedAll
+        ? h('span', { class: 'chip', title: '의뢰를 붙인 세션이 모든 결재를 정합니다. 머지·PR은 감정에 모두 합격하고 조심할 파일·충돌이 없을 때만, 의뢰 철회도 합니다' }, '결재 전부 위임')
+        : h('span', { class: 'chip', title: '의뢰를 붙인 세션이 설계 결재·고쳐 오게 하기·호출을 정합니다. 머지·PR·의뢰 철회는 길드장만 합니다' }, '결재 위임'),
+    );
+  }
   const dchip = drivingChip(d);
   if (dchip) chips.push(dchip);
   chips.push(h('span', { class: 'chip mono', title: '실행 ID' }, r.id));

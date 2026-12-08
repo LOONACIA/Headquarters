@@ -1,5 +1,6 @@
 // hq gate / hq decide: 결재 위임 (설계 결정 56). 의뢰를 붙일 때 사용자에게 확인받고 위임(hq submit --delegate)한 세션이
-// 지금 결재를 읽고(gate) 사람 대신 정한다(decide). 머지·PR·취소는 받지 않는다 (사람이 앱에서).
+// 지금 결재를 읽고(gate) 사람 대신 정한다(decide). 머지·PR·취소는 전부 맡긴 실행(--delegate-all, 결정 58)에서만 받고,
+// 머지·PR은 엔진이 조건을 확인한다 (막는 까닭은 hq gate의 delegate.completion.blockers).
 import { parseArgs } from 'node:util';
 import { delegatedReturnsLeft, desktopAlive, gateOf, gateStopKey, MAX_DELEGATED_RETURNS, type Engine, type Run } from '@hq/core';
 import { CliError, openContext, openEngine, readTextFile, resolveRun } from '../context.js';
@@ -11,7 +12,8 @@ export const GATE_HELP = `사용법: hq gate [실행 ID] [--json]
   설계 결재: 의뢰서, 완료 기준, 단계, 열린 질문과 제안
   최종 결재: 감정서, 변경 요약, 조심할 파일, 구현 담당의 메모, 기본 브랜치와의 어긋남
   길드장 호출: 까닭, 실패한 검사, 마지막 감정서, 고를 수 있는 행동
-key(결재 표시)와 위임 상태(고를 수 있는 행동, 남은 되돌려 보내기 횟수)도 함께 보여 줍니다.
+key(결재 표시)와 위임 상태(고를 수 있는 행동, 남은 되돌려 보내기 횟수, 전부 맡김, 최종 결재에서 머지·PR을 막는 까닭)도
+함께 보여 줍니다.
 
 옵션:
   --json   JSON으로`;
@@ -19,15 +21,18 @@ key(결재 표시)와 위임 상태(고를 수 있는 행동, 남은 되돌려 �
 export const DECIDE_HELP = `사용법: hq decide <실행 ID> --key <결재 표시> --file <결정 파일> [--json]
 
 결재를 위임받은 세션(hq submit --delegate)이 사람 대신 결재합니다. 열린 앱이 몇 초 안에 반영합니다.
-머지·PR·취소는 받지 않습니다 (사람이 앱에서). 일을 되돌려 보내는 결정(설계 수정 요청, 고쳐 오게 하기,
-호출에서 다시 시키기)은 의뢰마다 ${MAX_DELEGATED_RETURNS}번까지입니다. 사람이 앱에서 위임을 거두면 받지 않습니다.
+머지·PR·취소는 전부 맡긴 의뢰(--delegate-all)에서만 받습니다. 머지·PR은 거래처의 완료 방식 하나만, 앱이 조건
+(모든 기준 합격, 주의할 파일·충돌 없음 등)을 확인했을 때만 받습니다 (hq gate의 delegate.actions에 있을 때).
+일을 되돌려 보내는 결정(설계 수정 요청, 고쳐 오게 하기, 호출에서 다시 시키기)은 의뢰마다 ${MAX_DELEGATED_RETURNS}번까지입니다.
+사람이 앱에서 위임을 거두면 받지 않습니다.
 
   --key <표시>     읽은 결재의 표시 (hq wait나 hq gate의 key). 그 사이 결재가 바뀌었으면 거절합니다
   --file <파일>    결정 (UTF-8 JSON). 모르는 칸과 행동이 쓰지 않는 칸은 거절합니다
                    {"action": "...", "note": "근거", "feedback": "메모", "answers": {"Q1": "답"}}
-                   설계: approve | revise (answers나 feedback이 있어야 함)
-                   최종: rework (feedback 필요)
-                   호출: retry_stage | retry_implement | restart_step | reverify | redesign | final (지금 고를 수 있는 것만)
+                   설계: approve | revise (answers나 feedback이 있어야 함) | cancel (전부 맡김)
+                   최종: rework (feedback 필요) | merge 또는 pr (전부 맡김, 조건이 맞을 때) | cancel (전부 맡김)
+                   호출: retry_stage | retry_implement | restart_step | reverify | redesign | final | cancel (전부 맡김)
+                   (지금 고를 수 있는 것만: hq gate의 delegate.actions)
                    feedback은 revise·rework·redesign·restart_step만, answers는 revise만 씁니다
                    note(근거)는 반드시. 기록과 앱 화면에 남습니다
   --json           {"id", "gate", "action", "returnsLeft", "appRunning"}를 출력
@@ -47,7 +52,8 @@ export async function gateCommand(argv: string[]): Promise<number> {
     const gate = gateOf(run.status) ?? null;
     const decided = gate ? (engine.decidedGate(run.id) ?? null) : null;
     const left = delegatedReturnsLeft(ctx.store.delegatedDecisions(run.id));
-    const delegate = run.delegated ? { returnsLeft: left, actions: decided ? [] : engine.delegatedActions(run.id) } : null;
+    const completion = decided ? null : engine.delegatedCompletion(run.id);
+    const delegate = run.delegated ? { returnsLeft: left, all: run.delegatedAll, actions: decided ? [] : engine.delegatedActions(run.id), ...(completion ? { completion } : {}) } : null;
     const head = { id: run.id, goal: run.goal, status: run.status, gate, key: gate && !decided ? gateStopKey(ctx.store, run) : null, decided, delegate, reason: run.statusReason };
     // 결재 내용을 읽지 못해도(작업 사본이 없어짐 등) 머리는 보인다. 세션은 detailError가 있으면 결재하지 않고 사용자에게 알린다
     let detail: Record<string, unknown> | null = null;
@@ -66,7 +72,8 @@ export async function gateCommand(argv: string[]): Promise<number> {
     else if (decided) lines.push(`결재함 · 반영 중 (${decided.action}${decided.by === 'session' ? ', 위임받은 세션' : ''})`);
     else {
       lines.push(`결재: ${gate} · key ${head.key}`);
-      lines.push(delegate ? `위임됨 · 고를 수 있는 것: ${delegate.actions.join(', ') || '(없음, 사람이 결재)'} · 되돌려 보내기 ${left}번 남음` : '위임하지 않음 · 사람이 앱에서 결재');
+      lines.push(delegate ? `${delegate.all ? '전부 위임됨' : '위임됨'} · 고를 수 있는 것: ${delegate.actions.join(', ') || '(없음, 사람이 결재)'} · 되돌려 보내기 ${left}번 남음` : '위임하지 않음 · 사람이 앱에서 결재');
+      if (completion?.blockers.length) lines.push(`${completion.action}할 수 없는 까닭 (사람이 결재): ${completion.blockers.join('; ')}`);
       lines.push(detailError ? `결재 내용을 읽지 못했습니다: ${detailError} (결재하지 말고 사람에게 알리세요)` : '내용은 --json으로 봅니다.');
     }
     console.log(lines.join('\n'));

@@ -303,17 +303,27 @@ function verifyPlace(d: RunDetail, report: unknown, withStep: boolean): string {
 function delegationBox(d: RunDetail, ctx: PanelCtx, gate: 'design' | 'final' | 'escalation'): HTMLElement | null {
   if (!d.run.delegated) return null;
   const revoke = revokeDelegationButton(d, ctx);
-  // 세션이 맡지 않는 호출: 고를 게 없거나(되돌려 보내기를 다 씀) 머지·PR이 막혀 최종 결재로 돌려보내기만 할 수 있음
+  const all = d.run.delegatedAll;
+  // 세션이 맡지 않는 호출: 고를 게 없거나(되돌려 보내기를 다 씀) 머지·PR이 막혀 최종 결재로 돌려보내기(전부 맡김이면 철회)만 할 수 있음
   const escalation =
     d.delegate && !d.delegate.handles
-      ? '결재를 세션에 맡긴 의뢰지만, 이 호출은 세션이 다시 시킬 수 있는 일이 없어(되돌려 보내기를 다 썼거나 길드장이 고른 머지·PR이 막힘) 길드장이 정합니다.'
-      : '이 호출은 의뢰를 붙인 세션이 다시 시킬 일을 고릅니다 (의뢰 철회는 빼고). 그 전에 여기서 직접 정해도 됩니다.';
+      ? '결재를 세션에 맡긴 의뢰지만, 이 호출은 세션이 다시 시킬 수 있는 일이 없어(되돌려 보내기를 다 썼거나 머지·PR이 막힘) 길드장이 정합니다.'
+      : `이 호출은 의뢰를 붙인 세션이 다시 시킬 일을 고릅니다${all ? ' (의뢰 철회도)' : ' (의뢰 철회는 빼고)'}. 그 전에 여기서 직접 정해도 됩니다.`;
+  const completion = d.delegate?.completion;
+  const verb = completion?.action === 'pr' ? '납품(PR)' : '머지';
+  const final = !all
+    ? '세션은 감정서를 읽고 고쳐 오게 할 수 있지만, 머지·PR·의뢰 철회는 길드장만 합니다. 세션이 고쳐 오게 할 수도 있으니 결재하기 전에 세션에 물어보세요.'
+    : completion && completion.blockers.length === 0
+      ? `세션이 감정서를 읽고 ${verb}하거나 고쳐 오게 합니다 (거래처의 완료 방식만). 그 전에 여기서 직접 결재해도 됩니다.`
+      : `세션은 고쳐 오게 하거나 의뢰를 철회할 수 있지만, 지금은 ${verb}할 수 없어 길드장이 정합니다.`;
   const text = {
-    design: '이 설계 결재는 의뢰를 붙인 세션이 의뢰서를 읽고 승인하거나 수정을 요청합니다. 사용자의 뜻을 물어야 할 질문이면 세션이 대화에서 묻습니다. 그 전에 여기서 직접 결재해도 됩니다.',
-    final: '세션은 감정서를 읽고 고쳐 오게 할 수 있지만, 머지·PR·의뢰 철회는 길드장만 합니다. 세션이 고쳐 오게 할 수도 있으니 결재하기 전에 세션에 물어보세요.',
+    design: `이 설계 결재는 의뢰를 붙인 세션이 의뢰서를 읽고 승인하거나 수정을 요청합니다${all ? ' (의뢰 철회도)' : ''}. 사용자의 뜻을 물어야 할 질문이면 세션이 대화에서 묻습니다. 그 전에 여기서 직접 결재해도 됩니다.`,
+    final,
     escalation,
   }[gate];
-  return h('div', { class: 'info-box delegated' }, h('b', null, icon('crew'), ' 결재를 세션에 맡긴 의뢰'), h('p', null, text), revoke);
+  // 세션의 머지·PR을 막는 까닭 (엔진이 확인한 것: 감정 결과, 조심할 파일, 충돌 등)
+  const blockers = gate === 'final' && all && completion?.blockers.length ? h('ul', { class: 'delegate-blockers' }, ...completion.blockers.map((b) => h('li', null, b))) : null;
+  return h('div', { class: 'info-box delegated' }, h('b', null, icon('crew'), all ? ' 결재를 세션에 전부 맡긴 의뢰' : ' 결재를 세션에 맡긴 의뢰'), h('p', null, text), blockers, revoke);
 }
 
 /** 구현 뒤에 설계로 돌아온 회차: 왜 돌아왔는지 (감정에서 나온 명세 결함, 길드장 호출에서 남긴 메모) */

@@ -1,6 +1,7 @@
 // 앱 밖에서 의뢰 넘기기: 다른 에이전트(예: 길드장의 Claude Code 세션)가 `hq submit`으로 의뢰를 붙이면
 // 열려 있는 데스크톱 앱이 맡아 진행하고, 결재는 사람이 앱에서 한다. 붙인 쪽은 `hq wait`로 결과를 본다.
 // 붙일 때 사람에게 확인받고 결재를 위임했으면(hq submit --delegate) 붙인 쪽이 머지·PR·취소를 뺀 결재를 hq decide로 한다 (설계 결정 56).
+// 전부 맡겼으면(--delegate-all) 취소와, 조건이 맞을 때 머지·PR까지 한다 (결정 58).
 import { existsSync } from 'node:fs';
 import type { GateKind } from './events.js';
 import { delegatedReturnsLeft } from './engine/delegate.js';
@@ -122,9 +123,10 @@ export interface RunBrief {
   stop: RunStop | null;
   /**
    * 결재 위임 (설계 결정 56): 붙인 세션이 결재할 수 있는지와 아직 되돌려 보낼 수 있는 횟수. 위임하지 않았거나 사람이 거뒀으면 null.
-   * 결재 멈춤(stop.kind gate)이어도 위임받았으면 세션이 hq gate로 읽고 hq decide로 정할 수 있다 (머지·PR·취소는 사람만)
+   * 결재 멈춤(stop.kind gate)이어도 위임받았으면 세션이 hq gate로 읽고 hq decide로 정할 수 있다.
+   * all: 머지·PR·취소까지 맡김 (결정 58). 아니면 그것들은 사람만
    */
-  delegate: { returnsLeft: number } | null;
+  delegate: { returnsLeft: number; all: boolean } | null;
   finished: boolean;
   /** 앱이 열려 있음 */
   appRunning: boolean;
@@ -191,7 +193,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     gate,
     decided,
     stop,
-    delegate: run.delegated && !finished ? { returnsLeft: delegatedReturnsLeft(store.delegatedDecisions(run.id)) } : null,
+    delegate: run.delegated && !finished ? { returnsLeft: delegatedReturnsLeft(store.delegatedDecisions(run.id)), all: run.delegatedAll } : null,
     finished,
     appRunning: alive !== null,
     waitingForApp: run.status === 'queued' && run.ownerPid === null,

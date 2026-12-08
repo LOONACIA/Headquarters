@@ -37,7 +37,7 @@ const COMMANDS: Command[] = [
   { name: 'submit', summary: '의뢰를 붙이기만 한다. 진행은 열린 앱이, 결재는 길드장이 앱에서 (다른 에이전트가 일을 넘길 때. --delegate면 그 세션이 결재를 대신)', run: submitCommand },
   { name: 'wait', summary: '의뢰가 결재를 기다리거나 끝날 때까지 기다렸다가 요약을 출력한다 (결재는 하지 않음)', run: waitCommand },
   { name: 'gate', summary: '지금 기다리는 결재의 내용(의뢰서·감정서·호출 까닭)과 위임 상태를 본다 (읽기만)', run: gateCommand },
-  { name: 'decide', summary: '결재를 위임받은 세션이 사람 대신 결재한다 (머지·PR·취소는 빼고, hq submit --delegate로 붙인 의뢰만)', run: decideCommand },
+  { name: 'decide', summary: '결재를 위임받은 세션이 사람 대신 결재한다 (hq submit --delegate로 붙인 의뢰만. 머지·PR·취소는 --delegate-all일 때만)', run: decideCommand },
   { name: 'status', summary: '실행 하나의 상태, 단계, 에이전트 실행 기록', run: statusCommand },
   { name: 'list', summary: '최근 실행 목록', run: listCommand },
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },

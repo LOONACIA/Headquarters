@@ -176,6 +176,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE decisions ADD COLUMN note TEXT;
   ALTER TABLE decisions ADD COLUMN gate_key TEXT;
   `,
+  // 결재 전부 맡김 (설계 결정 58): 위임한 실행에서 세션이 머지·PR·취소까지 할 수 있는지 (머지·PR은 엔진이 조건을 확인한다)
+  `
+  ALTER TABLE runs ADD COLUMN delegated_all INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** 만든 PR의 상태 (GitHub의 OPEN·MERGED·CLOSED) */
@@ -286,6 +290,8 @@ export interface Run {
    * 붙일 때만 켜고, 사람이 화면에서 거두면 꺼진다
    */
   delegated: boolean;
+  /** 결재 전부 맡김 (설계 결정 58): 위임한 세션이 머지·PR·취소까지 한다 (delegated일 때만). 거두면 함께 꺼진다 */
+  delegatedAll: boolean;
   escalation: EscalationInfo | null;
   stageInput: StageInput;
   /** blocked 재검증을 한 구현 회차 (이번 구현에 대해 한 번만) */
@@ -474,6 +480,7 @@ function toRun(r: Row): Run {
     limitedAgents: (parse(r.limited_agents_json) as Record<string, number | null> | null) ?? {},
     crew: parseCrew(parse(r.crew_json)),
     delegated: r.delegated === 1,
+    delegatedAll: r.delegated === 1 && r.delegated_all === 1,
     escalation: (parse(r.escalation_json) as EscalationInfo | null) ?? null,
     stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
     reverifiedAttempt: r.reverified_attempt as number,
@@ -651,11 +658,12 @@ export class Store {
     })();
   }
 
-  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew; delegated?: boolean }): Run {
+  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew; delegated?: boolean; delegatedAll?: boolean }): Run {
     const t = nowIso();
+    const delegated = r.delegated || r.delegatedAll;
     this.db
-      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, delegated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), r.delegated ? 1 : 0, t, t);
+      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, delegated, delegated_all, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), delegated ? 1 : 0, r.delegatedAll ? 1 : 0, t, t);
     return this.getRun(r.id) as Run;
   }
 
@@ -666,7 +674,7 @@ export class Store {
    */
   revokeDelegation(id: string): Decision[] | null {
     return this.locked(() => {
-      if (this.db.prepare('UPDATE runs SET delegated = 0 WHERE id = ? AND delegated = 1').run(id).changes !== 1) return null;
+      if (this.db.prepare('UPDATE runs SET delegated = 0, delegated_all = 0 WHERE id = ? AND delegated = 1').run(id).changes !== 1) return null;
       const pending = this.delegatedDecisions(id).filter((d) => !d.consumed);
       for (const d of pending) this.db.prepare('DELETE FROM decisions WHERE id = ? AND consumed = 0').run(d.id);
       return pending;

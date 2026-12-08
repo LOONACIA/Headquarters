@@ -194,7 +194,7 @@ export class HqService {
       'runs.get': ({ runId }) => {
         const run = this.#run(runId);
         const gate = gateOf(run.status);
-        const delegate = run.delegated && gate ? { handles: delegateHandles(gate, this.engine.delegatedActions(run.id)) } : null;
+        const delegate = run.delegated && gate ? { handles: delegateHandles(gate, this.engine.delegatedActions(run.id)), all: run.delegatedAll, completion: this.engine.delegatedCompletion(run.id) } : null;
         return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id), delegate };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
@@ -464,8 +464,11 @@ export class HqService {
     const reason = 'reason' in e && e.reason ? { reason: e.reason } : {};
     let notice: Notice | null = null;
     // 결재를 세션에 맡긴 의뢰에서 세션이 맡아 정하는 결재는 알리지 않는다: 세션이 정하거나, 사람이 봐야 하면 세션이 대화에서 알린다.
-    // 최종 결재(머지·PR)와 세션이 최종 결재로 돌려보내기밖에 못 하는 결재(머지·PR이 막힘, 되돌려 보낼 횟수를 다 씀)는 알린다 (설계 결정 56)
+    // 세션이 머지·PR을 고를 수 없는 최종 결재(전부 맡기지 않음, 조건이 맞지 않음)와 세션이 최종 결재로 돌려보내기·취소밖에 못 하는 결재
+    // (머지·PR이 막힘, 되돌려 보낼 횟수를 다 씀)는 알린다 (설계 결정 56, 58)
     if (e.type === 'gate.waiting') notice = delegateHandles(e.gate, this.engine.delegatedActions(runId)) ? null : { kind: 'gate', runId, gate: e.gate, title: title(), ...reason };
+    // 세션이 취소했으면 사람에게 알린다 (사람이 취소한 것은 사람이 안다). 세션의 머지·PR은 완료·납품 알림으로 간다
+    else if (e.type === 'gate.decided' && e.by === 'session' && e.action === 'cancel') notice = { kind: 'cancelled', runId, title: title(), ...(e.note ? { reason: e.note } : {}) };
     else if (e.type === 'run.status' && (e.status === 'done' || e.status === 'failed')) {
       // PR로 납품했으면 아직 완료가 아니다 (의뢰인이 머지해야 반영됨)
       const prUrl = e.status === 'done' ? this.#o.store.getRun(runId)?.prUrl : null;

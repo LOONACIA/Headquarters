@@ -20,7 +20,9 @@ export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
                       역할: design, implement, verify · 에이전트: claude-code, codex, antigravity
   --delegate          결재 위임: 붙인 세션이 사람 대신 결재한다 (hq gate로 읽고 hq decide로 정함).
                       사용자에게 확인받았을 때만. 머지·PR·취소는 여전히 사람이 앱에서 하고, 앱에서 거둘 수 있다
-  --json              {"id", "projectId", "status", "appRunning", "roles", "delegated"}를 출력`;
+  --delegate-all      결재 전부 맡김: --delegate에 더해 취소와, 조건이 맞을 때 거래처의 완료 방식(머지나 PR)까지
+                      세션이 한다. 조건(모든 기준 합격, 주의할 파일·충돌 없음 등)은 앱이 확인한다. 사용자가 그렇게 허락했을 때만
+  --json              {"id", "projectId", "status", "appRunning", "roles", "delegated", "delegatedAll"}를 출력`;
 
 export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 
@@ -54,7 +56,7 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' }, delegate: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' }, delegate: { type: 'boolean' }, 'delegate-all': { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) {
     console.log(SUBMIT_HELP);
@@ -70,15 +72,17 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const ctx = openContext();
   try {
     const project = resolveProject(ctx.store, values.project, process.cwd(), { strict: true });
-    const delegated = values.delegate === true;
-    const run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated });
+    const delegatedAll = values['delegate-all'] === true;
+    const delegated = values.delegate === true || delegatedAll;
+    const run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated, delegatedAll });
     const appRunning = desktopAlive(ctx.store) !== null;
     if (values.json) {
-      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, roles: run.config.roles, delegated }));
+      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, roles: run.config.roles, delegated, delegatedAll }));
       return 0;
     }
     console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}${roles ? ` · ${rolesLine(run)}` : ''}`);
-    if (delegated) console.log('결재를 이 세션에 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (머지·PR·취소는 앱에서).');
+    if (delegatedAll) console.log(`결재를 이 세션에 전부 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (취소와, 조건이 맞으면 ${run.config.completion === 'pr' ? 'PR' : '머지'}까지).`);
+    else if (delegated) console.log('결재를 이 세션에 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (머지·PR·취소는 앱에서).');
     console.log(
       appRunning
         ? '열려 있는 앱이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다.'

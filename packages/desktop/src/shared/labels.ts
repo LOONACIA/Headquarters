@@ -410,7 +410,8 @@ export function describe(e: HqEvent, names: Names = PLAIN): string | null {
     case 'gate.decided':
       return `${GATE_TEXT[e.gate]}: ${decisionText(e.action)}${e.by === 'session' ? ` (맡긴 세션이 결재${e.note ? ` — ${e.note}` : ''})` : ''}`;
     case 'run.delegate':
-      return e.delegated ? '결재를 의뢰를 붙인 세션에 맡김 (머지·PR·의뢰 철회는 길드장만)' : '결재 위임을 거둠 (이제 길드장만 결재)';
+      if (!e.delegated) return '결재 위임을 거둠 (이제 길드장만 결재)';
+      return e.all ? '결재를 의뢰를 붙인 세션에 전부 맡김 (머지·PR은 감정에 모두 합격하고 조심할 파일·충돌이 없을 때만, 의뢰 철회도)' : '결재를 의뢰를 붙인 세션에 맡김 (머지·PR·의뢰 철회는 길드장만)';
     case 'check.result':
       return `${e.baseline ? '사전 점검' : '시험'} ${e.name}: ${e.passed ? '통과' : '실패'}${e.newFailures ? ` (새 실패 ${e.newFailures})` : ''}${e.baselineFailed ? ' (작업 전부터 실패)' : ''}`;
     case 'verify.result':

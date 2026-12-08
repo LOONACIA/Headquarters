@@ -1255,6 +1255,8 @@ function onPush(p: Push): void {
   } else if (p.type === 'notice') {
     // Windows 알림은 주 프로세스가 띄운다 (창을 보고 있지 않을 때). 돌려보낸 납품은 앱 안에서도 알린다: 끝난 의뢰를 다시 들여다보지 않아도 알게
     if (p.notice.kind === 'returned') toast('warn', `의뢰인이 납품을 돌려보냈습니다 (PR을 머지하지 않고 닫음): ${p.notice.title}`);
+    // 세션이 철회한 의뢰도: 길드장이 고른 것이 아니라서
+    else if (p.notice.kind === 'cancelled') toast('warn', `결재를 위임받은 세션이 의뢰를 철회했습니다: ${p.notice.title}${p.notice.reason ? ` (근거: ${p.notice.reason})` : ''}`);
   } else if (p.type === 'decided') {
     // 밖(hq decide)에서 결재가 들어옴: 카드의 결재 대기와 결재 패널을 "결재함 · 차례 기다림"으로.
     // 길드장이 결재 패널에 쓰는 중이면 패널을 지우지 않고 알리기만 한다 (쓰던 글을 잃지 않게. 거두면 그 글로 직접 결재)

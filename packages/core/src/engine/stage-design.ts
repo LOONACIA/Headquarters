@@ -12,7 +12,7 @@ import { designPrompt } from './prompts.js';
 import type { AdvanceResult, ApprovedSpec, DesignDecision, DesignGateBranch, DesignGateLock, GateDecision } from './types.js';
 import { e2eTarget, errMessage, localDate, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
-import { decidedBy } from './delegate.js';
+import { cancelReason, decidedBy } from './delegate.js';
 
 /**
  * 실패하면(저장소 폴더가 옮겨짐, 기본 브랜치가 없어짐, 작업 사본 폴더를 만들 수 없음 등) 다른 단계처럼 한 번 더 해 보고 길드장을 부른다.
@@ -119,7 +119,7 @@ export function applyDesignDecision(core: EngineCore, run: Run): AdvanceResult |
   core.store.consumeDecision(pending.id);
   const d = pending.decision as DesignDecision;
   core.emit(run.id, { type: 'gate.decided', gate: 'design', round: run.designRound, action: d.action, ...decidedBy(pending) });
-  if (d.action === 'cancel') return core.cancel(run, '설계 결재에서 취소');
+  if (d.action === 'cancel') return core.cancel(run, cancelReason(pending, '설계 결재에서 취소'));
   if (d.action === 'revise') {
     core.move(run, 'designing', { designRound: run.designRound + 1 });
     return undefined;

@@ -20,7 +20,7 @@ import { type TryOutReason, TryOuts, type TryOutState } from '../tryout.js';
 import { gateOf, isTerminal } from './machine.js';
 import { LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings } from './limit-handover.js';
 import { gateRound, gateStopKey } from '../handoff.js';
-import { delegableActions, delegatedFields, type DelegatedInput, delegatedReturnsLeft, isReturnAction, MAX_DELEGATED_RETURNS } from './delegate.js';
+import { completionBlockers, delegableActions, type DelegatedCompletion, delegatedFields, type DelegatedInput, delegatedReturnsLeft, isReturnAction, MAX_DELEGATED_RETURNS } from './delegate.js';
 import type { AdvanceResult, CancelResult, DesignGateBranch, DesignGateLock, EngineDeps, EscalationAction, EscalationGateInfo, FinalGateInfo, GateDecision, ResumeWait } from './types.js';
 import { localDate } from './util.js';
 import { EngineCore } from './core.js';
@@ -145,9 +145,10 @@ export class Engine {
   /**
    * crew: 길드장이 고른 길드원 (화면의 꾸밈 값, 엔진은 읽지 않음).
    * roles: 이 실행만 프로젝트 설정과 다르게 맡길 역할 (예: 웹 화면 일이라 검증을 Antigravity에게). 실행의 설정 사본에 들어가 끝까지 쓴다.
-   * delegated: 결재 위임 (설계 결정 56). 붙인 세션이 사람에게 확인받은 뒤에만 켠다 (hq submit --delegate)
+   * delegated: 결재 위임 (설계 결정 56). 붙인 세션이 사람에게 확인받은 뒤에만 켠다 (hq submit --delegate).
+   * delegatedAll: 머지·PR·취소까지 맡김 (결정 58, hq submit --delegate-all). delegated를 함께 켠다
    */
-  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride; delegated?: boolean } = {}): Run {
+  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride; delegated?: boolean; delegatedAll?: boolean } = {}): Run {
     const project = this.store.getProject(projectId);
     if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
     if (!goal.trim()) throw new Error('목표가 비어 있습니다');
@@ -155,11 +156,12 @@ export class Engine {
     const id = this.#newRunId();
     // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
     const config = { ...project.config, roles, branch: project.config.branch ?? this.guildBranchNaming() };
-    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}), ...(o.delegated ? { delegated: true } : {}) });
+    const delegated = o.delegated === true || o.delegatedAll === true;
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}), ...(delegated ? { delegated: true } : {}), ...(o.delegatedAll ? { delegatedAll: true } : {}) });
     // 설정 사본에는 세 역할이 다 들어가 고른 것과 그때의 기본값을 가를 수 없으므로, 프로젝트 설정과 다른 역할만 접수 이벤트에 남긴다
     const changed = roleDiff(roles, project.config.roles);
     this.emit(id, { type: 'run.status', status: 'queued', ...(Object.keys(changed).length ? { roles: changed } : {}) });
-    if (o.delegated) this.emit(id, { type: 'run.delegate', delegated: true });
+    if (delegated) this.emit(id, { type: 'run.delegate', delegated: true, ...(o.delegatedAll ? { all: true as const } : {}) });
     return run;
   }
 
@@ -231,13 +233,51 @@ export class Engine {
     const gate = gateOf(run.status);
     if (!gate || !run.delegated) return [];
     const left = delegatedReturnsLeft(this.store.delegatedDecisions(runId));
-    return delegableActions(run, gate, gate === 'escalation' ? this.escalationOptions(runId) : []).filter((a) => left > 0 || !isReturnAction(gate, a));
+    return this.#delegable(run, gate).filter((a) => left > 0 || !isReturnAction(gate, a));
+  }
+
+  /**
+   * 전부 맡긴 실행의 최종 결재에서 세션이 고를 수 있는 완료(거래처의 완료 방식)와 그것을 막는 까닭 (설계 결정 58).
+   * 전부 맡기지 않았거나 최종 결재가 아니면 null. 최종 결재 정보를 읽지 못하면(작업 사본이 없어짐 등) 그것도 막는 까닭이다
+   */
+  delegatedCompletion(runId: string): DelegatedCompletion | null {
+    const run = this.#core.mustRun(runId);
+    if (!run.delegatedAll || run.status !== 'awaiting_final_approval') return null;
+    const action = run.config.completion;
+    let info: FinalGateInfo;
+    try {
+      info = finalGateInfo(this.#core, runId);
+    } catch (e) {
+      return { action, blockers: [`최종 결재 정보를 읽지 못했습니다: ${e instanceof Error ? e.message : String(e)}`] };
+    }
+    // 이 결재 전에 완료 처리를 하다 막혀 돌아왔으면(막힘·충돌·오류) 다시 하지 않는다: 같은 일을 되풀이하지 않고 사람이 본다
+    const last = this.store.lastStage(runId);
+    const completionFailed = last?.kind === 'complete' && last.status !== 'succeeded' ? (last.detail ?? '완료 처리가 끝나지 않았습니다') : null;
+    const blockers = completionBlockers({
+      completion: action,
+      finalUnpassed: run.stageInput.finalUnpassed === true,
+      report: info.report,
+      ...(info.steps ? { steps: info.steps } : {}),
+      commits: info.commits,
+      risky: info.risky,
+      conflicts: info.conflicts,
+      synced: info.synced !== null,
+      remote: info.remote,
+      completionFailed,
+    });
+    return { action, blockers };
+  }
+
+  /** 위임받은 세션이 이 결재에서 고를 수 있는 행동 (횟수 한도는 빼고) */
+  #delegable(run: Run, gate: GateKind): string[] {
+    return delegableActions(run, gate, gate === 'escalation' ? this.escalationOptions(run.id) : [], gate === 'final' ? this.delegatedCompletion(run.id) : null);
   }
 
   /**
    * 결재를 위임받은 세션의 결정 (설계 결정 56, hq decide). 반영은 사람의 결재처럼 다음 advance()에서 한다.
    * 받지 않는 것: 위임하지 않았거나 거둔 실행, 세션이 읽은 결재(key)가 지금 결재가 아님, 그 결재에 이미 결정이 들어옴(반영한 것 포함),
-   * 머지·PR·취소와 그 밖에 고를 수 없는 행동, 행동이 쓰지 않는 칸, 되돌려 보낼 횟수를 다 씀, 근거 없음.
+   * 고를 수 없는 행동(머지·PR·취소는 전부 맡겼을 때만, 머지·PR은 막는 까닭이 없고 거래처의 완료 방식일 때만), 행동이 쓰지 않는 칸,
+   * 되돌려 보낼 횟수를 다 씀, 근거 없음.
    * returnsLeft: 이 결정 뒤에 남은 되돌려 보낼 횟수
    */
   decideAsDelegate(runId: string, input: DelegatedInput): { gate: GateKind; action: string; returnsLeft: number } {
@@ -248,8 +288,8 @@ export class Engine {
     const stale = (now: string | null) => new Error(`읽은 결재(${input.key})가 지금 결재(${now})와 다릅니다. 지금 결재를 다시 읽고 정하세요`);
     const now = gateStopKey(this.store, run);
     if (input.key !== now) throw stale(now);
-    const allowed = delegableActions(run, gate, gate === 'escalation' ? this.escalationOptions(runId) : []);
-    if (!allowed.includes(input.action)) throw new Error(`결재를 위임받은 세션은 고를 수 없는 행동입니다: ${input.action} (지금 고를 수 있는 것: ${allowed.join(', ')}). 머지·PR·취소는 사람이 합니다`);
+    const allowed = this.#delegable(run, gate);
+    if (!allowed.includes(input.action)) throw new Error(`결재를 위임받은 세션은 고를 수 없는 행동입니다: ${input.action} (지금 고를 수 있는 것: ${allowed.join(', ')}). ${this.#refusedWhy(run, gate, input.action)}`);
     const note = input.note?.trim() ?? '';
     if (!note) throw new Error('근거(note)를 적어 주세요. 기록과 화면에 남습니다');
     const feedback = input.feedback?.trim() ?? '';
@@ -259,17 +299,20 @@ export class Engine {
     if (Object.keys(answers).length && !fields.answers) throw new Error(`${input.action}은 answers를 쓰지 않습니다 (설계 수정 요청만 씀). 빼고 다시 보내세요`);
     const returning = isReturnAction(gate, input.action);
     let decision: GateDecision;
-    if (gate === 'design' && input.action === 'approve') decision = { action: 'approve' };
+    if (input.action === 'cancel') decision = { action: 'cancel' };
+    else if (gate === 'design' && input.action === 'approve') decision = { action: 'approve' };
     else if (gate === 'design') {
       if (!feedback && Object.keys(answers).length === 0) throw new Error('수정 요청에는 질문의 답(answers)이나 고칠 점(feedback)이 있어야 합니다');
       decision = { action: 'revise', answers, feedback };
-    } else if (gate === 'final') decision = { action: 'rework', feedback };
+    } else if (gate === 'final') decision = input.action === 'rework' ? { action: 'rework', feedback } : ({ action: input.action } as GateDecision);
     else decision = feedback ? ({ action: input.action, feedback } as GateDecision) : ({ action: input.action } as GateDecision);
+    const finishing = input.action === 'merge' || input.action === 'pr' || input.action === 'cancel';
     this.#checkDecision(run, gate, decision);
     // 다른 프로세스가 바꿀 수 있는 것은 쓰기 잠금 안에서만 본다 (밖에서 보고 쓰면 그 사이에 끼어든다):
     // 사람이 위임을 거둠, 앱이 이 결재 대기의 결정(사람의 것 포함)을 이미 받거나 반영하고 아직 상태를 옮기기 전, 다른 세션이 남은 횟수를 씀
     const left = this.#insertDecision(runId, gate, decision, { by: 'session', note }, (cur, key) => {
       if (!cur.delegated) throw new Error('이 실행은 결재를 맡기지 않았습니다 (붙일 때 위임하지 않았거나 사람이 거뒀습니다). 사람이 결재합니다');
+      if (finishing && !cur.delegatedAll) throw new Error('이 실행은 머지·PR·취소까지 맡기지 않았습니다. 사람이 결재합니다');
       if (key !== input.key) throw stale(key);
       if (this.store.hasDecisionFor(runId, input.key)) throw new Error(ALREADY_DECIDED);
       const n = delegatedReturnsLeft(this.store.delegatedDecisions(runId));
@@ -277,6 +320,18 @@ export class Engine {
       return n;
     }) as number;
     return { gate, action: input.action, returnsLeft: returning ? left - 1 : left };
+  }
+
+  /** 위임받은 세션이 고를 수 없는 행동의 까닭 (거절 글에 붙임) */
+  #refusedWhy(run: Run, gate: GateKind, action: string): string {
+    const finishing = action === 'merge' || action === 'pr' || action === 'cancel';
+    if (finishing && !run.delegatedAll) return '머지·PR·취소는 전부 맡긴 실행(hq submit --delegate-all)에서만 세션이 합니다. 사람이 결재합니다';
+    if (gate === 'final' && (action === 'merge' || action === 'pr')) {
+      const c = this.delegatedCompletion(run.id);
+      if (c && c.action !== action) return `이 프로젝트의 완료 방식은 ${c.action}입니다. 세션은 그것만 고를 수 있습니다`;
+      if (c?.blockers.length) return `지금은 세션이 ${action}할 수 없습니다: ${c.blockers.join('; ')}. 사람이 결재합니다`;
+    }
+    return '';
   }
 
   /**

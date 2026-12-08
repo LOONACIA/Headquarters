@@ -1,7 +1,11 @@
 // 결재 위임 (설계 결정 56): 의뢰를 붙인 세션이 사람 대신 결재할 수 있는 범위.
-// 머지·PR·취소는 어느 결재에서도 받지 않고, 일을 되돌려 보내는 결정은 의뢰마다 3번까지, 위임을 거두면 아무것도 받지 않는다.
+// 머지·PR·취소는 전부 맡긴 실행(결정 58)에서만 받고, 머지·PR은 막는 까닭이 없을 때 거래처의 완료 방식 하나만 받는다.
+// 일을 되돌려 보내는 결정은 의뢰마다 3번까지, 위임을 거두면 아무것도 받지 않는다.
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { delegableActions, delegateHandles, gateStopKey, MAX_DELEGATED_RETURNS, runBrief, type HqEvent } from '@hq/core';
+import { completionBlockers, delegableActions, delegateHandles, gateStopKey, MAX_DELEGATED_RETURNS, runBrief, type CompletionFacts, type HqEvent } from '@hq/core';
+import { git } from '../src/git.js';
 import { harness, type Harness } from './harness.js';
 
 const NEVER = ['merge', 'pr', 'cancel'];
@@ -22,7 +26,7 @@ describe('결재 위임', { timeout: 60_000 }, () => {
     const h = harness();
     const run = h.engine.createRun('sample', '밖에서 붙인 의뢰', { delegated: true });
     await h.engine.advance(run.id);
-    expect(runBrief(h.store, h.store.getRun(run.id)!).delegate).toEqual({ returnsLeft: MAX_DELEGATED_RETURNS });
+    expect(runBrief(h.store, h.store.getRun(run.id)!).delegate).toEqual({ returnsLeft: MAX_DELEGATED_RETURNS, all: false });
 
     // 설계 결재: 읽은 결재가 아니면 받지 않음, 근거가 없으면 받지 않음
     refusesHumanOnly(h, run.id);
@@ -98,7 +102,7 @@ describe('결재 위임', { timeout: 60_000 }, () => {
 
   it('길드장 호출: 취소는 빼고, 완료 처리(사람이 고른 머지·PR)에서 온 호출은 최종 결재로 돌려보내기만. 세션이 그것밖에 못 하면 알린다', () => {
     const all = ['retry_stage', 'retry_implement', 'restart_step', 'reverify', 'redesign', 'final', 'cancel'] as const;
-    expect(delegableActions({ escalation: { from: 'implementing', kind: 'stage_error' }, stageInput: {} }, 'escalation', all)).toEqual(all.filter((a) => a !== 'cancel'));
+    expect(delegableActions({ escalation: { from: 'implementing', kind: 'stage_error' }, stageInput: {}, delegatedAll: false }, 'escalation', all)).toEqual(all.filter((a) => a !== 'cancel'));
     // 머지하려고 기본 브랜치를 합치다 충돌을 푸는 중에 막힌 호출도 사람의 머지에서 나왔다
     const sync = { target: 'main', behind: 1, commits: ['abc'], conflicts: ['src/cart.js'], direct: false };
     for (const [escalation, stageInput] of [
@@ -107,14 +111,139 @@ describe('결재 위임', { timeout: 60_000 }, () => {
       [{ from: 'awaiting_final_approval', kind: 'stage_error' }, {}],
       [{ from: 'implementing', kind: 'stage_error' }, { sync }],
     ] as const) {
-      expect(delegableActions({ escalation, stageInput }, 'escalation', all), JSON.stringify(escalation)).toEqual(['final']);
+      expect(delegableActions({ escalation, stageInput, delegatedAll: false }, 'escalation', all), JSON.stringify(escalation)).toEqual(['final']);
+      expect(delegableActions({ escalation, stageInput, delegatedAll: true }, 'escalation', all), JSON.stringify(escalation)).toEqual(['final', 'cancel']);
     }
     // 앱이 알리지 않는 것은 세션이 맡아 정하는 결재뿐: 최종 결재와, 최종 결재로 돌려보내기밖에 없는 결재는 알린다
     expect(delegateHandles('design', ['approve', 'revise'])).toBe(true);
     expect(delegateHandles('escalation', ['retry_implement', 'final'])).toBe(true);
-    for (const [gate, actions] of [['final', ['rework']], ['escalation', ['final']], ['escalation', []]] as const) expect(delegateHandles(gate, actions), `${gate} ${actions.join(',')}`).toBe(false);
-    for (const gate of ['design', 'final', 'escalation'] as const) {
-      for (const action of NEVER) expect(delegableActions({ escalation: null, stageInput: {} }, gate, all)).not.toContain(action);
+    for (const [gate, actions] of [['final', ['rework']], ['final', ['rework', 'cancel']], ['escalation', ['final']], ['escalation', ['final', 'cancel']], ['escalation', []]] as const) {
+      expect(delegateHandles(gate, actions), `${gate} ${actions.join(',')}`).toBe(false);
     }
+    expect(delegateHandles('final', ['rework', 'merge', 'cancel'])).toBe(true);
+    // 전부 맡기지 않은 실행: 완료를 고를 수 있는 사정이어도 머지·PR·취소는 없다
+    const ready = { action: 'merge' as const, blockers: [] };
+    for (const gate of ['design', 'final', 'escalation'] as const) {
+      for (const action of NEVER) expect(delegableActions({ escalation: null, stageInput: {}, delegatedAll: false }, gate, all, ready)).not.toContain(action);
+    }
+  });
+
+  it('전부 맡김: 머지·PR은 막는 까닭이 없을 때 거래처의 완료 방식 하나만, 취소는 어느 결재에서나', () => {
+    const base = { escalation: null, stageInput: {}, delegatedAll: true };
+    expect(delegableActions(base, 'design', [])).toEqual(['approve', 'revise', 'cancel']);
+    expect(delegableActions(base, 'final', [], { action: 'merge', blockers: [] })).toEqual(['rework', 'merge', 'cancel']);
+    expect(delegableActions(base, 'final', [], { action: 'pr', blockers: [] })).toEqual(['rework', 'pr', 'cancel']);
+    expect(delegableActions(base, 'final', [], { action: 'merge', blockers: ['주의할 파일'] })).toEqual(['rework', 'cancel']);
+    expect(delegableActions(base, 'final', [], null)).toEqual(['rework', 'cancel']);
+
+    // 막는 까닭은 하나하나 따로 잡힌다: 깨끗하면 없고, 어느 하나만 걸려도 그것 하나
+    const clean: CompletionFacts = {
+      completion: 'merge',
+      finalUnpassed: false,
+      report: {
+        verdict: 'pass',
+        results: [{ id: 'AC-1', verdict: 'pass', defect: null, reason: '', evidence: [] }],
+        checks: [{ name: 'test', command: 'npm test', exitCode: 0, newFailures: [] }],
+      } as unknown as CompletionFacts['report'],
+      steps: [{ step: 1, passed: true }],
+      commits: 1,
+      risky: [],
+      conflicts: [],
+      synced: false,
+      remote: null,
+      completionFailed: null,
+    };
+    expect(completionBlockers(clean)).toEqual([]);
+    const report = clean.report!;
+    const one: [string, Partial<CompletionFacts>][] = [
+      ['통과하지 못한 채', { finalUnpassed: true }],
+      ['보고서가 없', { report: null }],
+      ['판정', { report: { ...report, verdict: 'blocked' } }],
+      ['AC-2', { report: { ...report, results: [...report.results, { ...report.results[0]!, id: 'AC-2', verdict: 'fail' }] } }],
+      ['새로 실패한 검사', { report: { ...report, checks: [{ ...report.checks[0]!, newFailures: ['장바구니 합계'] }] } }],
+      ['단계', { steps: [{ step: 1, passed: true }, { step: 2, passed: false }] }],
+      ['바뀐 것이 없', { commits: 0 }],
+      ['.env', { risky: ['.env'] }],
+      ['확인하지 못했', { conflicts: null }],
+      ['src/cart.js', { conflicts: ['src/cart.js'] }],
+      ['충돌을 구현 담당이', { synced: true }],
+      ['원격', { completion: 'pr', remote: null }],
+      ['앞서 완료 처리가 막혔', { completionFailed: '저장소에 커밋하지 않은 변경이 있어 머지하지 않았습니다' }],
+    ];
+    for (const [word, change] of one) {
+      const got = completionBlockers({ ...clean, ...change });
+      expect(got, word).toHaveLength(1);
+      expect(got[0], word).toContain(word);
+    }
+    expect(completionBlockers({ ...clean, completion: 'pr', remote: 'https://example.invalid/r.git' })).toEqual([]);
+  });
+
+  it('전부 맡김: 세션의 머지는 반영되고, 거두면 반영 전 머지는 하지 않으며, 세션의 취소는 사유에 남는다', async () => {
+    const h = harness();
+    // 전부 맡기지 않은 실행은 최종 결재에서 머지를 받지 않는다
+    const gates = h.engine.createRun('sample', '맡긴 의뢰', { delegated: true });
+    await h.engine.advance(gates.id);
+    decide(h, gates.id, 'approve');
+    await h.engine.advance(gates.id);
+    expect(h.engine.delegatedCompletion(gates.id)).toBeNull();
+    expect(() => decide(h, gates.id, 'merge')).toThrow(/전부 맡긴 실행/);
+
+    const run = h.engine.createRun('sample', '전부 맡긴 의뢰', { delegatedAll: true });
+    expect(h.store.getRun(run.id)).toMatchObject({ delegated: true, delegatedAll: true });
+    expect(runBrief(h.store, h.store.getRun(run.id)!).delegate).toEqual({ returnsLeft: MAX_DELEGATED_RETURNS, all: true });
+    await h.engine.advance(run.id);
+    expect(h.engine.delegatedActions(run.id)).toEqual(['approve', 'revise', 'cancel']);
+    decide(h, run.id, 'approve');
+    await h.engine.advance(run.id);
+    expect(h.store.getRun(run.id)!.status).toBe('awaiting_final_approval');
+    expect(h.engine.delegatedCompletion(run.id)).toEqual({ action: 'merge', blockers: [] });
+    expect(h.engine.delegatedActions(run.id)).toEqual(['rework', 'merge', 'cancel']);
+    expect(() => decide(h, run.id, 'pr')).toThrow(/완료 방식은 merge/);
+    expect(() => decide(h, run.id, 'merge', { feedback: '고칠 점' })).toThrow(/feedback을 쓰지 않습니다/);
+
+    // 거두면 차례를 기다리던 머지는 지워지고 사람의 결재를 기다린다
+    const mainBefore = git(h.t.repo, 'rev-parse', 'main');
+    decide(h, run.id, 'merge');
+    h.engine.revokeDelegation(run.id);
+    expect(h.store.getRun(run.id)).toMatchObject({ delegated: false, delegatedAll: false });
+    await h.engine.advance(run.id);
+    expect(h.store.getRun(run.id)!.status).toBe('awaiting_final_approval');
+    expect(git(h.t.repo, 'rev-parse', 'main')).toBe(mainBefore);
+
+    // 다시 전부 맡긴 의뢰: 세션이 머지하면 기본 브랜치에 들어간다
+    const merged = h.engine.createRun('sample', '전부 맡긴 둘째 의뢰', { delegatedAll: true });
+    await h.engine.advance(merged.id);
+    decide(h, merged.id, 'approve');
+    await h.engine.advance(merged.id);
+    decide(h, merged.id, 'merge');
+    await h.engine.advance(merged.id);
+    expect(h.store.getRun(merged.id)!.status).toBe('done');
+    expect(git(h.t.repo, 'rev-parse', 'main')).not.toBe(mainBefore);
+    expect(h.events.find((e) => e.type === 'gate.decided' && e.action === 'merge')).toMatchObject({ by: 'session', note: '근거: merge' });
+
+    // 세션의 취소: 누가 왜 했는지 사유에 남는다
+    const dropped = h.engine.createRun('sample', '전부 맡긴 셋째 의뢰', { delegatedAll: true });
+    await h.engine.advance(dropped.id);
+    decide(h, dropped.id, 'cancel');
+    await h.engine.advance(dropped.id);
+    expect(h.store.getRun(dropped.id)).toMatchObject({ status: 'cancelled', statusReason: '결재를 위임받은 세션이 설계 결재에서 취소 (근거: 근거: cancel)' });
+  });
+
+  it('전부 맡김: 세션의 머지가 막혀 돌아온 최종 결재는 세션이 다시 머지하지 못하고 사람에게 알린다', async () => {
+    const h = harness();
+    const run = h.engine.createRun('sample', '전부 맡긴 의뢰', { delegatedAll: true });
+    await h.engine.advance(run.id);
+    decide(h, run.id, 'approve');
+    await h.engine.advance(run.id);
+    // 길드장이 저장소에서 일하는 중 (커밋하지 않은 변경): 머지가 막힌다
+    writeFileSync(path.join(h.t.repo, 'src', 'cart.js'), '// 길드장이 고치는 중\n');
+    decide(h, run.id, 'merge');
+    await h.engine.advance(run.id);
+    expect(h.store.getRun(run.id)!.status).toBe('awaiting_final_approval');
+    expect(h.engine.delegatedCompletion(run.id)!.blockers).toEqual([expect.stringContaining('앞서 완료 처리가 막혔습니다: 저장소에 커밋하지 않은 변경이 있어')]);
+    const actions = h.engine.delegatedActions(run.id);
+    expect(actions).toEqual(['rework', 'cancel']);
+    expect(delegateHandles('final', actions)).toBe(false);
+    expect(() => decide(h, run.id, 'merge')).toThrow(/지금은 세션이 merge할 수 없습니다/);
   });
 });

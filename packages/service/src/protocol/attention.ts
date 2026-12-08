@@ -22,6 +22,8 @@ export interface WaitingGate {
 export type Notice =
   | { kind: 'gate'; runId: string; gate: GateKind; title: string; reason?: string }
   | { kind: 'done' | 'failed'; runId: string; title: string; reason?: string }
+  /** 결재를 위임받은 세션이 취소함 (reason: 세션의 근거) */
+  | { kind: 'cancelled'; runId: string; title: string; reason?: string }
   | { kind: 'delivered'; runId: string; title: string; url: string }
   | { kind: 'returned'; runId: string; title: string; url: string };
 

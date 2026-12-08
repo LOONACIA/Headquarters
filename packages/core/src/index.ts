@@ -70,7 +70,7 @@ export { localPathMasker, repoPathMasker, type LocalPathMask, type PathMasker } 
 export * from './commit-message.js';
 export * from './steps.js';
 export * from './handoff.js';
-export { delegableActions, delegateHandles, type DelegatedInput, delegatedReturnsLeft, isReturnAction, MAX_DELEGATED_RETURNS } from './engine/delegate.js';
+export { completionBlockers, type CompletionFacts, delegableActions, type DelegatedCompletion, delegateHandles, type DelegatedInput, delegatedReturnsLeft, isReturnAction, MAX_DELEGATED_RETURNS } from './engine/delegate.js';
 export * from './hq-skill.js';
 export { planPrune, removeRunWorktree, type PrunePlan, type PruneTarget, type PruneSkip, type PruneRemoval } from './prune.js';
 export { projectRemovalBlockers, removeProject, type ProjectRemoval } from './project-remove.js';

@@ -9,6 +9,7 @@ import type {
   Criterion,
   DesignDecision,
   DesignOutput,
+  DelegatedCompletion,
   EscalationDecision,
   EscalationGateInfo,
   FinalGateInfo,
@@ -73,8 +74,11 @@ export interface RunDetail extends RunSummary {
   gateView: GateView | null;
   /** 직접 써 보기 (최종 결재 동안 작업 폴더에서 띄운 개발 서버·앱) */
   tryOut: TryOutState | null;
-  /** 결재를 위임한 의뢰가 결재를 기다릴 때: 세션이 맡아 정하는 결재인지 (아니면 앱이 알렸고 사람이 정함). 그 밖에는 null */
-  delegate: { handles: boolean } | null;
+  /**
+   * 결재를 위임한 의뢰가 결재를 기다릴 때: 세션이 맡아 정하는 결재인지 (아니면 앱이 알렸고 사람이 정함), 머지·PR·취소까지 맡겼는지,
+   * 최종 결재에서 세션이 고를 수 있는 완료와 그것을 막는 까닭 (전부 맡김의 최종 결재만). 그 밖에는 null
+   */
+  delegate: { handles: boolean; all: boolean; completion: DelegatedCompletion | null } | null;
 }
 
 /** 직접 써 보기 상태 (엔진의 것 그대로) */

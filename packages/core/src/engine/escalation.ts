@@ -6,7 +6,7 @@ import { commitBody, commitTitle } from '../commit-message.js';
 import type { AdvanceResult, EscalationAction, EscalationDecision, EscalationGateInfo } from './types.js';
 import { MAX_DESIGN_RETURNS } from './util.js';
 import type { EngineCore } from './core.js';
-import { decidedBy } from './delegate.js';
+import { cancelReason, decidedBy } from './delegate.js';
 import { abortSync } from './stage-complete.js';
 import { canRestartStep, restartStep, squashStep } from './step-commits.js';
 
@@ -16,7 +16,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
   core.store.consumeDecision(pending.id);
   const d = pending.decision as EscalationDecision;
   core.emit(run.id, { type: 'gate.decided', gate: 'escalation', round: run.implAttempt, action: d.action, ...decidedBy(pending) });
-  if (d.action === 'cancel') return core.cancel(run, '사람에게 넘긴 실행을 취소');
+  if (d.action === 'cancel') return core.cancel(run, cancelReason(pending, '사람에게 넘긴 실행을 취소'));
   // 누가 정했나 (사유에 남긴다): 결재를 위임받은 세션이 정했으면 그렇게 적는다 (설계 결정 56)
   const who = pending.by === 'session' ? '결재를 위임받은 세션이' : '사람이';
   // 사람이 다시 시킨 단계는 오류 자동 재시도를 처음부터 센다
