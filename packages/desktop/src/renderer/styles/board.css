@@ -52,7 +52,9 @@
   white-space: nowrap;
 }
 .brand .crest {
-  display: flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
 }
 .brand b {
   font-family: var(--px);

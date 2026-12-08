@@ -60,7 +60,6 @@ const GRIDS = {
   folder: ['kkkk......', 'kggGk.....', 'kkkkkkkkkk', 'kgggggggGk', 'kgggggggGk', 'kgggggggGk', 'kgggggggGk', 'kGGGGGGGGk', 'kkkkkkkkkk'],
   compass: ['...kkkk...', '..kwwwwk..', '.kwwkrwwk.', 'kwwwkrrwwk', 'kwwkkrrwwk', 'kwwkSkkwwk', 'kwwSSkwwwk', '.kwwSkwwk.', '..kwwwwk..', '...kkkk...'],
   clock: ['..kkkkk...', '.kwwkwwk..', 'kwwwkwwwk.', 'kwwwkwwwk.', 'kwwwkkkwk.', 'kwwwwwwwk.', 'kwwwwwwwk.', '.kwwwwwk..', '..kkkkk...'],
-  crest: ['kkkkkkkkkkk', 'kbbbbgbbbbk', 'kbbbbgbbbbk', 'kbbgggggbbk', 'kbbbgggbbbk', 'kbbggbggbbk', '.kbgbbbgbk.', '..kbbbbbk..', '...kbbbk...', '....kkk....'],
   ok: ['........kk', '.......kek', '......keek', 'kk...keek.', 'kekk.keek.', '.keekeek..', '..keeeek..', '...keek...', '....kk....'],
   fail: ['kk......kk', 'krk....krk', '.krk..krk.', '..krkkrk..', '...krrk...', '...krrk...', '..krkkrk..', '.krk..krk.', 'krk....krk', 'kk......kk'],
   flag: ['kk........', 'knkkkk....', 'knrrrrkkk.', 'knrrrrrrrk', 'knrrrrrrk.', 'knkkkkkk..', 'kn........', 'kn........', 'kn........', 'kk........'],

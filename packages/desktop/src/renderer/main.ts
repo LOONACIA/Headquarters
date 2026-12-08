@@ -21,6 +21,8 @@ import { Portrait } from './voxel/portrait.js';
 import { memberOf, namesFor, pickedMember, POSE_ICON, POSE_TEXT, rememberCrew, skinOf } from './skin.js';
 import { setUsage, usageSlot } from './usage-view.js';
 import './style.css';
+// 제목 왼쪽의 문장은 작업 표시줄·시작 메뉴와 같은 앱 아이콘 그대로 (make-icon.mjs가 그림)
+import appIcon from '../../assets/icon.png';
 
 const GATE_OF: Partial<Record<RunStatus, GateKind>> = { awaiting_design_approval: 'design', awaiting_final_approval: 'final', escalated: 'escalation' };
 
@@ -182,7 +184,7 @@ function layout(): void {
     h(
       'header',
       { class: 'titlebar' },
-      h('div', { class: 'brand' }, h('span', { class: 'crest' }, icon('crest', 2)), h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부')),
+      h('div', { class: 'brand' }, h('img', { class: 'crest', src: appIcon, alt: '' }), h('b', null, 'Headquarters'), h('small', null, '모험가 길드 본부')),
       els.titleWaiting,
     ),
     h(
