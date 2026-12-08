@@ -149,8 +149,9 @@ describe('hq app', () => {
     expect(fromAgents).toEqual({ CODEX_HOME: 'ch' });
   });
 
-  it('에이전트 안에서는 거절', async () => {
+  it('에이전트 안에서는 열기도 끄기도 거절', async () => {
     process.env[GUILD_AGENT_ENV] = 'verify';
-    await expect(appCommand([])).rejects.toThrow(/에이전트\(verify 역할\) 안에서는 앱을 열 수 없습니다/);
+    await expect(appCommand([])).rejects.toThrow(/에이전트\(verify 역할\) 안에서는 앱을 열거나 끌 수 없습니다/);
+    await expect(appCommand(['--quit'])).rejects.toThrow(/에이전트\(verify 역할\) 안에서는 앱을 열거나 끌 수 없습니다/);
   });
 });

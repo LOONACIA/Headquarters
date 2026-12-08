@@ -1219,6 +1219,8 @@ function onPush(p: Push): void {
     tryOutSeen.set(p.state.runId, p.state);
     if (state.detail?.run.id === p.state.runId) state.detail = { ...state.detail, tryOut: p.state };
     updateTryOut(p.state);
+  } else if (p.type === 'quit') {
+    // 주 프로세스가 받아 앱을 끈다 (화면에는 오지 않음)
   } else if (p.message === 'backend:ready') {
     // 새 백엔드는 지난 백엔드의 써 보기를 모른다
     tryOutSeen.clear();

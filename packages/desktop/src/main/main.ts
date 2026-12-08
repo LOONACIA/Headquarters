@@ -102,6 +102,8 @@ function showAttention(waiting: readonly WaitingGate[]): void {
 function startBackend(): Backend {
   const b = new Backend({
     onPush: (p) => {
+      // hq app --quit: 트레이의 끝내기와 같다 (진행 중인 의뢰는 다음에 열 때 이어 감)
+      if (p.type === 'quit') return void quit();
       send(p);
       notify(p);
       if (p.type === 'attention') showAttention(p.waiting);

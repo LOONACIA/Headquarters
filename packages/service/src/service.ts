@@ -14,6 +14,7 @@ import {
   desktopAlive,
   markDesktopAlive,
   runsToAdopt,
+  takeDesktopQuit,
   detectUserName,
   Engine,
   gateOf,
@@ -311,6 +312,8 @@ export class HqService {
   }
 
   #handoffs: ReturnType<typeof setInterval> | undefined;
+  /** 밖(hq app --quit)에서 끄라고 해서 주 프로세스에 알렸음: 더 맡지 않는다 */
+  #quitAsked = false;
 
   /**
    * 앱 밖(hq submit, 다른 에이전트)에서 붙인 의뢰를 몇 초마다 찾아 맡고, 앱이 살아 있다는 표시를 고쳐 쓴다.
@@ -322,6 +325,12 @@ export class HqService {
       try {
         // 진행 중인 의뢰도 함께 적는다 (hq wait가 '앱은 열렸는데 아무도 진행하지 않음'을 가리게)
         markDesktopAlive(this.#o.store, process.pid, Date.now(), this.driver.held());
+        // 밖에서 끄라고 함: 주 프로세스가 트레이의 끝내기처럼 정상 종료한다 (백엔드도 그때 닫힘, 진행 중인 실행은 다음에 이어 감)
+        if (!this.#quitAsked && takeDesktopQuit(this.#o.store, process.pid)) {
+          this.#quitAsked = true;
+          this.#o.push({ type: 'quit' });
+        }
+        if (this.#quitAsked) return;
         for (const run of runsToAdopt(this.#o.store)) {
           // 이번에 열린 동안 맡은 적이 있는 의뢰는 다시 맡지 않는다 (시작에 실패해 접수 상태로 남아도. 다시 열면 이어 가기가 맡음)
           if (this.driver.seen(run.id)) continue;

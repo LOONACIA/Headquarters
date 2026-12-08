@@ -44,6 +44,31 @@ export function desktopAlive(store: Store, now = Date.now()): DesktopAlive | nul
 }
 
 /**
+ * 앱을 끄라는 요청 (설정 키). `hq app --quit`이 그때 열린 앱(살아 있다는 표시의 pid)을 적어 두면, 그 앱이 표시를 고쳐 쓸 때
+ * 보고 지운 뒤 트레이의 끝내기처럼 정상 종료한다. pid를 적으므로 나중에 연 앱은 지난 요청에 꺼지지 않는다
+ */
+export const DESKTOP_QUIT_KEY = 'desktop.quit';
+
+export interface DesktopQuitRequest {
+  /** 끌 앱의 pid (DesktopAlive.pid) */
+  pid: number;
+  /** 요청한 시각 (ms) */
+  at: number;
+}
+
+export function requestDesktopQuit(store: Store, pid: number, now = Date.now()): void {
+  store.setSetting(DESKTOP_QUIT_KEY, { pid, at: now } satisfies DesktopQuitRequest);
+}
+
+/** 이 앱(pid)을 끄라는 요청이 있으면 지우고 true. 다른 앱을 향한 요청은 그대로 둔다 */
+export function takeDesktopQuit(store: Store, pid: number): boolean {
+  const v = store.getSetting<DesktopQuitRequest>(DESKTOP_QUIT_KEY);
+  if (!v || v.pid !== pid) return false;
+  store.setSetting(DESKTOP_QUIT_KEY, null);
+  return true;
+}
+
+/**
  * 열린 앱이 맡을 의뢰: 접수만 된 채(queued) 아무 프로세스도 잡지 않았고, 붙인 지 조금 지난 것.
  * 이미 시작한 의뢰나 다른 프로세스(hq run)가 잡은 의뢰는 건드리지 않는다
  */

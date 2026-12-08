@@ -32,7 +32,7 @@ const COMMANDS: Command[] = [
   { name: 'project', summary: '프로젝트 등록과 설정 (add, list, show, edit)', run: projectCommand },
   { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', run: runCommand },
   { name: 'resume', summary: '중단되거나 게이트에서 멈춘 실행을 이어 간다', run: resumeCommand },
-  { name: 'app', summary: '데스크톱 앱을 연다 (이미 열려 있으면 창을 앞으로)', run: appCommand },
+  { name: 'app', summary: '데스크톱 앱을 연다 (이미 열려 있으면 창을 앞으로). --quit이면 끈다', run: appCommand },
   { name: 'submit', summary: '의뢰를 붙이기만 한다. 진행은 열린 앱이, 결재는 길드장이 앱에서 (다른 에이전트가 일을 넘길 때)', run: submitCommand },
   { name: 'wait', summary: '의뢰가 결재를 기다리거나 끝날 때까지 기다렸다가 요약을 출력한다 (결재는 하지 않음)', run: waitCommand },
   { name: 'status', summary: '실행 하나의 상태, 단계, 에이전트 실행 기록', run: statusCommand },

@@ -26,7 +26,7 @@
 | `packages/service/src/service.ts`, `server.ts` | `watchHandoffs()`: 3초마다 살아 있다는 표시를 고쳐 쓰고, 밖에서 붙인 의뢰를 맡음 (이번에 열린 동안 같은 의뢰는 한 번만). 닫을 때 표시를 지움 |
 | `packages/desktop/src/renderer/main.ts` | 모르는 의뢰의 진행 알림이 오면 목록을 새로 받음 (밖에서 붙인 의뢰가 바로 보이게). 모르는 거래처의 의뢰면 거래처 목록도 다시 받음 (밖에서 등록한 거래처). 앱을 열 때 이전 스킬이면 알림 + [업데이트] |
 | `packages/core/src/hq-skill.ts`, 길드 설정 | 스킬 설치·상태·제거 (CLI와 앱이 함께 씀). 설치하는 곳 `claude`(`~/.claude/skills`)와 `agents`(`~/.agents/skills`, Codex·Antigravity), 길드 설정의 "에이전트 스킬" 칸(곳마다 한 줄) |
-| `packages/cli/src/commands/app.ts` | `hq app`: 앱을 열거나 열린 창을 앞으로 |
+| `packages/cli/src/commands/app.ts` | `hq app`: 앱을 열거나 열린 창을 앞으로. `--quit`이면 끄기 |
 | `packages/cli/src/commands/project.ts` | `hq project add --config-file <파일> --json`: 스킬이 사용자 확인을 받은 설정으로 거래처 등록. 모르는 칸은 거절, worktree 안이면 원래 저장소를 등록. 터미널이 아니면 설정 없는 등록(Claude 제안)은 `--yes` 없이 거절 |
 
 ### 정한 것과 이유
@@ -85,6 +85,12 @@ npm run hq -- skill uninstall                # 제거 (이 앱이 설치한 것�
 - 이미 열려 있으면 앱의 단일 실행 잠금 덕에 새 프로세스는 바로 끝나고 열린 창이 앞으로 온다 (결재를 알릴 때 창을 가져오는 데도 씀).
 - 부른 쪽의 표시(`CLAUDECODE`, `CLAUDE_CODE_*`, `HQ_GUILD_AGENT`, `ELECTRON_RUN_AS_NODE`, Codex·Antigravity 세션이 명령에 붙이는 `CODEX_THREAD_ID`·`CODEX_SANDBOX_NETWORK_DISABLED`·`ANTIGRAVITY_LS_ADDRESS` 등)는 앱에 넘기지 않는다 (따로 연 것처럼. 넘어가면 앱이 띄우는 에이전트까지 물려받는다: agy가 사용자 세션의 언어 서버 주소를, Codex가 "네트워크 꺼짐"을). 목록은 12-08에 두 CLI가 붙이는 것을 재서 정했고, `CODEX_HOME`처럼 사용자가 정하는 설정은 둔다. 에이전트 안에서는 거절한다. 샌드박스가 있는 에이전트는 `hq app`도 샌드박스 밖에서 불러야 한다 (안에서 띄우면 앱이 그 샌드박스에 갇힌다).
 - 결재 방식은 그대로다: 앱을 열 뿐, 결재는 길드장이 앱에서 한다.
+
+**앱 끄기 (`hq app --quit`, 2026-12-08)**: 트레이의 "끝내기"와 같다. 앱 밖에서 끄는 길이 없어 프로세스를 강제로 끝내야 했다(그러면 살아 있다는 표시가 45초 남는다).
+
+- 그때 열린 앱(살아 있다는 표시의 백엔드 pid)을 적어 설정 `desktop.quit`에 요청을 남긴다 (`requestDesktopQuit`). 앱의 백엔드는 표시를 고쳐 쓸 때(3초마다) 자기 pid로 된 요청을 가져가고(`takeDesktopQuit`) 더 맡지 않으며, 주 프로세스에 `quit`을 알린다. 주 프로세스는 트레이의 끝내기처럼 백엔드를 닫고(진행 중인 실행 멈춤, 다음에 열면 이어 감) 끝난다.
+- pid를 적으므로 나중에 연 앱은 지난 요청에 꺼지지 않는다. 표시만 남고 프로세스가 없으면(강제 종료) "열려 있지 않습니다".
+- 백엔드 프로세스가 끝날 때까지 기다린다 (`--wait`, 기본 30초. 넘으면 종료 코드 3). 에이전트 안에서는 거절한다. 스킬은 사용자가 끄라고 할 때만 쓴다.
 
 `hq wait`는 끝이나 **사람이 봐야 하는 멈춤**(`stop`)에서 돌아온다:
 

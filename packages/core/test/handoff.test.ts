@@ -1,6 +1,6 @@
 // 앱 밖에서 의뢰 넘기기(hq submit → 열린 앱이 맡음): 맡을 의뢰 고르기, 앱이 살아 있다는 표시, 붙인 쪽에 줄 요약과 멈춤
 import { afterEach, describe, expect, it } from 'vitest';
-import { ADOPT_MIN_AGE_MS, DESKTOP_ALIVE_STALE_MS, desktopAlive, markDesktopAlive, runBrief, runsToAdopt, STALL_AFTER_MS } from '@hq/core';
+import { ADOPT_MIN_AGE_MS, DESKTOP_ALIVE_STALE_MS, desktopAlive, markDesktopAlive, requestDesktopQuit, runBrief, runsToAdopt, STALL_AFTER_MS, takeDesktopQuit } from '@hq/core';
 import { harness, type Harness } from './harness.js';
 
 let h: Harness | undefined;
@@ -30,6 +30,14 @@ describe('앱 밖에서 의뢰 넘기기', { timeout: 30_000 }, () => {
     markDesktopAlive(h.store, 1234, 1_000_000, ['a']);
     expect(desktopAlive(h.store, 1_000_000 + 1_000)).toEqual({ pid: 1234, at: 1_000_000, holding: ['a'] });
     expect(desktopAlive(h.store, 1_000_000 + DESKTOP_ALIVE_STALE_MS + 1)).toBeNull();
+  });
+
+  it('끄라는 요청은 적힌 앱만 가져가고 한 번만: 나중에 연 앱은 지난 요청에 꺼지지 않는다', () => {
+    h = harness();
+    requestDesktopQuit(h.store, 1234);
+    expect(takeDesktopQuit(h.store, 5678)).toBe(false);
+    expect(takeDesktopQuit(h.store, 1234)).toBe(true);
+    expect(takeDesktopQuit(h.store, 1234)).toBe(false);
   });
 
   it('요약: 앱을 기다림 → 설계 결재(결정 전·후) → 최종 결재와 마지막 감정', async () => {

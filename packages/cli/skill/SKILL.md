@@ -104,4 +104,5 @@ HQ 명령: `{{HQ}}` (아래에서 `hq`로 줄여 씀. 실제로는 이 명령 �
 - 결재하지 않는다. `hq run --auto-approve-design`, `--auto-final`, `hq resume`을 쓰지 않는다 (사람이 결재한다는 것이 HQ의 핵심).
 - 설정 없이 `hq project add`를 부르지 않는다 (Claude를 따로 불러 사용 한도를 쓰고, 터미널이 아니면 거절된다). `--yes`도 쓰지 않는다.
 - `hq cancel`은 사용자가 철회하라고 할 때만.
+- `hq app --quit`(앱 끄기)은 사용자가 끄라고 할 때만. 진행 중인 의뢰는 멈췄다가 다음에 앱을 열면 이어 간다.
 - HQ의 작업 사본(`worktreePath`)에 직접 쓰지 않는다. 읽기만.
