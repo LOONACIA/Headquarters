@@ -637,14 +637,20 @@ function renderHead(): void {
   const key = gateKey(d);
   if (key !== state.gateKey) {
     state.gateKey = key;
+    gateTypedKey = '';
     replace(els.gate, gatePanel(d, ctx));
   } else if (!d.run.delegated) dropDelegationBox(els.gate);
 }
 
-/** 결재 패널에 길드장이 쓰는 중인 글이 있나 (처음 값과 다른 칸, 또는 글 칸에 포커스) */
+/** 길드장이 입력한 결재 패널의 열쇠 (미리 채운 칸은 값으로 가를 수 없어 입력 이벤트로 본다. 한글 조합 중에도 input이 온다) */
+let gateTypedKey = '';
+els.gate.addEventListener('input', () => (gateTypedKey = state.gateKey));
+
+/** 결재 패널에 길드장이 쓰는 중인 글이 있나 (지금 패널에 입력했거나 글 칸에 포커스) */
 function gateInputInProgress(panel: HTMLElement): boolean {
-  const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')];
-  return fields.some((f) => f.value !== f.defaultValue || f === document.activeElement);
+  if (gateTypedKey !== '' && gateTypedKey === state.gateKey) return true;
+  const a = document.activeElement;
+  return panel.contains(a) && (a instanceof HTMLTextAreaElement || (a instanceof HTMLInputElement && (a.type === 'text' || a.type === 'search')));
 }
 
 /** 머리를 새로 그린 뒤 같은 단추를 찾는 표시 (단추는 매번 새로 만든다) */
