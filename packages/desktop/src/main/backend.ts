@@ -1,6 +1,8 @@
 // 서비스 서버 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
 // 기본은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다.
 // HQ_ENGINE_DETACHED=1이면(시제품, docs/engine-detach.md) 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다. 앱을 끝내면 연결만 닫는다.
+// 숨김 실행(HQ_HIDDEN, 점검)은 떼지 않는다(설계안 3.9절). 떼기를 시험하는 점검만 HQ_ENGINE_DETACHED=force.
+// 값이 없어도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -8,7 +10,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { engineRoot, readEngineInfo } from '@hq/service/engine-pipe';
+import { type EngineInfo, engineRoot, readEngineInfo } from '@hq/service/engine-pipe';
 import type { MethodName, Params, Push, Result, WireOut } from '@hq/service/protocol';
 
 export interface BackendOptions {
@@ -32,6 +34,14 @@ const alive = (pid: number) => {
   }
 };
 
+/** engine.json의 엔진이 살아 있고 파이프에 붙으면 그 연결 */
+async function findEngine(root: string): Promise<{ info: EngineInfo; socket: net.Socket } | null> {
+  const info = readEngineInfo(root);
+  if (!info || !alive(info.pid)) return null;
+  const socket = await connect(info.pipe);
+  return socket ? { info, socket } : null;
+}
+
 function connect(pipe: string): Promise<net.Socket | null> {
   return new Promise((resolve) => {
     const s = net.connect(pipe);
@@ -50,7 +60,7 @@ export class Backend {
   #queued: string[] = [];
   /** 끝내기: 자식이면 app.shutdown 뒤 끝날 때까지, 떼어 돈 엔진이면 연결만 닫음 */
   #close: (timeoutMs: number) => Promise<void> = async () => {};
-  readonly detached: boolean;
+  #detached = false;
   readonly #o: BackendOptions;
   #markReady: () => void = () => {};
   #markFailed: (e: Error) => void = () => {};
@@ -67,9 +77,22 @@ export class Backend {
       this.#markFailed = reject;
     });
     this.#send = (line) => this.#queued.push(line);
-    this.detached = env.HQ_ENGINE_DETACHED === '1';
-    if (this.detached) void this.#attach(node, entry, env, version);
-    else this.#spawnChild(node, entry, env);
+    const want = env.HQ_ENGINE_DETACHED;
+    const detach = want === 'force' || (want === '1' && env.HQ_HIDDEN !== '1');
+    void this.#start(node, entry, env, version, detach);
+  }
+
+  /** 떼어 돈 엔진에 붙어 있음 (앱을 끝내면 연결만 닫음) */
+  get detached(): boolean {
+    return this.#detached;
+  }
+
+  async #start(node: string, entry: string, env: NodeJS.ProcessEnv, version: string, detach: boolean): Promise<void> {
+    const root = engineRoot(env);
+    const running = await findEngine(root);
+    if (running) return this.#attachTo(running, version);
+    if (detach) return this.#spawnDetached(node, entry, env, version, root);
+    this.#spawnChild(node, entry, env);
   }
 
   #spawnChild(node: string, entry: string, env: NodeJS.ProcessEnv): void {
@@ -90,41 +113,39 @@ export class Backend {
     };
   }
 
-  /** 떼어 돈 엔진에 붙는다. engine.json의 엔진이 없거나 죽었으면 앱과 따로 사는 엔진을 띄우고 파이프가 생길 때까지 기다린다 */
-  async #attach(node: string, entry: string, env: NodeJS.ProcessEnv, version: string): Promise<void> {
-    const root = engineRoot(env);
-    const tryInfo = async () => {
-      const info = readEngineInfo(root);
-      return info && alive(info.pid) ? { info, socket: await connect(info.pipe) } : null;
-    };
-    let found = await tryInfo();
-    if (!found?.socket) {
-      // 둘이 동시에 띄워도 파이프 이름이 잠금이라 하나만 남는다 (진 쪽은 종료 코드 3으로 끝남)
-      const logs = path.join(root, 'logs');
-      mkdirSync(logs, { recursive: true });
-      const out = openSync(path.join(logs, 'engine.log'), 'a');
-      const child = spawn(node, [entry], { env: { ...env, HQ_ENGINE_LISTEN: '1' }, detached: true, stdio: ['ignore', out, out], windowsHide: true });
-      child.unref();
-      this.#o.onStderr?.(`엔진을 따로 띄웠습니다 (pid ${child.pid}, 기록 ${path.join(logs, 'engine.log')})`);
-      const deadline = Date.now() + ATTACH_TIMEOUT_MS;
-      while (!found?.socket && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 200));
-        found = await tryInfo();
-      }
+  /** 앱과 따로 사는 엔진을 띄우고 파이프가 생길 때까지 기다려 붙는다 */
+  async #spawnDetached(node: string, entry: string, env: NodeJS.ProcessEnv, version: string, root: string): Promise<void> {
+    // 둘이 동시에 띄워도 파이프 이름이 잠금이라 하나만 남는다 (진 쪽은 종료 코드 3으로 끝남)
+    const logs = path.join(root, 'logs');
+    mkdirSync(logs, { recursive: true });
+    const out = openSync(path.join(logs, 'engine.log'), 'a');
+    // 현재 폴더는 앱 데이터 폴더로: 띄운 쪽의 폴더(작업 사본 등)를 엔진이 사는 동안 붙잡지 않게
+    const child = spawn(node, [entry], { cwd: root, env: { ...env, HQ_ENGINE_LISTEN: '1' }, detached: true, stdio: ['ignore', out, out], windowsHide: true });
+    child.unref();
+    this.#o.onStderr?.(`엔진을 따로 띄웠습니다 (pid ${child.pid}, 기록 ${path.join(logs, 'engine.log')})`);
+    const deadline = Date.now() + ATTACH_TIMEOUT_MS;
+    let found = await findEngine(root);
+    while (!found && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 200));
+      found = await findEngine(root);
     }
-    const socket = found?.socket;
-    if (!found || !socket) {
-      this.#markFailed(new Error(`엔진에 붙지 못했습니다 (${ATTACH_TIMEOUT_MS / 1000}초). ${path.join(root, 'logs', 'engine.log')}를 보세요`));
+    if (!found) {
+      this.#markFailed(new Error(`엔진에 붙지 못했습니다 (${ATTACH_TIMEOUT_MS / 1000}초). ${path.join(logs, 'engine.log')}를 보세요`));
       this.#ended(null);
       return;
     }
+    this.#attachTo(found, version);
+  }
+
+  #attachTo({ info, socket }: { info: EngineInfo; socket: net.Socket }, version: string): void {
+    this.#detached = true;
     socket.setEncoding('utf8');
     socket.on('error', (e) => this.#o.onStderr?.(`엔진 연결 오류: ${e.message}`));
     socket.on('close', () => this.#ended(null));
     this.#wire(socket);
-    socket.write(`${JSON.stringify({ hello: { token: found.info.token, version } })}\n`);
+    socket.write(`${JSON.stringify({ hello: { token: info.token, version } })}\n`);
     this.#setSender((line) => socket.write(line));
-    this.#o.onStderr?.(`엔진(pid ${found.info.pid})에 붙었습니다`);
+    this.#o.onStderr?.(`엔진(pid ${info.pid})에 붙었습니다`);
     this.#close = async () => {
       if (socket.destroyed) return;
       await new Promise<void>((r) => {

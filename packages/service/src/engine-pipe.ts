@@ -1,7 +1,7 @@
 // 엔진을 화면과 떼어 돌릴 때(docs/engine-detach.md, 시제품)의 연결 정보: 파이프 이름과 앱 데이터 폴더의 engine.json.
 // 데스크톱 주 프로세스(Electron)도 부르므로 @hq/core를 가져오지 않는다 (core는 시스템 Node용 better-sqlite3를 연다).
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -26,9 +26,18 @@ export function engineRoot(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Headquarters');
 }
 
-/** 앱 데이터 폴더마다 하나. 이 이름으로 listen하는 것이 "엔진은 하나만" 잠금이다 (설계안 3.2절) */
+/**
+ * 앱 데이터 폴더마다 하나. 이 이름으로 listen하는 것이 "엔진은 하나만" 잠금이다 (설계안 3.2절).
+ * 같은 폴더를 다른 표기(8.3 짧은 이름, 대소문자)로 줘도 같은 이름이 되게 실제 경로로 (폴더가 있어야 함)
+ */
 export function enginePipeName(root: string): string {
-  const hash = createHash('sha256').update(path.resolve(root).toLowerCase()).digest('hex').slice(0, 12);
+  let real = path.resolve(root);
+  try {
+    real = realpathSync.native(real);
+  } catch {
+    // 아직 없는 폴더: 적힌 대로
+  }
+  const hash = createHash('sha256').update(real.toLowerCase()).digest('hex').slice(0, 12);
   return process.platform === 'win32' ? `\\\\.\\pipe\\hq-engine-${hash}` : path.join(os.tmpdir(), `hq-engine-${hash}.sock`);
 }
 
@@ -43,8 +52,9 @@ export function readEngineInfo(root: string): EngineInfo | null {
   }
 }
 
-export function writeEngineInfo(root: string, info: Omit<EngineInfo, 'token'>): EngineInfo {
-  const full = { ...info, token: randomBytes(24).toString('hex') };
+/** 토큰을 주지 않으면 새로 만든다 (엔진이 떠 있는 동안 지워진 engine.json을 다시 쓸 때는 같은 토큰) */
+export function writeEngineInfo(root: string, info: Omit<EngineInfo, 'token'> & { token?: string }): EngineInfo {
+  const full = { ...info, token: info.token ?? randomBytes(24).toString('hex') };
   writeFileSync(engineInfoFile(root), JSON.stringify(full, null, 2));
   return full;
 }
