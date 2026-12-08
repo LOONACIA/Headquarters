@@ -106,7 +106,7 @@ describe('세계관 없는 최소 화면으로 끝까지', { timeout: 90_000 }, 
     expect(leaks(ui.lines)).toEqual([]);
   });
 
-  it('도움 요청 → 같은 단계 다시 → 그만두기', async () => {
+  it('도움 요청 → 같은 작업 다시 → 그만두기', async () => {
     const { t, ui, handed, idle, status } = setup();
     const projectId = (await ui.addProject(t.repo))!;
 

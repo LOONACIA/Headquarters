@@ -80,7 +80,7 @@ function screenshot(runId: string, file: string): HTMLElement {
   return box;
 }
 
-export function reportView(report: unknown, runId: string, o: { compact?: boolean } = {}): HTMLElement {
+export function reportView(report: unknown, runId: string, o: { compact?: boolean; place?: string } = {}): HTMLElement {
   const r = (report ?? {}) as ReportLike;
   const results = r.results ?? [];
   const count = (v: string) => results.filter((x) => x.verdict === v).length;
@@ -91,7 +91,8 @@ export function reportView(report: unknown, runId: string, o: { compact?: boolea
       'div',
       { class: 'report-sum' },
       h('span', { class: `vbadge big ${r.verdict ?? ''}` }, VERDICT_TEXT[r.verdict ?? ''] ?? r.verdict ?? '?'),
-      ` ${r.step ? `단계 ${r.step} · ` : ''}${r.round ?? '?'}회차 · 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
+      // 자리(단계·회차)는 부르는 쪽이 정한다: 엔진 회차(r.round)는 의뢰 전체로 이어 세서 그대로 쓰지 않는다
+      `${o.place ? ` ${o.place} ·` : ''} 합격 ${count('pass')} · 불합격 ${count('fail')} · 감정 불가 ${count('blocked')}`,
       r.verifier ? h('span', { class: 'hint' }, ` · 감정사 ${memberName('verify', runId)} (${agentText(r.verifier.agent)} · ${r.verifier.model ?? '모델 모름'})`) : null,
     ),
     r.checks?.length

@@ -127,7 +127,7 @@ try {
   const bad = JSON.parse((await hq(['submit', '--json', '기본 브랜치가 없어진 뒤의 의뢰'])).out);
   const w6 = await hq(['wait', bad.id, '--timeout', '60', '--json']);
   const b6 = JSON.parse(w6.out);
-  check('준비 실패: 길드장 호출로 알림 (접수에 남지 않음)', w6.code === 0 && b6.status === 'escalated' && b6.stop?.kind === 'gate' && /^준비 단계가 2번 실패/.test(b6.reason ?? ''), (b6.reason ?? b6.status).slice(0, 90));
+  check('준비 실패: 길드장 호출로 알림 (접수에 남지 않음)', w6.code === 0 && b6.status === 'escalated' && b6.stop?.kind === 'gate' && /^준비 작업이 2번 실패/.test(b6.reason ?? ''), (b6.reason ?? b6.status).slice(0, 90));
   // 앱 화면이 읽는 것(작업 사본·브랜치가 없는 호출)도 오류 없이
   const detail = await call('runs.get', { runId: bad.id });
   const attention = await call('runs.attention', {});
@@ -135,7 +135,7 @@ try {
   git('branch', '-m', 'trunk', 'main');
   await call('runs.decide', { runId: bad.id, gate: 'escalation', decision: { action: 'retry_stage' } });
   const w7 = await hq(['wait', bad.id, '--after', b6.stop.key, '--timeout', '60', '--json']);
-  check('고친 뒤 같은 단계 다시: 설계 결재까지', w7.code === 0 && JSON.parse(w7.out).gate === 'design');
+  check('고친 뒤 같은 작업 다시: 설계 결재까지', w7.code === 0 && JSON.parse(w7.out).gate === 'design');
 
   // 앱을 닫으면 표시가 지워진다
   backend.stdin.end();

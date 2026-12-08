@@ -188,7 +188,7 @@ describe('E2E 검증', () => {
     const id = await approve(h);
     const r = await h.engine.advance(id);
     expect(r).toMatchObject({ status: 'escalated' });
-    expect(r.reason).toContain('검증 단계가 2번 실패했습니다: 개발 서버: 다른 프로그램이 이미');
+    expect(r.reason).toContain('검증 작업이 2번 실패했습니다: 개발 서버: 다른 프로그램이 이미');
     expect(h.agy.requests).toHaveLength(0);
     expect(h.engine.escalationOptions(id)).toEqual(['retry_stage', 'redesign', 'cancel']);
 

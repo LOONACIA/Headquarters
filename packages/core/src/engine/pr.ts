@@ -159,7 +159,8 @@ export function prBody(i: PrBodyInput): string {
     '',
     i.goal.trim(),
     '',
-    `## 완료 기준 (검증 ${i.verifyRound}회차)`,
+    // 검증 횟수는 의뢰 전체로 이어 센 값 (나눈 의뢰는 단계를 합함). 처음 검증에 합격했으면 적지 않는다
+    `## 완료 기준${i.verifyRound > 1 ? ` (검증 모두 ${i.verifyRound}번)` : ''}`,
     '',
     '| ID | 판정 | 기준 |',
     '|---|---|---|',

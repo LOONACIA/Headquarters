@@ -105,7 +105,7 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
   let branch = gate.branch.name;
 
   const show = () => {
-    say(rule(`설계 결재 (${round}회차) · run ${run.id}`));
+    say(rule(`설계 결재${round > 1 ? ` (${round}회차)` : ''} · run ${run.id}`));
     say(`의뢰: ${run.goal}`);
     say(`브랜치: ${branch}${gate.branch.fixed ? ' (이미 만든 브랜치)' : branch === gate.branch.name ? `  · 규칙: ${describeNaming(gate.branch.naming)}` : ' (고침)'}`);
     say(`spec: ${specFile}`);
@@ -174,7 +174,7 @@ async function designGate(engine: Engine, run: Run, rl: Interface, say: Say): Pr
         const a = await askLong(rl, '    답변 (Enter=제안 채택, !=편집기): ', path.join(gateDir, `answer-r${round}-${q.id}.md`), `${q.id} ${q.question}\n제안: ${q.proposal}`);
         if (a) answers[q.id] = a;
       }
-      const feedback = await askLong(rl, '\n수정 요청 (Enter=없음, !=편집기): ', path.join(gateDir, `feedback-r${round}.md`), `설계 수정 요청 (${round}회차)`);
+      const feedback = await askLong(rl, '\n수정 요청 (Enter=없음, !=편집기): ', path.join(gateDir, `feedback-r${round}.md`), `설계 수정 요청${round > 1 ? ` (${round}회차)` : ''}`);
       if (Object.keys(answers).length === 0 && !feedback) {
         say('답변과 수정 요청이 없습니다. 승인하려면 a를 누르세요.');
         continue;
@@ -202,12 +202,12 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
     for (const s of info.steps) {
       const r = s.report as { results?: VerifyResult[]; notes?: string } | null;
       const state = s.passed ? '합격' : s.round === null ? '아직 구현하지 않음' : '합격하지 못함';
-      say(`\n단계 ${s.step}. ${s.name} · ${state}${s.round === null ? '' : ` (검증 ${s.round}회차)`}`);
+      say(`\n단계 ${s.step}. ${s.name} · ${state}${s.round === null ? '' : ` (검증 ${s.round}번째)`}`);
       if (r?.results) verdicts(r.results);
       if (r?.notes) say(`  메모: ${r.notes}`);
     }
   } else if (report?.results) {
-    say(`\n감정서 (검증 ${run.verifyRound}회차${report.verifier?.model ? `, ${report.verifier.model}` : ''})`);
+    say(`\n감정서 (검증 ${run.verifyRound}번째${report.verifier?.model ? `, ${report.verifier.model}` : ''})`);
     verdicts(report.results);
     if (report.notes) say(`  메모: ${report.notes}`);
   }
@@ -265,7 +265,7 @@ async function finalGate(engine: Engine, run: Run, rl: Interface, say: Say): Pro
 
 /** 길드장 호출에서 고르는 행동: 키와 설명 */
 const ESCALATION_MENU: Record<EscalationAction, { key: string; label: string }> = {
-  retry_stage: { key: 's', label: '같은 단계 다시' },
+  retry_stage: { key: 's', label: '같은 작업 다시' },
   retry_implement: { key: 'i', label: '구현 재시도' },
   restart_step: { key: 'r', label: '처음부터 다시 (메모)' },
   reverify: { key: 'v', label: '재검증' },
@@ -275,7 +275,7 @@ const ESCALATION_MENU: Record<EscalationAction, { key: string; label: string }> 
 };
 
 const ESCALATION_KIND: Record<EscalationGateInfo['kind'], string> = {
-  stage_error: '단계 오류가 반복됨',
+  stage_error: '작업 오류가 반복됨',
   checks: '정해진 검사를 통과하지 못함',
   verify: '검증을 통과하지 못함',
   merge: '완료 처리(머지·PR)를 하지 못함',
@@ -296,7 +296,7 @@ async function escalationGate(engine: Engine, run: Run, rl: Interface, say: Say)
     }
   }
   if (info.kind === 'verify' && info.report) {
-    say(`\n감정서 (검증 ${info.report.round}회차)`);
+    say(`\n감정서 (검증 ${info.report.round}번째)`);
     for (const r of info.report.results) {
       const mark = r.verdict === 'pass' ? '✓' : r.verdict === 'blocked' ? '?' : '✗';
       say(`  ${mark} ${r.id.padEnd(5)} ${(r.verdict + (r.defect !== 'none' ? `/${r.defect}` : '')).padEnd(20)} ${r.reason}`);

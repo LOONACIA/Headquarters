@@ -49,7 +49,7 @@ export async function statusCommand(argv: string[]): Promise<number> {
 }
 
 const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], string> = {
-  stage_error: '단계 오류 반복',
+  stage_error: '작업 오류 반복',
   checks: '정해진 검사 실패',
   verify: '검증 실패',
   merge: '완료 처리(머지·PR) 실패',
@@ -65,7 +65,8 @@ function printStatus(store: Store, run: Run): void {
   if (run.branch) lines.push(`브랜치: ${run.branch}${run.runDir ? `  기록: ${run.runDir}` : ''}`);
   if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
   if (run.baseCommit) lines.push(`base: ${run.baseCommit.slice(0, 7)}  마지막 앱 커밋: ${run.lastAppCommit?.slice(0, 7) ?? '-'}`);
-  lines.push(`회차: 설계 ${run.designRound}, 구현 ${run.implAttempt} (재시도 ${run.implRetries}/${run.config.maxImplRetries}), 검증 ${run.verifyRound}, 설계 복귀 ${run.designReturns}`);
+  // 엔진의 회차는 의뢰 전체로 이어 센 횟수다 (나눈 의뢰는 단계를 합한 값). 재시도 수만 지금 단계의 것
+  lines.push(`횟수: 설계 ${run.designRound}번, 구현 ${run.implAttempt}번 (${run.stepCount > 1 ? '이번 단계 ' : ''}재시도 ${run.implRetries}/${run.config.maxImplRetries}), 검증 ${run.verifyRound}번, 설계 복귀 ${run.designReturns}번`);
   if (run.escalation) lines.push(`길드장 호출: ${ESCALATION_KIND_LABEL[run.escalation.kind]} (${STATUS_LABEL[run.escalation.from]} 중에) — hq resume ${run.id}에서 다음 행동을 고릅니다`);
   if (run.prUrl) lines.push(`PR: ${run.prUrl}${run.prState ? ` (${PR_STATE_TEXT[run.prState]}${run.prStateAt ? ` ${new Date(run.prStateAt).toLocaleString()}` : ''})` : ''}`);
   if (run.prUrl && run.prCheckError) lines.push(`PR 상태를 읽지 못함 (${run.prCheckedAt ? new Date(run.prCheckedAt).toLocaleString() : '?'}): ${run.prCheckError.split(/\r?\n/)[0]}`);

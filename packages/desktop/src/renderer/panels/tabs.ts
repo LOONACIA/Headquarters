@@ -1,5 +1,5 @@
-// 가운데 아래 탭: 의뢰서, 감정서, 변경(파일별로 접는 칸), 단계.
-import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, duration, resultText, stepsOfStages, tokenText } from '../../shared/labels.js';
+// 가운데 아래 탭: 의뢰서, 감정서, 변경(파일별로 접는 칸), 작업(설계·구현·시험·감정 기록과 에이전트 호출).
+import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, duration, placeText, resultText, retryText, roundsOf, tokenText } from '../../shared/labels.js';
 import { isDuty } from '../../shared/scene.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile, type RunDetail } from '@hq/service/protocol';
 import { api } from '../api.js';
@@ -16,7 +16,7 @@ export const TABS: [TabId, string][] = [
   ['spec', '의뢰서'],
   ['report', '감정서'],
   ['diff', '변경'],
-  ['stages', '단계'],
+  ['stages', '작업'],
 ];
 
 export async function specTab(runId: string): Promise<HTMLElement> {
@@ -35,7 +35,10 @@ export async function reportTab(d: RunDetail): Promise<HTMLElement> {
   const rounds = d.stages.filter((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round > 0).map((s) => s.round);
   if (!rounds.length) return h('p', { class: 'empty' }, '아직 감정서가 없습니다.');
   const body = h('div');
-  const select = h('select', { class: 'input small' }, [...rounds].reverse().map((r) => h('option', { value: String(r) }, `${r}회차`))) as HTMLSelectElement;
+  // 감정서 고르기: 나눈 의뢰는 단계와 그 단계의 회차 ("단계 2 · 2회차", 처음 감정이면 "단계 2"), 나누지 않았으면 "2회차"·"처음"
+  const roundOf = roundsOf(d.stages, d.run.step);
+  const label = (r: number) => placeText(roundOf('verify', r), d.run.stepCount > 1) || '처음';
+  const select = h('select', { class: 'input small' }, [...rounds].reverse().map((r) => h('option', { value: String(r) }, label(r)))) as HTMLSelectElement;
   const load = async () => {
     const a = await api.call('runs.artifact', { runId: d.run.id, kind: 'report', round: Number(select.value) });
     let parsed: unknown = null;
@@ -44,11 +47,11 @@ export async function reportTab(d: RunDetail): Promise<HTMLElement> {
     } catch {
       /* 무시 */
     }
-    replace(body, parsed ? reportView(parsed, d.run.id) : h('p', { class: 'empty' }, '감정서를 읽지 못했습니다.'));
+    replace(body, parsed ? reportView(parsed, d.run.id, { place: placeText(roundOf('verify', Number(select.value)), d.run.stepCount > 1) }) : h('p', { class: 'empty' }, '감정서를 읽지 못했습니다.'));
   };
   select.onchange = () => void load();
   await load();
-  return h('div', null, rounds.length > 1 ? h('label', { class: 'field inline' }, h('span', null, '회차'), select) : null, body);
+  return h('div', null, rounds.length > 1 ? h('label', { class: 'field inline' }, h('span', null, '감정'), select) : null, body);
 }
 
 const DIFF_STATUS: Record<DiffFile['status'], string> = { added: '새 파일', deleted: '지움', modified: '바뀜', renamed: '이름 바꿈', copied: '복사' };
@@ -193,37 +196,34 @@ function span(start: string, end: string | null): string {
 
 export function stagesTab(d: RunDetail): HTMLElement {
   const tokens = (n: number | null) => (n === null ? '-' : tokenText(n));
-  // 나눈 의뢰: 구현·시험·감정의 회차는 단계마다 이어 세므로 몇째 단계의 것인지 함께 (회차 2가 다시 한 것이 아니라 둘째 단계일 수 있다)
+  // 나눈 의뢰는 몇째 단계의 작업인지 함께. 회차는 그 단계에서 다시 한 번호다 (처음이면 비움. 엔진의 회차는 의뢰 전체로 이어 셈)
   const stepped = d.run.stepCount > 1;
-  const stepOf = stepped ? stepsOfStages(d.stages, d.run.step) : [];
-  const stepCell = (i: number) => {
-    const k = stepOf[i] ?? null;
-    return h('td', null, k === null ? '' : `${k}/${d.run.stepCount}`);
-  };
+  const roundOf = roundsOf(d.stages, d.run.step);
   return h(
     'div',
     null,
-    h('h4', null, '단계'),
+    h('h4', null, '작업'),
     h(
       'table',
       { class: 'grid' },
-      h('thead', null, h('tr', null, ['단계', ...(stepped ? ['나눈 단계'] : []), '회차', '상태', '결과', '시간', '시작'].map((x) => h('th', null, x)))),
+      h('thead', null, h('tr', null, ['작업', ...(stepped ? ['단계'] : []), '회차', '상태', '결과', '시간', '시작'].map((x) => h('th', null, x)))),
       h(
         'tbody',
         null,
-        d.stages.map((s, i) =>
-          h(
+        d.stages.map((s) => {
+          const p = roundOf(s.kind, s.round);
+          return h(
             'tr',
             { class: `st-${s.status}`, title: s.detail ?? '' },
             h('td', null, STAGE_TEXT[s.kind]),
-            stepped ? stepCell(i) : null,
-            h('td', null, String(s.round)),
+            stepped ? h('td', null, p?.step ? `${p.step}/${d.run.stepCount}` : '') : null,
+            h('td', { title: s.round > 0 ? `의뢰 전체로 ${s.round}번째 ${STAGE_TEXT[s.kind]}` : '' }, p ? retryText(p.nth) : ''),
             h('td', null, resultText(s.status)),
             h('td', { title: s.outcome ?? '' }, resultText(s.outcome)),
             h('td', null, span(s.startedAt, s.endedAt)),
             h('td', null, clock(Date.parse(s.startedAt))),
-          ),
-        ),
+          );
+        }),
       ),
     ),
     h('h4', null, '에이전트 호출'),

@@ -146,7 +146,7 @@ function printBrief(b: RunBrief): void {
   if (b.stop) lines.push(`멈춤 표시: ${b.stop.key} (계속 기다리려면 --after에 넘김)`);
   if (b.branch) lines.push(`브랜치: ${b.branch}${b.baseCommit ? ` (base ${b.baseCommit.slice(0, 7)}${b.lastAppCommit ? ` → ${b.lastAppCommit.slice(0, 7)}` : ''})` : ''}`);
   if (b.worktreePath) lines.push(`작업 사본: ${b.worktreePath}`);
-  if (b.report) lines.push(`마지막 감정: ${b.report.round}회차 ${b.report.verdict} · 합격 ${b.report.pass} · 불합격 ${b.report.fail} · 감정 불가 ${b.report.blocked}`);
+  if (b.report) lines.push(`마지막 감정 (${b.report.round}번째): ${b.report.verdict} · 합격 ${b.report.pass} · 불합격 ${b.report.fail} · 감정 불가 ${b.report.blocked}`);
   if (b.prUrl) lines.push(`PR: ${b.prUrl}`);
   console.log(lines.join('\n'));
 }

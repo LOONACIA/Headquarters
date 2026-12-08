@@ -154,7 +154,7 @@ const followText = readFileSync(follow.file, 'utf8');
 console.log('\n결과');
 check(end.status === 'done', `상태 done (${end.status}${end.statusReason ? `: ${end.statusReason}` : ''})`);
 check(followExit === 0, 'hq log --follow가 실행 종료와 함께 끝남');
-for (const needle of ['▶ 설계 시작', '→ 의뢰서(spec)', '▶ 구현 시작', '✓ 검사 test', '⚖ 검증 1회차', '→ 감정서(report)', '● 상태: 완료']) {
+for (const needle of ['▶ 설계 시작', '→ 의뢰서(spec)', '▶ 구현 시작', '✓ 검사 test', '⚖ 검증 1번째', '→ 감정서(report)', '● 상태: 완료']) {
   check(followText.includes(needle), `log --follow에 "${needle}"`);
 }
 check(!followText.includes(end.worktreePath ?? '\u0000'), '활동 설명에 worktree 절대 경로가 없음');
@@ -207,7 +207,7 @@ if (WEB) {
   });
   check(free, '끝난 뒤 개발 서버 포트가 비어 있음');
   const e2eLines = followText.split('\n').filter((l) => /E2E AC-\d+/.test(l)).map((l) => l.trim());
-  console.log(`  (구현 재시도 ${end.implRetries}번, 검증 ${end.verifyRound}회차)`);
+  console.log(`  (구현 재시도 ${end.implRetries}번, 검증 ${end.verifyRound}번)`);
   for (const l of e2eLines) console.log(`    ${l}`);
 }
 if (killed) check(attempts.some((a) => a.agent === 'codex' && a.resumedSession && a.outcome === 'ok'), '재개한 구현이 같은 Codex 세션을 이어 감');

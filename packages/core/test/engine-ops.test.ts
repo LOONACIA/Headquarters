@@ -184,7 +184,7 @@ describe('준비', { timeout: 30_000 }, () => {
     expect(r).toMatchObject({ status: 'escalated', gate: 'escalation' });
     const run = h.store.getRun(id)!;
     expect(run.escalation).toMatchObject({ kind: 'stage_error', from: 'queued' });
-    expect(run.statusReason).toMatch(/^준비 단계가 2번 실패했습니다: .*trunk/);
+    expect(run.statusReason).toMatch(/^준비 작업이 2번 실패했습니다: .*trunk/);
     expect(run.worktreePath).toBeNull();
     expect(h.engine.escalationOptions(id)).toEqual(['retry_stage', 'cancel']);
     expect(h.store.listStages(id).filter((s) => s.kind === 'prepare').map((s) => s.status)).toEqual(['failed', 'failed']);

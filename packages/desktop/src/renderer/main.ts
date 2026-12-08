@@ -1,7 +1,7 @@
 // 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
-import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, describeStored, runLook, tokenText, waitedText } from '../shared/labels.js';
+import type { GateKind, Project, RunStatus, StageKind, StoredEvent } from '@hq/core';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, describeStored, placeText, roundsOf, runLook, tokenText, waitedText, type RoundOf } from '../shared/labels.js';
 import { AGENTS } from '../shared/agents.js';
 import { characterOf, dutyOfLook, rosterIndex, ROSTER } from '../shared/crowd.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
@@ -60,6 +60,18 @@ function flashInto(el: HTMLElement | null | undefined): void {
   el?.classList.add('flash');
 }
 
+let placeMemo: { detail: RunDetail; roundOf: RoundOf } | null = null;
+/**
+ * 고른 의뢰에서 작업 한 번의 자리 글 ("단계 2 · 2회차", 나누지 않은 의뢰는 "2회차", 처음이면 빈 글).
+ * 엔진 회차는 의뢰 전체로 이어 세므로 작업 기록으로 단계 안의 번호를 센다. 상세를 다시 읽으면 다시 센다
+ */
+function placeOf(kind: StageKind, round: number): string {
+  const d = state.detail;
+  if (!d) return '';
+  if (placeMemo?.detail !== d) placeMemo = { detail: d, roundOf: roundsOf(d.stages, d.run.step) };
+  return placeText(placeMemo.roundOf(kind, round), d.run.stepCount > 1);
+}
+
 const view = new HqView(
   // 길드원을 누르면 그 의뢰를 고르고 오른쪽 길드원 카드로
   (m) => {
@@ -76,6 +88,7 @@ const view = new HqView(
     }
   },
   (runId) => hall.setHover(runId),
+  (round) => placeOf('verify', round),
 );
 // 홀: 모든 거래처의 진행 중인 의뢰를 함께 그린다. 첫 화면의 길드원 판도 홀을 따라 다시 그린다
 const hall = new Hall(
@@ -523,7 +536,8 @@ function renderBanner(): void {
     replace(els.banner, h('span', { class: 'hint' }, '의뢰를 고르면 길드원이 일하는 모습을 볼 수 있습니다.'));
     return;
   }
-  const stage = sc.stage ? `${STAGE_TEXT[sc.stage.kind]}${sc.stage.round ? ` ${sc.stage.round}회차` : ''}` : '';
+  const place = sc.stage ? placeOf(sc.stage.kind, sc.stage.round) : '';
+  const stage = sc.stage ? `${STAGE_TEXT[sc.stage.kind]}${place ? ` ${place}` : ''}` : '';
   replace(
     els.banner,
     statusBadge(d.run),
@@ -879,7 +893,8 @@ let logEvents: StoredEvent[] = [];
 
 /** 기록 한 줄. ctx: 이 이벤트를 지난 뒤의 직무 배정 (에이전트의 일을 그때 그 직무를 맡은 길드원 이름으로) */
 function logLine(se: StoredEvent, ctx: DutyContext): HTMLElement | null {
-  const x = describeStored(se, namesFor(se.runId, ctx));
+  // 자리 글(단계·회차)은 고른 의뢰의 작업 기록으로 센다: 기록 탭과 실시간 줄은 모두 고른 의뢰의 것
+  const x = describeStored(se, { ...namesFor(se.runId, ctx), place: se.runId === state.detail?.run.id ? placeOf : undefined });
   return x ? h('div', { class: `log-line ${x.level}` }, h('span', { class: 'mono ts' }, clock(x.ts)), h('span', null, x.text)) : null;
 }
 

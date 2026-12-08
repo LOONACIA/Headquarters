@@ -74,11 +74,19 @@ export class HqView {
   #onAgentClick: (m: Member) => void;
   #onGuildMaster: () => void;
   #onHover: (runId: string | null) => void;
+  /** 고른 의뢰에서 감정 한 번의 자리 글 ("단계 2 · 2회차", 처음이면 빈 글). 엔진 회차는 의뢰 전체로 이어 세서 도장에 그대로 쓰지 않는다 */
+  #place: (round: number) => string;
   #last = 0;
   #lastDraw = 0;
 
   /** onGuildMaster: 길드장이나 결재 종을 눌렀을 때 (결재 패널로 가기). onHover: 길드원에 마우스를 올리거나 뗄 때 그 길드원의 의뢰 */
-  constructor(onAgentClick: (m: Member) => void = () => {}, onGuildMaster: () => void = () => {}, onHover: (runId: string | null) => void = () => {}) {
+  constructor(
+    onAgentClick: (m: Member) => void = () => {},
+    onGuildMaster: () => void = () => {},
+    onHover: (runId: string | null) => void = () => {},
+    place: (round: number) => string = () => '',
+  ) {
+    this.#place = place;
     this.#onAgentClick = onAgentClick;
     this.#onGuildMaster = onGuildMaster;
     this.#onHover = onHover;
@@ -364,8 +372,9 @@ export class HqView {
     if (d.stamp) {
       const v = results?.verdict ?? null;
       d.stamp.className = `stamp${v ? ` show ${v.fail ? 'fail' : v.blocked ? 'blocked' : 'pass'}` : ''}`;
-      replace(d.stamp, v ? [h('b', null, v.fail ? '불합격' : v.blocked ? '감정 불가' : '합격'), h('small', null, `${v.round}회차`)] : []);
-      d.stamp.title = v ? `감정 ${v.round}회차: 합격 ${v.pass} · 불합격 ${v.fail} · 감정 불가 ${v.blocked}` : '';
+      const place = v ? this.#place(v.round) : '';
+      replace(d.stamp, v ? [h('b', null, v.fail ? '불합격' : v.blocked ? '감정 불가' : '합격'), place ? h('small', null, place) : null] : []);
+      d.stamp.title = v ? `감정 결과${place ? ` (${place})` : ''}: 합격 ${v.pass} · 불합격 ${v.fail} · 감정 불가 ${v.blocked}` : '';
     }
     if (d.flags) {
       replace(

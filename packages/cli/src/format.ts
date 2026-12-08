@@ -38,7 +38,7 @@ export function describeEvent(e: HqEvent): string | undefined {
     case 'run.status':
       return `● 상태: ${STATUS_LABEL[e.status]}${e.reason ? ` — ${e.reason}` : ''}`;
     case 'stage.started':
-      return `▶ ${STAGE_LABEL[e.stage]} 시작${e.round ? ` (${e.round}회차)` : ''}${e.agent ? ` — ${e.agent}` : ''}`;
+      return `▶ ${STAGE_LABEL[e.stage]} 시작${e.round ? ` (${e.round}번째)` : ''}${e.agent ? ` — ${e.agent}` : ''}`;
     case 'stage.ended': {
       // 기준선 실패(failing)와 캐시 재사용(cached)은 오류가 아니라 사전 점검 결과
       const mark = ['ok', 'pass', 'merged', 'cached'].includes(e.outcome) ? '✓' : e.outcome === 'interrupted' ? '⏹' : e.outcome === 'failing' ? '·' : '✗';
@@ -62,7 +62,7 @@ export function describeEvent(e: HqEvent): string | undefined {
       return `${e.passed ? '✓' : '✗'} 검사 ${e.name}: 종료 코드 ${e.exitCode} (${time})${extra}`;
     }
     case 'verify.result':
-      return `⚖ 검증 ${e.round}회차: pass ${e.pass}, fail ${e.fail}, blocked ${e.blocked}`;
+      return `⚖ 검증 ${e.round}번째: pass ${e.pass}, fail ${e.fail}, blocked ${e.blocked}`;
     case 'devserver': {
       const label = { waiting: '차례 기다림', starting: '띄우는 중', ready: '준비됨', failed: '실패', stopped: '끔' }[e.state];
       return `${e.state === 'failed' ? '✗' : '◌'} 개발 서버 ${label}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;

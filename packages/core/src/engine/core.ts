@@ -137,10 +137,10 @@ export class EngineCore {
     this.emit(run.id, { type: 'stage.ended', stage: stage.kind, round: stage.round, outcome: 'error', detail: message });
     const failures = this.store.countStageErrors(run.id, stage.kind, stage.round, run.stageFloor);
     if (failures < MAX_STAGE_FAILURES) {
-      this.log(run.id, 'warn', `${stage.kind} 단계 오류, 한 번 더 시도합니다: ${message}`);
+      this.log(run.id, 'warn', `${STAGE_LABEL[stage.kind]} 작업 오류, 한 번 더 시도합니다: ${message}`);
       return undefined;
     }
-    return this.escalate(run, `${STAGE_LABEL[stage.kind]} 단계가 ${failures}번 실패했습니다: ${message}`, kind);
+    return this.escalate(run, `${STAGE_LABEL[stage.kind]} 작업이 ${failures}번 실패했습니다: ${message}`, kind);
   }
 
   interrupted(run: Run, stage: Stage): AdvanceResult {

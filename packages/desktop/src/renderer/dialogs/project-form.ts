@@ -330,7 +330,7 @@ export function advancedForm() {
     h('small', { class: 'hint' }, '고른 에이전트는 그 직무 길드원의 이름표 옆에 보입니다 (예: 엘린 · Codex).'),
     h('div', { class: 'adv-title' }, '모델'),
     h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentText(a)), models[a]))),
-    h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 단계가 실패합니다.'),
+    h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 작업이 실패합니다.'),
     h('div', { class: 'adv-title' }, '시간 제한'),
     h(
       'div',

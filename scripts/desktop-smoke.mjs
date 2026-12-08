@@ -1,6 +1,6 @@
 // 데스크톱 앱 화면 자동 점검 (③ U0~U3): 가짜 에이전트(HQ_FAKE_AGENTS=1)와 임시 저장소로
 // 거래처 등록 → 새 의뢰 → 설계 결재(수정 요청 1번 → 승인) → 최종 결재(머지) → 완료를 화면에서 끝까지 하고, 거래처 설정을 고친 뒤
-// 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 단계 다시)를 거친 뒤
+// 가짜 상황 두 가지(사용 한도 → 여관 → 자동 재개, 오류 반복 → 길드장 호출 → 같은 작업 다시)를 거친 뒤
 // (그 사이에 같은 거래처의 다음 의뢰가 앞 의뢰를 기다리지 않는지, 기본 브랜치가 앞으로 가면 최종 결재에 알리는지도 본다)
 // 앱을 다시 열어 장면이 복원되는지 본다. 단계마다 스크린샷을 남긴다.
 // 깨지면 앱을 못 쓰는 흐름과 데이터·안전 확인만 둔다. 글귀·배치·단추 상태 같은 화면 세부는 스크린샷으로 한 번 보고 끝낸다. 이미 있는 세부 항목은 손댈 때 정리한다.
@@ -151,7 +151,7 @@ try {
     spec: ['의뢰서 탭에 완료 기준', '.tab-body .criteria li', 2],
     report: ['감정서 탭에 합격 기준', '.tab-body .results li.verdict-pass', 2],
     diff: ['변경 탭에 추가 줄', '.tab-body pre.diff .add', 1],
-    stages: ['단계 탭에 에이전트 호출', '.tab-body table.grid tbody tr', 4],
+    stages: ['작업 탭에 에이전트 호출', '.tab-body table.grid tbody tr', 4],
   };
   for (const [tab, [name, sel, min]] of Object.entries(tabChecks)) {
     await page.click(`.tab[data-tab="${tab}"]`);
@@ -337,17 +337,17 @@ try {
   await shot(page, 'final-synced');
   await withdraw();
 
-  // 가짜 상황 2: 오류 반복 → 길드장 호출 → 같은 단계 다시 → 최종 결재에서 철회
+  // 가짜 상황 2: 오류 반복 → 길드장 호출 → 같은 작업 다시 → 최종 결재에서 철회
   await page.click('.run-card:has-text("망치가 부러지는")');
   await page.waitForSelector('.gate-design', { timeout: 60_000 });
   await page.click('.gate-design button:has-text("승인 도장")');
   await page.waitForSelector('.gate-escalation', { timeout: 60_000 });
   const escText = await page.locator('.gate-escalation').innerText();
   await shot(page, 'escalation');
-  check('길드장 호출 패널', /단계 오류/.test(escText) && (await page.locator('.gate-escalation button:has-text("같은 단계 다시")').count()) === 1, escText.split(/\n/)[1] ?? '');
-  await page.click('.gate-escalation button:has-text("같은 단계 다시")');
+  check('길드장 호출 패널', /작업 오류/.test(escText) && (await page.locator('.gate-escalation button:has-text("같은 작업 다시")').count()) === 1, escText.split(/\n/)[1] ?? '');
+  await page.click('.gate-escalation button:has-text("같은 작업 다시")');
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
-  check('같은 단계 다시 → 최종 결재까지', true);
+  check('같은 작업 다시 → 최종 결재까지', true);
   await withdraw();
 
   // 가짜 상황 3: 감정 불합격(구현 결함) → 다시 구현 → 2회차 합격
@@ -384,10 +384,11 @@ try {
   await page.waitForSelector('.gate-final', { timeout: 60_000 });
   await page.waitForTimeout(300);
   const stepReports = await page.locator('.gate-final .step-report > summary').allInnerTexts();
+  const stepMeta = await page.locator('.detail-head dl.meta').innerText();
   check(
-    '단계: 최종 결재에 단계마다 감정서, 머리에 단계 칩',
-    stepReports.length === 2 && /단계 1\. 파일 만들기 감정서.*합격/.test(stepReports[0] ?? '') && /단계 2\. 내용 채우기 감정서.*합격/.test(stepReports[1] ?? '') && (await page.locator('.detail-head .chip.step').innerText()) === '단계 2/2',
-    stepReports.join(' | '),
+    '단계: 최종 결재에 단계마다 감정서, 머리 요약에 지금 단계와 합격한 단계',
+    stepReports.length === 2 && /단계 1\. 파일 만들기 감정서.*합격/.test(stepReports[0] ?? '') && /단계 2\. 내용 채우기 감정서.*합격/.test(stepReports[1] ?? '') && /단계\s*2\/2 · 단계 1~2 합격/.test(stepMeta),
+    `${stepReports.join(' | ')} · ${stepMeta.replace(/\s+/g, ' ')}`,
   );
   await shot(page, 'final-steps');
   await withdraw();

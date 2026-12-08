@@ -1,7 +1,7 @@
 // 결재 패널: 설계 결재(의뢰서·기준·단계 계획), 최종 결재(어긋남·구현 메모·감정사 메모), 길드장 호출.
 import type { Criterion, EscalationAction } from '@hq/core';
 import { branchSyntaxProblem, describeNaming } from '@hq/core/branch';
-import { ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, josa, particle } from '../../shared/labels.js';
+import { ESCALATION_ACTION_TEXT, ESCALATION_KIND_TEXT, escalationAdvice, josa, particle, placeText, retryText, roundsOf } from '../../shared/labels.js';
 import { criteriaChanges } from '../../shared/criteria.js';
 import type { RunDetail } from '@hq/service/protocol';
 import { api } from '../api.js';
@@ -118,14 +118,14 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
   return h(
     'section',
     { class: 'gate gate-design' },
-    h('h3', null, icon('bell'), `설계 결재 · ${round}회차`),
+    h('h3', null, icon('bell'), `설계 결재${retryText(round) ? ` · ${retryText(round)}` : ''}`),
     h('p', { class: 'hint' }, `${memberName('design', d.run.id)}(전략가)${particle(memberName('design', d.run.id), '이', '가')} 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
     g.returned ? returnedBox(g.returned, memberName('implement', d.run.id)) : null,
     // 사람이 정할 것(확인 요청)을 먼저: 완료 기준이 십수 개면 맨 아래 질문까지 한참 내려가야 했다
     questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
     h('details', { class: 'spec' }, h('summary', null, '의뢰서', h('span', { class: 'hint' }, ' (가운데 의뢰서 탭에 펼쳐 두었습니다)')), markdown(design.specMarkdown)),
     h('h4', null, `완료 기준 ${design.criteria.length}개`),
-    previous ? criteriaChangeNote(design.criteria, previous, round) : null,
+    previous ? criteriaChangeNote(design.criteria, previous) : null,
     design.steps.length > 1
       ? stepPlanView(design, previous && criteriaChanges(design.criteria, previous), g.lock)
       : criteriaList(design.criteria, previous && criteriaChanges(design.criteria, previous)),
@@ -164,11 +164,11 @@ function stepPlanView(design: DesignGateView['design'], changes: { mark: Map<str
   ];
 }
 
-function criteriaChangeNote(now: Criterion[], before: Criterion[], round: number): HTMLElement {
+function criteriaChangeNote(now: Criterion[], before: Criterion[]): HTMLElement {
   const { mark, removed } = criteriaChanges(now, before);
   const count = (k: 'new' | 'changed') => [...mark.values()].filter((v) => v === k).length;
   const parts = [count('new') && `새 기준 ${count('new')}개`, count('changed') && `바뀐 기준 ${count('changed')}개`, removed.length && `빠진 기준 ${removed.join(', ')}`].filter(Boolean);
-  return h('p', { class: 'hint crit-diff' }, `${round - 1}회차와 비교: ${parts.length ? parts.join(' · ') : '완료 기준은 그대로입니다'}`);
+  return h('p', { class: 'hint crit-diff' }, `지난 설계와 비교: ${parts.length ? parts.join(' · ') : '완료 기준은 그대로입니다'}`);
 }
 
 const CHANGE_TEXT = { new: '새 기준', changed: '바뀜' } as const;
@@ -232,11 +232,11 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
             'details',
             { class: 'step-report', open: true },
             h('summary', null, `단계 ${s.step}. ${s.name} 감정서`, h('span', { class: 'hint' }, s.passed ? ' · 합격' : s.round === null ? ' · 아직 구현하지 않음' : ' · 합격하지 못함')),
-            s.report ? reportView(s.report, runId, { compact: true }) : h('p', { class: 'hint' }, '이 단계는 감정하지 않았습니다.'),
+            s.report ? reportView(s.report, runId, { compact: true, place: verifyPlace(d, s.report, false) }) : h('p', { class: 'hint' }, '이 단계는 감정하지 않았습니다.'),
           ),
         )
-      : h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true })),
-    implNotesBox(info, memberName('implement', d.run.id)),
+      : h('details', { open: true }, h('summary', null, '감정서'), reportView(info.report, runId, { compact: true, place: verifyPlace(d, info.report, true) })),
+    implNotesBox(info, memberName('implement', d.run.id), info.implNotes ? placeText(roundsOf(d.stages, d.run.step)('implement', info.implNotes.round), d.run.stepCount > 1) : ''),
     tryOutBox(d, ctx),
     h('details', null, h('summary', null, '변경 요약 (diff --stat)', h('span', { class: 'hint' }, ' · 파일별로는 가운데 변경 탭')), h('pre', { class: 'stat' }, info.stat)),
     verifierNotesBox(info, feedback, syncButtons),
@@ -245,6 +245,15 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
   );
 }
 
+
+/**
+ * 감정서의 자리 글 ("단계 2 · 2회차", 처음이면 빈 글). 감정서의 round는 의뢰 전체로 이어 센 엔진 회차다.
+ * withStep: 단계도 적는다 (단계마다 나눈 감정서는 제목에 단계가 있어 뺌)
+ */
+function verifyPlace(d: RunDetail, report: unknown, withStep: boolean): string {
+  const round = (report as { round?: unknown } | null)?.round;
+  return typeof round === 'number' ? placeText(roundsOf(d.stages, d.run.step)('verify', round), withStep && d.run.stepCount > 1) : '';
+}
 
 /** 구현 뒤에 설계로 돌아온 회차: 왜 돌아왔는지 (감정에서 나온 명세 결함, 길드장 호출에서 남긴 메모) */
 function returnedBox(r: NonNullable<DesignGateView['returned']>, implementer: string): HTMLElement {
@@ -289,14 +298,14 @@ function driftBox(info: FinalInfo, implementer: string): HTMLElement | null {
 }
 
 /** 구현 담당이 마지막 회차에 남긴 걱정거리와 스스로 다 못 했다고 적은 기준. 감정 결과와 별개로 길드장이 읽어 볼 말 */
-function implNotesBox(info: FinalInfo, implementer: string): HTMLElement | null {
+function implNotesBox(info: FinalInfo, implementer: string, place: string): HTMLElement | null {
   const n = info.implNotes;
   if (!n) return null;
   const status = { partial: '일부', not_done: '못 함' } as const;
   return h(
     'details',
     { class: 'impl-notes', open: true },
-    h('summary', null, `${implementer}의 메모 (구현 ${n.round}회차)`),
+    h('summary', null, `${implementer}의 메모${place ? ` (구현 ${place})` : ''}`),
     h('p', { class: 'hint' }, '구현을 마치며 남긴 말입니다. 정해진 검사는 길드가 샌드박스 밖에서 그대로 다시 돌렸고(위 시험 결과), 합격 여부는 감정서가 정합니다.'),
     n.concerns.length ? h('ul', null, n.concerns.map((c) => h('li', null, c))) : null,
     n.unfinished.length
@@ -393,7 +402,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
           ),
         )
       : null,
-    info.report ? h('details', { open: true }, h('summary', null, `마지막 감정서 (${info.report.round}회차)`), resultsList(info.report.results, true)) : null,
+    info.report ? h('details', { open: true }, h('summary', null, `마지막 감정서${verifyPlace(d, info.report, true) ? ` (${verifyPlace(d, info.report, true)})` : ''}`), resultsList(info.report.results, true)) : null,
     info.options.includes('redesign') || info.options.includes('restart_step')
       ? h('label', { class: 'field' }, h('span', null, info.options.includes('restart_step') ? '메모 (다시 설계·처음부터 다시)' : '재설계 메모'), feedback)
       : null,

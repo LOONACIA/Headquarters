@@ -26,7 +26,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
       // 게이트에서 넘어왔으면(승인할 설계가 없음) 그 앞 단계부터
       const from = run.escalation?.from ?? 'implementing';
       const target = from === 'awaiting_design_approval' ? 'designing' : from === 'awaiting_final_approval' ? 'completing' : from;
-      core.move(run, target, { stageFloor: floor }, '사람이 같은 단계를 다시 시킴');
+      core.move(run, target, { stageFloor: floor }, '사람이 같은 작업을 다시 시킴');
       return undefined;
     }
     case 'retry_implement': {

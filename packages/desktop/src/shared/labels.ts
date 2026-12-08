@@ -122,6 +122,67 @@ export function stepsOfStages(stages: readonly { kind: string; output?: unknown 
   return out;
 }
 
+/**
+ * 작업 한 번이 의뢰에서 놓인 자리: 몇째 단계의 일인지(나누지 않았거나 모르면 null)와, 그 단계에서 몇 번째로 한 것인지(nth, 1부터).
+ * 엔진의 회차 번호(stage.round)는 의뢰 전체로 이어 센다 (구현·시험은 구현 횟수, 감정은 감정 횟수). 화면의 '회차'는 같은 일을 다시 한 번호라
+ * 구현·감정은 단계마다 1부터 다시 센다. 설계는 단계와 상관없이 엔진의 설계 회차 그대로다
+ */
+export interface RoundPlace {
+  step: number | null;
+  nth: number;
+}
+
+/** 엔진 회차 → 자리. 회차가 없는 작업(준비, 설치, 사전 점검, 완료 처리)과 0회차는 null */
+export type RoundOf = (kind: StageKind, round: number) => RoundPlace | null;
+
+const roundGroup = (kind: StageKind): 'design' | 'implement' | 'verify' | null =>
+  kind === 'design' ? 'design' : kind === 'implement' || kind === 'checks' ? 'implement' : kind === 'verify' ? 'verify' : null;
+
+/**
+ * 작업 기록(시간 순서)으로 엔진 회차를 단계 안의 번호로 바꾸는 함수. current: 지금 단계.
+ * 줄의 단계는 stepsOfStages로 정한다. 모르는 줄(설계 복귀 앞에서 감정 없이 끝난 구현·시험)은 복귀 뒤 이어 한 단계를 따른다:
+ * 설계 복귀는 합격하지 못한 단계에서 일어나고 그 단계부터 다시 하기 때문이다 (앞 줄의 단계를 따르면 이미 합격한 단계로 셀 수 있음).
+ * 기록에 아직 없는 회차(상세를 다시 읽기 전에 온 이벤트)는 지금 단계에서 그 뒤로 이어 센다
+ */
+export function roundsOf(stages: readonly { kind: StageKind; round: number; output?: unknown }[], current: number): RoundOf {
+  const known = stepsOfStages(stages, current);
+  const steps: number[] = [];
+  let next = current;
+  for (let i = stages.length - 1; i >= 0; i--) steps[i] = next = known[i] ?? next;
+  const places = new Map<string, RoundPlace>();
+  const counts = new Map<string, number>();
+  const last = new Map<'implement' | 'verify', { round: number; place: RoundPlace }>();
+  stages.forEach((s, i) => {
+    const g = roundGroup(s.kind);
+    const step = steps[i] ?? current;
+    if (!g || g === 'design' || s.round <= 0 || places.has(`${g}:${s.round}`)) return;
+    const n = (counts.get(`${g}:${step}`) ?? 0) + 1;
+    counts.set(`${g}:${step}`, n);
+    const place = { step, nth: n };
+    places.set(`${g}:${s.round}`, place);
+    if (s.round > (last.get(g)?.round ?? 0)) last.set(g, { round: s.round, place });
+  });
+  return (kind, round) => {
+    const g = roundGroup(kind);
+    if (!g || round <= 0) return null;
+    if (g === 'design') return { step: null, nth: round };
+    const seen = places.get(`${g}:${round}`);
+    if (seen) return seen;
+    const l = last.get(g);
+    if (l && round > l.round) return l.place.step === current ? { step: current, nth: l.place.nth + (round - l.round) } : { step: current, nth: round - l.round };
+    return l ? null : { step: current, nth: round };
+  };
+}
+
+/** 회차 글: 다시 한 것만 "2회차" (처음이면 빈 글) */
+export const retryText = (nth: number): string => (nth > 1 ? `${nth}회차` : '');
+
+/** 자리 글: "단계 2 · 2회차", "단계 2", "2회차" 또는 빈 글. stepped: 단계로 나눈 의뢰 */
+export function placeText(p: RoundPlace | null, stepped: boolean): string {
+  if (!p) return '';
+  return [stepped && p.step !== null ? `단계 ${p.step}` : '', retryText(p.nth)].filter(Boolean).join(' · ');
+}
+
 /** 토큰 수: 1000 아래는 그대로, 백만 아래는 k, 그 위는 M (Codex 구현 한 번이 캐시 읽기로 천만을 넘기도 한다) */
 export function tokenText(n: number): string {
   if (n < 1000) return String(n);
@@ -154,7 +215,7 @@ export const ESCALATION_ACTION_TEXT: Record<EscalationAction, { label: string; h
   reverify: { label: '다시 감정', hint: '감정 불가 항목을 한 번 더 감정합니다' },
   redesign: { label: '다시 설계', hint: '전략실에 메모와 함께 의뢰서 수정을 맡깁니다' },
   final: { label: '최종 결재로', hint: '통과하지 못한 상태 그대로 최종 결재로 보냅니다' },
-  retry_stage: { label: '같은 단계 다시', hint: '오류가 난 단계를 처음부터 다시 합니다' },
+  retry_stage: { label: '같은 작업 다시', hint: '오류가 난 작업(설계·구현·감정 등)을 처음부터 다시 합니다' },
   cancel: { label: '의뢰 철회', hint: '의뢰를 철회합니다 (브랜치는 남김)' },
 };
 
@@ -172,7 +233,7 @@ export function tryOutNote(s: Pick<TryOutState, 'reason' | 'note'>): string | nu
 }
 
 export const ESCALATION_KIND_TEXT: Record<string, string> = {
-  stage_error: '단계 오류가 반복됨',
+  stage_error: '작업 오류가 반복됨',
   checks: '정해진 검사를 통과하지 못함',
   verify: '감정에서 불합격',
   merge: '완료 처리(머지·PR)를 하지 못함',
@@ -191,9 +252,9 @@ export interface EscalationAdvice {
 
 /** 단계 오류의 원인 (어댑터의 결과 코드) */
 const OUTCOME_ADVICE: Record<string, { explain: string; checkAgents?: boolean }> = {
-  agent_error: { explain: '에이전트 프로그램이 오류로 끝났습니다. 로그인이 풀렸거나 네트워크·사용 한도 문제일 수 있습니다. 에이전트 상태를 확인한 뒤 같은 단계를 다시 해 보세요.', checkAgents: true },
+  agent_error: { explain: '에이전트 프로그램이 오류로 끝났습니다. 로그인이 풀렸거나 네트워크·사용 한도 문제일 수 있습니다. 에이전트 상태를 확인한 뒤 같은 작업을 다시 해 보세요.', checkAgents: true },
   spawn_error: { explain: '에이전트 프로그램을 실행하지 못했습니다. 설치가 지워졌거나 경로가 바뀌었을 수 있습니다. 에이전트 상태를 확인하세요.', checkAgents: true },
-  no_output: { explain: '에이전트가 정해진 형식의 결과를 내지 않았습니다. 같은 단계를 다시 하면 대개 풀립니다.' },
+  no_output: { explain: '에이전트가 정해진 형식의 결과를 내지 않았습니다. 같은 작업을 다시 하면 대개 풀립니다.' },
   timeout: { explain: '정해진 시간 안에 끝내지 못했습니다. 다시 해도 같으면 의뢰를 더 작게 나눠 붙이세요.' },
   sandbox_mismatch: { explain: 'Codex 샌드박스가 정한 대로 적용되지 않아 결과를 쓰지 않았습니다. 길드 설정의 Codex 샌드박스를 확인한 뒤 다시 해 보세요.' },
 };
@@ -203,11 +264,12 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
   const r = reason ?? '';
   if (kind === 'stage_error') {
     // 준비(작업 사본 만들기) 실패: 에이전트 문제가 아니라 저장소·거래처 쪽 문제다
-    if (/^준비 단계가 /.test(r)) {
+    // 2026-12-08 전 사유는 "준비 단계가", 그 뒤는 "준비 작업이"
+    if (/^준비 (단계가|작업이) /.test(r)) {
       return {
         // 거래처 설정 단추는 두지 않는다: 앱의 거래처 설정은 기본 브랜치를 바꾸지 못하고, 다음 의뢰부터 적용된다
         explain:
-          '의뢰를 시작할 작업 사본을 만들지 못했습니다. 에이전트가 아니라 저장소 쪽 문제입니다. 등록할 때 정한 기본 브랜치가 없어졌거나 이름이 바뀌었을 수 있고, 저장소 폴더가 옮겨졌거나 작업 사본 폴더를 만들 수 없는 경우도 있습니다. 아래 자세한 사유를 보고 원인을 치운 뒤(예: 브랜치를 되살리거나 hq project edit로 기본 브랜치를 고침) 같은 단계를 다시 하세요.',
+          '의뢰를 시작할 작업 사본을 만들지 못했습니다. 에이전트가 아니라 저장소 쪽 문제입니다. 등록할 때 정한 기본 브랜치가 없어졌거나 이름이 바뀌었을 수 있고, 저장소 폴더가 옮겨졌거나 작업 사본 폴더를 만들 수 없는 경우도 있습니다. 아래 자세한 사유를 보고 원인을 치운 뒤(예: 브랜치를 되살리거나 hq project edit로 기본 브랜치를 고침) 같은 작업을 다시 하세요.',
         recommend: pick('retry_stage'),
         checkAgents: false,
       };
@@ -216,10 +278,10 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
     if (/개발 서버: /.test(r)) {
       const taken = /다른 프로그램이 이미 (\S+)를 쓰고/.exec(r)?.[1];
       return {
-        // 의뢰는 접수할 때의 거래처 설정을 끝까지 쓴다. 거래처 설정을 고쳐도 이 의뢰의 같은 단계 다시는 옛 주소로 띄운다
+        // 의뢰는 접수할 때의 거래처 설정을 끝까지 쓴다. 거래처 설정을 고쳐도 이 의뢰의 같은 작업 다시는 옛 주소로 띄운다
         explain: taken
-          ? `감정에 쓸 개발 서버 주소(${taken})를 다른 프로그램이 이미 쓰고 있습니다. 그 프로그램을 끈 뒤 같은 단계를 다시 하세요. 그대로 다시 하면 같은 오류가 납니다. 주소를 바꿔야 한다면, 이 의뢰는 접수할 때의 설정을 쓰므로 거래처 설정을 고친 뒤 의뢰를 다시 붙여야 합니다.`
-          : '개발 서버를 띄우지 못했습니다. 아래 자세한 사유와 기록 탭의 개발 서버 줄을 보세요. 잠깐의 문제였다면 같은 단계를 다시 하면 됩니다. 개발 서버 명령·주소가 틀렸다면, 이 의뢰는 접수할 때의 설정을 쓰므로 거래처 설정을 고친 뒤 의뢰를 다시 붙여야 합니다.',
+          ? `감정에 쓸 개발 서버 주소(${taken})를 다른 프로그램이 이미 쓰고 있습니다. 그 프로그램을 끈 뒤 같은 작업을 다시 하세요. 그대로 다시 하면 같은 오류가 납니다. 주소를 바꿔야 한다면, 이 의뢰는 접수할 때의 설정을 쓰므로 거래처 설정을 고친 뒤 의뢰를 다시 붙여야 합니다.`
+          : '개발 서버를 띄우지 못했습니다. 아래 자세한 사유와 기록 탭의 개발 서버 줄을 보세요. 잠깐의 문제였다면 같은 작업을 다시 하면 됩니다. 개발 서버 명령·주소가 틀렸다면, 이 의뢰는 접수할 때의 설정을 쓰므로 거래처 설정을 고친 뒤 의뢰를 다시 붙여야 합니다.',
         recommend: pick('retry_stage'),
         checkAgents: false,
         checkProject: true,
@@ -228,7 +290,7 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
     const code = /\b(agent_error|spawn_error|no_output|timeout|sandbox_mismatch)\b/.exec(r)?.[1];
     const o = code ? OUTCOME_ADVICE[code] : undefined;
     return {
-      explain: o?.explain ?? '같은 단계에서 오류가 되풀이됐습니다. 같은 단계를 처음부터 다시 하면 풀리는 경우가 많습니다. 되풀이되면 기록 탭에서 원인을 확인하세요.',
+      explain: o?.explain ?? '같은 작업에서 오류가 되풀이됐습니다. 같은 작업을 처음부터 다시 하면 풀리는 경우가 많습니다. 되풀이되면 기록 탭에서 원인을 확인하세요.',
       recommend: pick('retry_stage'),
       checkAgents: o?.checkAgents === true,
     };
@@ -242,7 +304,7 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
     return { explain: '구현 재시도를 다 썼는데 불합격 기준이 남았습니다. 아래 감정서를 보고, 고칠 수 있으면 다시 구현을, 기준이 무리하면 다시 설계를 고르세요.', recommend: pick('retry_implement', 'redesign'), checkAgents: false };
   }
   if (kind === 'merge') {
-    return { explain: '머지나 PR을 하지 못했습니다. 이유를 보고 저장소를 정리한 뒤(기본 브랜치로 돌아가기, 남은 변경 커밋하기 등) 같은 단계를 다시 하세요.', recommend: pick('retry_stage'), checkAgents: false };
+    return { explain: '머지나 PR을 하지 못했습니다. 이유를 보고 저장소를 정리한 뒤(기본 브랜치로 돌아가기, 남은 변경 커밋하기 등) 같은 작업을 다시 하세요.', recommend: pick('retry_stage'), checkAgents: false };
   }
   return { explain: '길드원이 스스로 풀지 못했습니다. 아래 내용을 보고 다음에 할 일을 골라 주세요.', recommend: null, checkAgents: false };
 }
@@ -280,6 +342,8 @@ export interface Names {
   duty(duty: 'design' | 'implement' | 'verify'): string;
   /** 에이전트 이름 (Claude Code 등) */
   agent(agent: string): string;
+  /** 작업 한 번의 자리 ("단계 2 · 2회차", 처음이면 빈 글. placeText). 없으면 적지 않는다 (엔진 회차는 단계마다 다시 세지 않아 그대로 쓰지 않음) */
+  place?(kind: StageKind, round: number): string;
 }
 
 const PLAIN: Names = { member: (a) => PARTY_TEXT[a] ?? a, handoff: (a) => PARTY_TEXT[a] ?? a, duty: (d) => AGENT_DUTY_TEXT[d] ?? d, agent: agentText };
@@ -324,11 +388,12 @@ export function duration(ms: number): string {
 /** 이벤트 한 줄 (기록 탭). 활동 이벤트는 너무 많아서 null */
 export function describe(e: HqEvent, names: Names = PLAIN): string | null {
   const name = names.member;
+  const place = (kind: StageKind, round: number) => (round > 0 ? (names.place?.(kind, round) ?? '') : '');
   switch (e.type) {
     case 'run.status':
       return `상태: ${STATUS_TEXT[e.status]}${e.reason ? ` — ${e.reason}` : ''}`;
     case 'stage.started':
-      return `${STAGE_TEXT[e.stage]} 시작${e.round ? ` (${e.round}회차)` : ''}${e.agent ? ` — ${e.role === 'design' || e.role === 'implement' || e.role === 'verify' ? names.duty(e.role) : name(e.agent)}(${names.agent(e.agent)})` : ''}`;
+      return `${STAGE_TEXT[e.stage]} 시작${place(e.stage, e.round) ? ` (${place(e.stage, e.round)})` : ''}${e.agent ? ` — ${e.role === 'design' || e.role === 'implement' || e.role === 'verify' ? names.duty(e.role) : name(e.agent)}(${names.agent(e.agent)})` : ''}`;
     case 'stage.ended':
       return `${STAGE_TEXT[e.stage]} 끝: ${resultText(e.outcome)}${e.detail ? ` — ${e.detail}` : ''}`;
     case 'agent.activity':
@@ -344,7 +409,7 @@ export function describe(e: HqEvent, names: Names = PLAIN): string | null {
     case 'check.result':
       return `${e.baseline ? '사전 점검' : '시험'} ${e.name}: ${e.passed ? '통과' : '실패'}${e.newFailures ? ` (새 실패 ${e.newFailures})` : ''}${e.baselineFailed ? ' (작업 전부터 실패)' : ''}`;
     case 'verify.result':
-      return `감정 ${e.round}회차: 합격 ${e.pass} · 불합격 ${e.fail} · 감정 불가 ${e.blocked}`;
+      return `감정 결과${place('verify', e.round) ? ` (${place('verify', e.round)})` : ''}: 합격 ${e.pass} · 불합격 ${e.fail} · 감정 불가 ${e.blocked}`;
     case 'devserver':
       return `개발 서버 ${DEVSERVER_TEXT[e.state] ?? e.state}: ${e.url}${e.detail ? ` — ${e.detail}` : ''}`;
     case 'app.window':

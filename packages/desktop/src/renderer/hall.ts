@@ -150,7 +150,7 @@ export class Hall {
         clearTimeout(e.leaveTimer);
         e.leaveTimer = setTimeout(() => this.#remove(se.runId), CELEBRATE_MS);
       } else if (e && status === 'queued') {
-        // 홀을 떠나 다시 순서를 기다림 (길드장 호출의 "같은 단계 다시"가 준비부터 다시 할 때): 파티를 잡아 둔다.
+        // 홀을 떠나 다시 순서를 기다림 (길드장 호출의 "같은 작업 다시"가 준비부터 다시 할 때): 파티를 잡아 둔다.
         // 한 번 정한 파티는 의뢰가 끝날 때까지 그대로이고, 기다리는 동안 다른 의뢰가 그 길드원을 채워 가지 않게
         this.#queued.set(se.runId, { goal: e.goal, crew: e.crew });
         this.#remove(se.runId);

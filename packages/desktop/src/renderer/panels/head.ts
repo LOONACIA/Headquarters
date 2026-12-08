@@ -1,6 +1,6 @@
-// 의뢰 상세의 머리: 상태 칩, 제목, 사유, 회차, 철회·이어 가기·다시 붙이기.
+// 의뢰 상세의 머리: 상태 칩, 제목, 사유, 단계·회차 요약, 철회·이어 가기·다시 붙이기.
 import type { PrState, Project } from '@hq/core';
-import { PR_STATE_TEXT, decisionText, josa, runLook } from '../../shared/labels.js';
+import { PR_STATE_TEXT, decisionText, josa, retryText, roundsOf, runLook } from '../../shared/labels.js';
 import type { RunDetail, RunSummary } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { ask } from '../dialogs.js';
@@ -33,8 +33,6 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const look = runLook(r);
   const reasonTone = look.outcome && look.outcome !== 'accepted' ? 'review' : look.tone;
   if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
-  // 단계로 나눈 의뢰 (설계 3.3절): 진행 중이면 지금 단계, 끝났으면 단계 수
-  if (r.stepCount > 1) chips.push(h('span', { class: 'chip step', title: '의뢰를 단계로 나눠 단계마다 구현·감정합니다' }, terminal ? `${r.stepCount}단계` : `단계 ${r.step}/${r.stepCount}`));
   if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
   const dchip = drivingChip(d);
   if (dchip) chips.push(dchip);
@@ -42,10 +40,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const meta: [string, string | null][] = [
     ['거래처', project ? project.name : r.projectId],
     ['브랜치', r.branch],
-    ['설계', r.designRound ? `${r.designRound}회차${r.designReturns ? ` (복귀 ${r.designReturns})` : ''}` : null],
-    // 나눈 의뢰는 구현·감정 회차를 단계마다 이어 센다 (3회차가 세 번 다시 한 것이 아니라 셋째 단계일 수 있다)
-    ['구현', r.implAttempt ? `${r.implAttempt}회차 (${r.stepCount > 1 ? `${r.stepCount}단계를 이어 셈 · ` : ''}재시도 ${r.implRetries}/${r.config.maxImplRetries})` : null],
-    ['감정', r.verifyRound ? `${r.verifyRound}회차${r.stepCount > 1 ? ` (${r.stepCount}단계를 이어 셈)` : ''}` : null],
+    ...progressMeta(d, terminal),
     ['접수', new Date(r.createdAt).toLocaleString()],
     ['끝', r.finishedAt ? new Date(r.finishedAt).toLocaleString() : null],
   ];
@@ -78,6 +73,39 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
         : null
       : h('div', { class: 'detail-actions' }, canResume ? resume : null, d.gate ? null : cancel),
   );
+}
+
+/**
+ * 요약의 단계·설계·구현·감정 줄. 단계는 의뢰를 나눈 단계, 회차는 같은 일을 다시 한 번호다 (구현·감정은 단계마다 1부터, 처음이면 "처음").
+ * 진행 중이면 지금 단계 기준이고, 끝난 의뢰는 의뢰 전체의 횟수를 보인다
+ */
+function progressMeta(d: RunDetail, terminal: boolean): [string, string | null][] {
+  const r = d.run;
+  const stepped = r.stepCount > 1;
+  const passed = r.steps.filter((s) => s.passedRound !== null).length;
+  const returns = r.designReturns ? ` (복귀 ${r.designReturns})` : '';
+  if (terminal)
+    return [
+      ['단계', stepped ? `${r.stepCount}단계${passed < r.stepCount ? ` 가운데 ${passed}단계 합격` : ''}` : null],
+      ['설계', r.designRound ? `모두 ${r.designRound}번${returns}` : null],
+      ['구현', r.implAttempt ? `모두 ${r.implAttempt}번` : null],
+      ['감정', r.verifyRound ? `모두 ${r.verifyRound}번` : null],
+    ];
+  const roundOf = roundsOf(d.stages, r.step);
+  // 지금 단계에서 한 마지막 구현·감정 (다음 단계로 막 넘어가 아직 하지 않았으면 없음)
+  const here = (kind: 'implement' | 'verify', round: number) => {
+    const p = round > 0 ? roundOf(kind, round) : null;
+    return p && (!stepped || p.step === r.step) ? p : null;
+  };
+  const impl = here('implement', r.implAttempt);
+  const verify = here('verify', r.verifyRound);
+  const max = r.config.maxImplRetries;
+  return [
+    ['단계', stepped ? `${r.step}/${r.stepCount}${passed ? ` · ${passed > 1 ? `단계 1~${passed}` : '단계 1'} 합격` : ''}` : null],
+    ['설계', r.designRound ? `${retryText(r.designRound) || '처음'}${returns}` : null],
+    ['구현', impl ? `${retryText(impl.nth) || '처음'} · 재시도 ${r.implRetries}/${max}` : null],
+    ['감정', verify ? retryText(verify.nth) || '처음' : null],
+  ];
 }
 
 const PR_TONE: Record<PrState, string> = { open: '', merged: 'ok', closed: 'warn' };
