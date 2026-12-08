@@ -11,7 +11,7 @@ import type { Push, RunDetail, RunSummary, TryOutState, TypicalTimes } from '@hq
 import { buildScene, DEFAULT_ROLES, DUTIES, initialScene, isWorking, MESSAGE_KEEP_MS, messageShown, nextDuties, reduceScene, ROOM_LABEL, startRoles, type DutyContext, type Pose, type SceneState } from '../shared/scene.js';
 import { api } from './api.js';
 import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, openLedger, openNewRun, SKILL_TARGET_TEXT } from './dialogs.js';
-import { $, errorText, h, replace } from './dom.js';
+import { $, errorText, h, morph, replace } from './dom.js';
 import { Hall, type BusyMembers, type PartyRow } from './hall.js';
 import { HqView } from './hq-view.js';
 import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
@@ -350,7 +350,13 @@ const ctx: PanelCtx = {
   toast,
   refresh: () => scheduleDetail(0),
   select: (runId) => void select(runId),
-  repost: (run) => openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, { goal: run.goal, busy: () => hall.busy() }),
+  // 역할 배정도 그 의뢰의 것으로 (사용 한도로 넘기기 전, 처음 맡긴 배정)
+  repost: (run) =>
+    openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, {
+      goal: run.goal,
+      roles: startRoles(run.config.roles, run.id === state.detail?.run.id ? logEvents : []),
+      busy: () => hall.busy(),
+    }),
   openAgents: () => void openAgentsCheck(toast),
   editProject: (projectId) => void editProject(projectId),
   decided: (runId) => {
@@ -840,7 +846,8 @@ function renderCrew(): void {
       `호출 ${list.length}회 · 토큰 ${tokenText(input + output)}${cached ? ` (캐시 ${tokenText(cached)})` : ''}${cost ? ` · $${cost.toFixed(2)}` : ''}`,
     );
   };
-  replace(
+  // 이벤트마다 다시 그리므로 요소는 그대로 두고 바뀐 글·속성만 고친다 (일하는 동안 하는 일·말 위의 툴팁이 꺼지지 않게)
+  morph(
     els.crew,
     h('h4', { class: 'crew-title' }, '길드원'),
     DUTIES.map((duty) => {

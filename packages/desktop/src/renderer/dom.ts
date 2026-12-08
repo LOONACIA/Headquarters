@@ -53,6 +53,33 @@ export function replace(el: Element, ...children: Child[]): void {
   append(el, ...children);
 }
 
+/**
+ * replace처럼 자식을 바꾸되, 같은 자리의 같은 태그 요소는 그대로 두고 속성과 글만 고친다.
+ * 자주 다시 그리는 칸에서 떠 있는 툴팁·호버가 꺼지지 않게 한다.
+ * 속성과 글만 옮긴다: h()의 on…처럼 속성(property)으로 단 처리기는 옮기지 않으므로 처리기가 없는 칸에만 쓴다
+ */
+export function morph(el: Element, ...children: Child[]): void {
+  const next = document.createElement('div');
+  append(next, ...children);
+  morphChildren(el, [...next.childNodes]);
+}
+
+function morphChildren(cur: Node, next: Node[]): void {
+  next.forEach((n, i) => {
+    const c = cur.childNodes[i];
+    if (c === n) return;
+    if (!c) cur.appendChild(n);
+    else if (c.nodeType === Node.TEXT_NODE && n.nodeType === Node.TEXT_NODE) {
+      if (c.nodeValue !== n.nodeValue) c.nodeValue = n.nodeValue;
+    } else if (c instanceof Element && n instanceof Element && c.tagName === n.tagName && c.tagName !== 'CANVAS') {
+      for (const a of [...c.attributes]) if (!n.hasAttribute(a.name)) c.removeAttribute(a.name);
+      for (const a of [...n.attributes]) if (c.getAttribute(a.name) !== a.value) c.setAttribute(a.name, a.value);
+      morphChildren(c, [...n.childNodes]);
+    } else cur.replaceChild(n, c);
+  });
+  while (cur.childNodes.length > next.length) cur.lastChild?.remove();
+}
+
 export function $(sel: string, root: ParentNode = document): HTMLElement {
   const el = root.querySelector(sel);
   if (!el) throw new Error(`요소가 없습니다: ${sel}`);

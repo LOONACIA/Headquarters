@@ -9,20 +9,29 @@ import { DUTIES, type Duty } from '../../shared/scene.js';
 import type { BusyMembers } from '../hall.js';
 import { skinOf } from '../skin.js';
 import { AGENT_DUTY_TEXT } from '../../shared/labels.js';
-import { rolesProblem, RUN_ROLES } from '../../shared/agents.js';
+import { AGENTS, rolesProblem, RUN_ROLES, type Roles } from '../../shared/agents.js';
 import { rolePicker } from './role-picker.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { type Toast, modal } from './modal.js';
 
 const DRAFT_KEY = 'hq.newRunDraft';
 
-function readDraft(): { projectId: string; goal: string } | null {
+function readDraft(): { projectId: string; goal: string; roles: Roles | null } | null {
   try {
-    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as { projectId?: unknown; goal?: unknown } | null;
-    return d && typeof d.goal === 'string' && d.goal.trim() && typeof d.projectId === 'string' ? { projectId: d.projectId, goal: d.goal } : null;
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as { projectId?: unknown; goal?: unknown; roles?: unknown } | null;
+    return d && typeof d.goal === 'string' && d.goal.trim() && typeof d.projectId === 'string' ? { projectId: d.projectId, goal: d.goal, roles: draftRoles(d.roles) } : null;
   } catch {
     return null;
   }
+}
+
+/** 초안에 남긴 역할 배정 (역할 칸 전에 저장한 초안이나 지금은 없는 에이전트면 null: 거래처 설정으로 채움) */
+function draftRoles(v: unknown): Roles | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  if (!RUN_ROLES.every((k) => typeof r[k] === 'string' && AGENTS.includes(r[k] as (typeof AGENTS)[number]))) return null;
+  const roles = { design: r.design, implement: r.implement, verify: r.verify } as Roles;
+  return rolesProblem(roles) ? null : roles;
 }
 
 /**
@@ -72,10 +81,10 @@ function crewPicker(busy: BusyMembers): { el: HTMLDetailsElement; picks: () => C
 }
 
 /**
- * 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal: 처음 채울 내용 (다시 붙이기).
+ * 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal·o.roles: 처음 채울 내용과 역할 배정 (다시 붙이기).
  * o.busy: 지금 고를 수 없는 길드원 (있으면 파티를 고르는 칸을 보인다)
  */
-export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string; busy?: () => BusyMembers } = {}): void {
+export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string; roles?: Roles; busy?: () => BusyMembers } = {}): void {
   if (!projects.length) {
     toast('warn', '먼저 거래처(대상 저장소)를 등록하세요');
     return;
@@ -93,7 +102,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   const ownsDraft = !o.goal;
   const saveDraft = () => {
     if (!ownsDraft) return;
-    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value }));
+    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value, roles: roles.read() }));
     else localStorage.removeItem(DRAFT_KEY);
   };
   const restored = draft
@@ -108,7 +117,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   const crew = o.busy ? crewPicker(o.busy()) : null;
   const project = () => projects.find((x) => x.id === select.value) ?? null;
   // 역할 배정: 거래처 설정의 배정으로 채우고, 이 의뢰만 바꿀 수 있다 (예: 웹 화면 일이면 감정을 Antigravity에게)
-  const roles = rolePicker({ base: () => project()?.config.roles ?? null });
+  const roles = rolePicker({ base: () => project()?.config.roles ?? null, onChange: () => saveDraft() });
   const info = h('p', { class: 'hint' });
   const showProject = () => {
     const p = project();
@@ -118,6 +127,9 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   };
   select.onchange = () => (showProject(), saveDraft());
   showProject();
+  // 다시 붙이면 그 의뢰의 배정, 초안을 되살리면 초안의 배정 (거래처를 바꾸면 그 거래처의 배정으로)
+  const startRoles = o.roles ?? (draft?.roles && draft.projectId === select.value ? draft.roles : null);
+  if (startRoles) roles.fill(startRoles);
   const submit = h('button', { class: 'btn primary', type: 'button', title: 'Ctrl+Enter' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
   const label = submit.lastChild as Text;
   const goals = () => splitGoals(goal.value);
@@ -176,11 +188,8 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     submit.disabled = true;
     try {
       const picked = crew?.picks() ?? {};
-      // 거래처 설정과 다른 역할만 보낸다 (고치지 않은 역할은 거래처 설정대로)
-      const base = project()?.config.roles;
-      const chosen = roles.read();
-      const override = Object.fromEntries(RUN_ROLES.flatMap((r) => (base && chosen[r] !== base[r] ? [[r, chosen[r]]] : [])));
-      const withRoles = Object.keys(override).length ? { roles: override } : {};
+      // 보이는 세 칸을 그대로 보낸다: 화면의 거래처 설정이 낡았어도(hq project edit 등 앱 밖에서 바꿈) 본 대로 맡긴다
+      const withRoles = { roles: roles.read() };
       const runs =
         list.length === 1
           ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string, ...(Object.keys(picked).length ? { crew: picked } : {}), ...withRoles })]
