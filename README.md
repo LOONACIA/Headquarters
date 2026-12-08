@@ -69,7 +69,7 @@
 ```powershell
 npm install
 npm run desktop        # 데스크톱 앱 (진짜 에이전트)
-npm run desktop:fake   # 가짜 에이전트로 화면만 둘러보기 (진짜 에이전트를 부르지 않음)
+npm run desktop:fake   # 가짜 에이전트로 화면만 둘러보기 (진짜 에이전트를 부르지 않음, 앱 데이터는 %TEMP%\hq-desktop-fake)
 npm run hq -- --help   # 개발용 CLI
 npm run hq -- app --quit   # 열린 앱 끄기 (트레이의 끝내기와 같음)
 ```
