@@ -1,7 +1,9 @@
 // 앱 밖에서 의뢰 넘기기: 다른 에이전트(예: 길드장의 Claude Code 세션)가 `hq submit`으로 의뢰를 붙이면
-// 열려 있는 데스크톱 앱이 맡아 진행하고, 결재는 길드장이 앱에서 한다. 붙인 쪽은 `hq wait`로 결과를 본다.
+// 열려 있는 데스크톱 앱이 맡아 진행하고, 결재는 사람이 앱에서 한다. 붙인 쪽은 `hq wait`로 결과를 본다.
+// 붙일 때 사람에게 확인받고 결재를 위임했으면(hq submit --delegate) 붙인 쪽이 머지·PR·취소를 뺀 결재를 hq decide로 한다 (설계 결정 56).
 import { existsSync } from 'node:fs';
 import type { GateKind } from './events.js';
+import { delegatedReturnsLeft } from './engine/delegate.js';
 import { gateOf, isTerminal } from './engine/machine.js';
 import { syncedBase } from './git.js';
 import { prOutcome, type PrOutcome } from './pr-outcome.js';
@@ -81,6 +83,18 @@ export function gateRound(run: Run, gate: GateKind): number {
   return gate === 'design' ? run.designRound : gate === 'final' ? run.verifyRound : run.implAttempt;
 }
 
+/** 결재 멈춤의 표시: 마지막 결재 대기 기록으로 만든다. lastWaitId가 없으면(기록 전) 회차로 */
+function gateKeyOf(run: Run, gate: GateKind, lastWaitId: number | undefined): string {
+  return `gate:${gate}:${lastWaitId ?? `r${gateRound(run, gate)}`}`;
+}
+
+/** 지금 기다리는 결재의 표시 (hq wait의 stop.key와 같음). 결재를 기다리지 않으면 null. hq decide가 세션이 읽은 결재인지 볼 때 */
+export function gateStopKey(store: Store, run: Run): string | null {
+  const gate = gateOf(run.status);
+  if (!gate) return null;
+  return gateKeyOf(run, gate, store.eventsOfType(run.id, ['gate.waiting']).at(-1)?.id);
+}
+
 /**
  * 사람이 봐야 하는 멈춤. key는 같은 멈춤인지 가린다 (hq wait --after로 이미 알린 멈춤을 건너뛸 때)
  * - gate: 결재를 기다림 (아직 결정 전)
@@ -106,6 +120,11 @@ export interface RunBrief {
   decided: boolean;
   /** 사람이 봐야 하는 멈춤 (없으면 진행 중이거나 끝남) */
   stop: RunStop | null;
+  /**
+   * 결재 위임 (설계 결정 56): 붙인 세션이 결재할 수 있는지와 아직 되돌려 보낼 수 있는 횟수. 위임하지 않았거나 사람이 거뒀으면 null.
+   * 결재 멈춤(stop.kind gate)이어도 위임받았으면 세션이 hq gate로 읽고 hq decide로 정할 수 있다 (머지·PR·취소는 사람만)
+   */
+  delegate: { returnsLeft: number } | null;
   finished: boolean;
   /** 앱이 열려 있음 */
   appRunning: boolean;
@@ -158,7 +177,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
   const quietFor = now - Math.max(Date.parse(run.updatedAt), run.heartbeatAt ?? 0);
   let stop: RunStop | null = null;
   if (finished) stop = null;
-  else if (gate && !decided) stop = { kind: 'gate', key: `gate:${gate}:${lastWait?.id ?? `r${gateRound(run, gate)}`}` };
+  else if (gate && !decided) stop = { kind: 'gate', key: gateKeyOf(run, gate, lastWait?.id) };
   else if (run.status === 'paused_usage_limit' && !run.pausedUntil) stop = { kind: 'paused', key: `paused:${run.updatedAt}` };
   else if (!alive && !ownerFresh) stop = { kind: 'app_closed', key: 'app_closed' };
   else if (alive && !ownerFresh && !(alive.holding ?? []).includes(run.id) && quietFor >= STALL_AFTER_MS) stop = { kind: 'stalled', key: `stalled:${run.status}:${run.updatedAt}` };
@@ -172,6 +191,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     gate,
     decided,
     stop,
+    delegate: run.delegated && !finished ? { returnsLeft: delegatedReturnsLeft(store.delegatedDecisions(run.id)) } : null,
     finished,
     appRunning: alive !== null,
     waitingForApp: run.status === 'queued' && run.ownerPid === null,

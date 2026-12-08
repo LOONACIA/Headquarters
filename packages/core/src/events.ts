@@ -55,7 +55,10 @@ export type HqEvent =
       toRole?: 'design' | 'implement' | 'verify';
     }
   | { type: 'gate.waiting'; gate: GateKind; round: number; reason?: string }
-  | { type: 'gate.decided'; gate: GateKind; round: number; action: string }
+  /** by·note: 결재를 위임받은 세션이 한 결정과 그 근거 (설계 결정 56). 사람의 결정과 그 전 기록에는 없다 */
+  | { type: 'gate.decided'; gate: GateKind; round: number; action: string; by?: 'session'; note?: string }
+  /** 결재 위임을 켬(붙일 때) 또는 거둠(사람이 화면에서) (설계 결정 56) */
+  | { type: 'run.delegate'; delegated: boolean }
   | {
       type: 'check.result';
       name: string;

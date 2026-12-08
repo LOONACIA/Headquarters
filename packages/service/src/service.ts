@@ -17,6 +17,7 @@ import {
   takeDesktopQuit,
   detectUserName,
   Engine,
+  delegateHandles,
   gateOf,
   inspectRepo,
   isTerminal,
@@ -67,6 +68,8 @@ export interface ServiceOptions {
 
 /** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
 const CONCURRENCY_KEY = 'concurrency';
+/** 결재를 기다리는 상태 */
+const GATE_STATUSES = ['awaiting_design_approval', 'awaiting_final_approval', 'escalated'] as const;
 export const MAX_CONCURRENCY = 10;
 
 function sandboxView(s: WindowsSandboxStatus): CodexSandboxView {
@@ -220,6 +223,7 @@ export class HqService {
       },
       'runs.attention': () => (this.#waiting = this.#attention()),
       'runs.cancel': ({ runId }) => this.engine.cancel(this.#run(runId).id),
+      'runs.revokeDelegation': ({ runId }) => this.engine.revokeDelegation(this.#run(runId).id),
       'runs.tryOut': ({ runId }) => this.engine.startTryOut(this.#run(runId).id),
       'runs.stopTryOut': async ({ runId }) => {
         await this.engine.stopTryOut(this.#run(runId).id);
@@ -312,12 +316,15 @@ export class HqService {
   }
 
   #handoffs: ReturnType<typeof setInterval> | undefined;
+  /** 화면에 알린 밖(hq decide)의 결정 번호 */
+  #seenOutside = new Set<number>();
   /** 밖(hq app --quit)에서 끄라고 해서 주 프로세스에 알렸음: 더 맡지 않는다 */
   #quitAsked = false;
 
   /**
    * 앱 밖(hq submit, 다른 에이전트)에서 붙인 의뢰를 몇 초마다 찾아 맡고, 앱이 살아 있다는 표시를 고쳐 쓴다.
-   * 결재는 앱에서 받는다. 앱을 열 때 이어 가기(resumeUnfinished) 뒤에 켠다
+   * 결재는 앱에서 받고, 결재를 위임한 의뢰는 붙인 세션이 밖(hq decide)에서 한 결재도 찾아 이어 간다 (설계 결정 56).
+   * 앱을 열 때 이어 가기(resumeUnfinished) 뒤에 켠다
    */
   watchHandoffs(everyMs = 3_000): void {
     if (this.#handoffs) return;
@@ -336,6 +343,21 @@ export class HqService {
           if (this.driver.seen(run.id)) continue;
           this.driver.ensure(run.id);
           this.#o.push({ type: 'log', level: 'info', message: `밖에서 만든 실행을 맡았습니다: ${goalHeadline(run.goal)} (${run.id})` });
+        }
+        // 결재를 위임받은 세션이 밖(hq decide)에서 결재한 의뢰를 이어 간다 (설계 결정 56). 앱에서 한 결재는 runs.decide가 바로 넣는다.
+        // 다른 프로세스의 결정이라 이벤트가 없으므로, 처음 본 결정은 화면에 알려 결재 대기·결재 패널을 거두게 한다 (차례를 기다리는 동안에도)
+        const fresh: string[] = [];
+        for (const run of this.#o.store.listRuns({ statuses: GATE_STATUSES, limit: 500 })) {
+          const decided = this.engine.decidedGate(run.id);
+          if (decided?.by !== 'session') continue;
+          this.driver.ensure(run.id);
+          if (this.#seenOutside.has(decided.id)) continue;
+          this.#seenOutside.add(decided.id);
+          fresh.push(run.id);
+        }
+        if (fresh.length) {
+          this.#publishAttention();
+          for (const runId of fresh) this.#o.push({ type: 'decided', runId });
         }
       } catch {
         // 저장소가 잠깐 잠김 등: 다음 차례에 다시
@@ -404,7 +426,7 @@ export class HqService {
   /** 결재를 기다리는 의뢰: 모든 거래처, 오래 기다린 것부터. 결재했지만 아직 반영 전인 것은 뺀다 */
   #attention(): WaitingGate[] {
     return this.#o.store
-      .listRuns({ statuses: ['awaiting_design_approval', 'awaiting_final_approval', 'escalated'], limit: 500 })
+      .listRuns({ statuses: GATE_STATUSES, limit: 500 })
       .flatMap((run): WaitingGate[] => {
         const gate = gateOf(run.status);
         if (!gate || this.engine.decidedGate(run.id)) return [];
@@ -433,7 +455,9 @@ export class HqService {
     const title = () => goalHeadline(this.#o.store.getRun(runId)?.goal ?? runId);
     const reason = 'reason' in e && e.reason ? { reason: e.reason } : {};
     let notice: Notice | null = null;
-    if (e.type === 'gate.waiting') notice = { kind: 'gate', runId, gate: e.gate, title: title(), ...reason };
+    // 결재를 세션에 맡긴 의뢰에서 세션이 맡아 정하는 결재는 알리지 않는다: 세션이 정하거나, 사람이 봐야 하면 세션이 대화에서 알린다.
+    // 최종 결재(머지·PR)와 세션이 최종 결재로 돌려보내기밖에 못 하는 결재(머지·PR이 막힘, 되돌려 보낼 횟수를 다 씀)는 알린다 (설계 결정 56)
+    if (e.type === 'gate.waiting') notice = delegateHandles(e.gate, this.engine.delegatedActions(runId)) ? null : { kind: 'gate', runId, gate: e.gate, title: title(), ...reason };
     else if (e.type === 'run.status' && (e.status === 'done' || e.status === 'failed')) {
       // PR로 납품했으면 아직 완료가 아니다 (의뢰인이 머지해야 반영됨)
       const prUrl = e.status === 'done' ? this.#o.store.getRun(runId)?.prUrl : null;

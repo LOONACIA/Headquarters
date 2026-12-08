@@ -56,7 +56,9 @@ export function eventLine(e: HqEvent): string {
     case 'gate.waiting':
       return `${GATE[e.gate]} 기다림${e.reason ? ` (${e.reason})` : ''}`;
     case 'gate.decided':
-      return `${GATE[e.gate]}: ${e.action}`;
+      return `${GATE[e.gate]}: ${e.action}${e.by === 'session' ? ` (위임받은 세션${e.note ? `: ${e.note}` : ''})` : ''}`;
+    case 'run.delegate':
+      return e.delegated ? '결재를 붙인 세션에 맡김' : '결재 위임을 거둠';
     case 'agent.message':
       return `${e.agent}: ${e.text}`;
     default: {

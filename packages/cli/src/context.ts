@@ -1,6 +1,6 @@
 // CLI 공통: 저장소·엔진 열기, 실행과 프로젝트 찾기, 편집기.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters, type WindowsSandboxSelector } from '@hq/adapters';
 import { appPaths, Engine, git, gitRaw, hiddenOnlyAppCapture, isGitRepo, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
@@ -13,6 +13,28 @@ export class CliError extends Error {
     super(message);
     this.name = 'CliError';
   }
+}
+
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * 다른 프로그램이 써 준 글 파일(의뢰, 결정, 설정)을 읽는다. UTF-8이 아니면 거절한다: PowerShell 5.1의 Set-Content는 CP949로,
+ * Out-File과 >는 UTF-16으로 써서, 그대로 읽으면 한글이 깨진 채 기록·에이전트에게 간다. BOM은 뗀다
+ */
+export function readTextFile(file: string, what: string): string {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(file);
+  } catch (e) {
+    throw new CliError(`${what}을 읽지 못했습니다: ${file}\n  ${(e as Error).message}`);
+  }
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    throw new CliError(`${what}이 UTF-8이 아닙니다: ${file}\n  UTF-8로 저장해 주세요 (PowerShell: Set-Content -Encoding utf8 또는 Out-File -Encoding utf8)`);
+  }
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
 export interface Context {

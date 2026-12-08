@@ -7,6 +7,7 @@ import { ask } from '../dialogs.js';
 import { errorText, h, type Child } from '../dom.js';
 import { icon } from '../pixel/view.js';
 import { type PanelCtx, isTerminalStatus, act, statusBadge } from './common.js';
+import { revokeDelegationButton } from './gates.js';
 
 /** 의뢰의 첫 줄 (제목으로 쓴다) */
 export function goalTitle(goal: string): string {
@@ -34,6 +35,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const reasonTone = look.outcome && look.outcome !== 'accepted' ? 'review' : look.tone;
   if (r.kind === 'solo') chips.push(h('span', { class: 'chip solo' }, '단독 실행 (걷어낸 비교 실험의 기록)'));
   if (d.driving === 'running') chips.push(h('span', { class: 'chip live' }, '● 진행 중'));
+  // 결재를 의뢰를 붙인 세션에 맡김 (설계 결정 56). 거두기는 결재 중이면 결재 패널에서, 아니면 아래 단추로 (언제든 거둘 수 있게)
+  if (r.delegated && !terminal) chips.push(h('span', { class: 'chip', title: '의뢰를 붙인 세션이 설계 결재·고쳐 오게 하기·호출을 정합니다. 머지·PR·의뢰 철회는 길드장만 합니다' }, '결재 위임'));
   const dchip = drivingChip(d);
   if (dchip) chips.push(dchip);
   chips.push(h('span', { class: 'chip mono', title: '실행 ID' }, r.id));
@@ -71,7 +74,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
       ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost
         ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
         : null
-      : h('div', { class: 'detail-actions' }, canResume ? resume : null, d.gate ? null : cancel),
+      : h('div', { class: 'detail-actions' }, canResume ? resume : null, r.delegated && !d.gate ? revokeDelegationButton(d, ctx) : null, d.gate ? null : cancel),
   );
 }
 

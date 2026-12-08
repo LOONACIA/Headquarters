@@ -161,6 +161,8 @@ export interface Methods {
   /** 결재를 기다리는 의뢰 (모든 거래처, 오래 기다린 것부터) */
   'runs.attention': { params: Record<string, never>; result: WaitingGate[] };
   'runs.cancel': { params: { runId: string }; result: CancelResult };
+  /** 결재 위임을 거둔다 (설계 결정 56). 그 뒤 결재는 사람만 한다. 이미 거뒀으면 그대로 */
+  'runs.revokeDelegation': { params: { runId: string }; result: Run };
   'runs.resume': { params: { runId: string }; result: { ok: true } };
   /** diff가 너무 크면 앞부분만 싣고(truncated) 전체 파일 목록(listing)을 함께 준다 */
   'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string; truncated?: boolean; listing?: ListedFile[] } | null };
@@ -196,6 +198,8 @@ export type Push =
    * 실패는 기록 이벤트를 내지 않으므로(몇 분마다 쌓임) 상세를 보고 있는 화면이 이것으로 다시 읽는다
    */
   | { type: 'pr'; runId: string }
+  /** 밖(hq decide, 결재를 위임받은 세션)에서 이 실행의 결재가 들어옴. 이벤트가 없으므로 화면이 목록과 상세를 다시 읽는다 */
+  | { type: 'decided'; runId: string }
   /** 밖(hq app --quit)에서 앱을 끄라고 함. 주 프로세스가 받아 정상 종료한다 (화면에는 보내지 않음) */
   | { type: 'quit' };
 

@@ -19,7 +19,8 @@ import { removeRunWorktree } from '../prune.js';
 import { type TryOutReason, TryOuts, type TryOutState } from '../tryout.js';
 import { gateOf, isTerminal } from './machine.js';
 import { LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings } from './limit-handover.js';
-import { gateRound } from '../handoff.js';
+import { gateRound, gateStopKey } from '../handoff.js';
+import { delegableActions, delegatedFields, type DelegatedInput, delegatedReturnsLeft, isReturnAction, MAX_DELEGATED_RETURNS } from './delegate.js';
 import type { AdvanceResult, CancelResult, DesignGateBranch, DesignGateLock, EngineDeps, EscalationAction, EscalationGateInfo, FinalGateInfo, GateDecision, ResumeWait } from './types.js';
 import { localDate } from './util.js';
 import { EngineCore } from './core.js';
@@ -45,6 +46,7 @@ const TICK_MS = 1_000;
 const HEARTBEAT_TICKS = 5;
 /** 취소 사유 (다른 프로세스나 화면에서 요청) */
 export const CANCEL_REASON = '취소 요청을 받음';
+const ALREADY_DECIDED = '이미 결재했습니다. 이 실행의 차례가 오면 그 결재대로 이어 갑니다';
 /** 사용 한도 재개 시각에서 조금 더 기다린다 (시계 차이와 한도 해제 지연) */
 const RESUME_MARGIN_MS = 5_000;
 
@@ -142,9 +144,10 @@ export class Engine {
   // ---------- 실행 만들기와 결정 ----------
   /**
    * crew: 길드장이 고른 길드원 (화면의 꾸밈 값, 엔진은 읽지 않음).
-   * roles: 이 실행만 프로젝트 설정과 다르게 맡길 역할 (예: 웹 화면 일이라 검증을 Antigravity에게). 실행의 설정 사본에 들어가 끝까지 쓴다
+   * roles: 이 실행만 프로젝트 설정과 다르게 맡길 역할 (예: 웹 화면 일이라 검증을 Antigravity에게). 실행의 설정 사본에 들어가 끝까지 쓴다.
+   * delegated: 결재 위임 (설계 결정 56). 붙인 세션이 사람에게 확인받은 뒤에만 켠다 (hq submit --delegate)
    */
-  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride } = {}): Run {
+  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride; delegated?: boolean } = {}): Run {
     const project = this.store.getProject(projectId);
     if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
     if (!goal.trim()) throw new Error('목표가 비어 있습니다');
@@ -152,10 +155,11 @@ export class Engine {
     const id = this.#newRunId();
     // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
     const config = { ...project.config, roles, branch: project.config.branch ?? this.guildBranchNaming() };
-    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}) });
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}), ...(o.delegated ? { delegated: true } : {}) });
     // 설정 사본에는 세 역할이 다 들어가 고른 것과 그때의 기본값을 가를 수 없으므로, 프로젝트 설정과 다른 역할만 접수 이벤트에 남긴다
     const changed = roleDiff(roles, project.config.roles);
     this.emit(id, { type: 'run.status', status: 'queued', ...(Object.keys(changed).length ? { roles: changed } : {}) });
+    if (o.delegated) this.emit(id, { type: 'run.delegate', delegated: true });
     return run;
   }
 
@@ -198,7 +202,98 @@ export class Engine {
   submitDecision(runId: string, gate: GateKind, decision: GateDecision): void {
     const run = this.#core.mustRun(runId);
     this.#checkDecision(run, gate, decision);
-    this.store.insertDecision(runId, gate, gateRound(run, gate), decision);
+    this.#insertDecision(runId, gate, decision);
+  }
+
+  /**
+   * 결정을 넣는다. 화면과 다른 프로세스(hq decide, hq resume)가 같은 DB를 쓰므로, 지금 결재인지·반영 전 결정이 없는지를
+   * 쓰기 잠금 안에서 다시 보고 넣는다. recheck: 그 안에서 더 볼 것 (받지 않으면 던진다). 결정에는 답한 결재 대기(key)를 남긴다
+   */
+  #insertDecision<T>(runId: string, gate: GateKind, decision: GateDecision, meta: { by?: 'session'; note?: string } = {}, recheck?: (run: Run, key: string | null) => T): T | undefined {
+    let out: T | undefined;
+    const inserted = this.store.locked(() => {
+      const run = this.#core.mustRun(runId);
+      if (gateOf(run.status) !== gate) throw new Error(`지금은 ${gate} 결정을 받을 수 없습니다 (상태: ${run.status})`);
+      const key = gateStopKey(this.store, run);
+      out = recheck?.(run, key);
+      const round = gateRound(run, gate);
+      if (this.store.pendingDecision(runId, gate, round)) return false;
+      this.store.insertDecision(runId, gate, round, decision, { key, ...meta });
+      return true;
+    });
+    if (!inserted) throw new Error(ALREADY_DECIDED);
+    return out;
+  }
+
+  /** 결재를 위임받은 세션이 지금 고를 수 있는 행동 (되돌려 보낼 횟수까지 따져서). 위임하지 않았거나 결재 중이 아니면 빈 목록 */
+  delegatedActions(runId: string): string[] {
+    const run = this.#core.mustRun(runId);
+    const gate = gateOf(run.status);
+    if (!gate || !run.delegated) return [];
+    const left = delegatedReturnsLeft(this.store.delegatedDecisions(runId));
+    return delegableActions(run, gate, gate === 'escalation' ? this.escalationOptions(runId) : []).filter((a) => left > 0 || !isReturnAction(gate, a));
+  }
+
+  /**
+   * 결재를 위임받은 세션의 결정 (설계 결정 56, hq decide). 반영은 사람의 결재처럼 다음 advance()에서 한다.
+   * 받지 않는 것: 위임하지 않았거나 거둔 실행, 세션이 읽은 결재(key)가 지금 결재가 아님, 그 결재에 이미 결정이 들어옴(반영한 것 포함),
+   * 머지·PR·취소와 그 밖에 고를 수 없는 행동, 행동이 쓰지 않는 칸, 되돌려 보낼 횟수를 다 씀, 근거 없음.
+   * returnsLeft: 이 결정 뒤에 남은 되돌려 보낼 횟수
+   */
+  decideAsDelegate(runId: string, input: DelegatedInput): { gate: GateKind; action: string; returnsLeft: number } {
+    const run = this.#core.mustRun(runId);
+    const gate = gateOf(run.status);
+    if (!gate) throw new Error(`지금은 결재를 기다리지 않습니다 (상태: ${run.status})`);
+    // 결재가 바뀌었으면 행동을 따지기 전에 알린다 (다른 결재의 행동 목록으로 거절하면 헷갈린다). 잠금 안에서 한 번 더 본다
+    const stale = (now: string | null) => new Error(`읽은 결재(${input.key})가 지금 결재(${now})와 다릅니다. 지금 결재를 다시 읽고 정하세요`);
+    const now = gateStopKey(this.store, run);
+    if (input.key !== now) throw stale(now);
+    const allowed = delegableActions(run, gate, gate === 'escalation' ? this.escalationOptions(runId) : []);
+    if (!allowed.includes(input.action)) throw new Error(`결재를 위임받은 세션은 고를 수 없는 행동입니다: ${input.action} (지금 고를 수 있는 것: ${allowed.join(', ')}). 머지·PR·취소는 사람이 합니다`);
+    const note = input.note?.trim() ?? '';
+    if (!note) throw new Error('근거(note)를 적어 주세요. 기록과 화면에 남습니다');
+    const feedback = input.feedback?.trim() ?? '';
+    const answers = Object.fromEntries(Object.entries(input.answers ?? {}).flatMap(([k, v]) => (typeof v === 'string' && v.trim() ? [[k, v.trim()]] : [])));
+    const fields = delegatedFields(gate, input.action);
+    if (feedback && !fields.feedback) throw new Error(`${input.action}은 feedback을 쓰지 않습니다 (설계 수정 요청, 고쳐 오게 하기, 재설계, 처음부터 다시만 씀). 빼고 다시 보내세요`);
+    if (Object.keys(answers).length && !fields.answers) throw new Error(`${input.action}은 answers를 쓰지 않습니다 (설계 수정 요청만 씀). 빼고 다시 보내세요`);
+    const returning = isReturnAction(gate, input.action);
+    let decision: GateDecision;
+    if (gate === 'design' && input.action === 'approve') decision = { action: 'approve' };
+    else if (gate === 'design') {
+      if (!feedback && Object.keys(answers).length === 0) throw new Error('수정 요청에는 질문의 답(answers)이나 고칠 점(feedback)이 있어야 합니다');
+      decision = { action: 'revise', answers, feedback };
+    } else if (gate === 'final') decision = { action: 'rework', feedback };
+    else decision = feedback ? ({ action: input.action, feedback } as GateDecision) : ({ action: input.action } as GateDecision);
+    this.#checkDecision(run, gate, decision);
+    // 다른 프로세스가 바꿀 수 있는 것은 쓰기 잠금 안에서만 본다 (밖에서 보고 쓰면 그 사이에 끼어든다):
+    // 사람이 위임을 거둠, 앱이 이 결재 대기의 결정(사람의 것 포함)을 이미 받거나 반영하고 아직 상태를 옮기기 전, 다른 세션이 남은 횟수를 씀
+    const left = this.#insertDecision(runId, gate, decision, { by: 'session', note }, (cur, key) => {
+      if (!cur.delegated) throw new Error('이 실행은 결재를 맡기지 않았습니다 (붙일 때 위임하지 않았거나 사람이 거뒀습니다). 사람이 결재합니다');
+      if (key !== input.key) throw stale(key);
+      if (this.store.hasDecisionFor(runId, input.key)) throw new Error(ALREADY_DECIDED);
+      const n = delegatedReturnsLeft(this.store.delegatedDecisions(runId));
+      if (returning && n <= 0) throw new Error(`위임받은 세션이 일을 되돌려 보낼 수 있는 ${MAX_DELEGATED_RETURNS}번을 다 썼습니다. 이 결재는 사람이 합니다`);
+      return n;
+    }) as number;
+    return { gate, action: input.action, returnsLeft: returning ? left - 1 : left };
+  }
+
+  /**
+   * 결재 위임을 거둔다 (사람이 화면에서). 그 뒤 결재는 사람만 한다. 세션이 넣었지만 아직 반영하지 않은 결정은 지우고 기록에 남긴다
+   * (그 결재는 사람이 다시 한다). 이미 거뒀으면 그대로
+   */
+  revokeDelegation(runId: string): Run {
+    const run = this.#core.mustRun(runId);
+    const dropped = this.store.revokeDelegation(run.id);
+    if (dropped) {
+      this.emit(run.id, { type: 'run.delegate', delegated: false });
+      for (const d of dropped) {
+        const action = (d.decision as { action?: string } | null)?.action ?? '?';
+        this.emit(run.id, { type: 'log', level: 'warn', message: `반영 전이던 위임받은 세션의 결재(${action})를 거뒀습니다. 이 결재는 사람이 다시 합니다${d.note ? ` (세션의 근거: ${d.note})` : ''}` });
+      }
+    }
+    return this.#core.mustRun(run.id);
   }
 
   /** 받을 수 없는 결정이면 던진다 */
@@ -216,7 +311,7 @@ export class Engine {
       if (problem) throw new Error(`브랜치 이름: ${problem}`);
     }
     // 결정은 진행기가 이 실행을 다시 잡을 때 반영된다. 그 전에 또 결정하면 앞의 결정을 덮어 버리므로 받지 않는다
-    if (this.store.pendingDecision(runId, gate, gateRound(run, gate))) throw new Error('이미 결재했습니다. 이 실행의 차례가 오면 그 결재대로 이어 갑니다');
+    if (this.store.pendingDecision(runId, gate, gateRound(run, gate))) throw new Error(ALREADY_DECIDED);
   }
 
   /**
@@ -329,12 +424,13 @@ export class Engine {
   }
 
   /** 결재는 했지만 아직 반영되지 않은 결정 (다른 의뢰가 진행 중이라 차례를 기다리는 동안) */
-  decidedGate(runId: string): { gate: GateKind; action: string } | undefined {
+  /** by: 결재를 위임받은 세션이 한 결재 (다른 프로세스의 hq decide라 앱이 집어 가야 함). id: 결정 번호 (처음 본 결정인지 가릴 때) */
+  decidedGate(runId: string): { id: number; gate: GateKind; action: string; by?: 'session' } | undefined {
     const run = this.#core.mustRun(runId);
     const gate = gateOf(run.status);
     if (!gate) return undefined;
     const pending = this.store.pendingDecision(runId, gate, gateRound(run, gate));
-    return pending ? { gate, action: (pending.decision as { action: string }).action } : undefined;
+    return pending ? { id: pending.id, gate, action: (pending.decision as { action: string }).action, ...(pending.by ? { by: pending.by } : {}) } : undefined;
   }
 
   // ---------- PR 따라가기 ----------

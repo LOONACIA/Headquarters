@@ -54,7 +54,9 @@ export function describeEvent(e: HqEvent): string | undefined {
     case 'gate.waiting':
       return `⏳ ${GATE_LABEL[e.gate]} 대기${e.reason ? ` — ${e.reason}` : ''}`;
     case 'gate.decided':
-      return `✔ ${GATE_LABEL[e.gate]}: ${e.action}`;
+      return `✔ ${GATE_LABEL[e.gate]}: ${e.action}${e.by === 'session' ? ` (위임받은 세션${e.note ? ` — ${e.note}` : ''})` : ''}`;
+    case 'run.delegate':
+      return e.delegated ? '✋ 결재를 붙인 세션에 맡김 (머지·PR·취소는 사람이)' : '✋ 결재 위임을 거둠 (이제 사람만 결재)';
     case 'check.result': {
       const time = `${(e.durationMs / 1000).toFixed(1)}초`;
       if (e.baseline) return `${e.passed ? '✓' : '·'} 기준선 ${e.name}: 종료 코드 ${e.exitCode} (${time})${e.passed ? '' : ' — 작업 전부터 실패'}`;

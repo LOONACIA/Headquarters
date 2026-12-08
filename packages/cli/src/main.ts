@@ -5,6 +5,7 @@ import path from 'node:path';
 import { appDataRoot, GUILD_AGENT_ENV } from '@hq/core';
 import { agentRun } from './commands/agent-run.js';
 import { cancelCommand } from './commands/cancel.js';
+import { decideCommand, gateCommand } from './commands/delegate.js';
 import { appCommand } from './commands/app.js';
 import { doctor } from './commands/doctor.js';
 import { submitCommand, waitCommand } from './commands/handoff.js';
@@ -33,8 +34,10 @@ const COMMANDS: Command[] = [
   { name: 'run', summary: '목표(의뢰)를 받아 파이프라인을 실행한다. 게이트에서는 터미널로 묻는다', run: runCommand },
   { name: 'resume', summary: '중단되거나 게이트에서 멈춘 실행을 이어 간다', run: resumeCommand },
   { name: 'app', summary: '데스크톱 앱을 연다 (이미 열려 있으면 창을 앞으로). --quit이면 끈다', run: appCommand },
-  { name: 'submit', summary: '의뢰를 붙이기만 한다. 진행은 열린 앱이, 결재는 길드장이 앱에서 (다른 에이전트가 일을 넘길 때)', run: submitCommand },
+  { name: 'submit', summary: '의뢰를 붙이기만 한다. 진행은 열린 앱이, 결재는 길드장이 앱에서 (다른 에이전트가 일을 넘길 때. --delegate면 그 세션이 결재를 대신)', run: submitCommand },
   { name: 'wait', summary: '의뢰가 결재를 기다리거나 끝날 때까지 기다렸다가 요약을 출력한다 (결재는 하지 않음)', run: waitCommand },
+  { name: 'gate', summary: '지금 기다리는 결재의 내용(의뢰서·감정서·호출 까닭)과 위임 상태를 본다 (읽기만)', run: gateCommand },
+  { name: 'decide', summary: '결재를 위임받은 세션이 사람 대신 결재한다 (머지·PR·취소는 빼고, hq submit --delegate로 붙인 의뢰만)', run: decideCommand },
   { name: 'status', summary: '실행 하나의 상태, 단계, 에이전트 실행 기록', run: statusCommand },
   { name: 'list', summary: '최근 실행 목록', run: listCommand },
   { name: 'log', summary: '실행 이벤트를 본다 (--follow로 실시간)', run: logCommand },
@@ -65,7 +68,7 @@ function help(): string {
 }
 
 /** HQ가 띄운 에이전트 안에서 쓸 수 있는 명령: 읽기만. 의뢰를 붙이거나 진행·결재·취소하는 명령은 막는다 */
-const GUILD_ALLOWED = new Set(['status', 'list', 'log', 'usage', 'wait', 'doctor']);
+const GUILD_ALLOWED = new Set(['status', 'list', 'log', 'usage', 'wait', 'gate', 'doctor']);
 
 async function main(argv: string[]): Promise<number> {
   // 명령 앞의 --home: 스킬이 설치한 쪽(앱)과 같은 앱 데이터를 보게

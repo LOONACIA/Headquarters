@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_AGY_MODEL, resolveAgentId } from '@hq/adapters';
-import { cliAdapters } from '../context.js';
+import { cliAdapters, readTextFile } from '../context.js';
 import { appDataRoot, type AgentAccess, type AgentEvent, type AgentRole, type AgentRunResult, type AgentId } from '@hq/core';
 
 export const AGENT_RUN_HELP = `사용법: hq agent-run <claude|codex|agy> [옵션] [프롬프트]
@@ -60,7 +60,7 @@ export async function agentRun(argv: string[]): Promise<number> {
   }
 
   let prompt = promptWords.join(' ');
-  if (!prompt && values['prompt-file']) prompt = readFileSync(values['prompt-file'], 'utf8');
+  if (!prompt && values['prompt-file']) prompt = readTextFile(values['prompt-file'], '프롬프트 파일');
   if (!prompt && !process.stdin.isTTY) prompt = readFileSync(0, 'utf8');
   if (!prompt.trim()) {
     console.error('프롬프트가 없습니다 (위치 인자, --prompt-file, stdin)');

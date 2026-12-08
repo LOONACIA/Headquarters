@@ -3,7 +3,7 @@
 export { isTerminalStatus, statusBadge } from './panels/common.js';
 export type { PanelCtx } from './panels/common.js';
 export { goalTitle, drivingChip, detailHead } from './panels/head.js';
-export { gateKey, gatePanel } from './panels/gates.js';
+export { dropDelegationBox, gateKey, gatePanel } from './panels/gates.js';
 export { updateTryOut } from './panels/tryout.js';
 export { reportView } from './panels/report.js';
 export { TABS, specTab, reportTab, diffTab, stagesTab } from './panels/tabs.js';

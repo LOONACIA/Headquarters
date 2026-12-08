@@ -168,6 +168,14 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN approved_spec_json TEXT;
   `,
+  // 결재 위임 (설계 결정 56): 의뢰를 붙인 세션이 결재를 대신할 수 있는지, 결재마다 누가 했고 왜 했는지,
+  // 어느 결재 대기에 답한 결정인지 (gate_key: 같은 회차로 결재가 다시 열려도 지난 결정과 가린다)
+  `
+  ALTER TABLE runs ADD COLUMN delegated INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE decisions ADD COLUMN decided_by TEXT;
+  ALTER TABLE decisions ADD COLUMN note TEXT;
+  ALTER TABLE decisions ADD COLUMN gate_key TEXT;
+  `,
 ];
 
 /** 만든 PR의 상태 (GitHub의 OPEN·MERGED·CLOSED) */
@@ -273,6 +281,11 @@ export interface Run {
   limitedAgents: Record<string, number | null>;
   /** 이 의뢰를 맡은 길드원 (길드장이 고르거나 화면이 쉬는 길드원으로 채움). 엔진은 읽지 않는다 */
   crew: RunCrew;
+  /**
+   * 결재 위임 (설계 결정 56): 의뢰를 붙인 세션이 사람 대신 결재할 수 있다 (머지·PR·취소는 빼고, engine/delegate.ts).
+   * 붙일 때만 켜고, 사람이 화면에서 거두면 꺼진다
+   */
+  delegated: boolean;
   escalation: EscalationInfo | null;
   stageInput: StageInput;
   /** blocked 재검증을 한 구현 회차 (이번 구현에 대해 한 번만) */
@@ -377,7 +390,15 @@ export interface Decision {
   decision: unknown;
   consumed: boolean;
   createdAt: string;
+  /** 누가 결재했나: session은 결재를 위임받은 세션 (설계 결정 56), null은 사람 */
+  by: DecisionBy | null;
+  /** 위임받은 세션이 적은 근거 (사람의 결재는 null) */
+  note: string | null;
+  /** 이 결정이 답한 결재 대기 (gateStopKey). 이 기능 전의 결정은 null */
+  key: string | null;
 }
+
+export type DecisionBy = 'session';
 
 type Row = Record<string, unknown>;
 
@@ -452,6 +473,7 @@ function toRun(r: Row): Run {
     config: parseProjectConfig(parse(r.config_json)),
     limitedAgents: (parse(r.limited_agents_json) as Record<string, number | null> | null) ?? {},
     crew: parseCrew(parse(r.crew_json)),
+    delegated: r.delegated === 1,
     escalation: (parse(r.escalation_json) as EscalationInfo | null) ?? null,
     stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
     reverifiedAttempt: r.reverified_attempt as number,
@@ -571,6 +593,14 @@ export class Store {
     return this.db.transaction(fn)();
   }
 
+  /**
+   * 처음부터 쓰기 잠금을 잡고 fn을 한다 (BEGIN IMMEDIATE). 읽어서 확인한 뒤 쓰는 동안 다른 프로세스(앱, hq CLI)가
+   * 같은 DB에 쓰지 못한다. fn이 던지면 되돌린다
+   */
+  locked<T>(fn: () => T): T {
+    return this.db.transaction(fn).immediate();
+  }
+
   // ---------- projects ----------
   insertProject(p: { id: string; name: string; repoPath: string; defaultBranch: string; config: ProjectConfig }): Project {
     const t = nowIso();
@@ -621,12 +651,26 @@ export class Store {
     })();
   }
 
-  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew }): Run {
+  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew; delegated?: boolean }): Run {
     const t = nowIso();
     this.db
-      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), t, t);
+      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, delegated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), r.delegated ? 1 : 0, t, t);
     return this.getRun(r.id) as Run;
+  }
+
+  /**
+   * 결재 위임을 거둔다. 켜져 있었을 때만 바꾸고(다른 프로세스와 겹쳐도 한 번만 알리게), 세션이 넣었지만 아직 반영하지 않은 결정도 지운다
+   * (차례를 기다리던 결정이 거둔 뒤에 반영되지 않게). 거뒀으면 지운 결정, 이미 거둬져 있었으면 null.
+   * updated_at은 건드리지 않는다 (setCrew와 같은 까닭: 결재를 기다린 시각과 hq wait의 멈춤 표시에 쓰임)
+   */
+  revokeDelegation(id: string): Decision[] | null {
+    return this.locked(() => {
+      if (this.db.prepare('UPDATE runs SET delegated = 0 WHERE id = ? AND delegated = 1').run(id).changes !== 1) return null;
+      const pending = this.delegatedDecisions(id).filter((d) => !d.consumed);
+      for (const d of pending) this.db.prepare('DELETE FROM decisions WHERE id = ? AND consumed = 0').run(d.id);
+      return pending;
+    });
   }
 
   getRun(id: string): Run | undefined {
@@ -895,16 +939,44 @@ export class Store {
   }
 
   // ---------- decisions (게이트 입력 = 사람 개입) ----------
-  insertDecision(runId: string, gate: GateKind, round: number, decision: unknown): Decision {
+  /**
+   * key: 이 결정이 답한 결재 대기 (gateStopKey). by·note: 결재를 위임받은 세션이 한 결정과 그 근거 (설계 결정 56), 사람의 결정은 주지 않는다.
+   * 다른 프로세스와 겹칠 수 있는 확인과 함께 쓰려면 locked() 안에서 부른다
+   */
+  insertDecision(runId: string, gate: GateKind, round: number, decision: unknown, meta: { key?: string | null; by?: DecisionBy; note?: string } = {}): Decision {
     const r = this.db
-      .prepare('INSERT INTO decisions (run_id, gate, round, decision_json, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(runId, gate, round, JSON.stringify(decision), nowIso());
+      .prepare('INSERT INTO decisions (run_id, gate, round, decision_json, created_at, decided_by, note, gate_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(runId, gate, round, JSON.stringify(decision), nowIso(), meta.by ?? null, meta.note ?? null, meta.key ?? null);
     return this.getDecision(Number(r.lastInsertRowid)) as Decision;
+  }
+
+  /** 이 결재 대기(key)에 들어온 결정이 있나 (반영한 것 포함) */
+  hasDecisionFor(runId: string, key: string): boolean {
+    return this.db.prepare('SELECT 1 FROM decisions WHERE run_id = ? AND gate_key = ? LIMIT 1').get(runId, key) !== undefined;
   }
 
   getDecision(id: number): Decision | undefined {
     const r = this.db.prepare('SELECT * FROM decisions WHERE id = ?').get(id) as Row | undefined;
-    return r && { id: r.id as number, runId: r.run_id as string, gate: r.gate as GateKind, round: r.round as number, decision: parse(r.decision_json), consumed: r.consumed === 1, createdAt: r.created_at as string };
+    return (
+      r && {
+        id: r.id as number,
+        runId: r.run_id as string,
+        gate: r.gate as GateKind,
+        round: r.round as number,
+        decision: parse(r.decision_json),
+        consumed: r.consumed === 1,
+        createdAt: r.created_at as string,
+        by: (r.decided_by as DecisionBy | null) ?? null,
+        note: (r.note as string | null) ?? null,
+        key: (r.gate_key as string | null) ?? null,
+      }
+    );
+  }
+
+  /** 결재를 위임받은 세션이 이 실행에서 한 결정 (반영 전 포함, 오래된 것부터) */
+  delegatedDecisions(runId: string): Decision[] {
+    const rows = this.db.prepare("SELECT id FROM decisions WHERE run_id = ? AND decided_by = 'session' ORDER BY id").all(runId) as Row[];
+    return rows.map((r) => this.getDecision(r.id as number) as Decision);
   }
 
   pendingDecision(runId: string, gate: GateKind, round: number): Decision | undefined {

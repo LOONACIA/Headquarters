@@ -1,5 +1,6 @@
 // hq submit / hq wait: 다른 에이전트(길드장의 Claude Code 세션 등)가 HQ에 의뢰를 넘기고 결과를 기다리는 길.
 // submit은 접수만 한다. 진행은 열려 있는 데스크톱 앱이 맡고, 결재는 길드장이 앱에서 한다(이 명령은 결재하지 않는다).
+// --delegate로 붙이면 그 세션이 hq gate·hq decide로 결재를 대신한다 (설계 결정 56, commands/delegate.ts).
 import { parseArgs } from 'node:util';
 import { desktopAlive, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun } from '../context.js';
@@ -17,7 +18,9 @@ export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
   --roles <역할=에이전트,…>
                       이 의뢰만 거래처 설정과 다르게 맡길 역할 (예: verify=antigravity)
                       역할: design, implement, verify · 에이전트: claude-code, codex, antigravity
-  --json              {"id", "projectId", "status", "appRunning", "roles"}를 출력`;
+  --delegate          결재 위임: 붙인 세션이 사람 대신 결재한다 (hq gate로 읽고 hq decide로 정함).
+                      사용자에게 확인받았을 때만. 머지·PR·취소는 여전히 사람이 앱에서 하고, 앱에서 거둘 수 있다
+  --json              {"id", "projectId", "status", "appRunning", "roles", "delegated"}를 출력`;
 
 export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 
@@ -51,7 +54,7 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' }, delegate: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) {
     console.log(SUBMIT_HELP);
@@ -67,13 +70,15 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const ctx = openContext();
   try {
     const project = resolveProject(ctx.store, values.project, process.cwd(), { strict: true });
-    const run = openEngine(ctx).createRun(project.id, goal, roles ? { roles } : {});
+    const delegated = values.delegate === true;
+    const run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated });
     const appRunning = desktopAlive(ctx.store) !== null;
     if (values.json) {
-      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, roles: run.config.roles }));
+      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, roles: run.config.roles, delegated }));
       return 0;
     }
     console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}${roles ? ` · ${rolesLine(run)}` : ''}`);
+    if (delegated) console.log('결재를 이 세션에 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (머지·PR·취소는 앱에서).');
     console.log(
       appRunning
         ? '열려 있는 앱이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다.'
@@ -148,6 +153,7 @@ function printBrief(b: RunBrief): void {
   else if (b.waitingForApp) lines.push('앱이 맡기를 기다림');
   if (b.pausedUntil) lines.push(`사용 한도로 쉬는 중 · ${new Date(b.pausedUntil).toLocaleString()}쯤 스스로 재개`);
   if (b.stop) lines.push(`멈춤 표시: ${b.stop.key} (계속 기다리려면 --after에 넘김)`);
+  if (b.delegate) lines.push(`결재 위임: 붙인 세션이 hq gate로 읽고 hq decide로 정할 수 있음 · 되돌려 보내기 ${b.delegate.returnsLeft}번 남음 (머지·PR·취소는 앱에서)`);
   if (b.branch) lines.push(`브랜치: ${b.branch}${b.baseCommit ? ` (base ${b.baseCommit.slice(0, 7)}${b.lastAppCommit ? ` → ${b.lastAppCommit.slice(0, 7)}` : ''})` : ''}`);
   if (b.worktreePath) lines.push(`작업 사본: ${b.worktreePath}`);
   if (b.report) lines.push(`마지막 감정 (${b.report.round}번째): ${b.report.verdict} · 합격 ${b.report.pass} · 불합격 ${b.report.fail} · 감정 불가 ${b.report.blocked}`);

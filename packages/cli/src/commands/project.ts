@@ -26,7 +26,7 @@ import {
   type ProjectSuggestionResult,
   type Store,
 } from '@hq/core';
-import { cliAdapters, CliError, mainRepoRoot, normalizeRepoPath, openContext, openEditor, type Context } from '../context.js';
+import { cliAdapters, CliError, mainRepoRoot, normalizeRepoPath, openContext, openEditor, readTextFile, type Context } from '../context.js';
 import { displayWidth, padDisplay } from './doctor.js';
 
 export const PROJECT_HELP = `사용법:
@@ -204,10 +204,10 @@ function registrationTarget(dir: string): { dir: string; from?: string } {
 function readConfigFile(file: string): { config: Record<string, unknown>; defaultBranch?: string } {
   let raw: unknown;
   try {
-    const text = readFileSync(file, 'utf8');
-    // 메모장·PowerShell 5.1이 붙이는 BOM은 떼고 읽는다
-    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    // 메모장·PowerShell 5.1이 붙이는 BOM은 readTextFile이 뗀다
+    raw = JSON.parse(readTextFile(file, '설정 파일'));
   } catch (e) {
+    if (e instanceof CliError) throw e;
     throw new CliError(`설정 파일을 읽지 못했습니다: ${file}\n  ${(e as Error).message}`);
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new CliError(`설정 파일은 JSON 객체여야 합니다: ${file}`);

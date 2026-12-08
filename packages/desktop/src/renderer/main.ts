@@ -14,7 +14,7 @@ import { openAddProject, openAgentsCheck, openEditProject, openGuildSettings, op
 import { $, errorText, h, morph, replace } from './dom.js';
 import { Hall, type BusyMembers, type PartyRow } from './hall.js';
 import { HqView } from './hq-view.js';
-import { detailHead, diffTab, drivingChip, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
+import { detailHead, diffTab, drivingChip, dropDelegationBox, gateKey, gatePanel, reportTab, specTab, stagesTab, statusBadge, TABS, updateTryOut, type PanelCtx, type TabId } from './panels.js';
 import { icon } from './pixel/view.js';
 import { progressView } from './progress-view.js';
 import { Portrait } from './voxel/portrait.js';
@@ -614,11 +614,23 @@ function renderHead(): void {
     return;
   }
   const head = detailHead(d, state.projects.find((p) => p.id === d.run.projectId), ctx);
+  // 머리를 새로 그리면 그 안의 포커스가 사라진다: 새 머리의 같은 단추로 돌려놓고, 단추가 없어졌으면(위임 거두기 등) 제목으로
+  const active = document.activeElement;
+  const focusKey = active instanceof HTMLElement && els.head.contains(active) && !els.progress.contains(active) ? headFocusKey(active) : null;
   // 진행 줄은 제목 바로 아래 (거래처·회차 위). 같은 칸을 옮겨 붙이고 내용만 다시 그린다
   const meta = head.querySelector('dl.meta');
   if (meta) meta.before(els.progress);
   else head.append(els.progress);
   replace(els.head, head);
+  if (focusKey) {
+    const same = [...head.querySelectorAll<HTMLElement>('button, a, summary')].find((x) => headFocusKey(x) === focusKey && !(x as HTMLButtonElement).disabled);
+    const title = head.querySelector<HTMLElement>('h2.goal');
+    if (same) same.focus();
+    else if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+  }
   renderProgress();
   renderNext();
   renderCrew();
@@ -626,7 +638,12 @@ function renderHead(): void {
   if (key !== state.gateKey) {
     state.gateKey = key;
     replace(els.gate, gatePanel(d, ctx));
-  }
+  } else if (!d.run.delegated) dropDelegationBox(els.gate);
+}
+
+/** 머리를 새로 그린 뒤 같은 단추를 찾는 표시 (단추는 매번 새로 만든다) */
+function headFocusKey(el: HTMLElement): string {
+  return `${el.tagName}#${el.id}:${el.textContent ?? ''}`;
 }
 
 /** 첫 화면 길드원 판: 일하는 파티(의뢰마다 세 길드원)와 직무별 명단. 홀이 바뀔 때마다 부르지만 보이는 것이 같으면 다시 그리지 않는다 */
@@ -1146,7 +1163,7 @@ async function afterAddProject(p: Project): Promise<void> {
 
 // ---------------------------------------------------------------- 백엔드 알림
 
-const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 'verify.result', 'stage.ended', 'pr.created', 'pr.state']);
+const DETAIL_EVENTS = new Set(['run.status', 'gate.waiting', 'gate.decided', 'run.delegate', 'verify.result', 'stage.ended', 'pr.created', 'pr.state']);
 
 function onEvent(se: StoredEvent): void {
   const summary = state.runs.find((x) => x.run.id === se.runId);
@@ -1226,6 +1243,10 @@ function onPush(p: Push): void {
   } else if (p.type === 'notice') {
     // Windows 알림은 주 프로세스가 띄운다 (창을 보고 있지 않을 때). 돌려보낸 납품은 앱 안에서도 알린다: 끝난 의뢰를 다시 들여다보지 않아도 알게
     if (p.notice.kind === 'returned') toast('warn', `의뢰인이 납품을 돌려보냈습니다 (PR을 머지하지 않고 닫음): ${p.notice.title}`);
+  } else if (p.type === 'decided') {
+    // 밖(hq decide)에서 결재가 들어옴: 카드의 결재 대기와 결재 패널을 "결재함 · 차례 기다림"으로
+    scheduleList();
+    if (p.runId === state.selected) scheduleDetail();
   } else if (p.type === 'pr') {
     // 주기 확인이 PR을 확인함: 확인 시각과 "상태를 읽지 못함"은 상세에만 있다 (실패는 이벤트가 없다)
     if (p.runId === state.selected) scheduleDetail();

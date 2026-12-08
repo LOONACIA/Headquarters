@@ -18,14 +18,53 @@ import { resultsList, reportView } from './report.js';
 export function gateKey(d: RunDetail): string {
   const g = d.gateView;
   if (!g) return `${d.run.id}:${d.gate ?? 'none'}`;
+  // 결재 위임을 거둬도 열쇠는 그대로 둔다 (새로 그리면 쓰던 답·메모가 지워진다). 안내 상자는 dropDelegationBox가 뺀다
   if (g.gate === 'design') return `${d.run.id}:design:${g.round}`;
   if (g.gate === 'final') return `${d.run.id}:final:${g.info.head}`;
   return `${d.run.id}:escalation:${g.info.kind}:${d.run.updatedAt}`;
 }
 
+/** 위임을 거뒀으면 결재 패널에서 위임 안내만 뺀다. 포커스가 그 안(거두기 단추)에 있었으면 결재 제목으로 옮긴다 */
+export function dropDelegationBox(panel: HTMLElement): void {
+  const box = panel.querySelector<HTMLElement>('.info-box.delegated');
+  if (!box) return;
+  const hadFocus = box.contains(document.activeElement);
+  const heading = box.closest('section')?.querySelector<HTMLElement>('h3');
+  box.remove();
+  if (hadFocus && heading) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
+}
+
+/** 결재 위임 거두기 단추 (결재 패널의 안내 상자, 결재 중이 아닐 때는 의뢰 머리) */
+export function revokeDelegationButton(d: RunDetail, ctx: PanelCtx): HTMLButtonElement {
+  const revoke = h('button', { class: 'btn small', type: 'button', title: '이 의뢰의 결재를 이제 길드장만 합니다' }, '위임 거두기') as HTMLButtonElement;
+  // act()를 쓰지 않는다: act는 결재 패널 전체를 잠그고 성공하면 패널을 새로 그린다고 보는데, 거두기는 안내 상자만 빼므로
+  // 잠긴 채 남는다. 단추도 끄지 않는다 (끄면 포커스가 사라진다. 안내 상자를 뺄 때 dropDelegationBox가 결재 제목으로 옮김)
+  let busy = false;
+  revoke.onclick = async () => {
+    if (busy || !(await ask('결재 위임을 거둘까요? 이 의뢰의 결재는 이제 길드장만 합니다.', { ok: '위임 거두기' }))) return;
+    busy = true;
+    revoke.classList.add('busy');
+    try {
+      await api.call('runs.revokeDelegation', { runId: d.run.id });
+      ctx.toast('info', '결재 위임을 거뒀습니다');
+      ctx.refresh();
+    } catch (e) {
+      ctx.toast('error', errorText(e));
+    } finally {
+      busy = false;
+      revoke.classList.remove('busy');
+    }
+  };
+  return revoke;
+}
+
 export function gatePanel(d: RunDetail, ctx: PanelCtx): HTMLElement | null {
   const g = d.gateView;
-  if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, icon('bell'), '결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.')) : null;
+  // 읽지 못해도 위임한 의뢰면 안내와 거두기는 둔다 (머리는 결재 중이면 거두기를 결재 패널에 맡긴다)
+  if (!g) return d.gate ? h('section', { class: 'gate' }, h('h3', null, icon('bell'), '결재'), h('p', null, '결재 정보를 읽지 못했습니다. CLI의 hq status로 확인하세요.'), delegationBox(d, ctx, d.gate)) : null;
   if (g.gate === 'design') return designGate(d, g, ctx);
   if (g.gate === 'final') return finalGate(d, g.info, ctx);
   return escalationGate(d, g.info, g.reason, ctx);
@@ -120,6 +159,7 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
     { class: 'gate gate-design' },
     h('h3', null, icon('bell'), `설계 결재${retryText(round) ? ` · ${retryText(round)}` : ''}`),
     h('p', { class: 'hint' }, `${memberName('design', d.run.id)}(전략가)${particle(memberName('design', d.run.id), '이', '가')} 의뢰서를 올렸습니다. 읽고 승인하거나 수정을 요청하세요.`),
+    delegationBox(d, ctx, 'design'),
     g.returned ? returnedBox(g.returned, memberName('implement', d.run.id)) : null,
     // 사람이 정할 것(확인 요청)을 먼저: 완료 기준이 십수 개면 맨 아래 질문까지 한참 내려가야 했다
     questions.length ? [h('h4', null, `확인 요청 ${questions.length}개`), ...questions] : null,
@@ -223,6 +263,7 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     { class: 'gate gate-final' },
     h('h3', null, icon('bell'), '최종 결재'),
     h('p', { class: 'hint' }, `감정서와 변경을 확인하고 보상을 받으세요. 브랜치 ${info.branch} · 커밋 ${info.commits}개 · ${info.base.slice(0, 7)}..${info.head.slice(0, 7)}`),
+    delegationBox(d, ctx, 'final'),
     syncedBox(info, memberName('implement', d.run.id)),
     driftBox(info, memberName('implement', d.run.id)),
     info.risky.length ? h('div', { class: 'warn-box' }, h('b', null, icon('warn'), ' 조심할 파일'), h('ul', null, info.risky.map((f) => h('li', { class: 'mono' }, f)))) : null,
@@ -253,6 +294,21 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
 function verifyPlace(d: RunDetail, report: unknown, withStep: boolean): string {
   const round = (report as { round?: unknown } | null)?.round;
   return typeof round === 'number' ? placeText(roundsOf(d.stages, d.run.step)('verify', round), withStep && d.run.stepCount > 1) : '';
+}
+
+/**
+ * 결재를 의뢰를 붙인 세션(길드장의 Claude Code 등)에 맡긴 의뢰 (설계 결정 56).
+ * 세션이 정하기 전에 길드장이 여기서 직접 결재해도 되고, 위임을 거두면 그 뒤로는 길드장만 결재한다
+ */
+function delegationBox(d: RunDetail, ctx: PanelCtx, gate: 'design' | 'final' | 'escalation'): HTMLElement | null {
+  if (!d.run.delegated) return null;
+  const revoke = revokeDelegationButton(d, ctx);
+  const text = {
+    design: '이 설계 결재는 의뢰를 붙인 세션이 의뢰서를 읽고 승인하거나 수정을 요청합니다. 사용자의 뜻을 물어야 할 질문이면 세션이 대화에서 묻습니다. 그 전에 여기서 직접 결재해도 됩니다.',
+    final: '세션은 감정서를 읽고 고쳐 오게 할 수 있지만, 머지·PR·의뢰 철회는 길드장만 합니다. 세션이 고쳐 오게 할 수도 있으니 결재하기 전에 세션에 물어보세요.',
+    escalation: '이 호출은 의뢰를 붙인 세션이 다시 시킬 일을 고릅니다 (의뢰 철회는 빼고). 그 전에 여기서 직접 정해도 됩니다.',
+  }[gate];
+  return h('div', { class: 'info-box delegated' }, h('b', null, icon('crew'), ' 결재를 세션에 맡긴 의뢰'), h('p', null, text), revoke);
 }
 
 /** 구현 뒤에 설계로 돌아온 회차: 왜 돌아왔는지 (감정에서 나온 명세 결함, 길드장 호출에서 남긴 메모) */
@@ -383,6 +439,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
     { class: 'gate gate-escalation' },
     h('h3', null, icon('bell'), '길드장 호출'),
     h('p', null, h('b', null, ESCALATION_KIND_TEXT[info.kind] ?? info.kind)),
+    delegationBox(d, ctx, 'escalation'),
     h(
       'div',
       { class: 'advice' },

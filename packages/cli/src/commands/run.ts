@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { AGENT_IDS, driveRun, LeaseError, RUN_ROLES, STATUS_LABEL, type DriveStop, type Engine, type RoleOverride, type Run, type RunRole } from '@hq/core';
-import { CliError, openContext, openEngine, resolveProject, resolveRun, type Context } from '../context.js';
+import { CliError, openContext, openEngine, readTextFile, resolveProject, resolveRun, type Context } from '../context.js';
 import { formatStored } from '../format.js';
 import { handleGate, type GateIO, type GateOptions } from '../gates.js';
 
@@ -96,7 +96,7 @@ export async function runCommand(argv: string[]): Promise<number> {
 /** 목표: 위치 인자, --goal-file, stdin 순서. 없으면 빈 문자열 */
 export function readGoal(positionals: string[], goalFile: string | undefined): string {
   let goal = positionals.join(' ');
-  if (!goal && goalFile) goal = readFileSync(goalFile, 'utf8');
+  if (!goal && goalFile) goal = readTextFile(goalFile, '의뢰 파일');
   if (!goal && !process.stdin.isTTY) goal = readFileSync(0, 'utf8');
   return goal.trim();
 }

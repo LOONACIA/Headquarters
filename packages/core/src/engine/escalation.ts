@@ -6,6 +6,7 @@ import { commitBody, commitTitle } from '../commit-message.js';
 import type { AdvanceResult, EscalationAction, EscalationDecision, EscalationGateInfo } from './types.js';
 import { MAX_DESIGN_RETURNS } from './util.js';
 import type { EngineCore } from './core.js';
+import { decidedBy } from './delegate.js';
 import { abortSync } from './stage-complete.js';
 import { canRestartStep, restartStep, squashStep } from './step-commits.js';
 
@@ -14,8 +15,10 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
   if (!pending) return core.waiting(run, 'escalation');
   core.store.consumeDecision(pending.id);
   const d = pending.decision as EscalationDecision;
-  core.emit(run.id, { type: 'gate.decided', gate: 'escalation', round: run.implAttempt, action: d.action });
+  core.emit(run.id, { type: 'gate.decided', gate: 'escalation', round: run.implAttempt, action: d.action, ...decidedBy(pending) });
   if (d.action === 'cancel') return core.cancel(run, '사람에게 넘긴 실행을 취소');
+  // 누가 정했나 (사유에 남긴다): 결재를 위임받은 세션이 정했으면 그렇게 적는다 (설계 결정 56)
+  const who = pending.by === 'session' ? '결재를 위임받은 세션이' : '사람이';
   // 사람이 다시 시킨 단계는 오류 자동 재시도를 처음부터 센다
   const floor = core.store.lastStage(run.id)?.id ?? 0;
   const { verify: _v, implement: _i, design: _d, ...rest } = run.stageInput;
@@ -26,7 +29,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
       // 게이트에서 넘어왔으면(승인할 설계가 없음) 그 앞 단계부터
       const from = run.escalation?.from ?? 'implementing';
       const target = from === 'awaiting_design_approval' ? 'designing' : from === 'awaiting_final_approval' ? 'completing' : from;
-      core.move(run, target, { stageFloor: floor }, '사람이 같은 작업을 다시 시킴');
+      core.move(run, target, { stageFloor: floor }, `${who} 같은 작업을 다시 시킴`);
       return undefined;
     }
     case 'retry_implement': {
@@ -35,7 +38,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
         ? { kind: 'checks', checks: failedChecks }
         : // 사람이 시킨 재시도: fail 항목은 결함 종류와 상관없이 넘긴다. blocked는 넘기지 않는다 (설계 6절)
           { kind: 'verify', failures: (report?.results ?? []).filter((x) => x.verdict === 'fail') };
-      core.move(run, 'implementing', { implRetries: run.implRetries + 1, stageFloor: floor, stageInput: { ...rest, implement } }, '사람이 구현 재시도를 시킴');
+      core.move(run, 'implementing', { implRetries: run.implRetries + 1, stageFloor: floor, stageInput: { ...rest, implement } }, `${who} 구현 재시도를 시킴`);
       return undefined;
     }
     case 'restart_step': {
@@ -53,13 +56,13 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
           ...restarted,
           stageInput: { ...rest, implement: { kind: 'restart', feedback: d.feedback?.trim() ?? '', checks: failedChecks, failures } },
         },
-        stepped ? `사람이 단계 ${run.step}을 처음부터 다시 시킴` : '사람이 구현을 처음부터 다시 시킴',
+        stepped ? `${who} 단계 ${run.step}을 처음부터 다시 시킴` : `${who} 구현을 처음부터 다시 시킴`,
       );
       return undefined;
     }
     case 'reverify': {
       const blocked = (report?.results ?? []).filter((x) => x.verdict === 'blocked').map((x) => ({ id: x.id, reason: x.reason }));
-      core.move(run, 'verifying', { verifyRound: run.verifyRound + 1, reverifiedAttempt: run.implAttempt, stageFloor: floor, stageInput: { ...rest, ...(blocked.length ? { verify: { blocked } } : {}) } }, '사람이 재검증을 시킴');
+      core.move(run, 'verifying', { verifyRound: run.verifyRound + 1, reverifiedAttempt: run.implAttempt, stageFloor: floor, stageInput: { ...rest, ...(blocked.length ? { verify: { blocked } } : {}) } }, `${who} 재검증을 시킴`);
       return undefined;
     }
     case 'redesign': {
@@ -68,7 +71,7 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
         run,
         'designing',
         { designRound: run.designRound + 1, designReturns: run.designReturns + 1, stageFloor: floor, stageInput: { ...rest, design: { specDefects, feedback: d.feedback?.trim() ?? '' } } },
-        '사람이 재설계를 시킴',
+        `${who} 재설계를 시킴`,
       );
       return undefined;
     }
@@ -79,10 +82,11 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
       const tidy = squashStep(core, core.mustRun(run.id));
       const { sync: _s, ...kept } = rest;
       // 단계로 나눈 의뢰를 중간 단계에서 보내면 뒤 단계는 구현하지 않은 상태다 (일부 납품 기능은 두지 않음, 설계 3.3절)
-      const left = run.step < run.stepCount ? `, 단계 ${run.step}/${run.stepCount}에서 멈춰 뒤 단계는 구현하지 않음` : '';
+      const left = run.step < run.stepCount ? `단계 ${run.step}/${run.stepCount}에서 멈춰 뒤 단계는 구현하지 않음` : '';
       // 검사·검증에서 넘어왔으면 통과하지 못한 구현이다 (머지 실패에서 넘어왔으면 통과한 구현 그대로)
       const unpassed = run.escalation?.kind === 'checks' || run.escalation?.kind === 'verify';
-      core.move(run, 'awaiting_final_approval', { ...tidy, stageInput: { ...kept, ...(unpassed ? { finalUnpassed: true as const } : {}) } }, `사람이 최종 결재로 보냄 (검사나 검증을 통과하지 못한 상태${left})`);
+      const why = [unpassed ? '검사나 검증을 통과하지 못한 상태' : '', left].filter(Boolean).join(', ');
+      core.move(run, 'awaiting_final_approval', { ...tidy, stageInput: { ...kept, ...(unpassed ? { finalUnpassed: true as const } : {}) } }, `${who} 최종 결재로 보냄${why ? ` (${why})` : ''}`);
       return undefined;
     }
   }
