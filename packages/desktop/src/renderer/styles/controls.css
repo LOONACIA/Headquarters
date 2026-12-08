@@ -94,6 +94,15 @@
   padding: 3px 6px;
   font-size: 12.5px;
 }
+/* 숫자 칸의 기본 위·아래 화살표는 도트 화면과 어울리지 않아 숨긴다 (2026-12-09 길드장). 키보드 ↑↓로는 그대로 바뀐다 */
+.input[type='number'] {
+  appearance: textfield;
+}
+.input[type='number']::-webkit-inner-spin-button,
+.input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
 textarea.input {
   resize: vertical;
 }
