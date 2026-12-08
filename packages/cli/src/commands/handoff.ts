@@ -3,7 +3,7 @@
 import { parseArgs } from 'node:util';
 import { desktopAlive, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun } from '../context.js';
-import { readGoal } from './run.js';
+import { parseRolesOption, readGoal, rolesLine } from './run.js';
 
 export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
 
@@ -14,7 +14,10 @@ export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
 옵션:
   --project <ID>      거래처 (기본: 현재 폴더의 저장소. 등록되지 않은 저장소면 거절)
   --goal-file <파일>  의뢰 파일
-  --json              {"id", "projectId", "status", "appRunning"}를 출력`;
+  --roles <역할=에이전트,…>
+                      이 의뢰만 거래처 설정과 다르게 맡길 역할 (예: verify=antigravity)
+                      역할: design, implement, verify · 에이전트: claude-code, codex, antigravity
+  --json              {"id", "projectId", "status", "appRunning", "roles"}를 출력`;
 
 export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 
@@ -48,13 +51,14 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) {
     console.log(SUBMIT_HELP);
     return 0;
   }
   refuseInsideGuild();
+  const roles = parseRolesOption(values.roles);
   const goal = readGoal(positionals, values['goal-file']);
   if (!goal) {
     console.error(`의뢰가 없습니다.\n\n${SUBMIT_HELP}`);
@@ -63,13 +67,13 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const ctx = openContext();
   try {
     const project = resolveProject(ctx.store, values.project, process.cwd(), { strict: true });
-    const run = openEngine(ctx).createRun(project.id, goal);
+    const run = openEngine(ctx).createRun(project.id, goal, roles ? { roles } : {});
     const appRunning = desktopAlive(ctx.store) !== null;
     if (values.json) {
-      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning }));
+      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, roles: run.config.roles }));
       return 0;
     }
-    console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}`);
+    console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}${roles ? ` · ${rolesLine(run)}` : ''}`);
     console.log(
       appRunning
         ? '열려 있는 앱이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다.'

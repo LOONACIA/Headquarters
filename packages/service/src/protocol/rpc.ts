@@ -20,6 +20,7 @@ import type {
   PrState,
   Project,
   ProjectSuggestionResult,
+  RoleOverride,
   Run,
   RunCrew,
   RunStatus,
@@ -147,12 +148,15 @@ export interface Methods {
   'runs.list': { params: { projectId?: string; statuses?: RunStatus[]; limit?: number }; result: RunSummary[] };
   'runs.get': { params: { runId: string }; result: RunDetail };
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };
-  /** crew: 길드장이 고른 길드원 (고르지 않은 직무는 의뢰가 홀에 나올 때 화면이 채운다) */
-  'runs.create': { params: { projectId: string; goal: string; crew?: RunCrew }; result: Run };
+  /**
+   * crew: 길드장이 고른 길드원 (고르지 않은 직무는 의뢰가 홀에 나올 때 화면이 채운다).
+   * roles: 이 의뢰만 거래처 설정과 다르게 맡길 역할 (빠진 역할은 거래처 설정대로)
+   */
+  'runs.create': { params: { projectId: string; goal: string; crew?: RunCrew; roles?: RoleOverride }; result: Run };
   /** 의뢰를 맡은 길드원을 남긴다 (화면의 꾸밈 값) */
   'runs.setCrew': { params: { runId: string; crew: RunCrew }; result: Run };
   /** 의뢰 여러 건을 순서대로 붙인다. 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름) */
-  'runs.createMany': { params: { projectId: string; goals: string[] }; result: Run[] };
+  'runs.createMany': { params: { projectId: string; goals: string[]; roles?: RoleOverride }; result: Run[] };
   'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
   /** 결재를 기다리는 의뢰 (모든 거래처, 오래 기다린 것부터) */
   'runs.attention': { params: Record<string, never>; result: WaitingGate[] };

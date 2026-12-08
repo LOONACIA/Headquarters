@@ -8,7 +8,9 @@ import { characterOf, ROSTER, type CrewPick } from '../../shared/crowd.js';
 import { DUTIES, type Duty } from '../../shared/scene.js';
 import type { BusyMembers } from '../hall.js';
 import { skinOf } from '../skin.js';
-import { AGENT_DUTY_TEXT, agentText } from '../../shared/labels.js';
+import { AGENT_DUTY_TEXT } from '../../shared/labels.js';
+import { rolesProblem, RUN_ROLES } from '../../shared/agents.js';
+import { rolePicker } from './role-picker.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { type Toast, modal } from './modal.js';
 
@@ -64,7 +66,7 @@ function crewPicker(busy: BusyMembers): { el: HTMLDetailsElement; picks: () => C
         Array.from({ length: ROSTER }, (_, n) => chip(duty, characterOf(duty, n))),
       ),
     ),
-    h('small', { class: 'hint' }, '누가 맡든 일은 거래처 설정의 역할 배정대로 에이전트가 합니다. 흐린 길드원은 다른 의뢰를 맡고 있습니다.'),
+    h('small', { class: 'hint' }, '누가 맡든 일은 위의 역할 배정대로 에이전트가 합니다. 흐린 길드원은 다른 의뢰를 맡고 있습니다.'),
   ) as HTMLDetailsElement;
   return { el, picks: () => ({ ...picks }) };
 }
@@ -104,15 +106,18 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     : null;
   const many = h('div', { class: 'many-goals' });
   const crew = o.busy ? crewPicker(o.busy()) : null;
+  const project = () => projects.find((x) => x.id === select.value) ?? null;
+  // 역할 배정: 거래처 설정의 배정으로 채우고, 이 의뢰만 바꿀 수 있다 (예: 웹 화면 일이면 감정을 Antigravity에게)
+  const roles = rolePicker({ base: () => project()?.config.roles ?? null });
   const info = h('p', { class: 'hint' });
-  const showRoles = () => {
-    const p = projects.find((x) => x.id === select.value);
+  const showProject = () => {
+    const p = project();
     if (!p) return;
-    const r = p.config.roles;
-    replace(info, `전략가 ${agentText(r.design)} → 대장장이 ${agentText(r.implement)} → 감정사 ${agentText(r.verify)} · 검사 ${p.config.checks.map((c) => c.name).join(', ') || '없음'}${p.config.devServer ? ' · 개발 서버 있음 (E2E)' : ''}`);
+    roles.fill(p.config.roles);
+    replace(info, `검사 ${p.config.checks.map((c) => c.name).join(', ') || '없음'}${p.config.devServer ? ' · 개발 서버 있음 (E2E)' : ''}${p.config.desktopApp ? ' · 데스크톱 앱 있음' : ''}`);
   };
-  select.onchange = () => (showRoles(), saveDraft());
-  showRoles();
+  select.onchange = () => (showProject(), saveDraft());
+  showProject();
   const submit = h('button', { class: 'btn primary', type: 'button', title: 'Ctrl+Enter' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
   const label = submit.lastChild as Text;
   const goals = () => splitGoals(goal.value);
@@ -143,7 +148,17 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
   const dlg = modal(
     '새 의뢰',
-    h('div', { class: 'dialog-body' }, h('label', { class: 'field' }, h('span', null, '거래처'), select), info, h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal), restored, many, crew?.el ?? null),
+    h(
+      'div',
+      { class: 'dialog-body' },
+      h('label', { class: 'field' }, h('span', null, '거래처'), select),
+      info,
+      h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal),
+      restored,
+      many,
+      h('div', { class: 'run-roles', dataset: { runRoles: '' } }, h('div', { class: 'role-grid' }, roles.fields), roles.note),
+      crew?.el ?? null,
+    ),
     h('div', { class: 'buttons' }, submit, close),
   );
   close.onclick = () => dlg.close();
@@ -153,13 +168,23 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       goal.focus();
       return;
     }
+    const bad = rolesProblem(roles.read());
+    if (bad) {
+      toast('error', `역할 배정: ${bad}`);
+      return;
+    }
     submit.disabled = true;
     try {
       const picked = crew?.picks() ?? {};
+      // 거래처 설정과 다른 역할만 보낸다 (고치지 않은 역할은 거래처 설정대로)
+      const base = project()?.config.roles;
+      const chosen = roles.read();
+      const override = Object.fromEntries(RUN_ROLES.flatMap((r) => (base && chosen[r] !== base[r] ? [[r, chosen[r]]] : [])));
+      const withRoles = Object.keys(override).length ? { roles: override } : {};
       const runs =
         list.length === 1
-          ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string, ...(Object.keys(picked).length ? { crew: picked } : {}) })]
-          : await api.call('runs.createMany', { projectId: select.value, goals: list });
+          ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string, ...(Object.keys(picked).length ? { crew: picked } : {}), ...withRoles })]
+          : await api.call('runs.createMany', { projectId: select.value, goals: list, ...withRoles });
       const first = runs[0] as Run;
       if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
       dlg.close();

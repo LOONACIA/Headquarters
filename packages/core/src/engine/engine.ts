@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { GateKind, HqEvent, StoredEvent } from '../events.js';
 import { BRANCH_NAMING_SETTING_KEY, type BranchNaming, DEFAULT_BRANCH_NAMING } from '../branch-name.js';
+import { type RoleOverride, withRoleOverride } from '../agent.js';
 import type { AppPaths } from '../paths.js';
 import { BranchNamingSchema, type DesignOutput, formatZodError } from '../schemas.js';
 import type { Run, RunCrew, Store } from '../store.js';
@@ -139,15 +140,19 @@ export class Engine {
   }
 
   // ---------- 실행 만들기와 결정 ----------
-  /** crew: 길드장이 고른 길드원 (화면의 꾸밈 값, 엔진은 읽지 않음) */
-  createRun(projectId: string, goal: string, crew?: RunCrew): Run {
+  /**
+   * crew: 길드장이 고른 길드원 (화면의 꾸밈 값, 엔진은 읽지 않음).
+   * roles: 이 실행만 프로젝트 설정과 다르게 맡길 역할 (예: 웹 화면 일이라 검증을 Antigravity에게). 실행의 설정 사본에 들어가 끝까지 쓴다
+   */
+  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride } = {}): Run {
     const project = this.store.getProject(projectId);
     if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
     if (!goal.trim()) throw new Error('목표가 비어 있습니다');
+    const roles = withRoleOverride(project.config.roles, o.roles);
     const id = this.#newRunId();
     // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
-    const config = { ...project.config, branch: project.config.branch ?? this.guildBranchNaming() };
-    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(crew ? { crew } : {}) });
+    const config = { ...project.config, roles, branch: project.config.branch ?? this.guildBranchNaming() };
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}) });
     this.emit(id, { type: 'run.status', status: 'queued' });
     return run;
   }

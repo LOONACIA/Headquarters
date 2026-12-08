@@ -1,7 +1,7 @@
 // hq run / hq resume: 파이프라인을 게이트, 일시정지, 종료 상태까지 진행한다 (설계 11절).
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { driveRun, LeaseError, STATUS_LABEL, type DriveStop, type Engine, type Run } from '@hq/core';
+import { AGENT_IDS, driveRun, LeaseError, RUN_ROLES, STATUS_LABEL, type DriveStop, type Engine, type RoleOverride, type Run, type RunRole } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun, type Context } from '../context.js';
 import { formatStored } from '../format.js';
 import { handleGate, type GateIO, type GateOptions } from '../gates.js';
@@ -17,9 +17,33 @@ Ctrl+C를 누르면 실행 중인 에이전트를 멈추고, 나중에 hq resume
 옵션:
   --project <ID>           프로젝트 (기본: 현재 폴더의 저장소)
   --goal-file <파일>       목표 파일
+  --roles <역할=에이전트,…>
+                           이 실행만 프로젝트 설정과 다르게 맡길 역할 (예: verify=antigravity)
+                           역할: design, implement, verify · 에이전트: claude-code, codex, antigravity
   --auto-approve-design    (개발용) 설계를 묻지 않고 승인
   --auto-final <값>        (개발용) 최종 결재를 묻지 않고 처리: merge | pr | cancel
   --json                   이벤트를 JSON 줄로 출력`;
+
+/** --roles design=codex,verify=antigravity → 실행 하나만 바꿀 역할 (구현을 맡을 수 있는지는 엔진이 본다) */
+export function parseRolesOption(v: string | undefined): RoleOverride | undefined {
+  if (v === undefined) return undefined;
+  const out: RoleOverride = {};
+  for (const part of v.split(',').map((s) => s.trim()).filter(Boolean)) {
+    const [role, agent, ...rest] = part.split('=').map((s) => s.trim());
+    if (!role || !agent || rest.length) throw new CliError(`--roles 형식: design=codex,verify=antigravity (받은 것: ${part})`);
+    if (!(RUN_ROLES as readonly string[]).includes(role)) throw new CliError(`--roles: 모르는 역할 ${role} (${RUN_ROLES.join(', ')} 중 하나)`);
+    if (!(AGENT_IDS as readonly string[]).includes(agent)) throw new CliError(`--roles: 모르는 에이전트 ${agent} (${AGENT_IDS.join(', ')} 중 하나)`);
+    out[role as RunRole] = agent;
+  }
+  if (!Object.keys(out).length) throw new CliError('--roles에 바꿀 역할이 없습니다 (예: verify=antigravity)');
+  return out;
+}
+
+/** 실행이 쓰는 역할 배정 한 줄 (--roles를 줬을 때 확인용) */
+export function rolesLine(run: Run): string {
+  const r = run.config.roles;
+  return `설계 ${r.design} · 구현 ${r.implement} · 검증 ${r.verify}`;
+}
 
 export const RESUME_HELP = `사용법: hq resume [실행 ID] [옵션]
 
@@ -45,11 +69,12 @@ export function gateOptions(values: { 'auto-approve-design'?: boolean; 'auto-fin
 }
 
 export async function runCommand(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { ...COMMON, project: { type: 'string' }, 'goal-file': { type: 'string' } } });
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { ...COMMON, project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' } } });
   if (values.help) {
     console.log(RUN_HELP);
     return 0;
   }
+  const roles = parseRolesOption(values.roles);
   const goal = readGoal(positionals, values['goal-file']);
   if (!goal) {
     console.error(`목표가 없습니다.\n\n${RUN_HELP}`);
@@ -59,8 +84,8 @@ export async function runCommand(argv: string[]): Promise<number> {
   try {
     const project = resolveProject(ctx.store, values.project);
     const engine = openEngine(ctx);
-    const run = engine.createRun(project.id, goal);
-    console.log(`실행 ${run.id} 시작 · 프로젝트 ${project.id} (${project.repoPath})`);
+    const run = engine.createRun(project.id, goal, roles ? { roles } : {});
+    console.log(`실행 ${run.id} 시작 · 프로젝트 ${project.id} (${project.repoPath})${roles ? ` · ${rolesLine(run)}` : ''}`);
     console.log(`다른 터미널에서 보기: hq log ${run.id} --follow\n`);
     return await drive(ctx, engine, run.id, gateOptions(values), values.json ?? false);
   } finally {

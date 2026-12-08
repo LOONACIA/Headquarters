@@ -151,6 +151,19 @@
   opacity: 0.35;
   filter: grayscale(1);
 }
+/* 새 의뢰 창의 역할 배정: 거래처 설정으로 채운 세 칸, 이 의뢰만 바꿀 수 있다 */
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 10px;
+}
+.role-grid .field {
+  margin: 4px 0;
+}
+.run-roles > small.hint:not([hidden]) {
+  display: block;
+  line-height: 1.4;
+}
 /* 새 의뢰 창의 파티 고르기: 직무마다 "자동"과 명단 넷 */
 .crew-pick summary {
   cursor: pointer;

@@ -193,17 +193,17 @@ export class HqService {
         return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id) };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
-      'runs.create': ({ projectId, goal, crew }) => {
-        const run = this.engine.createRun(projectId, goal, parseCrew(crew));
+      'runs.create': ({ projectId, goal, crew, roles }) => {
+        const run = this.engine.createRun(projectId, goal, { crew: parseCrew(crew), ...(roles ? { roles } : {}) });
         this.driver.ensure(run.id);
         return run;
       },
-      'runs.createMany': ({ projectId, goals }) => {
+      'runs.createMany': ({ projectId, goals, roles }) => {
         const list = (goals ?? []).map((g) => g.trim()).filter(Boolean);
         if (list.length === 0) throw new Error('만들 목표가 없습니다');
         if (list.length > MAX_GOALS) throw new Error(`한 번에 ${MAX_GOALS}건까지 만들 수 있습니다 (${list.length}건)`);
         if (!o.store.getProject(projectId)) throw new Error(`없는 프로젝트입니다: ${projectId}`);
-        const runs = list.map((goal) => this.engine.createRun(projectId, goal));
+        const runs = list.map((goal) => this.engine.createRun(projectId, goal, roles ? { roles } : {}));
         for (const run of runs) this.driver.ensure(run.id);
         return runs;
       },

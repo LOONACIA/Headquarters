@@ -5,13 +5,8 @@ import { branchNamingForm } from '../branch-form.js';
 import { clear, errorText, h, replace, type Child } from '../dom.js';
 import { devUrlFor, portOfCommand, readCheckRows, type CheckRow } from '../../shared/project-form.js';
 import { agentText } from '../../shared/labels.js';
-import { AGENTS, DEFAULT_MODELS, DEFAULT_ROLES, isDefaultRoles, isTestedRoles, rolesProblem, TESTED_ROLES, WRITERS, type Roles } from '../../shared/agents.js';
-
-/** 주격 조사를 붙인다: 받침이 있으면 '이', 없으면 '가' (엘린이, 미라가) */
-function withSubject(name: string): string {
-  const c = name.charCodeAt(name.length - 1) - 0xac00;
-  return name + (c >= 0 && c < 11172 && c % 28 !== 0 ? '이' : '가');
-}
+import { AGENTS, DEFAULT_MODELS, rolesProblem } from '../../shared/agents.js';
+import { rolePicker } from './role-picker.js';
 
 /** 일하는 방식을 채우는 값: 즉시 추정(ProjectDetection)과 설정 제안(ProjectSuggestionResult)이 같은 모양 */
 interface WorkFill {
@@ -271,24 +266,9 @@ const TIME_LIMITS: [TimeoutKey, string, 60 | 1][] = [
   ['e2eTestSec', 'E2E 테스트 하나', 1],
   ['appWindowSec', '앱 창 기다림', 1],
 ];
-const ROLE_TEXT: [keyof Roles, string][] = [
-  ['design', '설계 (전략가)'],
-  ['implement', '구현 (대장장이)'],
-  ['verify', '감정 (감정사)'],
-];
-
-/** 거래처 설정의 접힌 "고급" 칸: 역할 배정·모델·시간 제한 (2026-12-06 길드장 결정) */
+/** 거래처 설정의 접힌 "고급" 칸: 역할 배정·모델·시간 제한 (2026-12-06 길드장 결정). 역할 배정은 새 의뢰마다 바꿀 수 있다 */
 export function advancedForm() {
-  const roleSel = Object.fromEntries(
-    ROLE_TEXT.map(([role]) => [
-      role,
-      h(
-        'select',
-        { class: 'input', dataset: { role } },
-        AGENTS.filter((a) => role !== 'implement' || WRITERS.includes(a)).map((a) => h('option', { value: a }, agentText(a))),
-      ) as HTMLSelectElement,
-    ]),
-  ) as Record<keyof Roles, HTMLSelectElement>;
+  const roles = rolePicker();
   const models = Object.fromEntries(
     AGENTS.map((a) => [a, h('input', { class: 'input mono', placeholder: DEFAULT_MODELS[a] ? `비우면 ${DEFAULT_MODELS[a]}` : '비우면 CLI 기본 모델', dataset: { model: a } }) as HTMLInputElement]),
   ) as Record<string, HTMLInputElement>;
@@ -297,37 +277,14 @@ export function advancedForm() {
   ) as Record<TimeoutKey, HTMLInputElement>;
   /** 채운 값: 칸을 건드리지 않았으면 저장된 초를 그대로 둔다 (60의 배수가 아닌 값을 분으로 반올림해 몰래 바꾸지 않게) */
   const filled = new Map<TimeoutKey, { text: string; sec: number }>();
-  const rolesText = (x: Roles) => `${agentText(x.design)} 설계 · ${agentText(x.implement)} 구현 · ${agentText(x.verify)} 감정`;
-  const roleNote = h('small', { class: 'hint', dataset: { roleNote: '' } });
-  const readRoles = (): Roles => ({ design: roleSel.design.value, implement: roleSel.implement.value, verify: roleSel.verify.value });
-  const showRoleNote = () => {
-    const r = readRoles();
-    const notes: string[] = [];
-    // 시험해 지나간 조합은 알리기만, 시험하지 않은 조합과 스스로 감정은 경고
-    let warn = false;
-    if (isTestedRoles(r)) notes.push('기본 조합은 아니지만 실제 에이전트로 한 번 시험해 머지까지 지나간 조합입니다.');
-    else if (!isDefaultRoles(r)) {
-      notes.push(`실제 에이전트로 시험하지 않은 조합입니다. 시험한 조합은 기본 조합(${rolesText(DEFAULT_ROLES)})${TESTED_ROLES.map((t) => `, ${rolesText(t)}`).join('')}입니다.`);
-      warn = true;
-    }
-    if (r.verify === r.implement) {
-      notes.push(`${withSubject(agentText(r.verify))} 만든 것을 스스로 감정하게 됩니다.`);
-      warn = true;
-    }
-    // agy 쓰기 모드의 제약 (S11): 명령은 샌드박스 안에서만, 네트워크 없음. 밖을 건드리면 실행이 그 자리에서 끝난다
-    if (r.implement === 'antigravity') notes.push(`${withSubject(agentText('antigravity'))} 구현하면 명령이 샌드박스 안에서만 돌아 인터넷을 쓰지 못합니다(새 패키지 설치 불가, 설치 명령은 앱이 미리 돌림).`);
-    roleNote.textContent = notes.join(' ');
-    roleNote.classList.toggle('bad', warn);
-  };
-  for (const sel of Object.values(roleSel)) sel.onchange = showRoleNote;
   const el = h(
     'details',
     { class: 'advanced', dataset: { advanced: '' } },
     h('summary', null, '고급: 역할 배정 · 모델 · 시간 제한'),
     h('div', { class: 'adv-title' }, '역할 배정'),
-    h('div', { class: 'adv-grid' }, ROLE_TEXT.map(([role, text]) => h('label', { class: 'field' }, h('span', null, text), roleSel[role]))),
-    roleNote,
-    h('small', { class: 'hint' }, '고른 에이전트는 그 직무 길드원의 이름표 옆에 보입니다 (예: 엘린 · Codex).'),
+    h('div', { class: 'adv-grid' }, roles.fields),
+    roles.note,
+    h('small', { class: 'hint' }, '새 의뢰가 처음에 고르는 배정입니다. 새 의뢰 창에서 그 의뢰만 바꿀 수 있습니다. 고른 에이전트는 그 직무 길드원의 이름표 옆에 보입니다 (예: 엘린 · Codex).'),
     h('div', { class: 'adv-title' }, '모델'),
     h('div', { class: 'adv-grid' }, AGENTS.map((a) => h('label', { class: 'field' }, h('span', null, agentText(a)), models[a]))),
     h('small', { class: 'hint' }, '각 CLI가 받는 모델 이름을 그대로 적습니다. 이름이 틀리면 그 작업이 실패합니다.'),
@@ -342,7 +299,7 @@ export function advancedForm() {
   return {
     el,
     fill(c: ProjectConfig): void {
-      for (const [role] of ROLE_TEXT) roleSel[role].value = c.roles[role];
+      roles.fill(c.roles);
       for (const a of AGENTS) models[a]!.value = c.models[a] ?? '';
       for (const [k, , unit] of TIME_LIMITS) {
         const sec = c.timeouts[k];
@@ -351,11 +308,10 @@ export function advancedForm() {
         times[k].value = text;
         filled.set(k, { text, sec });
       }
-      showRoleNote();
     },
     read(): Record<string, unknown> {
-      const roles = readRoles();
-      const bad = rolesProblem(roles);
+      const assigned = roles.read();
+      const bad = rolesProblem(assigned);
       if (bad) throw new Error(`역할 배정: ${bad}`);
       const timeouts: Record<string, number> = {};
       for (const [k, text, unit] of TIME_LIMITS) {
@@ -370,7 +326,7 @@ export function advancedForm() {
         timeouts[k] = sec;
       }
       const picked = Object.fromEntries(AGENTS.flatMap((a) => (models[a]!.value.trim() ? [[a, models[a]!.value.trim()]] : [])));
-      return { roles, models: picked, timeouts };
+      return { roles: assigned, models: picked, timeouts };
     },
   };
 }

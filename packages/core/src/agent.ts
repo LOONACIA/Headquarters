@@ -22,6 +22,29 @@ export function rolesProblem(roles: { implement: string }): string | null {
   return (WRITE_AGENTS as readonly string[]).includes(roles.implement) ? null : `${roles.implement}는 작업 사본에 쓰지 못해 구현을 맡지 못합니다`;
 }
 
+export type RunRole = 'design' | 'implement' | 'verify';
+export const RUN_ROLES: readonly RunRole[] = Object.freeze(['design', 'implement', 'verify'] as const);
+
+/** 실행 하나만 프로젝트 설정과 다르게 맡길 역할. 빠진 역할은 프로젝트 설정대로 */
+export type RoleOverride = Partial<Record<RunRole, string>>;
+
+/**
+ * 프로젝트의 역할 배정에 실행 하나만 바꿀 역할을 덮는다 (실행을 만들 때 엔진이 부른다).
+ * 모르는 역할·에이전트, 구현을 맡지 못하는 에이전트는 던진다 (조용히 프로젝트 설정으로 돌지 않게)
+ */
+export function withRoleOverride(base: Readonly<Record<RunRole, AgentId>>, override: RoleOverride | undefined): Record<RunRole, AgentId> {
+  const out = { ...base };
+  for (const [role, agent] of Object.entries(override ?? {})) {
+    if (agent === undefined) continue;
+    if (!(RUN_ROLES as readonly string[]).includes(role)) throw new Error(`모르는 역할입니다: ${role} (${RUN_ROLES.join(', ')} 중 하나)`);
+    if (!(AGENT_IDS as readonly string[]).includes(agent)) throw new Error(`모르는 에이전트입니다: ${agent} (${AGENT_IDS.join(', ')} 중 하나)`);
+    out[role as RunRole] = agent as AgentId;
+  }
+  const bad = rolesProblem(out);
+  if (bad) throw new Error(`역할 배정: ${bad}`);
+  return out;
+}
+
 export type AgentRole = 'design' | 'implement' | 'verify' | 'suggest';
 export type AgentAccess = 'read-only' | 'workspace-write';
 
