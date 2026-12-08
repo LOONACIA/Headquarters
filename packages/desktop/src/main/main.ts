@@ -6,6 +6,7 @@ import { noticeText, trayTooltip } from '../shared/attention.js';
 import type { MethodName, Push, WaitingGate } from '@hq/service/protocol';
 import { Backend } from './backend.js';
 import { ELECTRON_SHORTCUT, ensureStartShortcut, startShortcut } from './start-shortcut.js';
+import { ensureShortcutName } from './shortcut-name.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.resolve(here, '../renderer');
@@ -18,6 +19,8 @@ const ICON_ICO = path.resolve(here, '../../assets/icon.ico');
  * 작업 표시줄에서 함께 묶이고 시작 메뉴의 Electron 바로 가기(Electron 아이콘)를 따른다 (start-shortcut.ts)
  */
 const APP_ID = 'Headquarters.GuildHall';
+/** 작업 표시줄 우클릭 메뉴·시작 메뉴·알림에 보일 앱 이름 */
+const APP_NAME = 'Headquarters';
 const TOAST_CLSID = '{45776D5D-20A5-4677-ACFC-1F04D9CB8080}';
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_ID);
@@ -144,7 +147,7 @@ function createWindow(): void {
   win.removeMenu();
   // 작업 표시줄에 고정하면 electron.exe만이 아니라 HQ를 여는 바로 가기로 (HQ 아이콘)
   if (process.platform === 'win32')
-    win.setAppDetails({ appId: APP_ID, appIconPath: ICON_ICO, relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: 'Headquarters' });
+    win.setAppDetails({ appId: APP_ID, appIconPath: ICON_ICO, relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: APP_NAME });
   win.on('focus', () => win?.flashFrame(false));
   win.once('ready-to-show', () => {
     if (!HIDDEN) win?.show();
@@ -238,6 +241,8 @@ app.whenReady().then(async () => {
     // 못 써도 앱은 그대로 연다 (작업 표시줄 아이콘만 Electron 것으로 보임)
     const r = ensureStartShortcut(lnk, startShortcut({ exe: process.execPath, appDir: app.getAppPath(), appId: APP_ID, toastClsid: TOAST_CLSID, icon: ICON_ICO }));
     if (r === 'failed') console.warn(`시작 메뉴 바로 가기를 쓰지 못했습니다: ${lnk}`);
+    // 작업 표시줄 우클릭 메뉴와 알림의 앱 이름: 바로 가기 파일 이름(Electron) 대신 (shortcut-name.ts). 바로 가기를 쓴 뒤에 해야 시작 메뉴가 새 이름을 읽는다
+    if (ensureShortcutName(lnk, APP_NAME) === 'failed') console.warn(`시작 메뉴 바로 가기 이름을 바꾸지 못했습니다: ${lnk}`);
   }
   createWindow();
   createTray();
