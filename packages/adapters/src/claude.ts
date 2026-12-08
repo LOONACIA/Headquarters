@@ -101,8 +101,7 @@ export function parseClaude(obj: unknown, s: ClaudeState): AgentEvent[] {
     case 'rate_limit_event': {
       const info = isRecord(obj.rate_limit_info) ? obj.rate_limit_info : {};
       const status = str(info.status) ?? '';
-      // allowed, allowed_warning 외에는 한도에 걸린 것으로 본다 (거부 상태값은 아직 직접 관찰하지 못함, S7)
-      if (status && !status.startsWith('allowed')) {
+      if (status === 'rejected') {
         const resetsAt = num(info.resetsAt);
         s.limit = { ...(resetsAt ? { resetAt: resetsAt * 1000 } : {}), detail: `Claude 사용 한도 (${str(info.rateLimitType) ?? '?'}: ${status})` };
         out.push({ type: 'limit_reached', ...(s.limit.resetAt ? { resetAt: s.limit.resetAt } : {}), detail: s.limit.detail });

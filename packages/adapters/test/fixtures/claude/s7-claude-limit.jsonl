@@ -1,0 +1,2 @@
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796731800,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":1.02,"resetsAt":1796731800,"status":"rejected","surpassedThreshold":1},"seven_day":{"utilization":0.66,"resetsAt":1797210000,"status":"allowed"}}}}
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit · resets 9:10pm (Asia/Seoul)","api_error_status":429}

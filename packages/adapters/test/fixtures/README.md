@@ -9,6 +9,7 @@
 |---|---|
 | `s2a-claude-design.jsonl` | 설계 단계 성공. `system/init`, `rate_limit_event`(allowed), `result.structured_output` |
 | `s2b-claude-probe.jsonl` | 읽기 전용 확인 (쓰기 도구 없음) |
+| `s7-claude-limit.jsonl` | 2026-12-08, Claude Code 2.1.339의 실제 5시간 한도 거부. `rate_limit_event`와 `result`에서 검증에 필요한 필드만 보존 |
 | `s2c-*.jsonl`, `s2d-*.jsonl` | 개인 설정 격리 옵션별 `init` (hook, 플러그인, 스킬) |
 | `s9-claude-base.jsonl` | `--setting-sources project,local`의 `init.skills` (사용자 스킬 없음, 프로젝트 스킬 있음) |
 | `s9-claude-noslash.jsonl` | `--disable-slash-commands` (스킬 전부 없음) |

@@ -83,12 +83,18 @@ describe('parseClaude (녹화)', () => {
     expect(v).toMatchObject({ outcome: 'agent_error', error: expect.stringContaining('not logged in') });
   });
 
-  it('rate_limit_event가 allowed가 아니면 한도', () => {
+  it('실제 5시간 한도 거부에서 리셋 시각을 밀리초로 한 번만 내보낸다', () => {
     const s = claudeState();
-    const events = parseClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1796490600, rateLimitType: 'five_hour' } }, s);
-    expect(events).toEqual([{ type: 'limit_reached', resetAt: 1796490600_000, detail: expect.stringContaining('five_hour') }]);
-    expect(s.limit?.resetAt).toBe(1796490600_000);
+    const events = replay('claude/s7-claude-limit.jsonl', parseClaude, s);
+    expect(events.filter((e) => e.type === 'limit_reached')).toEqual([
+      { type: 'limit_reached', resetAt: 1796731800_000, detail: 'Claude 사용 한도 (five_hour: rejected)' },
+    ]);
+    expect(s.limit?.resetAt).toBe(1796731800_000);
+  });
+
+  it('경고와 알 수 없는 상태는 사용 한도 거부로 처리하지 않는다', () => {
     expect(parseClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning' } }, claudeState())).toEqual([]);
+    expect(parseClaude({ type: 'rate_limit_event', rate_limit_info: { status: 'unknown' } }, claudeState())).toEqual([]);
   });
 
   it('오류 결과의 한도 문구도 한도로 본다', () => {
