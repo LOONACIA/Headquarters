@@ -616,6 +616,7 @@ CLI처럼 화면이 없는 거래처는 결과가 그림(렌더, 차트, 이미�
 - Node `child_process`로 CLI 실행
 - E2E 실행: `playwright-core` + 설치된 Chrome (`channel: 'chrome'`, 브라우저를 따로 내려받지 않음)
 - npm workspaces 기반 monorepo
+  - `--` 뒤에 인자를 받는 npm 스크립트는 빌드를 `pre<이름>`(예: `prehq`)으로 떼고 본 스크립트는 `node`로 시작한다. Windows의 npm은 스크립트의 첫 명령이 `.cmd`(`tsc`, `npm`)이면 `--` 뒤 인자를 두 번 이스케이프해서, `tsc -b && node ...`로 합치면 `--goal "로그인 잠금"` 같은 공백 있는 인자가 `^로그인^ 잠금^`으로 깨진다.
 - 엔진은 화면용 이벤트(`run.status`, `stage.*`, `agent.activity`, `agent.message`, `artifact.handoff`, `gate.*`, `limit.*` 등)를 발행하고 저장한다. ②에서는 `hq log --follow`가, ③에서는 길드 본부 화면이 이 이벤트를 쓴다([ui-concept.md](ui-concept.md)).
 
 ```
