@@ -1,22 +1,26 @@
 // 숨긴 앱으로 화면 보기: 창을 띄우지 않고(HQ_HIDDEN=1) 가짜 에이전트로 데스크톱 앱을 열어 스크린샷과 화면 오류를 남긴다.
 // 화면을 고친 뒤 확인하거나 화면 버그를 재현할 때 쓴다 (스킬 글: .agents/skills/hidden-app/SKILL.md). 빌드는 npm run look이 먼저 한다.
-// usage: node scripts/look.mjs [--out <폴더>] [--steps <모듈.mjs>] [--real [--source <앱 데이터 폴더>]] [--size 1100x700] [--delay <ms>] [--keep]
+// usage: node scripts/look.mjs [--out <폴더>] [--steps <모듈.mjs>] [--real [--source <앱 데이터 폴더>]] [--size 1100x700] [--delay <ms>] [--window] [--keep]
 //   --steps   화면을 조작하는 모듈: export default async function (ctx) { ... }. 없으면 첫 화면 한 장
 //   --real    길드장 앱 기록의 사본으로 연다. 원본은 읽기만 한다 (copyRealHome 주석)
 //   --size    창 안쪽 크기 (기본은 앱의 기본 창 1480x920. 앱의 가장 작은 창은 1100x700)
+//   --window  숨긴 앱 대신 보이는 창으로 띄우되, 사용자 화면이 아닌 숨은 데스크톱에서 (Windows만). Windows가 그리는 창 틀과
+//             창 단추(최소화·최대화·닫기)까지 찍고 UI Automation으로 누른다(ctx.win). 첫 그림은 창 전체. 트레이·알림·작업 표시줄은 여전히 못 본다
 //   --keep    임시 폴더(앱 데이터, 저장소 복제)를 지우지 않는다. --out을 주지 않으면 스크린샷이 그 안에 있어서 늘 남긴다
 //             (강제로 끝나 숨긴 앱이 남았으면 다음 look이 앱만 끝내고 폴더는 남긴다)
 // 종료 코드: 0 끝남, 1 조작 실패나 화면 오류, 2 준비 실패(오래된 빌드, 기록 사본, 앱 띄우기)
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from 'better-sqlite3';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
-import { isTerminal } from '@hq/core';
+import { isTerminal, jobLauncher, uiaHelper } from '@hq/core';
 
 const { values } = parseArgs({
   options: {
@@ -27,8 +31,13 @@ const { values } = parseArgs({
     size: { type: 'string' },
     delay: { type: 'string', default: '600' },
     keep: { type: 'boolean', default: false },
+    window: { type: 'boolean', default: false },
   },
 });
+if (values.window && process.platform !== 'win32') {
+  console.error('--window는 Windows에서만 됩니다 (숨은 데스크톱)');
+  process.exit(2);
+}
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const pkg = (...p) => path.join(ROOT, 'packages', ...p);
 const TMP = os.tmpdir();
@@ -231,8 +240,64 @@ let n = 0;
 let repoN = 0;
 let exitCode = 0;
 let app = null;
+let uia = null;
 /** 이번 실행에서 다 받은 파일 이름 */
 let got = [];
+
+/**
+ * --window: Playwright는 Electron 대신 이 감싸개를 띄운다 (Playwright가 붙이는 --inspect 같은 인자는 버림).
+ * 감싸개는 작업 개체 도우미(hq-job)를 띄우고, 도우미가 숨은 데스크톱에서 Electron을 띄운다. Electron의 표준 오류(디버거 주소)는 그대로 Playwright로 간다.
+ * 도우미는 표준 입력이 끝나면 앱을 끄는데 Playwright는 표준 입력을 비워 주므로, 감싸개가 파이프를 열어 둔다.
+ * look이 강제로 끝나면(Playwright가 정리하지 못함) 감싸개가 알아채고 파이프를 닫아 앱을 끈다
+ */
+const JOB_WRAP = `import { spawn } from 'node:child_process';
+const p = spawn(process.env.LOOK_JOB_EXE, [], { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true });
+p.on('error', (e) => { console.error('hq-job: ' + e.message); process.exit(1); });
+p.on('exit', (code) => process.exit(code ?? 1));
+setInterval(() => { try { process.kill(Number(process.env.LOOK_PID), 0); } catch { p.stdin.end(); } }, 2000).unref();
+`;
+
+/** UI Automation 도우미에 붙는다 (--window). 요청 형식은 packages/core/src/e2e/uia-helper.ts의 SOURCE, 테스트용 app API는 uia-runner.ts */
+async function uiaClient(exe, attach) {
+  const p = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const waiting = new Map();
+  let id = 0;
+  let err = '';
+  readline.createInterface({ input: p.stdout }).on('line', (l) => {
+    try {
+      const m = JSON.parse(l);
+      waiting.get(m.id)?.(m);
+      waiting.delete(m.id);
+    } catch {
+      // 응답이 아닌 줄
+    }
+  });
+  p.stderr.setEncoding('utf8').on('data', (d) => (err = (err + d).slice(-1000)));
+  p.stdin.on('error', () => {});
+  p.on('close', (code) => {
+    for (const f of waiting.values()) f({ ok: false, error: `UI Automation 도우미가 끝났습니다 (${code}) ${err.trim()}` });
+    waiting.clear();
+  });
+  const call = async (op, args = {}) => {
+    const r = await new Promise((resolve) => {
+      waiting.set(++id, resolve);
+      p.stdin.write(`${JSON.stringify({ id, op, ...args })}\n`);
+    });
+    if (!r.ok) throw new Error(`UIA ${op}: ${r.error}`);
+    return r;
+  };
+  const close = () => {
+    p.stdin.end();
+    setTimeout(() => p.kill(), 2000).unref();
+  };
+  try {
+    await call('attach', attach);
+  } catch (e) {
+    close();
+    throw e;
+  }
+  return { call, close };
+}
 
 async function ready(page) {
   await page.waitForSelector('.titlebar .brand', { timeout: 30_000 });
@@ -270,7 +335,33 @@ try {
   };
   delete env.ELECTRON_RUN_AS_NODE;
 
-  app = await electron.launch({ executablePath: electronPath, args: [pkg('desktop')], env, timeout: 60_000 });
+  // --window: HQ_HIDDEN 없이(창을 보임) 숨은 데스크톱에서. 데스크톱 이름은 도우미가 끝날 때 남은 창 주인을 끄는 접두사(hq-desk-)로
+  let launch = { executablePath: electronPath, args: [pkg('desktop')] };
+  let attach = null;
+  if (values.window) {
+    const [job, helper] = await Promise.all([jobLauncher(), uiaHelper()]);
+    if (!job.exe) throw new Error(`작업 개체 도우미를 준비하지 못했습니다: ${job.problem ?? ''}`);
+    if (!helper.exe) throw new Error(`UI Automation 도우미를 준비하지 못했습니다: ${helper.problem ?? ''}`);
+    const tag = `${process.pid}-${randomBytes(6).toString('hex')}`;
+    attach = { exe: helper.exe, job: `Local\\hq-job-look-${tag}`, desktop: `hq-desk-look-${tag}` };
+    delete env.HQ_HIDDEN;
+    writeFileSync(path.join(work, 'job-wrap.mjs'), JOB_WRAP);
+    // 경로는 환경 변수로 (배치 파일은 시스템 코드 페이지로 읽혀 한글 경로가 깨진다)
+    writeFileSync(path.join(work, 'job-wrap.cmd'), '@"%LOOK_NODE%" "%LOOK_WRAP%"\r\n');
+    Object.assign(env, {
+      LOOK_NODE: process.execPath,
+      LOOK_WRAP: path.join(work, 'job-wrap.mjs'),
+      LOOK_JOB_EXE: job.exe,
+      LOOK_PID: String(process.pid),
+      HQ_JOB_NAME: attach.job,
+      HQ_JOB_COMMAND: `"${electronPath}" --inspect=0 --remote-debugging-port=0 "${pkg('desktop')}"`,
+      HQ_JOB_DESKTOP: attach.desktop,
+      HQ_JOB_DESKTOP_ONLY: '1',
+    });
+    launch = { executablePath: path.join(work, 'job-wrap.cmd'), args: [] };
+  }
+
+  app = await electron.launch({ ...launch, env, timeout: 60_000 });
   // 숨긴 앱에서도 진짜 창으로 뜨는 것: 폴더 선택 창은 취소로(ctx.pickFolder가 바꿔 끼움), 다운로드(장부 CSV)는 묻지 않고 결과 폴더의 look-downloads로.
   // 이번 실행에서 다 받은 파일만 적어 둔다 (그 폴더에 원래 있던 것이나 강제로 끝난 실행이 남긴 것을 이번 것으로 세지 않게)
   await app.evaluate(({ dialog, session }, dir) => {
@@ -285,6 +376,14 @@ try {
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   await ready(page);
+  if (attach) {
+    // Playwright가 붙은 채 숨은 데스크톱에 띄우면 ready-to-show가 오지 않아 창이 숨은 채로 남는다 (2026-12-08. Playwright 없이 띄우면 온다).
+    // 앱이 ready-to-show에서 하는 대로 보인다. 숨은 데스크톱이라 사용자 화면의 포커스는 그대로다
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) if (!w.isVisible()) w.show();
+    });
+    uia = await uiaClient(attach.exe, { job: attach.job, desktop: attach.desktop, launcherPid: 0, timeoutMs: 30_000 });
+  }
 
   /** 조작 모듈에 넘기는 것. page·app은 Playwright 객체 그대로 */
   const ctx = {
@@ -336,6 +435,27 @@ try {
       await page.reload();
       await ready(page);
     },
+    /**
+     * --window일 때만: Windows가 그린 창을 UI Automation으로. 선택자는 감정 테스트의 app과 같다(AutomationId 문자열이나 {id, name, nameContains, type, window, index}).
+     * 창 단추는 {name: '최대화', type: 'Button'}처럼 (이름은 Windows 표시 언어). 아니면 null
+     */
+    win: uia && {
+      /** 창 전체(틀·창 단추 포함)를 찍는다. window에 창 제목 일부를 주면 그 창 */
+      async shot(name, window) {
+        const file = path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`);
+        await uia.call('shot', { file, ...(window ? { window } : {}) });
+        shots.push(file);
+        console.log(`스크린샷 ${file}`);
+        return file;
+      },
+      click: (sel, o = {}) => uia.call('click', { sel, ...o }),
+      text: async (sel, o = {}) => (await uia.call('text', { sel, ...o })).text,
+      find: (sel, o = {}) => uia.call('find', { sel, ...o }),
+      windows: async () => (await uia.call('windows')).windows,
+      tree: async () => (await uia.call('tree', { maxChars: 20_000 })).text,
+      /** 그 밖의 요청 (uia-helper.ts의 op) */
+      call: (op, args) => uia.call(op, args),
+    },
     /** 창 안쪽 크기 바꾸기 (앱의 가장 작은 창 1100x700보다 작게는 안 됨) */
     async size(w, h) {
       await app.evaluate(({ BrowserWindow }, [cw, ch]) => BrowserWindow.getAllWindows()[0]?.setContentSize(cw, ch), [w, h]);
@@ -349,9 +469,9 @@ try {
       const mod = await import(pathToFileURL(path.resolve(values.steps)).href);
       if (typeof mod.default !== 'function') throw new Error(`${values.steps}: export default async function (ctx) { ... } 가 없습니다`);
       await mod.default(ctx);
-      if (!shots.length) await ctx.shot('end');
+      if (!shots.length) await (ctx.win ? ctx.win.shot('end') : ctx.shot('end'));
     } else {
-      await ctx.shot('start');
+      await (ctx.win ? ctx.win.shot('start') : ctx.shot('start'));
     }
   } catch (e) {
     exitCode = 1;
@@ -362,6 +482,7 @@ try {
   exitCode = 2;
   console.error(`준비 실패: ${e instanceof Error ? e.message : String(e)}`);
 } finally {
+  uia?.close();
   if (app) {
     got = await app.evaluate(() => globalThis.lookDownloads ?? []).catch(() => []);
     await app.close().catch(() => {});

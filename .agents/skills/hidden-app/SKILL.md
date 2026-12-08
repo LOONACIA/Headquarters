@@ -1,12 +1,12 @@
 ---
 name: hidden-app
-description: HQ 데스크톱 앱을 창 없이(HQ_HIDDEN) 가짜 에이전트로 띄워 화면을 스크린샷으로 보고 화면 오류를 모은다. 사용자 실제 데이터의 안전한 사본으로도 연다. 화면(packages/desktop)을 고친 뒤 확인할 때, 화면 버그를 재현할 때, 실제 데이터로 화면을 볼 때, 앱을 띄우거나 스크린샷을 찍기 전에 쓴다.
+description: HQ 데스크톱 앱을 창 없이(HQ_HIDDEN) 가짜 에이전트로 띄워 화면을 스크린샷으로 보고 화면 오류를 모은다. 사용자 실제 데이터의 안전한 사본으로도 연다. 창 틀·창 단추는 숨은 데스크톱의 보이는 창으로 본다. 화면(packages/desktop)을 고친 뒤 확인할 때, 화면 버그를 재현할 때, 실제 데이터로 화면을 볼 때, 앱을 띄우거나 스크린샷을 찍기 전에 쓴다.
 ---
 
 # 숨긴 앱으로 화면 보기
 
 ```powershell
-npm run look -- --out <스크래치 폴더>\look-<이름> [--steps <스크래치 폴더>\steps.mjs] [--real] [--size 1100x700]
+npm run look -- --out <스크래치 폴더>\look-<이름> [--steps <스크래치 폴더>\steps.mjs] [--real] [--size 1100x700] [--window]
 ```
 
 `npm run look`은 빌드한 뒤 `scripts/look.mjs`를 돌린다. 창을 띄우지 않고 포커스도 가져가지 않는다 (AGENTS.md "앱 실행과 화면 확인").
@@ -48,9 +48,36 @@ export default async function (ctx) {
 | `size(w, h)` | 창 안쪽 크기. 기본 창은 1480×920이고, 1100×700보다 작게는 줄지 않는다 |
 | `reload()`, `wait(ms)`, `log(m)` | 화면 다시 읽기, 기다리기, 출력 |
 | `home`, `out`, `downloads` | 앱 데이터 폴더, 결과 폴더, 받은 파일 폴더 |
+| `win` | `--window`일 때만 (아니면 `null`). 아래 "보이는 창" |
 
 자주 쓰는 선택자: 실행 카드(화면의 게시판) `.run-card[data-run="<id>"]`(승인 대기면 `.needs-gate`, 고르면 `.selected`), 아래 탭 `.tab[data-tab="log|spec|report|diff|stages"]`, 탭 내용 `.tab-body`, 승인 패널 `.gate-design`·`.gate-final`, 새 의뢰 `#new-run`, 프로젝트 등록 `#add-project`.
 더 많은 흐름은 `scripts/desktop-smoke.mjs`에 있다.
+
+## 보이는 창 (`--window`)
+
+숨긴 앱은 창을 한 번도 보이지 않아 Windows가 그리는 것(창 틀, 제목 표시줄 오른쪽의 최소화·최대화·닫기 단추)이 그림에 없고, 창 동작(최대화, 이전 크기)도 해 볼 수 없다.
+`--window`는 `HQ_HIDDEN` 없이 보이는 창으로 띄우되, 작업 개체 도우미가 만든 숨은 데스크톱에서 띄운다. 사용자 화면에는 나오지 않고 포커스도 가져가지 않는다 (Windows만).
+
+- 조작 모듈 없이 부르면 첫 그림이 창 전체(틀과 창 단추 포함)다. `ctx.shot`은 그대로 CDP로 페이지만 찍는다.
+- `ctx.win`은 감정의 데스크톱 앱 e2e와 같은 UI Automation 도우미로 창을 다룬다. 선택자도 같다(AutomationId 문자열이나 `{id, name, nameContains, type, window, index}`).
+
+```js
+export default async function (ctx) {
+  await ctx.win.shot('window'); // 창 전체
+  await ctx.win.click({ name: '최대화', type: 'Button' }); // 창 단추 이름은 Windows 표시 언어
+  await ctx.wait(800);
+  await ctx.win.shot('maximized');
+}
+```
+
+| `ctx.win` | 하는 일 |
+|---|---|
+| `shot(name, window?)` | 창 전체를 결과 폴더에 저장하고 경로를 돌려준다. `window`에 창 제목 일부를 주면 그 창 |
+| `click(sel)`, `text(sel)`, `find(sel)` | 누르기, 글 읽기, 찾기 (`{ timeoutMs }`를 둘째 인자로) |
+| `tree()`, `windows()` | UIA 트리 글(감정사가 받는 것과 같은 꼴), 앱 창 목록 |
+| `call(op, args)` | 그 밖의 도우미 요청 (`packages/core/src/e2e/uia-helper.ts`의 op) |
+
+Playwright가 붙은 채 숨은 데스크톱에 띄우면 앱의 `ready-to-show`가 오지 않아 look이 창을 직접 보인다. 그래서 창이 처음 보이는 순간의 깜박임이나 위치는 이 모드로 판단하지 않는다.
 
 ## 가짜 에이전트로 상황 만들기
 
@@ -104,7 +131,7 @@ export default async function (ctx) {
 
 ## 이 스킬로 볼 수 없는 것
 
-- 운영체제가 그리는 창 단추, 트레이, Windows 알림, 작업 표시줄: 사용자에게 창을 띄워도 되는지 먼저 묻는다.
+- 트레이, Windows 알림, 작업 표시줄: 사용자에게 창을 띄워도 되는지 먼저 묻는다. 창 틀과 창 단추는 `--window`로 본다.
 - 진짜 에이전트의 타이밍과 긴 말: `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건).
 - 중요한 흐름 전체(등록 → 의뢰 → 승인 → 머지, 사용 한도 휴식, 사용자 호출)가 깨지지 않았는지: `npm run check:desktop` (약 3분).
 - 화면 성능: 숨긴 앱의 CPU·rAF 숫자로 판단하지 않는다. `HQ_HIDDEN`이면 프레임 제한을 푼다(`desktop/src/main/main.ts`의 `disable-frame-rate-limit`). 그래서 승인을 기다리는 의뢰가 있으면 무한 CSS 애니메이션 넷(`card-pulse`, `ring-step` 둘, `nudge-step`)이 초당 수천 프레임을 그린다. 보이는 창(60Hz)으로 환산해서 본다.
