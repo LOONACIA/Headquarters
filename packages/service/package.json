@@ -16,6 +16,10 @@
     "./server": {
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
+    },
+    "./engine-pipe": {
+      "types": "./dist/engine-pipe.d.ts",
+      "default": "./dist/engine-pipe.js"
     }
   },
   "dependencies": {

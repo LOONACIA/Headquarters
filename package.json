@@ -32,6 +32,8 @@
     "check:desktop": "node scripts/desktop-smoke.mjs",
     "precheck:desktop-live": "npm run build",
     "check:desktop-live": "node scripts/desktop-live.mjs",
+    "precheck:engine-detach": "npm run build",
+    "check:engine-detach": "node scripts/engine-detach-check.mjs",
     "prelook": "npm run build",
     "look": "node scripts/look.mjs"
   },

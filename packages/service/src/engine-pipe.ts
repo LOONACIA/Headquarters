@@ -1,0 +1,55 @@
+// 엔진을 화면과 떼어 돌릴 때(docs/engine-detach.md, 시제품)의 연결 정보: 파이프 이름과 앱 데이터 폴더의 engine.json.
+// 데스크톱 주 프로세스(Electron)도 부르므로 @hq/core를 가져오지 않는다 (core는 시스템 Node용 better-sqlite3를 연다).
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/** engine.json: 도는 엔진이 시작할 때 쓰고 끝날 때 지운다. 화면은 이것으로 파이프와 토큰을 안다 */
+export interface EngineInfo {
+  pid: number;
+  pipe: string;
+  /** 연결의 첫 줄(인사)에 같은 값을 줘야 받아 준다. 파이프는 Everyone이 읽을 수 있어서 (설계안 3.1절) */
+  token: string;
+  version: string;
+  started: number;
+}
+
+/** 첫 줄 인사 */
+export interface EngineHello {
+  hello: { token: string; version: string };
+}
+
+/** 앱 데이터 루트: core의 appDataRoot와 같게 (HQ_HOME, 없으면 %APPDATA%\Headquarters) */
+export function engineRoot(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.HQ_HOME) return path.resolve(env.HQ_HOME);
+  return path.join(env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Headquarters');
+}
+
+/** 앱 데이터 폴더마다 하나. 이 이름으로 listen하는 것이 "엔진은 하나만" 잠금이다 (설계안 3.2절) */
+export function enginePipeName(root: string): string {
+  const hash = createHash('sha256').update(path.resolve(root).toLowerCase()).digest('hex').slice(0, 12);
+  return process.platform === 'win32' ? `\\\\.\\pipe\\hq-engine-${hash}` : path.join(os.tmpdir(), `hq-engine-${hash}.sock`);
+}
+
+export const engineInfoFile = (root: string): string => path.join(root, 'engine.json');
+
+export function readEngineInfo(root: string): EngineInfo | null {
+  try {
+    const v = JSON.parse(readFileSync(engineInfoFile(root), 'utf8')) as Partial<EngineInfo>;
+    return typeof v.pid === 'number' && typeof v.pipe === 'string' && typeof v.token === 'string' ? (v as EngineInfo) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeEngineInfo(root: string, info: Omit<EngineInfo, 'token'>): EngineInfo {
+  const full = { ...info, token: randomBytes(24).toString('hex') };
+  writeFileSync(engineInfoFile(root), JSON.stringify(full, null, 2));
+  return full;
+}
+
+/** 끝날 때: 내가 쓴 것만 지운다 (다른 엔진이 이미 덮어썼으면 둠) */
+export function clearEngineInfo(root: string, pid: number): void {
+  if (readEngineInfo(root)?.pid === pid) rmSync(engineInfoFile(root), { force: true });
+}
