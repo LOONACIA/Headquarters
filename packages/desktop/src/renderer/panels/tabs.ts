@@ -1,5 +1,5 @@
 // 가운데 아래 탭: 의뢰서, 감정서, 변경(파일별로 접는 칸), 단계.
-import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, duration, resultText, stepsOfStages } from '../../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, duration, resultText, stepsOfStages, tokenText } from '../../shared/labels.js';
 import { isDuty } from '../../shared/scene.js';
 import { completeTruncated, parseDiff, startsFolded, type DiffFile, type RunDetail } from '@hq/service/protocol';
 import { api } from '../api.js';
@@ -192,7 +192,7 @@ function span(start: string, end: string | null): string {
 }
 
 export function stagesTab(d: RunDetail): HTMLElement {
-  const tokens = (n: number | null) => (n === null ? '-' : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  const tokens = (n: number | null) => (n === null ? '-' : tokenText(n));
   // 나눈 의뢰: 구현·시험·감정의 회차는 단계마다 이어 세므로 몇째 단계의 것인지 함께 (회차 2가 다시 한 것이 아니라 둘째 단계일 수 있다)
   const stepped = d.run.stepCount > 1;
   const stepOf = stepped ? stepsOfStages(d.stages, d.run.step) : [];

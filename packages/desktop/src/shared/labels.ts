@@ -122,6 +122,13 @@ export function stepsOfStages(stages: readonly { kind: string; output?: unknown 
   return out;
 }
 
+/** 토큰 수: 1000 아래는 그대로, 백만 아래는 k, 그 위는 M (Codex 구현 한 번이 캐시 읽기로 천만을 넘기도 한다) */
+export function tokenText(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(n < 99_950_000 ? 1 : 0)}M`;
+}
+
 export const STAGE_TEXT: Record<StageKind, string> = {
   prepare: '준비',
   design: '설계',

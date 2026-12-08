@@ -46,6 +46,11 @@ export interface AgentUsage {
   reasoningTokens?: number;
   /** Claude만 알려 준다 (구독이라 실제 청구액은 아님) */
   costUsd?: number;
+  /**
+   * 이어 간 세션의 누계: 이 호출만이 아니라 같은 세션의 앞 호출 몫까지 들어 있다 (Codex의 exec resume).
+   * 엔진이 같은 세션의 앞 호출 기록을 빼서 이 호출의 몫만 남긴다
+   */
+  sessionTotal?: boolean;
 }
 
 export interface PermissionDenial {

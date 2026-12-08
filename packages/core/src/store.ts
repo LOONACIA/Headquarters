@@ -818,6 +818,7 @@ export class Store {
     id: number,
     r: { outcome: string; error?: string; sessionId?: string; model?: string; sandbox?: string; cliVersion?: string; usage?: AgentUsage; durationMs: number },
   ): void {
+    const usage = r.usage?.sessionTotal ? this.ownUsage(id, r.usage, r.sessionId) : r.usage;
     this.db
       .prepare(
         `UPDATE attempts SET outcome = ?, error = ?, session_id = coalesce(?, session_id), model = ?, sandbox = ?, cli_version = ?,
@@ -830,14 +831,33 @@ export class Store {
         r.model ?? null,
         r.sandbox ?? null,
         r.cliVersion ?? null,
-        r.usage?.inputTokens ?? null,
-        r.usage?.cachedInputTokens ?? null,
-        r.usage?.outputTokens ?? null,
-        r.usage?.costUsd ?? null,
+        usage?.inputTokens ?? null,
+        usage?.cachedInputTokens ?? null,
+        usage?.outputTokens ?? null,
+        usage?.costUsd ?? null,
         r.durationMs,
         nowIso(),
         id,
       );
+  }
+
+  /**
+   * 세션 누계(usage.sessionTotal)에서 같은 세션의 앞 호출이 기록한 몫을 뺀 이 호출의 몫.
+   * 앞 호출도 자기 몫만 남겼으니 그 합이 앞 호출이 끝날 때의 누계다. 앞 호출이 한도·취소로 usage를 남기지 못했으면 그 몫은 이 호출에 붙는다
+   */
+  private ownUsage(id: number, u: AgentUsage, sessionId: string | undefined): AgentUsage {
+    const session = sessionId ?? ((this.db.prepare('SELECT session_id FROM attempts WHERE id = ?').get(id) as Row | undefined)?.session_id as string | null | undefined);
+    const { sessionTotal: _total, reasoningTokens: _reasoning, ...own } = u;
+    if (!session) return own;
+    const before = this.db
+      .prepare('SELECT coalesce(sum(input_tokens), 0) AS i, coalesce(sum(cached_input_tokens), 0) AS c, coalesce(sum(output_tokens), 0) AS o FROM attempts WHERE session_id = ? AND id < ?')
+      .get(session, id) as { i: number; c: number; o: number };
+    return {
+      ...own,
+      inputTokens: Math.max(0, u.inputTokens - before.i),
+      outputTokens: Math.max(0, u.outputTokens - before.o),
+      ...(u.cachedInputTokens === undefined ? {} : { cachedInputTokens: Math.max(0, u.cachedInputTokens - before.c) }),
+    };
   }
 
   openAttempts(runId: string): Attempt[] {

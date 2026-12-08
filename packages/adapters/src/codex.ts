@@ -75,6 +75,8 @@ export function codexArgs(req: AgentRunRequest, ctx: CodexArgsContext): string[]
 }
 
 export interface CodexState extends BaseState {
+  /** exec resume로 이어 간 스레드. turn.completed의 usage가 스레드 누계라 앞 호출의 몫이 들어 있다 */
+  resumed: boolean;
   turnCompleted: boolean;
   failure?: string;
   /** 일시 오류 이벤트에 한도 문구가 있었음. 턴이 끝내 실패했을 때만 한도로 본다 */
@@ -82,8 +84,8 @@ export interface CodexState extends BaseState {
   seenItems: Set<string>;
 }
 
-export function codexState(): CodexState {
-  return { ...baseState(), turnCompleted: false, seenItems: new Set() };
+export function codexState(o: { resumed?: boolean } = {}): CodexState {
+  return { ...baseState(), resumed: o.resumed === true, turnCompleted: false, seenItems: new Set() };
 }
 
 const SANDBOX_BLOCK_RE = /blocked by policy|CreateProcess rejected/i;
@@ -118,6 +120,8 @@ export function parseCodex(obj: unknown, s: CodexState): AgentEvent[] {
         outputTokens: num(u.output_tokens),
         cachedInputTokens: num(u.cached_input_tokens),
         reasoningTokens: num(u.reasoning_output_tokens),
+        // 이어 간 스레드는 앞 호출까지 더한 누계를 준다 (녹화: 같은 일을 다시 시킨 resume의 출력 토큰이 두 배)
+        ...(s.resumed ? { sessionTotal: true } : {}),
       };
       out.push({ type: 'usage', usage: s.usage });
       break;
@@ -446,7 +450,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
         envOverrides: codexEnv(req.cwd, options.baseEnv ?? process.env, policy === undefined ? (policy = userExecutionPolicy()) : policy),
         stdin: req.prompt,
         files,
-        state: codexState(),
+        state: codexState({ resumed: !!req.resumeSessionId }),
         parse: parseCodex,
         decide: (s, exit) => decideCodex(s, exit, { req, codexHome, lastFile, windowsSandbox: sandbox.mode, denyRead }),
       });

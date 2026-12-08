@@ -122,6 +122,16 @@ describe('parseCodex (녹화)', () => {
     expect(s.denials).toEqual([]);
   });
 
+  it('이어 간 스레드의 사용량은 스레드 누계라고 표시한다 (같은 일을 다시 시킨 resume의 출력 토큰이 두 배)', () => {
+    const fresh = codexState();
+    replay('codex/s9b-codex-iso.jsonl', parseCodex, fresh);
+    const resumed = codexState({ resumed: true });
+    replay('codex/s9b-codex-iso-resume.jsonl', parseCodex, resumed);
+    expect(fresh.usage).toMatchObject({ outputTokens: 482 });
+    expect(fresh.usage?.sessionTotal).toBeUndefined();
+    expect(resumed.usage).toMatchObject({ inputTokens: 67469, cachedInputTokens: 50048, outputTokens: 963, sessionTotal: true });
+  });
+
   it('개발 중 기능 경고(error 항목)는 실행을 멈추지 않는다', () => {
     const s = codexState();
     const events = replay('codex/s9-codex-iuc-skiphost.jsonl', parseCodex, s);

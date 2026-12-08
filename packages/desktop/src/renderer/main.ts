@@ -1,7 +1,7 @@
 // 화면 진입점: 상태를 들고, 백엔드 알림을 받아 게시판·장면·상세를 갱신한다.
 // 화면은 엔진 상태만 그린다 (ui-concept 1절). 처음 열 때는 저장된 이벤트로 장면을 복원한다.
 import type { GateKind, Project, RunStatus, StoredEvent } from '@hq/core';
-import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, describeStored, runLook, waitedText } from '../shared/labels.js';
+import { AGENT_DUTY_TEXT, STAGE_TEXT, agentText, clock, describeStored, runLook, tokenText, waitedText } from '../shared/labels.js';
 import { AGENTS } from '../shared/agents.js';
 import { characterOf, dutyOfLook, rosterIndex, ROSTER } from '../shared/crowd.js';
 import { runMatches, searchWords } from '../shared/run-search.js';
@@ -808,11 +808,20 @@ function renderCrew(): void {
     return m.message && !isWorking(m.pose) && messageShown(m, now) ? [m.message.ts + MESSAGE_KEEP_MS - now] : [];
   });
   if (fading.length) crewMsgTimer = setTimeout(renderCrew, Math.min(...fading) + 50);
+  // 토큰: 입력(캐시 읽기 포함)과 출력의 합. 에이전트를 부를 때마다 앞 내용을 다시 보내므로 대부분이 캐시 읽기라 따로 적는다
   const usage = (duty: string) => {
     const list = d.attempts.filter((a) => a.role === duty);
-    const cost = list.reduce((n, a) => n + (a.costUsd ?? 0), 0);
-    const tokens = list.reduce((n, a) => n + (a.inputTokens ?? 0) + (a.outputTokens ?? 0), 0);
-    return list.length ? `호출 ${list.length}회 · 토큰 ${Math.round(tokens / 1000)}k${cost ? ` · $${cost.toFixed(2)}` : ''}` : '아직 호출 없음';
+    if (!list.length) return h('div', { class: 'hint' }, '아직 호출 없음');
+    const sum = (f: (a: (typeof list)[number]) => number | null) => list.reduce((n, a) => n + (f(a) ?? 0), 0);
+    const input = sum((a) => a.inputTokens);
+    const cached = sum((a) => a.cachedInputTokens);
+    const output = sum((a) => a.outputTokens);
+    const cost = sum((a) => a.costUsd);
+    return h(
+      'div',
+      { class: 'hint', title: `입력 ${input.toLocaleString()} (그중 캐시 읽기 ${cached.toLocaleString()}) · 출력 ${output.toLocaleString()}\n캐시 읽기는 앞에서 보낸 내용을 다시 읽은 것입니다 (API 요금으로는 새 입력보다 훨씬 쌈)` },
+      `호출 ${list.length}회 · 토큰 ${tokenText(input + output)}${cached ? ` (캐시 ${tokenText(cached)})` : ''}${cost ? ` · $${cost.toFixed(2)}` : ''}`,
+    );
   };
   replace(
     els.crew,
@@ -850,7 +859,7 @@ function renderCrew(): void {
           h('div', { class: 'crew-pose' }, icon(POSE_ICON[a.pose]), ` ${POSE_TEXT[a.pose]}`, a.detail ? h('span', { class: 'mono' }, ` ${a.detail}`) : null),
           // 마지막 말: 일하는 동안은 계속, 일이 끝나면 잠깐 뒤에 숨긴다 (끝난 의뢰에 지난 말이 남지 않게)
           a.message && messageShown(a, now) ? h('div', { class: 'crew-msg' }, `“${a.message.text}”`) : null,
-          h('div', { class: 'hint' }, usage(duty)),
+          usage(duty),
           usageSlot(a.agent),
         ),
       );
