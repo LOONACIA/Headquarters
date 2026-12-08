@@ -1,7 +1,7 @@
 ## 앱 실행과 화면 확인
 
 - 사용자 화면에 창을 띄우지 않는다. 포커스를 가져가거나 창을 활성화하지도 않는다. 창을 띄우는 `npm run desktop`, `npm run desktop:fake`, `hq app`은 사용자가 요청할 때만 쓴다.
-- 화면은 숨긴 앱으로 본다(`npm run look`). 직접 띄울 때는 `scripts/desktop-smoke.mjs`의 `launch()`처럼 `HQ_HIDDEN=1`, `HQ_HOME=<임시 폴더>`, `HQ_FAKE_AGENTS=1`을 준다. 쓰는 법은 [hidden-app 스킬](.agents/skills/hidden-app/SKILL.md)에 있다.
+- 화면은 숨긴 앱으로 본다(`npm run look`). 직접 띄울 때는 `scripts/lib/hidden-app.mjs`의 `appEnv()`로 환경 변수를 만든다(`HQ_HIDDEN=1`, `HQ_HOME=<임시 폴더>`, `HQ_FAKE_AGENTS=1`, gh·git·Claude 설정도 임시로). 쓰는 법은 [hidden-app 스킬](.agents/skills/hidden-app/SKILL.md)에 있다.
 - `hq` CLI는 따로 주지 않으면 사용자의 앱 데이터(`%APPDATA%\Headquarters`)를 쓰고, 가짜 에이전트가 없다. 읽기만 하는 명령(`status`, `list`, `log`, `usage`, `doctor` 등) 말고는 `HQ_HOME=<임시 폴더>`와 `HQ_HIDDEN=1`을 준다. `run`, `resume`, `agent-run`과 설정 없는 `project add`는 진짜 에이전트를 불러 사용 한도를 쓰므로 사용자가 허락했을 때만 쓴다([real-trial 스킬](.agents/skills/real-trial/SKILL.md)). npm 스크립트 `smoke`, `check:cancel`, `check:desktop-live`(`--fake` 없이)도 진짜 에이전트를 부른다.
 - 창 틀과 창 단추(최소화·최대화·닫기)는 `npm run look -- --window`로 본다. 숨은 데스크톱에 보이는 창으로 띄운다.
 - 트레이·Windows 알림·작업 표시줄은 숨긴 앱으로 못 본다. 봐야 하면 창을 띄워도 되는지 먼저 묻는다.

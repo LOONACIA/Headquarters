@@ -7,8 +7,9 @@
 //   --fake   가짜 에이전트로 이 스크립트의 흐름만 빠르게 확인
 //   --show   창을 띄워 진행을 눈으로 본다 (길드장이 직접 볼 때만)
 //   --roles  등록한 뒤 거래처 설정의 고급 칸에서 역할을 바꾸고, 그 에이전트가 그 단계를 했는지 본다
+//   --keep   임시 폴더(샘플 저장소, 앱 데이터)를 지우지 않는다. 통과하고 --out을 주었으면 지우고, 실패하거나 --out이 없으면(스크린샷이 그 안) 남긴다
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,11 +17,12 @@ import { parseArgs } from 'node:util';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
 import { gitRaw, portInUse } from '@hq/core';
+import { appEnv, collectErrors, markWork, shooter, sweepLeftovers } from './lib/hidden-app.mjs';
 
 const GOAL =
   "장바구니 화면에 '쿠폰 제거' 버튼을 추가해 줘. 누르면 적용한 쿠폰이 빠지고, 화면의 할인은 0원, 총액은 할인 전 금액으로 바로 보여야 한다. 쿠폰이 없을 때 눌러도 아무 일도 일어나지 않는다.";
 const { values } = parseArgs({
-  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false }, roles: { type: 'string' }, show: { type: 'boolean', default: false } },
+  options: { out: { type: 'string' }, goal: { type: 'string' }, 'timeout-min': { type: 'string', default: '45' }, fake: { type: 'boolean', default: false }, roles: { type: 'string' }, show: { type: 'boolean', default: false }, keep: { type: 'boolean', default: false } },
 });
 /** --roles design=codex,implement=claude-code */
 const ROLES = values.roles ? Object.fromEntries(values.roles.split(',').map((kv) => kv.split('=').map((x) => x.trim()))) : null;
@@ -28,6 +30,8 @@ for (const [role, agent] of Object.entries(ROLES ?? {}))
   if (!['design', 'implement', 'verify'].includes(role) || !['claude-code', 'codex', 'antigravity'].includes(agent)) throw new Error(`--roles 형식: design=codex,implement=claude-code (${role}=${agent})`);
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const desktop = path.join(ROOT, 'packages', 'desktop');
+// 강제로 끝난 점검(look·desktop-smoke·desktop-live)이 남긴 숨긴 앱과 임시 폴더를 먼저 치운다
+sweepLeftovers();
 const work = mkdtempSync(path.join(os.tmpdir(), 'hq-live-'));
 const repo = path.join(work, '길드 샘플', 'shop');
 const hqHome = path.join(work, 'hq-home');
@@ -44,13 +48,10 @@ if (!values.fake && (await portInUse(DEV_URL))) {
   process.exit(1);
 }
 
-// Codex·Antigravity 스킬 곳은 임시로 (앱을 열 때 길드장의 ~/.agents/skills를 "이전 것"으로 알리지 않게. Claude Code 곳은 로그인 때문에 그대로)
-const env = { ...process.env, HQ_HOME: hqHome, HQ_QUIET: '1', HQ_AGENTS_SKILLS_DIR: path.join(work, 'agents-skills') };
-delete env.ELECTRON_RUN_AS_NODE;
-delete env.HQ_FAKE_AGENTS;
-if (values.show) delete env.HQ_HIDDEN;
-else env.HQ_HIDDEN = '1';
-if (values.fake) Object.assign(env, { HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: '700' });
+// Codex·Antigravity 스킬 곳은 임시로 (앱을 열 때 길드장의 ~/.agents/skills를 "이전 것"으로 알리지 않게). Claude Code 설정·gh·git은 로그인 때문에 그대로
+const env = appEnv({ work, home: hqHome, fake: values.fake, delay: 700, hidden: !values.show, logins: true });
+// 강제로 끝나면 다음 점검이 숨긴 앱(진짜 에이전트를 부르는 중일 수 있음)을 끈다. 스크린샷이 이 폴더 안에 있으면 폴더는 남긴다
+const mark = markWork(work, { home: hqHome, keep: values.keep || !values.out });
 const deadline = Date.now() + Number(values['timeout-min']) * 60_000;
 const t0 = Date.now();
 const results = [];
@@ -65,12 +66,7 @@ const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
   log(`${ok ? '✓' : '✗'} ${name}${detail ? ` (${detail})` : ''}`);
 };
-let n = 0;
-const shot = async (page, name) => {
-  const file = path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`);
-  await page.screenshot({ path: file });
-  log(`스크린샷 ${path.basename(file)}`);
-};
+const shot = shooter(out, log);
 
 /** 길드원 셋(직무)의 방과 몸짓. 바뀌면 스크린샷을 남긴다 */
 async function sceneKey(page) {
@@ -89,7 +85,7 @@ async function watchUntil(page, selectors, label) {
     if (Date.now() > deadline) throw new Error(`${label}: 시간 초과`);
     for (const sel of selectors) if ((await page.locator(sel).count()) > 0) return sel;
     const key = await sceneKey(page);
-    if (key !== last && Date.now() - lastShot > 20_000 && n < 40) {
+    if (key !== last && Date.now() - lastShot > 20_000 && shot.count < 40) {
       last = key;
       lastShot = Date.now();
       const busy = key
@@ -110,8 +106,7 @@ try {
   log(`작업 폴더 ${work}`);
   app = await electron.launch({ executablePath: electronPath, args: [desktop], env, timeout: 60_000 });
   const page = await app.firstWindow();
-  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  collectErrors(page, errors);
   await page.setViewportSize({ width: 1600, height: 960 }).catch(() => {});
   await page.waitForSelector('.welcome', { timeout: 30_000 });
 
@@ -131,8 +126,13 @@ try {
   });
   log(`제안: ${JSON.stringify(fields)}`);
   await shot(page, 'add-project');
-  check('전략가가 검사 명령을 제안', /전략가가/.test(fields.source) && /npm test|node --test/.test(fields.checks), `${fields.source} · ${fields.checks}`);
-  check('전략가가 개발 서버를 제안', /serve\.mjs/.test(fields.devCmd), `${fields.devCmd} ${fields.devUrl}`);
+  if (values.fake) {
+    // 가짜 전략가는 저장소를 읽지 않고 빈 제안을 낸다 (검사 없이도 의뢰는 끝까지 감)
+    check('전략가가 설정을 제안 (가짜: 빈 제안)', /전략가가/.test(fields.source), fields.source);
+  } else {
+    check('전략가가 검사 명령을 제안', /전략가가/.test(fields.source) && /npm test|node --test/.test(fields.checks), `${fields.source} · ${fields.checks}`);
+    check('전략가가 개발 서버를 제안', /serve\.mjs/.test(fields.devCmd), `${fields.devCmd} ${fields.devUrl}`);
+  }
   await page.click('dialog >> button:has-text("등록")');
   await page.waitForSelector('dialog', { state: 'detached' });
   // 역할 바꾸기: 거래처 설정의 접힌 고급 칸에서
@@ -223,6 +223,18 @@ const failed = results.filter((r) => !r.ok);
 const summary = `${failed.length || exitCode ? '✗ 실제 실행 점검 실패' : '✓ 실제 실행 점검 통과'} (${results.length - failed.length}/${results.length}, ${Math.round((Date.now() - t0) / 60_000)}분)`;
 log(summary);
 writeFileSync(path.join(out, 'timeline.txt'), `${timeline.join('\n')}\n`);
-console.log(`스크린샷과 기록: ${out}\n앱 데이터: ${hqHome}\n저장소: ${repo}`);
+const ok = !(failed.length || exitCode);
+console.log(`스크린샷과 기록: ${out}`);
+if (ok && values.out && !values.keep) {
+  // 통과: 샘플 저장소·앱 데이터는 지운다 (스크린샷과 기록은 --out 폴더에 남음)
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (e) {
+    console.warn(`임시 폴더를 지우지 못했습니다: ${work} (${e instanceof Error ? e.message : String(e)})`);
+  }
+} else {
+  mark.release();
+  console.log(`앱 데이터: ${hqHome}\n저장소: ${repo}`);
+}
 if (!existsSync(out)) console.log('(스크린샷 폴더 없음)');
-process.exit(failed.length || exitCode ? 1 : 0);
+process.exit(ok ? 0 : 1);

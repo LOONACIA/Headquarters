@@ -18,7 +18,7 @@ npm run look -- --out <스크래치 폴더>\look-<이름> [--steps <스크래치
 - `node scripts/look.mjs`로 바로 부르면 빌드를 하지 않는다. 소스(화면 묶음 포함)가 빌드보다 새로우면 멈춘다.
 - 조작 모듈 없이 부르면 첫 화면 한 장만 찍는다.
 - 숨긴 앱에서도 진짜 창으로 뜨는 것은 바꿔 끼워 둔다: 폴더 선택 창은 취소로 돌아오고(`ctx.pickFolder`로 고를 폴더를 정함), 다운로드(장부 CSV)는 묻지 않고 결과 폴더의 `look-downloads`에 저장한다. 이번 실행에서 받은 파일만 출력과 `look-files.txt`에 적는다.
-- 도구 시간 제한 등으로 look이 강제로 끝나면 숨긴 앱과 임시 폴더가 남는다. 다음 look이 시작할 때 숨긴 앱을 끝내고, 폴더를 남기기로 한 실행(`--keep`, `--out` 없음)이 아니면 임시 폴더도 지운다. 오래 기다리는 조작은 도구 시간 제한을 넉넉히 준다.
+- 도구 시간 제한 등으로 look이 강제로 끝나면 숨긴 앱과 임시 폴더가 남는다. 다음 점검(look, `check:desktop`, `check:desktop-live`)이 시작할 때 숨긴 앱을 끝내고, 폴더를 남기기로 한 실행(`--keep`, `--out` 없음)이 아니면 임시 폴더도 지운다(`scripts/lib/hidden-app.mjs`의 `sweepLeftovers`). 오래 기다리는 조작은 도구 시간 제한을 넉넉히 준다.
 
 ## 조작 모듈 (`--steps`)
 
@@ -116,7 +116,7 @@ Playwright가 붙은 채 숨은 데스크톱에 띄우면 앱의 `ready-to-show`
 
 ## look 없이 직접 띄울 때
 
-`scripts/look.mjs`나 `scripts/desktop-smoke.mjs`의 `launch()`처럼 `_electron.launch`에 다음 환경 변수를 준다.
+환경 변수는 `scripts/lib/hidden-app.mjs`의 `appEnv()`로 만들어 `_electron.launch`에 준다(`scripts/desktop-smoke.mjs`의 `launch()`). 가짜 에이전트면 gh 로그인·git 사용자 이름·Claude Code 설정·Codex·Antigravity 스킬 곳도 임시 폴더로 바꿔, 사용자 이름 찾기·PR·스킬 설치 단추가 길드장의 것을 건드리지 않는다. 중요한 것은 다음 셋이다.
 
 - `HQ_HIDDEN=1`: 창을 보이지 않는다. 트레이, 알림, 외부 브라우저도 끄고(`HQ_QUIET`), 숨긴 창의 초당 1프레임 제한을 푼다. 대상 프로젝트의 데스크톱 앱(검증의 앱 창 찍기, 직접 써 보기)도 숨은 데스크톱에서만 띄운다. `hq` CLI도 이 값을 본다.
 - `HQ_HOME=<임시 폴더>`: 데이터, 화면 저장소, 단일 실행 잠금을 사용자의 앱과 나눈다. 이것이 없으면 사용자의 앱이 열려 있을 때 잠금에 막혀 바로 끝난다.

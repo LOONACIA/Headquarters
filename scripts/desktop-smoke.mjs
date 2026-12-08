@@ -7,8 +7,7 @@
 // 창은 숨긴 채로 돌린다 (HQ_HIDDEN=1: 창을 보이지 않고 포커스도 가져가지 않음, 스크린샷은 CDP로).
 // usage: node scripts/desktop-smoke.mjs [--out <스크린샷 폴더>] [--keep] [--delay <ms>] [--show]
 //   --show  창을 띄워 진행을 눈으로 본다 (길드장이 직접 볼 때만)
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -16,9 +15,12 @@ import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
 import { gitRaw } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
+import { appEnv, collectErrors, markWork, shooter, sweepLeftovers } from './lib/hidden-app.mjs';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, keep: { type: 'boolean', default: false }, delay: { type: 'string', default: '900' }, show: { type: 'boolean', default: false } } });
 const desktop = fileURLToPath(new URL('../packages/desktop', import.meta.url));
+// 강제로 끝난 점검(look·desktop-smoke·desktop-live)이 남긴 숨긴 앱과 임시 폴더를 먼저 치운다
+sweepLeftovers();
 // package.json: 거래처 등록에서 파일만 보고 바로 채우는 것(설치 명령·검사·개발 서버)을 보려고 둔다. 의존성이 없어 설치하지 않는다
 const t = makeTempRepo(
   {
@@ -29,18 +31,11 @@ const t = makeTempRepo(
 );
 const out = values.out ? path.resolve(values.out) : path.join(t.root, 'shots');
 mkdirSync(out, { recursive: true });
-// 사용자 이름 찾기가 이 컴퓨터의 gh 로그인·git 이름을 읽지 않게: 빈 gh 설정 폴더와 가짜 git 사용자 이름
-const ghDir = path.join(t.root, 'gh-config');
-mkdirSync(ghDir, { recursive: true });
-const gitGlobal = path.join(t.root, 'gitconfig');
-writeFileSync(gitGlobal, '[user]\n\tname = Hong Gildong\n\temail = gildong@example.invalid\n');
-// 스킬 설치 버튼이 길드장의 ~/.claude·~/.agents를 건드리지 않게 (앱을 열 때 "이전 스킬" 알림도 뜨지 않게)
-const claudeConfig = path.join(t.root, 'claude-config');
-const agentsSkills = path.join(t.root, 'agents-skills');
-const env = { ...process.env, HQ_HOME: t.hqHome, HQ_FAKE_AGENTS: '1', HQ_FAKE_DELAY_MS: values.delay, HQ_QUIET: '1', GH_CONFIG_DIR: ghDir, GIT_CONFIG_GLOBAL: gitGlobal, CLAUDE_CONFIG_DIR: claudeConfig, HQ_AGENTS_SKILLS_DIR: agentsSkills };
-delete env.ELECTRON_RUN_AS_NODE;
-if (values.show) delete env.HQ_HIDDEN;
-else env.HQ_HIDDEN = '1';
+// 사용자 이름 찾기가 이 컴퓨터의 gh 로그인·git 이름을 읽지 않게(빈 gh 설정과 가짜 git 사용자 이름), 스킬 설치 단추가 길드장의 ~/.claude·~/.agents를
+// 건드리지 않게 (앱을 열 때 "이전 스킬" 알림도 뜨지 않게). 사용자 이름 접두사 확인이 hong-gildong을 본다
+const env = appEnv({ work: t.root, home: t.hqHome, fake: true, delay: values.delay, hidden: !values.show, git: { name: 'Hong Gildong', email: 'gildong@example.invalid' } });
+// 강제로 끝나면 다음 점검이 숨긴 앱을 끈다. 스크린샷이 이 폴더 안에 있으면(--out 없음) 폴더는 남긴다
+const mark = markWork(t.root, { home: t.hqHome, keep: values.keep || !values.out });
 
 const t0 = Date.now();
 const results = [];
@@ -51,20 +46,17 @@ const check = (name, ok, detail = '') => {
   console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` (${detail})` : ''}`);
 };
 
+/** 띄운 앱들 (실패하면 마지막 화면을 찍고 모두 닫는다) */
+const launched = [];
 async function launch() {
   const app = await electron.launch({ executablePath: electronPath, args: [desktop], env, timeout: 60_000 });
   const page = await app.firstWindow();
-  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  launched.push({ app, page });
+  collectErrors(page, errors);
   await page.waitForSelector('.titlebar .brand', { timeout: 30_000 });
   return { app, page };
 }
-let n = 0;
-const shot = async (page, name) => {
-  const file = path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`);
-  await page.screenshot({ path: file });
-  log(`스크린샷 ${path.basename(file)}`);
-};
+const shot = shooter(out, log);
 
 let exitCode = 0;
 try {
@@ -484,6 +476,14 @@ try {
 } catch (e) {
   console.error(e);
   exitCode = 1;
+  // 어디서 멈췄는지: 마지막으로 통과한 확인과 그때 화면 (앱이 이미 꺼졌으면 찍지 못함)
+  const last = results.at(-1);
+  console.error(`
+멈춘 곳: ${last ? `"${last.name}" 확인 다음` : '첫 확인 전'}`);
+  const open = launched.at(-1);
+  if (open) await shot(open.page, 'failed').catch(() => console.error('(앱이 이미 닫혀 마지막 화면을 찍지 못했습니다)'));
+} finally {
+  for (const { app } of launched) await app.close().catch(() => {});
 }
 
 const failed = results.filter((r) => !r.ok);
@@ -492,9 +492,9 @@ console.log(`스크린샷: ${out}`);
 if (failed.length || exitCode) {
   const log2 = path.join(t.hqHome, 'hq.db');
   console.log(`기록: ${existsSync(log2) ? t.hqHome : '(없음)'}`);
+  mark.release();
   process.exit(1);
 }
 // 통과하면 임시 저장소를 지운다 (--out이면 스크린샷은 그 폴더에 남음). 실패하거나 --keep이면 남긴다
-if (!values.keep) t.cleanup();
-void readFileSync;
-void os;
+if (values.keep) mark.release();
+else t.cleanup();

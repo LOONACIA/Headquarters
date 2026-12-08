@@ -21,6 +21,7 @@ import Database from 'better-sqlite3';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
 import { isTerminal, jobLauncher, uiaHelper } from '@hq/core';
+import { TMP, appEnv, collectErrors, markWork, sweepLeftovers } from './lib/hidden-app.mjs';
 
 const { values } = parseArgs({
   options: {
@@ -40,7 +41,6 @@ if (values.window && process.platform !== 'win32') {
 }
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const pkg = (...p) => path.join(ROOT, 'packages', ...p);
-const TMP = os.tmpdir();
 
 /** 가장 새 수정 시각. 폴더면 그 안의 모든 파일. 없거나 지워지는 중인 파일은 건너뛴다 (다른 빌드가 dist를 비우는 중일 수 있음) */
 function newest(...targets) {
@@ -83,61 +83,6 @@ if (size && (size.length !== 2 || size.some((x) => !Number.isFinite(x) || x <= 0
   process.exit(2);
 }
 
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e?.code === 'EPERM';
-  }
-}
-
-/**
- * 강제로 끝난 look(도구 시간 초과 등)이 남긴 숨긴 앱을 끝내고, 임시 폴더(기록 사본 포함)를 치운다.
- * look.json이 남아 있고 그 look 프로세스가 없는 폴더만 본다 (정상으로 끝나며 폴더를 남길 때는 look.json을 지운다).
- * 폴더를 남기기로 한 실행(--keep, --out 없음: 그림이 그 안에 있음)은 앱만 끝내고 폴더는 남긴다.
- * 숨긴 앱의 하위 프로세스(렌더러·GPU) 명령줄에는 --user-data-dir=<HQ_HOME>\electron이 있고, 그 부모가 Electron 주 프로세스다.
- * 경로로 찾으므로 같은 electron.exe로 도는 길드장 앱은 건드리지 않는다
- */
-function sweepLeftovers() {
-  const dead = [];
-  for (const name of readdirSync(TMP)) {
-    if (!name.startsWith('hq-look-')) continue;
-    try {
-      const rec = JSON.parse(readFileSync(path.join(TMP, name, 'look.json'), 'utf8'));
-      if (!alive(rec.look)) dead.push({ dir: path.join(TMP, name), keep: rec.keep === true });
-    } catch {
-      // look.json이 없음: 정상으로 끝나며 남긴 폴더이거나, look.json을 쓰기 전 판의 look이 남긴 것
-    }
-  }
-  if (!dead.length) return;
-  // Windows PowerShell은 파이프로 내보낼 때 OEM 코드 페이지(한국어 Windows는 CP949)로 쓴다. 한글 경로를 맞게 읽으려면 UTF-8로 내보내게 한다
-  const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }"], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20, timeout: 20_000 });
-  const rows = (ps.stdout ?? '').split(/\r?\n/).flatMap((line) => {
-    const m = /^(\d+) (\d+) (\S+) ?(.*)$/.exec(line);
-    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), name: m[3].toLowerCase(), cmd: m[4].toLowerCase() }] : [];
-  });
-  const isElectron = (pid) => rows.some((p) => p.pid === pid && p.name === 'electron.exe');
-  const userDataDir = (cmd) => /--user-data-dir=(?:"([^"]*)"|(\S+))/.exec(cmd)?.slice(1).find(Boolean);
-  for (const { dir, keep } of dead) {
-    // 그 경로를 검색하는 셸 같은 남의 프로세스를 잡지 않게: electron.exe의 --user-data-dir 값이 이 폴더이고 부모도 electron.exe인 것만
-    const target = path.join(dir, 'home', 'electron').toLowerCase();
-    const mains = [...new Set(rows.filter((p) => p.name === 'electron.exe' && userDataDir(p.cmd) === target && isElectron(p.ppid)).map((p) => p.ppid))];
-    for (const pid of mains) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    const procs = mains.length ? ` (숨긴 앱 프로세스 ${mains.join(', ')})` : '';
-    try {
-      if (keep) {
-        rmSync(path.join(dir, 'look.json'), { force: true });
-        console.log(`지난 look이 남긴 숨긴 앱을 끝냈습니다. 폴더는 남깁니다: ${dir}${procs}`);
-      } else {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-        console.log(`지난 look이 남긴 것을 치웠습니다: ${dir}${procs}`);
-      }
-    } catch (e) {
-      console.warn(`지난 look이 남긴 폴더를 지우지 못했습니다: ${dir} (${e instanceof Error ? e.message : String(e)})`);
-    }
-  }
-}
 
 function git(cwd, args) {
   return spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
@@ -145,10 +90,9 @@ function git(cwd, args) {
 
 sweepLeftovers();
 const work = mkdtempSync(path.join(TMP, 'hq-look-'));
-const MARK = path.join(work, 'look.json');
 const KEEP_WORK = values.keep || !values.out;
-writeFileSync(MARK, JSON.stringify({ look: process.pid, started: Date.now(), keep: KEEP_WORK }));
 const home = path.join(work, 'home');
+const mark = markWork(work, { home, keep: KEEP_WORK });
 const out = values.out ? path.resolve(values.out) : path.join(work, 'shots');
 // 받은 파일 폴더. 결과 폴더에 원래 있던 폴더(Windows는 대소문자를 가리지 않아 Downloads도)와 겹치지 않는 이름
 const downloads = path.join(out, 'look-downloads');
@@ -315,25 +259,8 @@ try {
     }
   }
 
-  // 이 컴퓨터의 gh 로그인·git 이름·Claude Code 설정을 쓰지 않게 (사본에서 PR을 만들거나 스킬 설치 단추가 ~/.claude·~/.agents를 건드리지 않게)
-  const ghDir = path.join(work, 'gh-config');
-  mkdirSync(ghDir, { recursive: true });
-  const gitGlobal = path.join(work, 'gitconfig');
-  writeFileSync(gitGlobal, '[user]\n\tname = HQ Look\n\temail = hq-look@example.invalid\n');
-  const env = {
-    ...process.env,
-    HQ_HOME: home,
-    HQ_HIDDEN: '1',
-    HQ_QUIET: '1',
-    HQ_FAKE_AGENTS: '1',
-    HQ_FAKE_DELAY_MS: values.delay,
-    GH_CONFIG_DIR: ghDir,
-    GIT_CONFIG_GLOBAL: gitGlobal,
-    CLAUDE_CONFIG_DIR: path.join(work, 'claude-config'),
-    // Codex·Antigravity 스킬 곳(기본 ~/.agents/skills)도 임시로
-    HQ_AGENTS_SKILLS_DIR: path.join(work, 'agents-skills'),
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
+  // 이 컴퓨터의 gh 로그인·git 이름·Claude Code 설정·스킬 곳을 쓰지 않게 (사본에서 PR을 만들거나 스킬 설치 단추가 ~/.claude·~/.agents를 건드리지 않게)
+  const env = appEnv({ work, home, fake: true, delay: values.delay, git: { name: 'HQ Look', email: 'hq-look@example.invalid' } });
 
   // --window: HQ_HIDDEN 없이(창을 보임) 숨은 데스크톱에서. 데스크톱 이름은 도우미가 끝날 때 남은 창 주인을 끄는 접두사(hq-desk-)로
   let launch = { executablePath: electronPath, args: [pkg('desktop')] };
@@ -373,8 +300,7 @@ try {
     });
   }, downloads);
   const page = await app.firstWindow();
-  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  collectErrors(page, errors);
   await ready(page);
   if (attach) {
     // Playwright가 붙은 채 숨은 데스크톱에 띄우면 ready-to-show가 오지 않아 창이 숨은 채로 남는다 (2026-12-08. Playwright 없이 띄우면 온다).
@@ -507,7 +433,7 @@ if (errors.length) {
   console.log('화면 오류 없음');
 }
 if (KEEP_WORK) {
-  rmSync(MARK, { force: true });
+  mark.release();
   console.log(`임시 폴더(앱 데이터${values.real ? ', 저장소 복제' : ''}): ${work}`);
 } else {
   try {
