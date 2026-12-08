@@ -161,11 +161,12 @@ check(!followText.includes(end.worktreePath ?? '\u0000'), '활동 설명에 work
 check(!/💬 \{/.test(followText), '구조화 출력(JSON)이 말풍선으로 나오지 않음');
 const parents = git('rev-list', '--parents', '-n', '1', 'main').split(' ').length;
 check(parents === 3, 'main 최신 커밋이 --no-ff 머지 커밋');
-const subjects = git('log', '--topo-order', '--format=%s', 'main');
-for (const s of ['hq: spec approved', 'hq: implement attempt 1', 'hq: verify round 1', 'hq: merge']) check(subjects.includes(s), `커밋 "${s}"`);
-const reportFile = path.join(repo, end.runDir ?? '', `report-${end.verifyRound}.json`);
-const report = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, 'utf8')) : undefined;
-check(report?.verdict === 'pass', `report-${end.verifyRound}.json verdict pass (${report?.verdict})`);
+// 의뢰서와 감정 보고서는 앱 데이터에만 있다 (2026-12-08 길드장 결정). 머지 커밋에는 끝 표기와 완료 기준
+check(git('log', '-1', '--format=%(trailers:key=Headquarters-Run,valueonly)', 'main') === runId, '머지 커밋 끝 표기에 의뢰 번호');
+check(git('log', '-1', '--format=%b', 'main').includes('완료 기준:'), '머지 본문에 완료 기준');
+check(!existsSync(path.join(repo, '.headquarters')), '대상 저장소에 의뢰 기록 폴더가 없음');
+const report = stages.filter((s) => s.kind === 'verify' && s.status === 'succeeded').at(-1)?.output;
+check(report?.verdict === 'pass', `마지막 감정서 verdict pass (${report?.verdict})`);
 check(git('status', '--porcelain') === '', '대상 저장소가 깨끗함');
 check(!existsSync(end.worktreePath ?? ''), 'worktree 정리됨');
 check(git('branch', '--list', 'hq/*') === '', '머지한 브랜치 정리됨');
@@ -190,8 +191,7 @@ if (KNOWN) {
 }
 if (WEB) {
   console.log('\nE2E');
-  const acceptance = JSON.parse(readFileSync(path.join(repo, end.runDir ?? '', 'acceptance.json'), 'utf8'));
-  const e2eIds = acceptance.criteria.filter((c) => c.verify === 'e2e').map((c) => c.id);
+  const e2eIds = (end.approvedSpec?.criteria ?? []).filter((c) => c.verify === 'e2e').map((c) => c.id);
   check(e2eIds.length > 0, `설계에 e2e 기준이 있음 (${e2eIds.join(', ') || '없음'})`);
   for (const needle of ['◌ 개발 서버 준비됨', '→ E2E 테스트', '◌ 개발 서버 끔']) check(followText.includes(needle), `log --follow에 "${needle}"`);
   const tests = report?.e2e?.tests ?? [];

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AppWindowError, captureAppWindow, git, retryOnVisible, type AppWindowDriver, type CaptureAppWindowOptions } from '@hq/core';
+import { AppWindowError, captureAppWindow, retryOnVisible,type AppWindowDriver, type CaptureAppWindowOptions } from '@hq/core';
 import { harness } from './harness.js';
 
 const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -50,11 +50,11 @@ describe('데스크톱 앱 첫 화면 (엔진)', () => {
     expect(prompt).toContain(shot);
     expect(prompt).toContain('창 제목 "독서 노트", 806×513');
 
-    const report = JSON.parse(git(r.worktreePath as string, 'show', `HEAD:${r.runDir}/report-1.json`));
-    expect(report.window).toMatchObject({ command: 'dotnet run --project src/App --no-build', title: '독서 노트', width: 806, height: 513, blank: false });
-    // 감정서는 저장소에 커밋되므로 run 폴더 기준 상대 경로
-    expect(report.window.screenshot).toMatch(/^e2e\/round-1\/window-s\d+\.png$/);
-    expect(existsSync(path.join(h.engine.paths.run(run.id).root, report.window.screenshot))).toBe(true);
+    const window = h.store.lastSucceededStage(run.id, 'verify')?.output.window as { screenshot: string } | undefined;
+    expect(window).toMatchObject({ command: 'dotnet run --project src/App --no-build', title: '독서 노트', width: 806, height: 513, blank: false });
+    // 감정서의 그림 경로는 run 폴더 기준 상대 경로
+    expect(window?.screenshot).toMatch(/^e2e\/round-1\/window-s\d+\.png$/);
+    expect(existsSync(path.join(h.engine.paths.run(run.id).root, window?.screenshot as string))).toBe(true);
 
     const states = h.events.flatMap((e) => (e.type === 'app.window' ? [e.state] : []));
     expect(states).toEqual(['starting', 'captured']);
@@ -71,10 +71,9 @@ describe('데스크톱 앱 첫 화면 (엔진)', () => {
     const prompt = h.agy.requests[0]?.prompt ?? '';
     expect(prompt).toContain('## 앱 첫 화면 (찍지 못함)');
     expect(prompt).toContain('FileNotFoundException');
-    const r = h.store.getRun(run.id)!;
-    const report = JSON.parse(git(r.worktreePath as string, 'show', `HEAD:${r.runDir}/report-1.json`));
-    expect(report.window.error).toContain('종료 코드 3');
-    expect(report.window.screenshot).toBeUndefined();
+    const window = h.store.lastSucceededStage(run.id, 'verify')?.output.window as { error?: string; screenshot?: string } | undefined;
+    expect(window?.error).toContain('종료 코드 3');
+    expect(window?.screenshot).toBeUndefined();
     expect(h.events.some((e) => e.type === 'app.window' && e.state === 'failed' && e.detail?.includes('종료 코드 3'))).toBe(true);
   }, 60_000);
 });

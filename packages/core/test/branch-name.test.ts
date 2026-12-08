@@ -153,7 +153,7 @@ describe('엔진의 브랜치 이름', { timeout: 60_000 }, () => {
     expect(h.engine.createRun('sample', '다음 의뢰').config.branch).toEqual(N('none'));
   });
 
-  it('거래처 설정이 길드 설정보다 먼저, 같은 이름이면 브랜치와 기록 폴더 모두 -2', async () => {
+  it('거래처 설정이 길드 설정보다 먼저, 같은 이름이면 브랜치에 -2', async () => {
     const h = harness({}, { branch: N('user', 'gildong') });
     h.engine.setGuildBranchNaming(N('none'));
     const a = h.engine.createRun('sample', '첫 의뢰');
@@ -165,7 +165,6 @@ describe('엔진의 브랜치 이름', { timeout: 60_000 }, () => {
     }
     const [ra, rb] = [h.store.getRun(a.id), h.store.getRun(b.id)];
     expect([ra?.branch, rb?.branch]).toEqual(['gildong/item-count', 'gildong/item-count-2']);
-    expect(rb?.runDir).toBe(`${ra?.runDir}-2`);
   });
 
   it('AI 추천: 저장소의 접두사 관례를 설계 담당에게 알리고, 고른 접두사를 쓴다. 접두사 이름의 브랜치가 있으면 이름에 넣는다', async () => {
@@ -182,7 +181,7 @@ describe('엔진의 브랜치 이름', { timeout: 60_000 }, () => {
     expect(h.engine.designForGate(run.id)?.branch.name).toBe('bugfix-item-count');
   });
 
-  it('결재에서 고친 전체 이름: 쓸 수 없으면 결재를 받지 않고, 쓸 수 있으면 그 이름과 맞는 기록 폴더', async () => {
+  it('결재에서 고친 전체 이름: 쓸 수 없으면 결재를 받지 않고, 쓸 수 있으면 그 이름에서 slug를 읽는다', async () => {
     const h = harness();
     git(h.t.repo, 'branch', 'team');
     const run = h.engine.createRun('sample', 'itemCount 추가');
@@ -196,7 +195,6 @@ describe('엔진의 브랜치 이름', { timeout: 60_000 }, () => {
     const done = h.store.getRun(run.id);
     expect(done?.branch).toBe('crew/gildong/20261206-Coupon');
     expect(done?.slug).toBe('coupon');
-    expect(done?.runDir).toMatch(/^\.headquarters\/runs\/\d{8}-coupon$/);
   });
 
   it('이 기능 전에 만든 의뢰(규칙이 저장되지 않음)는 예전처럼 hq/<날짜>-<이름>', async () => {

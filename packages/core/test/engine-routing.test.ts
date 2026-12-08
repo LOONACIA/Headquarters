@@ -64,7 +64,7 @@ describe('정해진 검사 실패 → 구현 재시도', () => {
     );
     // 재시도로 쌓인 구현 커밋은 합격하면 구현 담당이 마지막에 쓴 제목의 커밋 하나로 정리한다 (회차는 넣지 않음)
     const subjects = git(run?.worktreePath as string, 'log', '--format=%s', `${run?.baseCommit}..HEAD`).split('\n').reverse();
-    expect(subjects).toEqual(['chore(hq): 장바구니 상품 개수 명세와 완료 기준', 'feat(cart): itemCount 추가', 'chore(hq): 장바구니 상품 개수 검증 보고서']);
+    expect(subjects).toEqual(['feat(cart): itemCount 추가']);
   }, 60_000);
 
   it('기준선에서 이미 실패하던 테스트는 결함으로 보지 않고, 새 실패만 잡는다', async () => {
@@ -96,9 +96,8 @@ describe('정해진 검사 실패 → 구현 재시도', () => {
     expect(h.agy.requests[0]?.prompt).toContain('작업 전부터 실패하던 항목만 실패함');
     expect(summarize(h.events)).toEqual(expect.arrayContaining(['baseline:test:false', 'end:baseline:failing']));
 
-    const run = h.store.getRun(id);
-    const report = JSON.parse(git(run?.worktreePath as string, 'show', `HEAD:${run?.runDir}/report-1.json`));
-    expect(report.checks).toEqual([{ name: 'test', command: 'node --test', exitCode: 1, newFailures: [], baselineFailed: true, knownFailures: ['test: known bug: 반올림'] }]);
+    const report = h.store.lastSucceededStage(id, 'verify')?.output;
+    expect(report?.checks).toEqual([{ name: 'test', command: 'node --test', exitCode: 1, newFailures: [], baselineFailed: true, knownFailures: ['test: known bug: 반올림'] }]);
 
     // 같은 base, 같은 검사 설정이면 기준선을 다시 돌리지 않는다
     h.codex.setHandler(() => ({ structured: IMPLEMENTED, act: implementItemCount }));
@@ -176,11 +175,10 @@ describe('검증 결과 라우팅', () => {
     expect(respec?.resumeSessionId).toBeUndefined();
     expect(respec?.prompt).toContain('명세가 바뀌었습니다');
     expect(respec?.prompt).toContain('# 고친 명세');
-    // 단계를 정리할 때 명세 수정은 검증 보고서와 함께 기록 커밋 하나에 묶인다
+    // 고친 명세는 앱 데이터의 승인본을 바꾼다. 브랜치에는 구현 커밋 하나뿐
+    expect(run?.approvedSpec).toMatchObject({ specMarkdown: '# 고친 명세\n', designRound: 2 });
     const subjects = git(run?.worktreePath as string, 'log', '--format=%s', `${run?.baseCommit}..HEAD`).split('\n').reverse();
-    expect(subjects).toEqual(['chore(hq): 장바구니 상품 개수 명세와 완료 기준', 'feat(cart): itemCount 추가', 'chore(hq): 장바구니 상품 개수 명세 수정과 검증 보고서']);
-    const recorded = git(run?.worktreePath as string, 'show', '--name-only', '--format=', 'HEAD').split('\n');
-    expect(recorded.map((f) => path.basename(f)).sort()).toEqual(['acceptance.json', 'report-1.json', 'report-2.json', 'spec.md']);
+    expect(subjects).toEqual(['feat(cart): itemCount 추가']);
     expect(summarize(h.events)).toEqual(expect.arrayContaining(['handoff:report:antigravity>claude-code']));
   }, 90_000);
 
@@ -196,9 +194,8 @@ describe('검증 결과 라우팅', () => {
     expect(h.agy.requests[0]?.prompt).not.toContain('다시 확인할 기준');
     expect(h.agy.requests[1]?.prompt).toContain('다시 확인할 기준');
     expect(h.agy.requests[1]?.prompt).toContain('AC-1: 테스트 파일을 찾지 못함');
-    const run = h.store.getRun(id);
-    expect(existsSync(path.join(run?.worktreePath as string, run?.runDir as string, 'report-1.json'))).toBe(true);
-    expect(existsSync(path.join(run?.worktreePath as string, run?.runDir as string, 'report-2.json'))).toBe(true);
+    // 감정서는 회차마다 앱 데이터(DB)에 남는다
+    expect(h.store.listStages(id).flatMap((s) => (s.kind === 'verify' && s.status === 'succeeded' ? [s.output?.verdict] : []))).toEqual(['blocked', 'pass']);
   }, 60_000);
 
   it('재검증 뒤에도 blocked와 fail이 섞여 있으면 구현을 재시도하고, blocked는 넘기지 않는다', async () => {
@@ -264,8 +261,8 @@ describe('사람에게 넘긴 실행에서 고르는 행동', () => {
     expect(h.store.getRun(id)).toMatchObject({ implRetries: 1, implAttempt: 2 });
   }, 60_000);
 
-  it('처음부터 다시: 브랜치를 구현 시작점으로 되감고 기록만 다시 남긴 뒤, 새 세션에 막힌 곳과 메모를 준다', async () => {
-    let atRestart: { subjects: string[]; junk: boolean; code: boolean } | undefined;
+  it('처음부터 다시: 브랜치를 구현 시작점으로 되감은 뒤, 새 세션에 막힌 곳과 메모를 준다', async () => {
+    let atRestart: { head: string; junk: boolean; code: boolean } | undefined;
     const h = harness(
       {
         implement: (_req, call) =>
@@ -281,7 +278,7 @@ describe('사람에게 넘긴 실행에서 고르는 행동', () => {
                 structured: IMPLEMENTED,
                 act: (req) => {
                   atRestart = {
-                    subjects: git(req.cwd, 'log', '--format=%s', '-n', '2').split('\n'),
+                    head: git(req.cwd, 'rev-parse', 'HEAD'),
                     junk: existsSync(path.join(req.cwd, 'src', 'junk.js')),
                     code: readFileSync(path.join(req.cwd, 'src', 'cart.js'), 'utf8').includes('itemCount'),
                   };
@@ -307,20 +304,18 @@ describe('사람에게 넘긴 실행에서 고르는 행동', () => {
     expect(blocked).toContain('- AC-1: 음수 qty를 그대로 더함');
     expect(blocked).not.toContain('AC-2');
 
-    // 다시 맡길 때: 첫 시도 커밋은 브랜치에서 빠지고, 불합격 감정 보고서는 기록 커밋으로 다시 남았다. 코드는 구현 시작점 상태
-    expect(atRestart).toEqual({ subjects: ['chore(hq): 장바구니 상품 개수 검증 보고서', 'chore(hq): 장바구니 상품 개수 명세와 완료 기준'], junk: false, code: false });
-
+    // 다시 맡길 때: 첫 시도 커밋은 브랜치에서 빠지고 코드는 구현 시작점(설계를 승인할 때의 base) 상태
     const run = h.store.getRun(id);
+    expect(atRestart).toEqual({ head: run?.baseCommit, junk: false, code: false });
+
     expect(run).toMatchObject({ implRetries: 0, implAttempt: 2 });
     const wt = run?.worktreePath as string;
     expect(existsSync(path.join(wt, 'src', 'junk.js'))).toBe(false);
-    // 합격하면 단계를 구현 커밋 하나와 기록 커밋 하나로 정리한다
+    // 합격하면 단계를 구현 커밋 하나로 정리한다. 불합격 감정서는 앱 데이터에 남는다
     const subjects = git(wt, 'log', '--format=%s', `${run?.baseCommit}..HEAD`).split('\n').reverse();
-    expect(subjects).toEqual(['chore(hq): 장바구니 상품 개수 명세와 완료 기준', 'feat(cart): itemCount 추가', 'chore(hq): 장바구니 상품 개수 검증 보고서']);
-    expect(run?.steps[0]?.commit).toBe(git(wt, 'rev-parse', 'HEAD~1'));
-    // 기록 폴더(감정 보고서)는 되돌리지 않는다: 두 회차의 보고서가 기록 커밋에 함께 담긴다
-    expect(git(wt, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual([`${run?.runDir}/report-1.json`, `${run?.runDir}/report-2.json`]);
-    expect(git(wt, 'show', '--name-only', '--format=', 'HEAD~1')).not.toContain('.headquarters');
+    expect(subjects).toEqual(['feat(cart): itemCount 추가']);
+    expect(run?.steps[0]?.commit).toBe(git(wt, 'rev-parse', 'HEAD'));
+    expect(h.store.listStages(id).filter((s) => s.kind === 'verify' && s.status === 'succeeded')).toHaveLength(2);
     expect(git(wt, 'status', '--porcelain')).toBe('');
 
     h.engine.submitDecision(id, 'final', { action: 'merge' });

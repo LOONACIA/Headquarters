@@ -26,14 +26,12 @@ const slash = (p: string) => p.replaceAll('\\', '/');
 /**
  * 구현할 때의 `--settings` (S11).
  * - 거래처 저장소의 .git 읽기를 연다. 작업 사본(git worktree)의 git 폴더가 그 안에 있어, 열지 않으면 샌드박스 안의 git 명령이 "not a git repository"로 실패한다.
- * - 작업 사본의 .headquarters(의뢰서·감정 기록)는 쓰지 못하게 한다. Codex 권한 프로필과 같은 보호다.
  */
-export function agyWriteSettings(cwd: string, gitDir: string | undefined) {
+export function agyWriteSettings(gitDir: string | undefined) {
   return {
     toolPermission: AGY_WRITE_TOOL_PERMISSION,
     permissions: {
       allow: gitDir ? [`read_file(${slash(gitDir)})`] : [],
-      deny: [`write_file(${slash(path.join(cwd, '.headquarters'))})`],
     },
   };
 }
@@ -75,7 +73,7 @@ export function agyArgs(req: AgentRunRequest, opts: { gitDir?: string } = {}): s
   const write = req.access === 'workspace-write';
   const args = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--model', req.model];
   if (write) args.push('--mode', 'accept-edits', '--sandbox');
-  args.push('--settings', JSON.stringify(write ? agyWriteSettings(req.cwd, opts.gitDir) : AGY_READ_ONLY_SETTINGS));
+  args.push('--settings', JSON.stringify(write ? agyWriteSettings(opts.gitDir) : AGY_READ_ONLY_SETTINGS));
   if (req.outputSchema) args.push('--json-schema', JSON.stringify(req.outputSchema));
   if (req.resumeSessionId) args.push('--conversation', req.resumeSessionId);
   args.push('-p', '');

@@ -1,8 +1,8 @@
 // 앱이 대상 저장소에 남기는 커밋 메시지 (2026-12-06 길드장 결정, 설계 문서 결정 47)
 // - 형식은 의뢰마다 설계 담당이 저장소의 최근 커밋을 보고 정한다. 관례가 없으면 `type(scope): 한국어 메시지`
-// - 구현 커밋의 제목과 본문은 구현 담당이 쓰고, 의뢰서·감정·합치기 기록 커밋은 앱이 쓴다.
-//   기록 커밋에는 담긴 것(의뢰서와 완료 기준, 감정 보고서)을 적고, 승인·판정 같은 진행 단계는 적지 않는다
-// - 회차는 넣지 않는다. 의뢰 번호는 끝 표기(Headquarters-Run)로 남긴다
+// - 구현 커밋의 제목과 본문은 구현 담당이 쓰고, 기본 브랜치 합치기 커밋과 머지 커밋은 앱이 쓴다.
+//   의뢰서와 감정 보고서는 저장소에 커밋하지 않고 앱 데이터에 둔다 (2026-12-08 길드장 결정)
+// - 회차와 판정은 넣지 않는다. 의뢰 번호는 끝 표기(Headquarters-Run)로 남긴다
 // - 공동 작성자는 그 일을 한 에이전트만 각 회사의 공식 표기로 늘 붙인다 (2026-12-07 길드장 결정으로 끄는 설정을 뺌)
 import type { AgentId } from './agent.js';
 
@@ -12,7 +12,7 @@ export type CommitLanguage = 'ko' | 'en';
 export interface CommitStyle {
   /** 머지 커밋과 PR 제목 */
   title: string;
-  /** 앱 기록 커밋(의뢰서 승인·감정 결과·합치기) 제목의 앞머리 (예: 'chore(hq): ') */
+  /** 앱이 기본 브랜치를 합치는 커밋 제목의 앞머리 (예: 'chore(hq): '). 예전에는 의뢰서·감정 보고서 커밋에도 썼다 */
   recordPrefix: string;
   /** 앱이 쓰는 기록 문구의 언어 */
   language: CommitLanguage;
@@ -40,10 +40,11 @@ const PREFIX_MAX = 40;
 const BODY_MAX_LINES = 20;
 const BODY_MAX_CHARS = 2_000;
 const GOAL_MAX = 300;
-/** 기록 커밋 제목에 넣는 의뢰 이름 */
-const NAME_MAX = 60;
 /** 머지 본문에 적는 구현 커밋 제목 */
 const CHANGES_MAX = 10;
+/** 머지 본문에 적는 완료 기준 (개수, 한 줄 길이) */
+const CRITERIA_MAX = 20;
+const CRITERION_MAX = 160;
 /** 앱이 붙이는 끝 표기와 겹치는 줄 (에이전트가 본문에 넣으면 지운다) */
 const TRAILER_LINE = /^\s*(co-authored-by|signed-off-by|headquarters-[a-z-]+)\s*:/i;
 
@@ -76,57 +77,34 @@ export function commitBody(s: string): string {
   return clip(out.slice(0, BODY_MAX_LINES).join('\n'), BODY_MAX_CHARS);
 }
 
-/** 기록 커밋 앞머리: 한 줄로, 끝에 빈칸 하나 */
+/** 합치기 커밋 앞머리: 한 줄로, 끝에 빈칸 하나 */
 function prefixOf(p: string): string {
   const t = clip(commitTitle(p), PREFIX_MAX);
   return t ? `${t} ` : '';
 }
 
-/** 기록 커밋에 넣을 의뢰 이름: 머지 제목에서 `type(scope):`를 뗀 것 */
-export function requestName(title: string): string {
-  const t = commitTitle(title);
-  return clip(t.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '') || t, NAME_MAX);
-}
-
-export type RecordCommit =
-  | { kind: 'spec'; revised: boolean }
-  /** withSpec: 단계를 정리하며 의뢰서 수정까지 한 커밋에 묶음 */
-  | { kind: 'verify'; withSpec?: boolean }
-  | { kind: 'sync'; branch: string };
-
-/**
- * 앱 기록 커밋 제목: 그 커밋에 담긴 것(의뢰서와 완료 기준, 감정 보고서)과 의뢰 이름.
- * 승인·판정 같은 앱의 진행 단계와 회차는 넣지 않는다 (2026-12-06 길드장 결정)
- */
-export function recordTitle(style: Pick<CommitStyle, 'title' | 'recordPrefix' | 'language'>, r: RecordCommit): string {
-  const en = style.language === 'en';
-  const name = requestName(style.title);
-  const text =
-    r.kind === 'spec'
-      ? en
-        ? `${r.revised ? 'revised ' : ''}spec and acceptance criteria (${name})`
-        : `${name} 명세와 완료 기준${r.revised ? ' 수정' : ''}`
-      : r.kind === 'verify'
-        ? en
-          ? `${r.withSpec ? 'revised spec and ' : ''}verification report (${name})`
-          : `${name} ${r.withSpec ? '명세 수정과 ' : ''}검증 보고서`
-        : en
-          ? `merge ${r.branch}`
-          : `${r.branch} 합치기`;
-  return commitTitle(`${prefixOf(style.recordPrefix)}${text}`);
+/** 앱이 기본 브랜치(branch)를 작업 사본에 합치는 커밋의 제목 */
+export function syncTitle(style: Pick<CommitStyle, 'recordPrefix' | 'language'>, branch: string): string {
+  return commitTitle(`${prefixOf(style.recordPrefix)}${style.language === 'en' ? `merge ${branch}` : `${branch} 합치기`}`);
 }
 
 /**
- * 머지 커밋 본문: 목표, 이 의뢰에서 바뀐 것(구현 커밋 제목), 기록 위치. 감정 판정은 넣지 않는다.
- * 목표는 첫 줄만 쓴다: 의뢰 목표는 대개 "요약 한 줄 + 목록"이라 다 이으면 긴 한 줄이 된다 (실제 시험에서 발견). 자세한 것은 기록 폴더의 의뢰서에
+ * 머지 커밋 본문: 목표, 이 의뢰에서 바뀐 것(구현 커밋 제목), 승인한 완료 기준. 감정 판정은 넣지 않는다.
+ * 목표는 첫 줄만 쓴다: 의뢰 목표는 대개 "요약 한 줄 + 목록"이라 다 이으면 긴 한 줄이 된다 (실제 시험에서 발견).
+ * 의뢰서 전문과 감정 보고서는 앱에 있다 (끝 표기의 의뢰 번호로 찾는다)
  */
-export function mergeBody(i: { goal: string; changes: readonly string[]; runDir: string; language: CommitLanguage }): string {
+export function mergeBody(i: { goal: string; changes: readonly string[]; criteria: readonly { id: string; desc: string }[]; language: CommitLanguage }): string {
   const goal = commitTitleLike(i.goal, GOAL_MAX);
   const en = i.language === 'en';
   const changes = [...new Set(i.changes.map(commitTitle).filter(Boolean))].slice(0, CHANGES_MAX);
   const parts = [en ? `Goal: ${goal}` : `목표: ${goal}`];
   if (changes.length) parts.push(changes.map((c) => `- ${c}`).join('\n'));
-  parts.push(en ? `Record: ${i.runDir}/` : `기록: ${i.runDir}/`);
+  if (i.criteria.length) {
+    const lines = i.criteria.slice(0, CRITERIA_MAX).map((c) => `- ${c.id}: ${clip(c.desc.replace(/\s+/g, ' ').trim(), CRITERION_MAX)}`);
+    const more = i.criteria.length - CRITERIA_MAX;
+    if (more > 0) lines.push(en ? `- and ${more} more` : `- 외 ${more}개`);
+    parts.push(`${en ? 'Acceptance criteria:' : '완료 기준:'}\n${lines.join('\n')}`);
+  }
   return parts.join('\n\n');
 }
 

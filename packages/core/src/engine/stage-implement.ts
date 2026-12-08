@@ -1,7 +1,7 @@
-// 구현 단계 (설계 3절, 8절): 설치 명령, 구현 담당 부르기, 보호 파일 복구, 앱 커밋. 첫 구현 전에 기준선 검사를 돌린다(stage-checks.ts).
+// 구현 단계 (설계 3절, 8절): 설치 명령, 구현 담당 부르기, 에이전트 커밋 되돌리기, 앱 커밋. 첫 구현 전에 기준선 검사를 돌린다(stage-checks.ts).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { commitAllVerified, commitHooks, commitMerge, currentBranch, filesWithConflictMarkers, git, gitRaw, headCommit, isAncestor, mergeInProgress, mergeTree, removeUntracked, statusLines } from '../git.js';
+import { commitAllVerified, commitHooks, commitMerge, currentBranch, filesWithConflictMarkers, git, gitRaw, headCommit, isAncestor, mergeInProgress } from '../git.js';
 import { type ImplementOutput, ImplementOutputSchema } from '../schemas.js';
 import { runShellCommand } from '../shell.js';
 import type { ImplementInput, Run, Stage } from '../store.js';
@@ -64,7 +64,6 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
     criteria: spec.criteria,
     checks: run.config.checks,
     guidelines: core.guidelines(run),
-    runDir: run.runDir as string,
     mode,
     ...(retry ? { retry } : {}),
     baselineFailures: baselineFailures(core, run),
@@ -88,7 +87,7 @@ export async function implementStage(core: EngineCore, run: Run, signal: AbortSi
 }
 
 /**
- * 구현이 끝난 뒤: 보호 파일 복구, 앱 커밋, 검사로.
+ * 구현이 끝난 뒤: 에이전트가 한 커밋 되돌리기, 앱 커밋, 검사로.
  * sync: 기본 브랜치를 합치다 충돌한 것을 구현 담당이 해결함. 두 부모를 둔 커밋으로 합치기를 마무리한다. 마무리할 수 없으면 오류 문구.
  * 구현 커밋은 저장소의 커밋 훅을 거친다. 훅이 막으면 커밋하지 않고 검사로 넘겨, 검사 단계가 훅 실패를 검사 실패로 다룬다.
  * 충돌을 푼 합치기 커밋은 commit-tree로 만들어 훅을 거치지 않는다
@@ -110,19 +109,18 @@ async function afterImplement(
     body: commitBody(data.commitBody),
     roles: ['implement'],
   });
-  let integrity: { protectedFilesModified: boolean; agentCommitted: boolean };
+  let integrity: { agentCommitted: boolean };
   let commit: string | null;
   let hook: CommitHookFailure | undefined;
   if (sync) {
     const agentMerged = headCommit(wt) !== run.lastAppCommit && isAncestor(wt, sync.target, 'HEAD');
     if (!mergeInProgress(wt) && !agentMerged) return '합치기가 취소되어 기본 브랜치의 변경이 빠졌습니다 (git merge --abort 등). 다시 합쳐서 맡깁니다';
-    // 보호 파일은 "두 쪽을 합친 상태"와 비교한다 (기본 브랜치에서 온 다른 의뢰의 기록은 그대로 둔다)
-    integrity = protectAfterImplement(core, run, mergeTree(wt, run.lastAppCommit as string, sync.target) ?? undefined);
+    integrity = undoAgentCommit(core, run);
     const left = filesWithConflictMarkers(wt, sync.conflicts);
     if (left.length) return `충돌 표시가 남아 있습니다: ${left.join(', ')}`;
     commit = commitMerge(wt, message, sync.target, { exclude: run.setupExcludes });
   } else {
-    integrity = protectAfterImplement(core, run);
+    integrity = undoAgentCommit(core, run);
     const c = await commitAllVerified(wt, message, { exclude: run.setupExcludes, timeoutMs: run.config.timeouts.checkSec * 1000, ...(signal ? { signal } : {}) });
     if ('cancelled' in c) return 'cancelled';
     if ('hookFailed' in c) {
@@ -182,9 +180,8 @@ async function setupStage(core: EngineCore, run: Run, signal: AbortSignal | unde
   return 'done';
 }
 
-/** 보호 파일 복구와 에이전트 커밋 되돌리기 (설계 8절) */
-/** reference: 보호 파일을 비교할 트리 (기본 브랜치를 합치는 중이면 두 쪽을 합친 트리). 없으면 마지막 앱 커밋 */
-function protectAfterImplement(core: EngineCore, run: Run, reference?: string): { protectedFilesModified: boolean; agentCommitted: boolean } {
+/** 구현 에이전트가 커밋했으면 커밋만 되돌리고(변경은 남김) 의뢰 브랜치로 돌아온다 (설계 8절). 커밋은 앱이 한다 */
+function undoAgentCommit(core: EngineCore, run: Run): { agentCommitted: boolean } {
   const wt = core.worktree(run);
   const appCommit = run.lastAppCommit as string;
   let agentCommitted = false;
@@ -196,17 +193,5 @@ function protectAfterImplement(core: EngineCore, run: Run, reference?: string): 
   if (currentBranch(wt) !== run.branch && run.branch) {
     git(wt, 'switch', '-q', run.branch);
   }
-  const changed = reference
-    ? [
-        ...git(wt, 'diff', '--name-only', reference, '--', '.headquarters').split('\n'),
-        ...git(wt, 'ls-files', '--others', '--exclude-standard', '--', '.headquarters').split('\n'),
-      ].filter(Boolean)
-    : statusLines(wt, { paths: ['.headquarters'] }).map((l) => l.slice(3));
-  if (changed.length > 0) {
-    gitRaw(wt, ['reset', '-q', '--', '.headquarters']);
-    git(wt, 'checkout', reference ?? appCommit, '--', '.headquarters');
-    removeUntracked(wt, ['.headquarters']);
-    core.emit(run.id, { type: 'integrity.violation', kind: 'protected_files', detail: `보호 파일을 되돌렸습니다: ${changed.join(', ')}` });
-  }
-  return { protectedFilesModified: changed.length > 0, agentCommitted };
+  return { agentCommitted };
 }

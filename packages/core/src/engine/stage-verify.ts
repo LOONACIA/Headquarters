@@ -1,8 +1,8 @@
-// 감정 단계 (설계 7.2절): 감정에 넘길 맥락을 모으고, 판정을 감정서로 커밋하고, 라우팅한다. 판정 받기는 verify-agent.ts.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// 감정 단계 (설계 7.2절): 감정에 넘길 맥락을 모으고, 판정을 감정서로 남기고(앱 데이터), 라우팅한다. 판정 받기는 verify-agent.ts.
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AppWindowError } from '../e2e/window.js';
-import { commitPaths, diffForReview, headCommit } from '../git.js';
+import { diffForReview } from '../git.js';
 import { appEnv } from '../proc.js';
 import type { Criterion } from '../schemas.js';
 import { collectArtifacts } from './artifacts.js';
@@ -63,8 +63,6 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
   const judged = v.criteria ?? current;
   const results = normalizeResults(judged, v.data.results);
   const counts = countVerdicts(results);
-  const implStage = core.store.lastSucceededStage(run.id, 'implement', run.implAttempt);
-  const implIntegrity = implStage?.output?.integrity;
   const decision: RouteDecision = route({
     checksPassed: checks.every((c) => c.passed),
     results,
@@ -96,24 +94,16 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
     ...(shot ? { window: shot.report } : {}),
     ...(artifacts ? { artifacts: artifactsReport(core, run, artifacts) } : {}),
     notes: v.data.notes,
-    integrity: { protectedFilesModified: implIntegrity?.protectedFilesModified ?? false, verifierModifiedFiles: v.verifierModifiedFiles },
+    integrity: { verifierModifiedFiles: v.verifierModifiedFiles },
     verifier: { agent: run.config.roles.verify, model: v.model },
     next: decision.action,
   };
-  const reportPath = `${run.runDir}/report-${round}.json`;
-  mkdirSync(path.join(wt, run.runDir as string), { recursive: true });
-  // 저장소의 보고서는 경로를 가린 사본. 앱(DB, 감정서 화면)에는 실제 경로를 남겨 그림을 연다
-  writeFileSync(path.join(wt, reportPath), `${JSON.stringify(core.repoMask(wt).deep(report), null, 2)}\n`);
-  // 담긴 것(감정 보고서)만 적고 판정은 적지 않는다. 감정 담당은 코드를 쓰지 않아 공동 작성자로 붙이지 않는다
-  const verifyMessage = core.recordMessage(run, { kind: 'verify' }, []);
-  const commit = commitPaths(wt, [reportPath], verifyMessage) ?? headCommit(wt);
-  const record = () => {
-    const next = core.store.updateRun(run.id, { lastAppCommit: commit });
-    core.endStage(next, stage, report.verdict, report);
+  // 감정 보고서는 앱 데이터(DB)에만 둔다. 대상 저장소에는 커밋하지 않는다 (2026-12-08 길드장 결정)
+  return core.store.tx(() => {
+    core.endStage(run, stage, report.verdict, report);
     core.emit(run.id, { type: 'verify.result', round, ...counts });
-    return next;
-  };
-  return core.store.tx(() => applyRoute(core, record(), decision, { kind: 'verify', results, reportPath }));
+    return applyRoute(core, core.mustRun(run.id), decision, { kind: 'verify', results });
+  });
 }
 
 /**

@@ -25,7 +25,7 @@ describe('agyArgs', () => {
     expect(() => agyArgs(verify({ model: 'claude-sonnet' }))).toThrow(/Gemini/);
   });
 
-  it('구현: accept-edits, 샌드박스, proceed-in-sandbox, 거래처 .git 읽기, .headquarters 쓰기 막기 (S11)', () => {
+  it('구현: accept-edits, 샌드박스, proceed-in-sandbox, 거래처 .git 읽기 (S11)', () => {
     const impl = request({ role: 'implement', access: 'workspace-write', model: 'gemini-4-neon-medium', cwd: 'C:\\hq\\worktrees\\p\\r1', outputSchema: { type: 'object' } });
     const args = agyArgs(impl, { gitDir: 'L:\\repo\\.git' });
     expect(args.slice(0, 9)).toEqual([
@@ -35,7 +35,7 @@ describe('agyArgs', () => {
     ]);
     expect(JSON.parse(args[args.indexOf('--settings') + 1]!)).toEqual({
       toolPermission: 'proceed-in-sandbox',
-      permissions: { allow: ['read_file(L:/repo/.git)'], deny: ['write_file(C:/hq/worktrees/p/r1/.headquarters)'] },
+      permissions: { allow: ['read_file(L:/repo/.git)'] },
     });
     expect(args.slice(-2)).toEqual(['-p', '']);
     // 이어 가기(재시도·충돌 풀기)도 같은 권한을 다시 넘긴다

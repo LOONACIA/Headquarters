@@ -198,7 +198,7 @@ ${i.e2eAvailable ? `- e2e 기준은 실행 중인 앱을 브라우저로 바로 
 ` : ''}- openQuestions: 사람이 정해야 할 모호한 점. **각 항목에 제안안(proposal)을 반드시 넣으세요.** 사람이 승인하면 제안안대로 진행합니다. 없으면 빈 배열.
 - commit: 이 의뢰가 저장소에 남길 커밋의 형식. ${i.recentCommits?.subjects.length ? '위 최근 커밋 제목의 관례(형식, 언어, type·scope 쓰는 법)를 따르세요. 관례가 뚜렷하지 않으면' : '관례를 알 수 없으니'} \`type(scope): 한국어 메시지\` 형식을 쓰세요(type은 feat, fix, docs, refactor, test, chore 가운데 하나). 몇 번째 구현·검증인지(회차)나 의뢰 번호는 넣지 마세요.
   - title: 이 의뢰 전체를 나타내는 커밋 제목 한 줄. 머지 커밋과 PR 제목으로 씁니다.
-  - recordPrefix: 앱이 명세와 검증 기록(\`.headquarters/\`)만 커밋할 때 제목 앞에 붙일 말. type(scope) 관례면 \`chore(hq):\`, 다른 관례면 그에 맞게(예: \`의뢰 기록:\`).
+  - recordPrefix: 머지 직전에 앱이 기본 브랜치를 의뢰 브랜치에 합치는 커밋의 제목 앞에 붙일 말. type(scope) 관례면 \`chore(hq):\`, 다른 관례면 그에 맞게(예: \`의뢰 작업:\`).
   - language: 커밋 메시지 언어. ko 또는 en.
   - guide: 구현 담당이 구현 커밋의 제목과 본문을 쓸 때 따를 안내. 형식, 언어, type·scope 고르는 법, 이 의뢰에 맞는 예시 1~2개. 구현 담당은 이 저장소의 커밋 기록을 보지 않으니 안내만 보고 쓸 수 있게 쓰세요.
 `;
@@ -230,8 +230,6 @@ export interface ImplementPromptInput {
   criteria: readonly Criterion[];
   checks: readonly CheckConfig[];
   guidelines: readonly Guideline[];
-  /** 저장소 기준 run 폴더 (.headquarters/runs/…) */
-  runDir: string;
   /**
    * - new: 첫 구현
    * - continue: 중단된 구현을 같은 세션에서 이어 감
@@ -321,8 +319,7 @@ function e2eSection(dev: { command: string; url: string } | undefined, criteria:
 `;
 }
 
-export const IMPLEMENT_RULES = `- \`.headquarters/\` 폴더는 읽기만 하고 절대 수정하거나 지우지 마세요. 명세와 검증 기록이 들어 있습니다.
-- git commit, git push, 브랜치 변경을 하지 마세요. 커밋은 앱이 합니다.
+export const IMPLEMENT_RULES = `- git commit, git push, 브랜치 변경을 하지 마세요. 커밋은 앱이 합니다.
 - verify가 test인 완료 기준마다 자동 테스트를 추가하거나 고치세요.
 - 끝내기 전에 정해진 검사를 직접 실행해 통과하는지 확인하세요.
 - 작업 폴더 밖의 파일은 읽거나 만들거나 고치지 마세요. 임시 파일도 작업 폴더나 시스템 임시 폴더(명령으로)에만 두세요. 에이전트에 따라 그런 시도가 거부되면 실행이 그 자리에서 끝납니다.
@@ -462,11 +459,11 @@ ${PROGRESS_LANGUAGE}
 
 ${IMPLEMENT_RULES}
 
-${step ? implementStepSection(step, i.mode) : ''}${i.retry ? retrySection(i.retry) : ''}## 명세 (${i.runDir}/spec.md)
+${step ? implementStepSection(step, i.mode) : ''}${i.retry ? retrySection(i.retry) : ''}## 명세
 
 ${i.specMarkdown.trim()}
 
-## 완료 기준 (${i.runDir}/acceptance.json)
+## 완료 기준
 
 ${step ? steppedCriteria(i.criteria, step.n) : criteriaList(i.criteria)}
 
@@ -643,7 +640,7 @@ ${prior}${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
-${blocked}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, \`.headquarters/\`와 lockfile 제외)
+${blocked}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}

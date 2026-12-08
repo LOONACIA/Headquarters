@@ -1,6 +1,7 @@
 // 엔진 모듈들이 함께 쓰는 작은 함수와 값 (상태 없음).
 import { showFileAt } from '../git.js';
 import type { Criterion, StepPlan } from '../schemas.js';
+import type { Run } from '../store.js';
 import type { ApprovedSpec } from './types.js';
 
 /** 설계 복귀 최대 횟수 (설계 3.1절) */
@@ -18,7 +19,17 @@ export const trimTail = (s: string, n: number) => (s.length > n ? s.slice(-n) : 
 /** 검사 결과에 남기는 출력 끝부분 (구현 재시도 프롬프트에 넣음) */
 export const RETRY_TAIL_CHARS = 4_000;
 
-/** 커밋에 있는 승인된 spec과 acceptance.json */
+/**
+ * 승인된 의뢰서. 2026-12-08부터는 DB(runs.approved_spec_json)에 있고, 그 전 의뢰는 대상 저장소 기록 폴더의 커밋에서 읽는다.
+ * 승인 전이면 null. 예전 의뢰인데 커밋을 찾지 못하면(브랜치를 지움 등) 예외
+ */
+export function approvedSpecOf(run: Pick<Run, 'approvedSpec' | 'runDir' | 'lastAppCommit'>, repo: string): ApprovedSpec | null {
+  if (run.approvedSpec) return run.approvedSpec;
+  if (!run.runDir || !run.lastAppCommit) return null;
+  return readSpec(repo, run.lastAppCommit, run.runDir);
+}
+
+/** 예전 의뢰: 커밋에 있는 승인된 spec.md와 acceptance.json (runDir은 저장소 기준 기록 폴더) */
 export function readSpec(cwd: string, commit: string, runDir: string): ApprovedSpec {
   const spec = showFileAt(cwd, commit, `${runDir}/spec.md`);
   const acceptance = showFileAt(cwd, commit, `${runDir}/acceptance.json`);

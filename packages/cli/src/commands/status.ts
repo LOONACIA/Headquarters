@@ -61,7 +61,8 @@ function printStatus(store: Store, run: Run): void {
     `의뢰: ${run.goal}`,
     `상태: ${statusLabel(run)}${run.stepCount > 1 ? ` · 단계 ${run.step}/${run.stepCount}` : ''}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
   ];
-  if (run.branch) lines.push(`브랜치: ${run.branch}  기록: ${run.runDir}`);
+  // 기록 폴더는 2026-12-08 전 의뢰만 있다 (그 뒤로는 의뢰서와 감정 보고서를 저장소에 커밋하지 않음)
+  if (run.branch) lines.push(`브랜치: ${run.branch}${run.runDir ? `  기록: ${run.runDir}` : ''}`);
   if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
   if (run.baseCommit) lines.push(`base: ${run.baseCommit.slice(0, 7)}  마지막 앱 커밋: ${run.lastAppCommit?.slice(0, 7) ?? '-'}`);
   lines.push(`회차: 설계 ${run.designRound}, 구현 ${run.implAttempt} (재시도 ${run.implRetries}/${run.config.maxImplRetries}), 검증 ${run.verifyRound}, 설계 복귀 ${run.designReturns}`);

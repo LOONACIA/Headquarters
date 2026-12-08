@@ -133,8 +133,8 @@ export function prTitle(specMarkdown: string | null, goal: string): string {
 export interface PrBodyInput {
   goal: string;
   runId: string;
-  /** 저장소 기준 run 폴더 (예: .headquarters/runs/20261206-x) */
-  runDir: string;
+  /** 승인한 의뢰서 (저장소에 커밋하지 않으므로 본문에 접어 넣는다) */
+  specMarkdown: string;
   criteria: { id: string; desc: string }[];
   results: VerifyResult[];
   verifyRound: number;
@@ -147,7 +147,10 @@ const MARK: Record<VerifyResult['verdict'], string> = { pass: '✓ pass', fail: 
 
 const cell = (s: string) => s.replaceAll('|', '\\|').replaceAll('\n', ' ');
 
-/** PR 본문. 판정과 기록 위치만 담고, 판단은 사람이 PR에서 한다 */
+/** 본문에 넣는 의뢰서 길이. GitHub PR 본문은 65,536자까지라 나머지 칸이 들어갈 자리를 남긴다 */
+const SPEC_MAX = 40_000;
+
+/** PR 본문. 목표, 판정, 승인한 의뢰서(접어 둠)를 담고, 판단은 사람이 PR에서 한다 */
 export function prBody(i: PrBodyInput): string {
   const verdict = new Map(i.results.map((r) => [r.id, r]));
   const rows = i.criteria.map((c) => `| ${c.id} | ${verdict.get(c.id) ? MARK[verdict.get(c.id)!.verdict] : '-'} | ${cell(c.desc)} |`);
@@ -164,14 +167,18 @@ export function prBody(i: PrBodyInput): string {
     '',
   ];
   if (i.checks.length) lines.push(`검사: ${i.checks.map((c) => `${c.name} ${c.passed ? (c.knownFailure ? '✓ (작업 전부터 실패, 새 실패 없음)' : '✓') : '✗'}`).join(', ')}`, '');
+  const spec = i.specMarkdown.trim();
   lines.push(
-    '## 기록',
+    '## 의뢰서',
     '',
-    `- 명세: \`${i.runDir}/spec.md\`, 기준: \`${i.runDir}/acceptance.json\``,
-    `- 검증 보고서: \`${i.runDir}/report-${i.verifyRound}.json\``,
-    `- 구현 재시도 ${i.implRetries}번`,
+    '<details>',
+    '<summary>설계 담당이 쓰고 결재에서 승인한 의뢰서</summary>',
     '',
-    `Headquarters 실행 \`${i.runId}\`에서 만든 PR입니다.`,
+    spec.length > SPEC_MAX ? `${spec.slice(0, SPEC_MAX)}\n\n…(길어서 잘림)` : spec,
+    '',
+    '</details>',
+    '',
+    `구현 재시도 ${i.implRetries}번. Headquarters 실행 \`${i.runId}\`에서 만든 PR입니다. 감정 보고서는 앱의 의뢰 기록에 있습니다.`,
   );
   return `${lines.join('\n')}\n`;
 }

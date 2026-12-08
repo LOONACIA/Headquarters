@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { packageCachePaths, probeResult, profileArgs, sandboxProbeArgs, secretPaths, WindowsSandboxSelector, type WindowsSandbox } from '@hq/adapters';
 
 describe('Codex 권한 프로필', () => {
-  it('쓰기: 작업 폴더와 네트워크, 작업 폴더의 .git·.headquarters 읽기 전용, 비밀 경로 막기', () => {
+  it('쓰기: 작업 폴더와 네트워크, 작업 폴더의 .git·.agents·.codex 읽기 전용, 비밀 경로 막기', () => {
     expect(profileArgs('workspace-write', ['C:\\Users\\u\\.ssh', "C:\\it's\\token"])).toEqual([
       '-c', 'default_permissions="headquarters"',
       '-c', 'permissions.headquarters.extends=":workspace"',
       '-c', 'permissions.headquarters.network.enabled=true',
       '-c',
-      `permissions.headquarters.filesystem={ 'C:\\Users\\u\\.ssh' = "deny", "C:\\\\it's\\\\token" = "deny", ":workspace_roots" = { ".git" = "read", ".headquarters" = "read", ".agents" = "read", ".codex" = "read" } }`,
+      `permissions.headquarters.filesystem={ 'C:\\Users\\u\\.ssh' = "deny", "C:\\\\it's\\\\token" = "deny", ":workspace_roots" = { ".git" = "read", ".agents" = "read", ".codex" = "read" } }`,
     ]);
   });
 

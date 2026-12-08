@@ -15,7 +15,8 @@ export interface DiffArtifact {
 }
 
 export function diffArtifact(repo: string, base: string, head: string, maxBytes = DIFF_MAX_BYTES): DiffArtifact {
-  // 길드장의 git 설정(접두사 없음, 색, 외부 diff 도구, 빈 문맥 줄 생략, 복사 찾기)과 상관없이 같은 모양으로
+  // 길드장의 git 설정(접두사 없음, 색, 외부 diff 도구, 빈 문맥 줄 생략, 복사 찾기)과 상관없이 같은 모양으로.
+  // 2026-12-08 전 의뢰는 앱이 의뢰서·감정 보고서를 .headquarters에 커밋했다. 그 의뢰를 다시 볼 때 코드 변경만 보이게 뺀다
   const diff = (...args: string[]) =>
     gitRaw(repo, ['-c', 'diff.suppressBlankEmpty=false', '-c', 'diff.renames=true', 'diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', ...args, base, head, '--', '.', ':(exclude).headquarters']);
   const listing = (): ListedFile[] | undefined => {

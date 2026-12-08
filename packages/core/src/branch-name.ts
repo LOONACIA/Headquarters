@@ -91,7 +91,7 @@ export function branchSyntaxProblem(name: string): string | null {
   return null;
 }
 
-/** 길드장이 고친 브랜치 이름에서 기록 폴더에 쓸 이름: 마지막 부분에서 날짜를 떼고 kebab-case로. 못 만들면 null */
+/** 길드장이 고친 브랜치 이름에서 의뢰의 slug: 마지막 부분에서 날짜를 떼고 kebab-case로. 못 만들면 null */
 export function slugFromBranch(branch: string): string | null {
   const last = branch.split('/').pop() ?? '';
   const s = last

@@ -1,7 +1,7 @@
 // 의뢰 한 건의 지표 (설계 11절 기록, 장부). 원래 비교 실험(걷어냄, 설계 결정 49)에서 쓰던 잣대다.
 // 지표: 기준 통과율, 재시도 횟수, 소요 시간(대기 제외), 비용(에이전트별), 사람 개입 횟수.
 import type { ApprovedSpec } from './engine/types.js';
-import { readSpec } from './engine/util.js';
+import { approvedSpecOf } from './engine/util.js';
 import { countVerdicts } from './engine/route.js';
 import type { RunStatus, StageKind } from './events.js';
 import type { VerifyResult } from './schemas.js';
@@ -37,7 +37,7 @@ export interface RunMetrics {
   kind: 'pipeline' | 'solo';
   status: RunStatus;
   statusReason: string | null;
-  /** 채점 기준(acceptance.json)의 설계 회차 */
+  /** 채점 기준(승인한 의뢰서)의 설계 회차 */
   specRound: number | null;
   /** 마지막 검증의 판정. 검증을 못 했으면 null. 단계로 나눈 의뢰는 기준마다 가장 나중 판정을 모은 것 (아직 감정하지 않은 단계의 기준은 total에만 셈) */
   criteria: CriteriaScore | null;
@@ -62,10 +62,12 @@ const uniq = (xs: Iterable<string>) => [...new Set(xs)].sort();
 
 function approvedSpec(store: Store, run: Run): ApprovedSpec | null {
   if (run.kind !== 'pipeline') return null;
+  if (run.approvedSpec) return run.approvedSpec;
+  // 예전 의뢰: 대상 저장소의 기록 폴더 커밋에서 읽는다
   const project = store.getProject(run.projectId);
-  if (!project || !run.lastAppCommit || !run.runDir) return null;
+  if (!project) return null;
   try {
-    return readSpec(project.repoPath, run.lastAppCommit, run.runDir);
+    return approvedSpecOf(run, project.repoPath);
   } catch {
     return null;
   }

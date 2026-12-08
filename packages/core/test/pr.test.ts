@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { GhCli, githubRepoOf, parsePrView, PrError, prBody, prTitle } from '@hq/core';
+import { GhCli, githubRepoOf, parsePrView, PrError, prBody, prTitle, type PrBodyInput } from '@hq/core';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'hq-가짜-gh-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -90,12 +90,13 @@ describe('PR 제목과 본문', () => {
     expect(prTitle(null, 'x'.repeat(100))).toHaveLength(72);
   });
 
-  // 리뷰어가 보는 검증 상태: 기준 설명의 |가 표를 밀지 않고, 판정 없는 기준과 원래 있던 실패가 통과처럼 보이지 않는다
-  it('본문의 판정 표와 검사 줄', () => {
-    const body = prBody({
+  // 리뷰어가 보는 검증 상태: 기준 설명의 |가 표를 밀지 않고, 판정 없는 기준과 원래 있던 실패가 통과처럼 보이지 않는다.
+  // 의뢰서는 저장소에 없으므로 본문에 접어 넣고, GitHub 본문 한도(65,536자)를 넘지 않게 자른다
+  it('본문의 판정 표와 검사 줄, 접어 넣은 의뢰서', () => {
+    const input: PrBodyInput = {
       goal: '쿠폰 제거',
       runId: '20261206-ab12',
-      runDir: '.headquarters/runs/20261206-coupon',
+      specMarkdown: '# 쿠폰 제거\n\n장바구니에서 쿠폰을 뗄 수 있다.\n',
       criteria: [
         { id: 'AC-1', desc: '제거하면 | 할인 0' },
         { id: 'AC-2', desc: '판정 없음' },
@@ -104,11 +105,15 @@ describe('PR 제목과 본문', () => {
       verifyRound: 2,
       implRetries: 1,
       checks: [{ name: 'test', passed: true }, { name: 'lint', passed: true, knownFailure: true }, { name: 'build', passed: false }],
-    });
+    };
+    const body = prBody(input);
     expect(body).toContain('| AC-1 | ✓ pass | 제거하면 \\| 할인 0 |');
     expect(body).toContain('| AC-2 | - | 판정 없음 |');
     // 원래 있던 실패는 그냥 통과(✓)와 구별되게 덧붙인 말이 있다 (문구는 보지 않음)
     expect(body).toMatch(/test ✓, lint ✓ \(.+\), build ✗/);
+    expect(body).toMatch(/<details>\n<summary>.+<\/summary>\n\n# 쿠폰 제거\n\n장바구니에서 쿠폰을 뗄 수 있다.\n\n<\/details>/);
+    expect(body).not.toContain('.headquarters');
+    expect(prBody({ ...input, specMarkdown: '가'.repeat(100_000) }).length).toBeLessThan(65_536);
   });
 });
 

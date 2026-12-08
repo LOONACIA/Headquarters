@@ -2,14 +2,14 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { GateKind } from '../events.js';
-import { addWorktreeDetached, commitPaths, git, gitRaw, headCommit, recentHumanSubjects } from '../git.js';
+import { addWorktreeDetached, git, gitRaw, headCommit, recentHumanSubjects } from '../git.js';
 import { branchProblem, repoBranchPrefixes, uniqueBranch } from '../branch-git.js';
 import { composeBranch, LEGACY_BRANCH_NAMING, slugFromBranch } from '../branch-name.js';
 import { type Criterion, type DesignOutput, DesignOutputSchema } from '../schemas.js';
 import type { Run, StageInput, StepProgress } from '../store.js';
 import { firstChangedStep, stepCountOf, stepProblem } from '../steps.js';
 import { designPrompt } from './prompts.js';
-import type { AdvanceResult, DesignDecision, DesignGateBranch, DesignGateLock, GateDecision } from './types.js';
+import type { AdvanceResult, ApprovedSpec, DesignDecision, DesignGateBranch, DesignGateLock, GateDecision } from './types.js';
 import { errMessage, localDate, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
 
@@ -156,16 +156,6 @@ function suggestBranch(core: EngineCore, run: Run, design: DesignOutput, slug: s
   return `hq/${run.id}`;
 }
 
-/** 기록 폴더(.headquarters/runs/<이름>): 브랜치와 따로, 이 거래처의 다른 의뢰나 기본 브랜치의 기록과 겹치지 않게 */
-function newRunDir(core: EngineCore, projectId: string, repoPath: string, stem: string): string {
-  const used = new Set(core.store.listRuns({ projectId, limit: 10_000 }).flatMap((r) => (r.runDir ? [r.runDir] : [])));
-  for (let n = 1; ; n++) {
-    const name = n === 1 ? stem : `${stem}-${n}`;
-    const dir = `.headquarters/runs/${name}`;
-    if (!used.has(dir) && !existsSync(path.join(repoPath, '.headquarters', 'runs', name))) return dir;
-  }
-}
-
 /** 설계 결재에서 고친 브랜치 이름을 쓸 수 있는지. 쓸 수 있으면 null */
 export function checkBranch(core: EngineCore, runId: string, name: string): string | null {
   const run = core.mustRun(runId);
@@ -178,10 +168,9 @@ function approveDesign(core: EngineCore, run: Run, slugOverride: string | undefi
   const design = core.store.lastSucceededStage(run.id, 'design', run.designRound)?.output;
   if (!design) return core.escalate(run, '승인할 설계 출력이 없습니다', 'stage_error');
   const wt = core.worktree(run);
-  let { branch, runDir, slug } = run;
-  if (!branch || !runDir) {
+  let { branch, slug } = run;
+  if (!branch) {
     const project = core.mustProject(run.projectId);
-    const date = localDate(core.now());
     if (branchOverride) {
       // 결재 때 확인했지만 그사이 같은 이름이 생겼으면 -2 …, 그래도 안 되면 규칙대로
       slug = slugFromBranch(branchOverride) ?? design.slug;
@@ -191,7 +180,6 @@ function approveDesign(core: EngineCore, run: Run, slugOverride: string | undefi
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error(`slug는 영어 소문자 kebab-case여야 합니다: ${slug}`);
       branch = suggestBranch(core, run, design, slug);
     }
-    runDir = newRunDir(core, project.id, project.repoPath, `${date}-${slug}`);
     git(wt, 'switch', '-q', '-c', branch);
   }
   // 구현 뒤에 설계로 돌아왔으면: 재시도 횟수는 0부터, 구현 담당은 새 세션, 코드는 그대로 (설계 3.2절)
@@ -209,39 +197,32 @@ function approveDesign(core: EngineCore, run: Run, slugOverride: string | undefi
       .map((p, i) => (i === step - 1 ? { ...p, passedRound: null } : p));
     if (step < run.step) core.log(run.id, 'warn', `합격한 단계 ${step}의 기준이 바뀌어 단계 ${step}부터 다시 구현합니다`);
   }
-  const dir = path.join(wt, runDir);
-  mkdirSync(dir, { recursive: true });
-  // 저장소에 커밋하는 글에는 이 컴퓨터의 경로(사용자 이름이 든 앱 데이터·홈 폴더)를 가린다
-  const mask = core.repoMask(wt);
-  writeFileSync(path.join(dir, 'spec.md'), mask.text(design.specMarkdown.endsWith('\n') ? design.specMarkdown : `${design.specMarkdown}\n`));
-  // 나누지 않은 의뢰의 기록은 이 기능 전과 같은 모양 (단계 번호 없음)
-  const acceptance = {
-    runId: run.id,
-    goal: run.goal,
-    designRound: run.designRound,
-    ...(stepCount > 1 ? { steps: design.steps, splitReason: design.splitReason } : {}),
+  // 승인한 의뢰서는 앱 데이터(DB)에만 둔다. 대상 저장소에는 커밋하지 않는다 (2026-12-08 길드장 결정).
+  // 나누지 않은 의뢰의 기준에는 단계 번호를 두지 않는다 (이 기능 전과 같은 모양)
+  const approvedSpec: ApprovedSpec = {
+    specMarkdown: design.specMarkdown,
     criteria: stepCount > 1 ? design.criteria : design.criteria.map(({ step: _s, ...c }) => c),
-    openQuestions: design.openQuestions.map((q) => ({ ...q, decision: q.proposal })),
+    designRound: run.designRound,
+    steps: stepCount > 1 ? design.steps : [],
+    splitReason: stepCount > 1 ? design.splitReason : '',
   };
-  writeFileSync(path.join(dir, 'acceptance.json'), `${JSON.stringify(mask.deep(acceptance), null, 2)}\n`);
-  const first = run.lastAppCommit === run.baseCommit;
-  const message = core.recordMessage(run, { kind: 'spec', revised: !first }, ['design']);
-  const commit = commitPaths(wt, [runDir], message) ?? headCommit(wt);
+  const head = headCommit(wt);
   const stageInput: StageInput = respec ? { implement: { kind: 'respec' } } : {};
   if (!respec && stepCount > 1) core.log(run.id, 'info', `작업을 ${stepCount}단계로 나눴습니다: ${design.steps.map((p, i) => `${i + 1}. ${p.name}`).join(', ')}`);
   core.move(run, 'implementing', {
     slug,
     branch,
-    runDir,
-    lastAppCommit: commit,
+    approvedSpec,
+    lastAppCommit: head,
     stageInput,
     step,
     stepCount,
-    // 이 단계의 구현 시작점: 처음이면 의뢰서 커밋. 설계 복귀면 그 단계의 원래 시작점을 그대로 둔다 (의뢰서 수정은 단계를 정리할 때 기록 커밋에 묶임)
-    steps: steps.map((p, i) => (i === step - 1 && !p.start ? { ...p, start: commit } : p)),
+    // 이 단계의 구현 시작점: 처음이면 지금 HEAD(base). 설계 복귀면 그 단계의 원래 시작점을 그대로 둔다
+    steps: steps.map((p, i) => (i === step - 1 && !p.start ? { ...p, start: head } : p)),
     ...(respec ? { implRetries: 0, implSessionId: null } : {}),
   });
-  core.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', toRole: 'implement', ref: `${runDir}/spec.md` });
+  const gateSpec = path.join(core.paths.run(run.id).gate, `spec-r${run.designRound}.md`);
+  core.emit(run.id, { type: 'artifact.handoff', from: 'guild-master', to: run.config.roles.implement, artifact: 'spec', toRole: 'implement', ...(existsSync(gateSpec) ? { ref: gateSpec } : {}) });
   return undefined;
 }
 
@@ -259,7 +240,7 @@ export function designForGate(core: EngineCore, runId: string): { round: number;
 
 /** 합격한 단계가 있는 의뢰가 설계로 돌아왔을 때: 승인하면 다시 구현할 첫 단계 (approveDesign과 같은 계산) */
 function designLock(core: EngineCore, run: Run, design: DesignOutput): DesignGateLock | undefined {
-  if (run.implAttempt === 0 || run.step <= 1 || !run.runDir || !run.lastAppCommit || !run.worktreePath) return undefined;
+  if (run.implAttempt === 0 || run.step <= 1 || !run.worktreePath) return undefined;
   const passed = run.step - 1;
   let before: Criterion[];
   try {

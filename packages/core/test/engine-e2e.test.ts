@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { acquireDevServerPort, git, portInUse, type DesignOutput, type VerifyOutput, type VerifyResult } from '@hq/core';
+import { acquireDevServerPort, portInUse, type DesignOutput, type VerifyOutput, type VerifyReport, type VerifyResult } from '@hq/core';
 import { FakeE2e, type FakeHandler } from '@hq/core/testing';
 import { DESIGN, harness, SAMPLE, summarize, type Harness } from './harness.js';
 
@@ -131,10 +131,9 @@ describe('E2E 검증', () => {
     expect(prompts.some((f) => f.endsWith('-write.md'))).toBe(true);
     expect(prompts.some((f) => f.endsWith('-judge.md'))).toBe(true);
 
-    const run = h.store.getRun(id);
-    const report = JSON.parse(git(run?.worktreePath as string, 'show', `HEAD:${run?.runDir}/report-1.json`));
+    const report = h.store.lastSucceededStage(id, 'verify')?.output as VerifyReport;
     expect(report.e2e).toMatchObject({ url: `http://localhost:${port}/`, missing: [], ignored: ['AC-9'] });
-    expect(report.e2e.tests).toEqual([{ id: 'AC-3', pass: true, error: null, durationMs: 5, screenshot: 'e2e/round-1/AC-3.png', consoleErrors: 0 }]);
+    expect(report.e2e?.tests).toEqual([{ id: 'AC-3', pass: true, error: null, durationMs: 5, screenshot: 'e2e/round-1/AC-3.png', consoleErrors: 0 }]);
     expect(report.results.map((x: VerifyResult) => x.verdict)).toEqual(['pass', 'pass', 'pass']);
 
     const ev = summarize(h.events);
@@ -162,17 +161,21 @@ describe('E2E 검증', () => {
     expect(fake.runs.map((x) => path.basename(x.shotsDir))).toEqual(['round-1', 'round-2']);
     const dev = h.events.filter((e) => e.type === 'devserver').map((e) => (e.type === 'devserver' ? e.state : ''));
     expect(dev).toEqual(['starting', 'ready', 'stopped', 'starting', 'ready', 'stopped']);
-    const run = h.store.getRun(id);
-    const tests = (n: number) => JSON.parse(git(run?.worktreePath as string, 'show', `HEAD:${run?.runDir}/report-${n}.json`)).e2e.tests[0];
+    const tests = (n: number) => {
+      const st = h.store.listStages(id).find((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round === n);
+      const t = (st?.output as VerifyReport | undefined)?.e2e?.tests[0];
+      if (!t) throw new Error(`감정서 ${n}회차에 E2E 결과가 없음`);
+      return t;
+    };
     expect(tests(1)).toMatchObject({ consoleErrors: 0 });
     expect(tests(1).consoleErrorTexts).toBeUndefined();
     const second = tests(2);
     expect(second.consoleErrors).toBe(4);
     expect(second.consoleErrorTexts).toHaveLength(3);
-    expect(second.consoleErrorTexts[0]).toBe(noisy[0]);
-    expect(second.consoleErrorTexts[1]).not.toContain(home.slice(0, -2));
-    expect(second.consoleErrorTexts[1]).toContain('~');
-    expect(second.consoleErrorTexts[2]).toBe(`${'y'.repeat(600)}…`);
+    expect(second.consoleErrorTexts?.[0]).toBe(noisy[0]);
+    expect(second.consoleErrorTexts?.[1]).not.toContain(home.slice(0, -2));
+    expect(second.consoleErrorTexts?.[1]).toContain('~');
+    expect(second.consoleErrorTexts?.[2]).toBe(`${'y'.repeat(600)}…`);
   }, 90_000);
 
   it('포트를 다른 프로그램이 쓰고 있으면 인프라 오류로 한 번 더 해 보고 사람에게 넘기며, 비운 뒤 같은 단계를 다시 할 수 있다', async () => {

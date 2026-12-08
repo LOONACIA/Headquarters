@@ -56,9 +56,15 @@ async function approved(h: Harness, goal = '장바구니 묶음'): Promise<strin
   return run.id;
 }
 
-function fileAt(h: Harness, id: string, name: string): Record<string, unknown> {
-  const run = h.store.getRun(id);
-  return JSON.parse(git(run?.worktreePath as string, 'show', `HEAD:${run?.runDir}/${name}`)) as Record<string, unknown>;
+/** 앱 데이터(DB)의 승인한 의뢰서 */
+function approvedOf(h: Harness, id: string): Record<string, unknown> {
+  return h.store.getRun(id)?.approvedSpec as unknown as Record<string, unknown>;
+}
+
+/** 앱 데이터(DB)의 감정서 (회차) */
+function reportOf(h: Harness, id: string, round: number): Record<string, unknown> {
+  const st = h.store.listStages(id).find((s) => s.kind === 'verify' && s.status === 'succeeded' && s.round === round);
+  return st?.output as unknown as Record<string, unknown>;
 }
 
 describe('단계로 나눈 의뢰', { timeout: 30_000 }, () => {
@@ -99,12 +105,12 @@ describe('단계로 나눈 의뢰', { timeout: 30_000 }, () => {
     expect(diffPart(v2?.prompt ?? '')).toContain('이번 단계: 단계 2 시작..HEAD');
 
     // 기록: 의뢰서에 단계, 감정 보고서에 step (회차는 의뢰 전체로 이어 셈)
-    const acceptance = fileAt(h, id, 'acceptance.json') as { steps: unknown[]; splitReason: string; criteria: { step: number }[] };
+    const acceptance = approvedOf(h, id) as { steps: unknown[]; splitReason: string; criteria: { step: number }[] };
     expect(acceptance.steps).toEqual(STEP_DESIGN.steps);
     expect(acceptance.splitReason).toBe('두 기능을 따로 감정하려고 나눴다');
     expect(acceptance.criteria.map((c) => c.step)).toEqual([1, 2]);
-    expect(fileAt(h, id, 'report-1.json')).toMatchObject({ round: 1, step: 1 });
-    expect(fileAt(h, id, 'report-2.json')).toMatchObject({ round: 2, step: 2 });
+    expect(reportOf(h, id, 1)).toMatchObject({ round: 1, step: 1 });
+    expect(reportOf(h, id, 2)).toMatchObject({ round: 2, step: 2 });
 
     // 최종 결재: 단계마다 마지막 감정서와 전체 diff
     const info = h.engine.finalGateInfo(id);
@@ -158,11 +164,11 @@ describe('단계로 나눈 의뢰', { timeout: 30_000 }, () => {
     const id = await approved(h, '상품 개수');
     expect(await h.engine.advance(id)).toMatchObject({ status: 'awaiting_final_approval' });
     expect(h.store.getRun(id)).toMatchObject({ step: 1, stepCount: 1 });
-    const acceptance = fileAt(h, id, 'acceptance.json') as { criteria: Record<string, unknown>[] };
-    expect(acceptance).not.toHaveProperty('steps');
-    expect(acceptance).not.toHaveProperty('splitReason');
+    const acceptance = approvedOf(h, id) as { steps: unknown[]; splitReason: string; criteria: Record<string, unknown>[] };
+    expect(acceptance.steps).toEqual([]);
+    expect(acceptance.splitReason).toBe('');
     expect(acceptance.criteria.every((c) => !('step' in c))).toBe(true);
-    expect(fileAt(h, id, 'report-1.json')).not.toHaveProperty('step');
+    expect(reportOf(h, id, 1)).not.toHaveProperty('step');
     expect(h.codex.requests[0]?.prompt).not.toContain('## 단계');
     expect(h.agy.requests[0]?.prompt).not.toContain('## 단계');
     expect(judgedIds(h.agy.requests[0]?.prompt ?? '')).toEqual(['AC-1', 'AC-2']);
@@ -240,28 +246,18 @@ describe('단계로 나눈 의뢰', { timeout: 30_000 }, () => {
     expect(restart?.prompt).toContain('이번에 맡을 것은 단계 2입니다. 앞선 시도가 검사나 검증을 통과하지 못해 사람이 이 단계를 처음부터 다시 하기로 했습니다');
     expect(restart?.prompt).toContain('- AC-2: clear가 원본을 비우지 않음');
 
-    // 다시 맡길 때: 단계 2의 구현은 빠지고 단계 1의 커밋은 그대로, 단계 2의 불합격 보고서는 기록 커밋으로 남았다
-    expect(atRestart).toEqual({
-      clear: false,
-      subjects: ['chore(hq): 장바구니 상품 개수 검증 보고서', 'chore(hq): 장바구니 상품 개수 검증 보고서', 'feat(cart): itemCount 추가'],
-    });
+    // 다시 맡길 때: 단계 2의 구현은 빠지고 단계 1의 커밋은 그대로
+    expect(atRestart).toEqual({ clear: false, subjects: ['feat(cart): itemCount 추가', 'initial'] });
 
     const run = h.store.getRun(id);
     const wt = run?.worktreePath as string;
-    // 단계마다 구현 커밋 하나와 기록 커밋 하나
-    expect(git(wt, 'log', '--format=%s', `${run?.baseCommit}..HEAD`).split('\n').reverse()).toEqual([
-      'chore(hq): 장바구니 상품 개수 명세와 완료 기준',
-      'feat(cart): itemCount 추가',
-      'chore(hq): 장바구니 상품 개수 검증 보고서',
-      'feat(cart): itemCount 추가',
-      'chore(hq): 장바구니 상품 개수 검증 보고서',
-    ]);
+    // 단계마다 구현 커밋 하나
+    expect(git(wt, 'log', '--format=%s', `${run?.baseCommit}..HEAD`).split('\n').reverse()).toEqual(['feat(cart): itemCount 추가', 'feat(cart): itemCount 추가']);
     expect(run?.steps.map((s) => [s.passedRound, s.commit])).toEqual([
-      [1, git(wt, 'rev-parse', 'HEAD~3')],
-      [3, git(wt, 'rev-parse', 'HEAD~1')],
+      [1, git(wt, 'rev-parse', 'HEAD~1')],
+      [3, git(wt, 'rev-parse', 'HEAD')],
     ]);
-    expect(git(wt, 'diff', '--name-status', 'HEAD~2', 'HEAD~1')).toBe('A\tsrc/clear.js\nA\ttest/clear.test.js');
-    expect(git(wt, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual([`${run?.runDir}/report-2.json`, `${run?.runDir}/report-3.json`]);
+    expect(git(wt, 'diff', '--name-status', 'HEAD~1', 'HEAD')).toBe('A\tsrc/clear.js\nA\ttest/clear.test.js');
     expect(git(wt, 'show', 'HEAD:src/cart.js')).toContain('itemCount');
   });
 
@@ -345,7 +341,7 @@ describe('단계로 나눈 의뢰: 앞 단계 E2E', { timeout: 30_000 }, () => {
     expect(h.agy.requests).toHaveLength(3);
     expect(judgedIds(h.agy.requests[2]?.prompt ?? '')).toEqual(['AC-2']);
     expect(h.agy.requests[2]?.prompt).not.toContain('## 앞 단계 기준의 E2E 다시 실행');
-    const report = fileAt(h, id, 'report-2.json') as { e2e: { prior: unknown[]; tests: unknown[] } };
+    const report = reportOf(h, id, 2) as { e2e: { prior: unknown[]; tests: unknown[] } };
     expect(report.e2e.tests).toEqual([]);
     expect(report.e2e.prior).toEqual([{ id: 'AC-1', pass: true, error: null, screenshot: 'e2e/round-2/prior/AC-1.png' }]);
   });
@@ -363,7 +359,7 @@ describe('단계로 나눈 의뢰: 앞 단계 E2E', { timeout: 30_000 }, () => {
     expect(write).toContain('## 앞 단계 기준의 E2E 다시 실행 (실패)');
     expect(write).toContain('- AC-1 (단계 1): TimeoutError: #total을 찾지 못함');
     expect(judgedIds(write)).toEqual(['AC-2', 'AC-1']);
-    const report = fileAt(h, id, 'report-2.json') as { step: number; results: { id: string }[]; e2e: { prior: { pass: boolean }[] } };
+    const report = reportOf(h, id, 2) as { step: number; results: { id: string }[]; e2e: { prior: { pass: boolean }[] } };
     expect(report.step).toBe(2);
     expect(report.results.map((r) => r.id)).toEqual(['AC-2', 'AC-1']);
     expect(report.e2e.prior.map((p) => p.pass)).toEqual([false]);

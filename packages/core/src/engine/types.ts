@@ -115,7 +115,7 @@ export type EscalationAction = (typeof ESCALATION_ACTIONS)[number];
 export type EscalationDecision =
   | { action: 'retry_implement' }
   /**
-   * 지금 단계(나누지 않은 의뢰는 구현 전체)를 처음부터: 앱이 브랜치를 그 단계의 구현 시작점으로 되감고(그사이 기록은 기록 커밋으로 다시 남김) 새 세션에 맡긴다.
+   * 지금 단계(나누지 않은 의뢰는 구현 전체)를 처음부터: 앱이 브랜치를 그 단계의 구현 시작점으로 되감고 새 세션에 맡긴다.
    * 메모는 앞선 시도가 막힌 곳과 함께 구현 담당에게 간다 (2026-12-07 길드장 결정)
    */
   | { action: 'restart_step'; feedback?: string }
@@ -156,7 +156,7 @@ export interface EngineDeps {
   tryOut?: { maxMs?: number; pollMs?: number; watchMs?: number; hidden?: boolean };
 }
 
-/** report-N.json의 e2e 절 */
+/** 감정서의 e2e 절 */
 export interface E2eReport {
   url: string;
   devServerReadyMs: number;
@@ -170,7 +170,7 @@ export interface E2eReport {
   prior?: { id: string; pass: boolean; error: string | null; screenshot: string | null }[];
 }
 
-/** report-N.json의 window 절: 데스크톱 앱 첫 화면 (경로는 run 폴더 기준) */
+/** 감정서의 window 절: 데스크톱 앱 첫 화면 (경로는 run 폴더 기준) */
 export type AppWindowReport = { command: string; log: string } & ({ screenshot: string; title: string; width: number; height: number; readyMs: number; blank: boolean; contentBlank?: boolean; hiddenWpf?: boolean } | { error: string; environment?: boolean });
 
 /** criteria: 판정한 기준 (앞 단계 E2E가 다시 실패하면 그 기준이 더해짐). 없으면 감정에 넘긴 기준 그대로 */
@@ -185,7 +185,7 @@ export type AgentOutcome<T> =
 /** 엔진이 에이전트를 부르는 역할 */
 export type EngineRole = 'design' | 'implement' | 'verify';
 
-/** 승인된 의뢰서 (단계는 나눈 의뢰에만 있다, 설계 3.3절) */
+/** 승인된 의뢰서 (단계는 나눈 의뢰에만 있다, 설계 3.3절). 앱 데이터(runs.approved_spec_json)에 둔다 */
 export interface ApprovedSpec {
   specMarkdown: string;
   criteria: Criterion[];

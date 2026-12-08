@@ -54,7 +54,7 @@ export {
   type FinalGateInfo,
   type GateDecision,
 } from './engine/types.js';
-export { MAX_DESIGN_RETURNS, readSpec, splitTrailingJson } from './engine/util.js';
+export { approvedSpecOf, MAX_DESIGN_RETURNS, readSpec, splitTrailingJson } from './engine/util.js';
 export { baseDrift, PR_REMOTE } from './engine/stage-complete.js';
 export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
 export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';

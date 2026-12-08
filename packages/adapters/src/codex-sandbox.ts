@@ -57,9 +57,8 @@ export function tomlString(s: string): string {
 
 /**
  * Codex 권한 프로필 정의 (명령줄 설정). 고르는 것(default_permissions, -P)은 따로 한다.
- * - 쓰기: 작업 폴더(:workspace)와 임시 폴더, 네트워크 켬. 작업 폴더의 .git·.headquarters 등은 읽기 전용
- *   (예전 -s workspace-write가 .git·.agents·.codex를 지키던 것과 같게 하고, 앱 파일 .headquarters를 더함.
- *    :workspace를 이어받은 프로필에는 이 보호가 따라오지 않아 직접 적는다)
+ * - 쓰기: 작업 폴더(:workspace)와 임시 폴더, 네트워크 켬. 작업 폴더의 .git·.agents·.codex는 읽기 전용
+ *   (예전 -s workspace-write가 지키던 것과 같게. :workspace를 이어받은 프로필에는 이 보호가 따라오지 않아 직접 적는다)
  *   쓰기 프로필에만 작업 폴더 밖의 쓸 경로(writable, 패키지 캐시)를 더한다
  * - 읽기 전용: 전부 읽기만
  * - 비밀 경로는 막는다 (deny). unelevated에는 넘기면 안 된다
@@ -72,7 +71,7 @@ export function profileDefinition(access: 'read-only' | 'workspace-write', denyR
   const fs = denyRead.map((d) => `${tomlString(d)} = "deny"`);
   if (write) {
     fs.push(...writable.map((w) => `${tomlString(w)} = "write"`));
-    fs.push(`":workspace_roots" = { ".git" = "read", ".headquarters" = "read", ".agents" = "read", ".codex" = "read" }`);
+    fs.push(`":workspace_roots" = { ".git" = "read", ".agents" = "read", ".codex" = "read" }`);
   }
   if (fs.length) args.push('-c', `${p}.filesystem={ ${fs.join(', ')} }`);
   return args;

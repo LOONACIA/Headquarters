@@ -5,7 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { git, portInUse, type DesignOutput, type ImplementOutput, type VerifyOutput, type VerifyResult } from '@hq/core';
+import { portInUse, type DesignOutput, type ImplementOutput, type VerifyOutput, type VerifyResult } from '@hq/core';
 import type { FakeHandler } from '@hq/core/testing';
 import { harness } from './harness.js';
 
@@ -144,9 +144,8 @@ describe.skipIf(!process.env.HQ_SLOW)('E2E와 진짜 Chrome (HQ_SLOW=1)', () => 
       expect(png.subarray(1, 4).toString()).toBe('PNG');
       expect(png.length).toBeGreaterThan(2_000);
     }
-    const wt = h.store.getRun(run.id)?.worktreePath as string;
-    const report2 = JSON.parse(git(wt, 'show', `HEAD:${h.store.getRun(run.id)?.runDir}/report-2.json`));
-    expect(report2.e2e.tests[0]).toMatchObject({ id: 'AC-1', pass: true, screenshot: 'e2e/round-2/AC-1.png' });
+    const report2 = h.store.lastSucceededStage(run.id, 'verify', 2)?.output;
+    expect(report2?.e2e?.tests[0]).toMatchObject({ id: 'AC-1', pass: true, screenshot: 'e2e/round-2/AC-1.png' });
 
     h.engine.submitDecision(run.id, 'final', { action: 'merge' });
     expect((await h.engine.advance(run.id)).status).toBe('done');

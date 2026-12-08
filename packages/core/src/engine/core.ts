@@ -22,9 +22,9 @@ import type { Guideline } from './prompts.js';
 import { GhCli, type PrDriver, prTitle } from './pr.js';
 import { type PathMasker, repoPathMasker } from '../redact.js';
 import { gateRound } from '../handoff.js';
-import { coAuthorTrailers, type CommitStyle, defaultCommitStyle, formatCommitMessage, type RecordCommit, recordTitle, RUN_TRAILER } from '../commit-message.js';
+import { coAuthorTrailers, type CommitStyle, defaultCommitStyle, formatCommitMessage, RUN_TRAILER, syncTitle } from '../commit-message.js';
 import type { AdvanceResult, AgentOutcome, ApprovedSpec, EngineDeps, EngineRole } from './types.js';
-import { errMessage, oneLine, readSpec, splitTrailingJson } from './util.js';
+import { approvedSpecOf, errMessage, oneLine, splitTrailingJson } from './util.js';
 
 /** 같은 단계의 인프라·에이전트 오류는 1회 자동 재시도 (설계 3.1절) */
 const MAX_STAGE_FAILURES = 2;
@@ -257,9 +257,9 @@ export class EngineCore {
     return this.repoMask(this.worktree(run)).text(message);
   }
 
-  /** 앱 기록 커밋: 의뢰서와 완료 기준, 감정 보고서, 기본 브랜치 합치기 */
-  recordMessage(run: Run, r: RecordCommit, roles: readonly EngineRole[]): string {
-    return this.commitMessage(run, { title: recordTitle(this.commitStyle(run), r), roles });
+  /** 앱이 기본 브랜치를 작업 사본에 합치는 커밋 (충돌 없이 합쳐질 때) */
+  syncMessage(run: Run, branch: string): string {
+    return this.commitMessage(run, { title: syncTitle(this.commitStyle(run), branch), roles: [] });
   }
 
   lastReport(run: Run): { results: VerifyResult[]; round: number } | undefined {
@@ -451,9 +451,16 @@ export class EngineCore {
     return out;
   }
 
-  /** 승인되어 커밋된 spec과 기준 (마지막 앱 커밋 기준이라 에이전트가 고쳐도 영향 없음) */
+  /**
+   * 승인된 의뢰서와 기준. 앱 데이터(DB)에 있어 에이전트가 손댈 수 없다.
+   * 예전 의뢰는 대상 저장소 기록 폴더의 커밋에서 한 번 읽어 DB로 옮긴다 (그 뒤로는 작업 사본의 기록 파일이 바뀌어도 영향 없음)
+   */
   approvedSpec(run: Run): ApprovedSpec {
-    return readSpec(this.worktree(run), run.lastAppCommit as string, run.runDir as string);
+    if (run.approvedSpec) return run.approvedSpec;
+    const spec = approvedSpecOf(run, this.worktree(run));
+    if (!spec) throw new Error(`실행 ${run.id}에 승인된 의뢰서가 없습니다`);
+    this.store.setApprovedSpec(run.id, spec);
+    return spec;
   }
 
   // ---------- 단계로 나눈 의뢰 (설계 3.3절) ----------

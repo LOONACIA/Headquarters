@@ -15,15 +15,14 @@ export function applyRoute(
   core: EngineCore,
   run: Run,
   decision: RouteDecision,
-  source: { kind: 'checks'; checks: CheckVerdict[] } | { kind: 'verify'; results: VerifyResult[]; reportPath: string },
+  source: { kind: 'checks'; checks: CheckVerdict[] } | { kind: 'verify'; results: VerifyResult[] },
 ): AdvanceResult | undefined {
   const roles = run.config.roles;
   // 새 검사·검증 결과가 나왔으니 "통과하지 못한 채 최종 게이트로 보냄" 표시는 지운다 (다시 보내면 그때 다시 단다)
   const { verify: _v, finalUnpassed: _u, ...rest } = run.stageInput;
   switch (decision.action) {
     case 'final': {
-      const ref = source.kind === 'verify' ? { ref: source.reportPath } : {};
-      // 합격한 단계는 구현 커밋 하나와 기록 커밋 하나로 정리한다 (재시도로 쌓인 커밋을 되감음)
+      // 합격한 단계는 구현 커밋 하나로 정리한다 (재시도로 쌓인 커밋을 되감음)
       const tidy = squashStep(core, run);
       const cur: Run = { ...run, ...tidy };
       // 단계로 나눈 의뢰: 이 단계를 잠그고(합격 회차를 남김) 다음 단계는 새 세션으로. 마지막 단계면 최종 결재로 (설계 3.3절)
@@ -31,7 +30,7 @@ export function applyRoute(
       if (steps && cur.step < cur.stepCount) {
         const next = cur.step + 1;
         const head = cur.lastAppCommit as string;
-        core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', fromRole: 'verify', toRole: 'implement', ...ref });
+        core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', fromRole: 'verify', toRole: 'implement' });
         core.move(
           run,
           'implementing',
@@ -40,7 +39,7 @@ export function applyRoute(
         );
         return undefined;
       }
-      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', fromRole: 'verify', ...ref });
+      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: 'guild-master', artifact: 'report', fromRole: 'verify' });
       core.move(run, 'awaiting_final_approval', { ...tidy, stageInput: rest, ...(steps ? { steps } : {}) });
       return undefined;
     }
@@ -52,7 +51,7 @@ export function applyRoute(
     }
     case 'redesign': {
       const specDefects = source.kind === 'verify' ? source.results.filter((x) => x.verdict === 'fail' && x.defect === 'spec') : [];
-      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.design, artifact: 'report', fromRole: 'verify', toRole: 'design', ...(source.kind === 'verify' ? { ref: source.reportPath } : {}) });
+      core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.design, artifact: 'report', fromRole: 'verify', toRole: 'design' });
       core.move(
         run,
         'designing',
@@ -73,7 +72,6 @@ export function applyRoute(
         artifact: source.kind === 'checks' ? 'check_result' : 'report',
         ...(source.kind === 'checks' ? {} : { fromRole: 'verify' as const }),
         toRole: 'implement',
-        ...(source.kind === 'verify' ? { ref: source.reportPath } : {}),
       });
       core.move(
         run,

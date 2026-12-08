@@ -6,7 +6,7 @@ import type { AppWindowReport, CommitHookFailure, E2eReport } from './engine/typ
 import type { RouteDecision } from './engine/route.js';
 import type { DesignOutput, ImplementOutput, Verdict, VerifyResult } from './schemas.js';
 
-/** 감정 보고서: verify 단계의 출력이자 저장소의 report-N.json (저장소 사본은 경로를 가림) */
+/** 감정 보고서: verify 단계의 출력. 앱 데이터에만 둔다 (2026-12-08 전 의뢰는 대상 저장소에 경로를 가린 사본 report-N.json도 커밋함) */
 export interface VerifyReport {
   runId: string;
   round: number;
@@ -29,12 +29,13 @@ export interface VerifyReport {
   window?: AppWindowReport;
   artifacts?: ArtifactsReport;
   notes: string;
-  integrity: { protectedFilesModified: boolean; verifierModifiedFiles: boolean };
+  /** protectedFilesModified: 예전 감정서만, 구현 담당이 저장소의 기록 폴더(.headquarters)를 고쳐 앱이 되돌림 */
+  integrity: { verifierModifiedFiles: boolean; protectedFilesModified?: boolean };
   verifier: { agent: string; model: string | null };
   next: RouteDecision['action'];
 }
 
-/** report-N.json의 artifacts 절: 정해진 검사가 산출물 폴더에 남긴 파일 (경로는 run 폴더 기준) */
+/** 감정서의 artifacts 절: 정해진 검사가 산출물 폴더에 남긴 파일 (경로는 run 폴더 기준) */
 export interface ArtifactsReport {
   dir: string;
   images: { file: string; name: string; bytes: number }[];
@@ -45,7 +46,8 @@ export interface ArtifactsReport {
 
 /** 구현 단계의 출력: 구현 담당의 구조화 출력에 앱이 본 것을 더함 */
 export type ImplementStageOutput = ImplementOutput & {
-  integrity: { protectedFilesModified: boolean; agentCommitted: boolean };
+  /** protectedFilesModified: 예전 출력만 (저장소의 기록 폴더를 고쳐 되돌림) */
+  integrity: { agentCommitted: boolean; protectedFilesModified?: boolean };
   /** 앱이 만든 커밋. 바뀐 파일이 없거나 커밋 훅이 막았으면 null */
   commit: string | null;
   /** 저장소의 커밋 훅이 커밋을 막음 (검사 실패처럼 다룸) */

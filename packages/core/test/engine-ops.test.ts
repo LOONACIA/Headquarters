@@ -257,7 +257,9 @@ describe('PR 완료', { timeout: 30_000 }, () => {
     expect(c).toMatchObject({ base: 'main', head: run.branch, title: 'feat(cart): 장바구니 상품 개수' });
     expect(c.githubRepo).toBeUndefined(); // 로컬 bare는 GitHub가 아님
     expect(c.body).toContain('| AC-1 | ✓ pass | itemCount(items)는 qty 합계를 돌려준다 |');
-    expect(c.body).toContain(`${run.runDir}/report-1.json`);
+    // 의뢰서는 저장소에 없으므로 본문에 접어 넣는다
+    expect(c.body).toContain(`\n${DESIGN.specMarkdown.trim()}\n`);
+    expect(c.body).not.toContain('.headquarters');
     expect(c.body).toContain('검사: test ✓');
     expect(h.events.some((e) => e.type === 'pr.created' && e.url === run.prUrl)).toBe(true);
   });

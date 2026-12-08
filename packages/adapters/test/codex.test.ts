@@ -32,7 +32,7 @@ describe('codexEnv (Windows 샌드박스 안의 git과 PowerShell)', () => {
 
 describe('codexArgs', () => {
   const profile = ['-c', 'default_permissions="headquarters"', '-c', 'permissions.headquarters.extends=":workspace"', '-c', 'permissions.headquarters.network.enabled=true'];
-  const fs = `permissions.headquarters.filesystem={ 'C:\\Users\\u\\.ssh' = "deny", ":workspace_roots" = { ".git" = "read", ".headquarters" = "read", ".agents" = "read", ".codex" = "read" } }`;
+  const fs = `permissions.headquarters.filesystem={ 'C:\\Users\\u\\.ssh' = "deny", ":workspace_roots" = { ".git" = "read", ".agents" = "read", ".codex" = "read" } }`;
   const ctx = {
     userSkillFiles: ['C:\\Users\\u\\.agents\\skills\\orca-cli\\SKILL.md'],
     schemaFile: 'C:\\logs\\codex.schema.json',

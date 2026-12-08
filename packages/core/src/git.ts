@@ -129,7 +129,7 @@ export function removeUntracked(cwd: string, paths: readonly string[]): string[]
 
 /**
  * 변경이 있으면 모두 스테이징하고 커밋해 새 HEAD를 돌려준다. 변경이 없으면 null.
- * 커밋 훅은 거치지 않는다: 앱의 기록 커밋, 길드장이 통과하지 못한 채 넘긴 변경을 담을 때 쓴다
+ * 커밋 훅은 거치지 않는다: 커밋 훅이 막은 구현을 길드장이 통과하지 못한 채 넘겼을 때 그 변경을 담는다
  */
 export function commitAll(cwd: string, message: string, options: { exclude?: readonly string[] } = {}): string | null {
   const pathspec = ['.', ...(options.exclude ?? []).map((p) => `:(exclude)${p}`)];
@@ -217,13 +217,6 @@ export function filesWithConflictMarkers(cwd: string, files: readonly string[]):
   });
 }
 
-/** 두 커밋을 합친 트리 (충돌 파일은 충돌 표시가 든 채로). 작업 트리와 인덱스는 건드리지 않는다 */
-export function mergeTree(cwd: string, a: string, b: string): string | null {
-  const r = gitRaw(cwd, ['merge-tree', '--write-tree', '--no-messages', a, b]);
-  if (r.code !== 0 && r.code !== 1) return null;
-  return r.stdout.split('\n')[0]?.trim() || null;
-}
-
 /**
  * 합치기를 두 부모(HEAD와 other)를 둔 커밋으로 마무리한다.
  * 에이전트가 커밋해 버렸거나 MERGE_HEAD가 사라져도 같은 결과가 되도록 트리에서 직접 만든다.
@@ -243,36 +236,9 @@ export function treeOf(cwd: string, rev: string): string {
   return git(cwd, 'rev-parse', `${rev}^{tree}`);
 }
 
-/**
- * base의 최상위 트리에서 dir 항목만 from의 것으로 바꾼 트리 (from에 없으면 뺀다).
- * 작업 트리와 인덱스는 건드리지 않는다. 앱 기록 폴더(.headquarters)와 코드를 나눠 커밋을 다시 만들 때 쓴다
- */
-export function treeWithEntry(cwd: string, base: string, dir: string, from: string): string {
-  const entries = (rev: string) => {
-    const r = gitRaw(cwd, ['ls-tree', '-z', rev]);
-    if (r.code !== 0) throw new GitError(['ls-tree', rev], r);
-    return r.stdout.split('\0').filter(Boolean);
-  };
-  const name = (e: string) => e.slice(e.indexOf('\t') + 1);
-  const out = entries(base).filter((e) => name(e) !== dir);
-  const replacement = entries(from).find((e) => name(e) === dir);
-  if (replacement) out.push(replacement);
-  const r = gitRaw(cwd, ['mktree', '-z'], { input: out.map((e) => `${e}\0`).join('') });
-  if (r.code !== 0) throw new GitError(['mktree'], r);
-  return r.stdout.trim();
-}
-
 /** 트리로 커밋을 만든다 (훅 없음, 작성자는 사용자의 git 설정). 브랜치는 움직이지 않는다 */
 export function commitTree(cwd: string, tree: string, parent: string, message: string): string {
   return git(cwd, 'commit-tree', tree, '-p', parent, '-m', message);
-}
-
-/** 지정한 경로만 커밋 */
-export function commitPaths(cwd: string, paths: readonly string[], message: string): string | null {
-  git(cwd, 'add', '-A', '--', ...paths);
-  if (gitRaw(cwd, ['diff', '--cached', '--quiet', '--', ...paths]).code === 0) return null;
-  git(cwd, 'commit', '-q', '--no-verify', '-m', message, '--', ...paths);
-  return headCommit(cwd);
 }
 
 /**
@@ -295,8 +261,8 @@ export function commitCount(cwd: string, from: string, to = 'HEAD'): number {
   return Number(git(cwd, 'rev-list', '--count', `${from}..${to}`));
 }
 
-/** 검증자에게 줄 diff. `.headquarters/`와 lockfile은 뺀다 (설계 6절). */
-export const DIFF_EXCLUDES = ['.headquarters', '**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/bun.lockb', '**/Cargo.lock', '**/poetry.lock', '**/go.sum'];
+/** 검증자에게 줄 diff. lockfile은 뺀다 (설계 6절). */
+export const DIFF_EXCLUDES = ['**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/bun.lockb', '**/Cargo.lock', '**/poetry.lock', '**/go.sum'];
 
 export function diffForReview(cwd: string, base: string, maxBytes = 120_000): { diff: string; truncated: boolean; stat: string } {
   const pathspec = ['.', ...DIFF_EXCLUDES.map((p) => `:(exclude,glob)${p}`)];

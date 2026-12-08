@@ -89,7 +89,7 @@ describe('사용 한도 넘기기', { timeout: 60_000 }, () => {
     expect(h.agy.requests.length).toBeGreaterThan(0);
     const wt = run.worktreePath as string;
     expect(existsSync(path.join(wt, 'src', 'partial.js'))).toBe(true);
-    expect(git(wt, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)', 'HEAD~1')).toBe('Codex <noreply@openai.com>\nClaude <noreply@anthropic.com>');
+    expect(git(wt, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)', 'HEAD')).toBe('Codex <noreply@openai.com>\nClaude <noreply@anthropic.com>');
   });
 
   it('감정사가 한도에 걸려도 구현한 에이전트에게는 넘기지 않고, 길드장이 직접 쓰는 에이전트는 사용률 80% 아래일 때만 넘겨받는다', async () => {

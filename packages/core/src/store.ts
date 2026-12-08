@@ -4,6 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { AgentUsage } from './agent.js';
 import type { CheckOutcome, CheckVerdict } from './checks.js';
+import type { ApprovedSpec } from './engine/types.js';
 import type { GateKind, HqEvent, RunStatus, StageKind, StoredEvent } from './events.js';
 import { parseProjectConfig, type ProjectConfig, type VerifyResult } from './schemas.js';
 import type { StageOutputs } from './stage-output.js';
@@ -163,6 +164,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN crew_json TEXT NOT NULL DEFAULT '{}';
   `,
+  // 승인한 의뢰서 (2026-12-08 길드장 결정): 대상 저장소의 기록 폴더(.headquarters/runs/…)에 커밋하지 않고 여기에 둔다
+  `
+  ALTER TABLE runs ADD COLUMN approved_spec_json TEXT;
+  `,
 ];
 
 /** 만든 PR의 상태 (GitHub의 OPEN·MERGED·CLOSED) */
@@ -206,8 +211,8 @@ export interface StepProgress {
   /** 합격한 감정 회차 (아직이면 null) */
   passedRound: number | null;
   /**
-   * 이 단계의 구현을 시작한 커밋 (단계 1은 의뢰서 커밋, 그 뒤 단계는 base와 같음).
-   * 단계가 끝나면 여기부터를 구현 커밋 하나와 기록 커밋 하나로 정리하고, 처음부터 다시 하면 여기로 되감는다 (2026-12-07 길드장 결정).
+   * 이 단계의 구현을 시작한 커밋 (단계 1은 설계를 승인할 때의 HEAD, 그 뒤 단계는 base와 같음. 예전 의뢰의 단계 1은 의뢰서 커밋).
+   * 단계가 끝나면 여기부터를 구현 커밋 하나로 정리하고, 처음부터 다시 하면 여기로 되감는다 (2026-12-07 길드장 결정).
    * 이 칸이 생기기 전에 시작한 의뢰는 없을 수 있다
    */
   start?: string;
@@ -243,8 +248,10 @@ export interface Run {
   pausedUntil: number | null;
   slug: string | null;
   branch: string | null;
-  /** 저장소 기준 run 폴더 (예: .headquarters/runs/20261205-item-count) */
+  /** 예전 의뢰만: 대상 저장소에 커밋한 기록 폴더 (예: .headquarters/runs/20261205-item-count). 2026-12-08부터는 만들지 않는다 */
   runDir: string | null;
+  /** 설계 결재에서 승인한 의뢰서와 완료 기준. 승인 전과 예전 의뢰(runDir의 커밋에 있음)는 null */
+  approvedSpec: ApprovedSpec | null;
   worktreePath: string | null;
   baseCommit: string | null;
   lastAppCommit: string | null;
@@ -382,6 +389,7 @@ const RUN_COLUMNS: Record<string, string> = {
   slug: 'slug',
   branch: 'branch',
   runDir: 'run_dir',
+  approvedSpec: 'approved_spec_json',
   worktreePath: 'worktree_path',
   baseCommit: 'base_commit',
   lastAppCommit: 'last_app_commit',
@@ -409,7 +417,7 @@ const RUN_COLUMNS: Record<string, string> = {
   limitedAgents: 'limited_agents_json',
   crew: 'crew_json',
 };
-const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps', 'config', 'limitedAgents', 'crew']);
+const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps', 'config', 'limitedAgents', 'crew', 'approvedSpec']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
 
 const nowIso = () => new Date().toISOString();
@@ -429,6 +437,7 @@ function toRun(r: Row): Run {
     slug: (r.slug as string | null) ?? null,
     branch: (r.branch as string | null) ?? null,
     runDir: (r.run_dir as string | null) ?? null,
+    approvedSpec: (parse(r.approved_spec_json) as ApprovedSpec | null) ?? null,
     worktreePath: (r.worktree_path as string | null) ?? null,
     baseCommit: (r.base_commit as string | null) ?? null,
     lastAppCommit: (r.last_app_commit as string | null) ?? null,
@@ -678,6 +687,11 @@ export class Store {
   setCrew(id: string, crew: RunCrew): Run {
     this.db.prepare('UPDATE runs SET crew_json = ? WHERE id = ?').run(JSON.stringify(parseCrew(crew)), id);
     return this.getRun(id) as Run;
+  }
+
+  /** 예전 의뢰의 승인된 의뢰서를 저장소 기록 폴더에서 옮겨 적는다. 진행한 것이 아니어서 updated_at은 건드리지 않는다 (setCrew와 같은 까닭) */
+  setApprovedSpec(id: string, spec: ApprovedSpec): void {
+    this.db.prepare('UPDATE runs SET approved_spec_json = ? WHERE id = ?').run(JSON.stringify(spec), id);
   }
 
   /** 현재 상태가 from일 때만 바꾼다 (다른 프로세스와의 경합 방지) */

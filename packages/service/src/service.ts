@@ -19,7 +19,7 @@ import {
   isTerminal,
   parseCrew,
   prOutcome,
-  readSpec,
+  approvedSpecOf,
   registerProject,
   removeProject,
   runMetrics,
@@ -452,12 +452,12 @@ export class HqService {
     const spec = (): { specMarkdown: string; criteria: unknown[] } | null => {
       // 걷어낸 비교 실험의 단독 실행 기록: 가져온 채점 기준이 0회차 설계 단계 출력에 있다
       if (run.kind === 'solo') return this.#o.store.lastSucceededStage(run.id, 'design', 0)?.output ?? null;
-      if (run.runDir && run.lastAppCommit && run.lastAppCommit !== run.baseCommit) {
-        try {
-          return readSpec(project.repoPath, run.lastAppCommit, run.runDir);
-        } catch {
-          /* 아직 승인 전 */
-        }
+      // 승인한 의뢰서 (예전 의뢰는 대상 저장소 기록 폴더의 커밋에서). 승인 전이거나 찾지 못하면 지금 설계
+      try {
+        const approved = approvedSpecOf(run, project.repoPath);
+        if (approved) return approved;
+      } catch {
+        /* 예전 의뢰의 브랜치를 지움 등 */
       }
       const d = this.engine.designForGate(run.id);
       return d ? d.design : null;

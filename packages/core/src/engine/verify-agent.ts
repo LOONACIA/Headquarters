@@ -215,10 +215,10 @@ export async function verifyE2e(
         pass: r.pass,
         error: r.error,
         durationMs: r.durationMs,
-        // 앱 데이터의 run 폴더 기준 상대 경로 (report는 저장소에 커밋된다)
+        // 앱 데이터의 run 폴더 기준 상대 경로
         screenshot: r.screenshot ? path.relative(runRoot, r.screenshot).replaceAll('\\', '/') : null,
         consoleErrors: r.consoleErrors.length,
-        // 길드장이 감정서에서 무슨 오류인지 볼 수 있게 앞의 몇 개만 (report는 저장소에 커밋되니 짧게).
+        // 길드장이 감정서에서 무슨 오류인지 볼 수 있게 앞의 몇 개만 짧게.
         // 러너가 글을 400자로 줄이고 출처를 붙여 온다. 경로 가림은 자르기 전에 (잘린 경로는 가림 패턴에 안 맞아 사용자 이름 일부가 남음)
         ...(r.consoleErrors.length
           ? {

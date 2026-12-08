@@ -167,12 +167,23 @@ try {
 
   const merged = existsSync(path.join(t.repo, 'hq-fake.md')) && gitRaw(t.repo, ['log', '--merges', '--oneline']).stdout.trim() !== '';
   check('대상 저장소에 머지됨', merged);
-  // 머지 커밋: 설계 담당이 정한 제목, 끝 표기에 의뢰 번호 (결정 47). 브랜치 이름은 기록 폴더 이름으로 확인
+  // 머지 커밋: 설계 담당이 정한 제목, 끝 표기에 의뢰 번호 (결정 47). 브랜치 이름은 앱에 남은 그 의뢰로 확인
   const mergeMsg = gitRaw(t.repo, ['log', '--merges', '-1', '--format=%s%n%(trailers:key=Headquarters-Run,valueonly)']).stdout.trim();
+  const [mergeTitle, mergeRunId] = mergeMsg.split('\n');
+  const mergedBranch = /^\d{8}-\w+$/.test(mergeRunId ?? '')
+    ? await page.evaluate(async (runId) => (await window.hq.call('runs.get', { runId })).run.branch, mergeRunId).catch(() => null)
+    : null;
   check(
     '결재에서 고친 브랜치 이름으로 일하고, 설계 담당이 정한 제목으로 머지함',
-    /^(docs|feat): 가짜 의뢰 처리\n\d{8}-\w+$/.test(mergeMsg) && gitRaw(t.repo, ['ls-tree', '-d', '--name-only', 'HEAD', '.headquarters/runs/']).stdout.includes('-hq-fake-guide'),
-    mergeMsg.replace('\n', ' / '),
+    /^(docs|feat): 가짜 의뢰 처리$/.test(mergeTitle ?? '') && mergedBranch === 'docs/hq-fake-guide',
+    `${mergeMsg.replace('\n', ' / ')} / ${mergedBranch}`,
+  );
+  // 의뢰서와 감정 보고서는 앱 데이터에만 있다. 머지 본문에 승인한 완료 기준을 적는다 (2026-12-08 길드장 결정)
+  const mergeBody = gitRaw(t.repo, ['log', '--merges', '-1', '--format=%b']).stdout;
+  check(
+    '대상 저장소에 의뢰 기록 폴더가 없고, 머지 본문에 완료 기준이 있음',
+    gitRaw(t.repo, ['ls-tree', '--name-only', 'HEAD', '.headquarters']).stdout.trim() === '' && /\n완료 기준:\n- AC-1: /.test(mergeBody),
+    mergeBody.trim().split('\n').slice(0, 8).join(' / '),
   );
   check('대상 저장소가 깨끗함', gitRaw(t.repo, ['status', '--porcelain']).stdout.trim() === '');
 

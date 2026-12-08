@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { git, localPathMasker, repoPathMasker } from '@hq/core';
+import { git, localPathMasker, repoPathMasker, type PrDriver } from '@hq/core';
 import { DESIGN, harness, PASS } from './harness.js';
 
 describe('경로 가리기', () => {
@@ -35,34 +35,62 @@ describe('경로 가리기', () => {
   });
 });
 
-describe('저장소에 커밋하는 기록과 PR 본문', { timeout: 30_000 }, () => {
-  it('명세·기준·감정 보고서에서 작업 사본·앱 데이터·홈 경로를 가리고, 앱(DB)에는 실제 경로를 남긴다', async () => {
+describe('대상 저장소와 PR로 나가는 글', { timeout: 60_000 }, () => {
+  it('머지 커밋(목표·완료 기준)과 PR 본문(의뢰서)에서 작업 사본·앱 데이터 경로를 가리고, 앱(DB)에는 실제 경로를 남긴다', async () => {
     let hqHome = '';
     const shot = () => path.join(hqHome, 'runs', 'x', 'e2e', 'round-1', 'AC-1.png');
-    const h = harness({
-      design: (req) => ({ structured: { ...DESIGN, specMarkdown: `${DESIGN.specMarkdown}\n참고: ${path.join(req.cwd, 'src', 'cart.js')}\n` } }),
-      verify: () => ({ structured: { ...PASS, results: PASS.results.map((r) => ({ ...r, evidence: [...r.evidence, shot()] })) } }),
-    });
+    const bodies: string[] = [];
+    const pr: PrDriver = {
+      find: async () => null,
+      create: async (req) => {
+        bodies.push(readFileSync(req.bodyFile, 'utf8'));
+        return 'https://github.com/example/cart/pull/1';
+      },
+      view: async () => ({ state: 'open', at: null }),
+    };
+    const h = harness(
+      {
+        design: (req) => {
+          const file = path.join(req.cwd, 'src', 'cart.js');
+          const criteria = DESIGN.criteria.map((c, i) => (i === 0 ? { ...c, desc: `${c.desc} (${file})` } : c));
+          return { structured: { ...DESIGN, specMarkdown: `${DESIGN.specMarkdown}\n참고: ${file}\n`, criteria } };
+        },
+        verify: () => ({ structured: { ...PASS, results: PASS.results.map((r) => ({ ...r, evidence: [...r.evidence, shot()] })) } }),
+      },
+      {},
+      undefined,
+      { pr },
+    );
     hqHome = h.t.hqHome;
-    const run = h.engine.createRun('sample', `수량 세기 (로그: ${path.join(h.t.hqHome, 'logs')})`);
-    await h.engine.advance(run.id);
-    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
-    await h.engine.advance(run.id);
-    const r = h.store.getRun(run.id)!;
-    const show = (f: string) => git(h.t.repo, 'show', `${r.branch}:${r.runDir}/${f}`);
-    const committed = ['spec.md', 'acceptance.json', 'report-1.json'].map(show).join('\n');
-    const lower = committed.toLowerCase();
-    for (const p of [h.t.hqHome, r.worktreePath as string]) {
-      expect(lower).not.toContain(p.toLowerCase());
-      expect(lower).not.toContain(JSON.stringify(p).slice(1, -1).toLowerCase());
-    }
-    expect(show('spec.md')).toContain(`참고: <작업 사본>${path.sep}src${path.sep}cart.js`);
-    expect(JSON.parse(show('report-1.json')).results[0].evidence).toEqual(['test/cart.test.js', path.join('<앱 데이터>', 'runs', 'x', 'e2e', 'round-1', 'AC-1.png')]);
-    expect(JSON.parse(show('acceptance.json')).goal).toBe(`수량 세기 (로그: ${path.join('<앱 데이터>', 'logs')})`);
+    const bare = path.join(h.t.root, 'origin.git');
+    git(h.t.root, 'init', '-q', '--bare', '-b', 'main', bare);
+    git(h.t.repo, 'remote', 'add', 'origin', bare);
+    git(h.t.repo, 'push', '-q', 'origin', 'main');
+    const goal = `수량 세기 (로그: ${path.join(h.t.hqHome, 'logs')})`;
+    const finish = async (action: 'merge' | 'pr') => {
+      const run = h.engine.createRun('sample', goal);
+      await h.engine.advance(run.id);
+      h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+      expect(await h.engine.advance(run.id)).toMatchObject({ gate: 'final' });
+      h.engine.submitDecision(run.id, 'final', { action });
+      expect(await h.engine.advance(run.id)).toMatchObject({ status: 'done' });
+      return h.store.getRun(run.id)!;
+    };
+    const merged = await finish('merge');
+    // PR은 작업을 시작한 커밋이 원격에 있어야 만든다
+    git(h.t.repo, 'push', '-q', 'origin', 'main');
+    const opened = await finish('pr');
+    const message = git(h.t.repo, 'log', '-1', '--format=%B', 'main');
+    expect(bodies).toHaveLength(1);
+    const out = `${message}\n${bodies[0]}`.toLowerCase();
+    for (const p of [h.t.hqHome, merged.worktreePath as string, opened.worktreePath as string]) expect(out).not.toContain(p.toLowerCase());
+    const file = `<작업 사본>${path.sep}src${path.sep}cart.js`;
+    expect(message).toContain(`목표: 수량 세기 (로그: ${path.join('<앱 데이터>', 'logs')})`);
+    expect(message).toContain(`- AC-1: ${DESIGN.criteria[0]?.desc} (${file})`);
+    expect(bodies[0]).toContain(`참고: ${file}`);
     // 앱 안에는 실제 경로: 감정서 화면이 그림을 연다
-    const stored = h.store.lastSucceededStage(run.id, 'verify')?.output as { results: { evidence: string[] }[] };
-    expect(stored.results[0]?.evidence).toContain(shot());
-    expect(readFileSync(path.join(r.worktreePath as string, r.runDir as string, 'report-1.json'), 'utf8')).not.toContain(JSON.stringify(h.t.hqHome).slice(1, -1));
+    expect(h.store.lastSucceededStage(opened.id, 'verify')?.output.results[0]?.evidence).toContain(shot());
+    expect(opened.approvedSpec?.specMarkdown).toContain(path.join(opened.worktreePath as string, 'src', 'cart.js'));
   });
 
   it('repoPathMasker는 홈 아래의 앱 데이터를 홈보다 먼저 가린다', () => {

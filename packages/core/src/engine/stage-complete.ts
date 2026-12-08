@@ -143,17 +143,16 @@ function implementSubjects(core: EngineCore, run: Run, repo: string): string[] {
     });
 }
 
-/** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다) */
+/** PR 제목과 본문 파일 (본문은 앱 데이터에 쓴다). 승인한 의뢰서를 본문에 접어 넣는다: 저장소에는 커밋하지 않으므로 검토자가 볼 곳은 여기다 */
 function prContent(core: EngineCore, run: Run): { title: string; bodyFile: string } {
-  const runDir = run.runDir as string;
-  const design = core.store.lastSucceededStage(run.id, 'design', run.designRound)?.output;
+  const spec = core.approvedSpec(run);
   const checks = core.store.lastSucceededStage(run.id, 'checks')?.output ?? [];
   const body = prBody({
     goal: run.goal,
     runId: run.id,
-    runDir,
-    criteria: (design?.criteria ?? []).map((c) => ({ id: c.id, desc: c.desc })),
-    results: run.stepCount > 1 ? latestResults(core, run, design?.criteria ?? []) : (core.lastReport(run)?.results ?? []),
+    specMarkdown: spec.specMarkdown,
+    criteria: spec.criteria.map((c) => ({ id: c.id, desc: c.desc })),
+    results: run.stepCount > 1 ? latestResults(core, run, spec.criteria) : (core.lastReport(run)?.results ?? []),
     verifyRound: run.verifyRound,
     implRetries: run.implRetries,
     checks: checks.map((c) => ({ name: c.name, passed: c.passed, ...(c.baselineFailed && (c.exitCode !== 0 || c.timedOut) ? { knownFailure: true } : {}) })),
@@ -189,7 +188,7 @@ function completeMerge(core: EngineCore, run: Run): AdvanceResult | undefined {
   const style = core.commitStyle(run);
   const mergeMessage = core.commitMessage(run, {
     title: style.title,
-    body: mergeBody({ goal: run.goal, changes: implementSubjects(core, run, repo), runDir: run.runDir as string, language: style.language }),
+    body: mergeBody({ goal: run.goal, changes: implementSubjects(core, run, repo), criteria: core.approvedSpec(run).criteria, language: style.language }),
     roles: ['design', 'implement'],
   });
   const merge = gitRaw(repo, ['merge', '--no-ff', '--no-edit', '-m', mergeMessage, branch]);
@@ -227,7 +226,7 @@ function syncDefault(core: EngineCore, run: Run, stage: Stage<'complete'>, defau
   if (syncs >= MAX_SYNCS) return fail(`기본 브랜치(${defaultBranch})가 계속 앞으로 가서 ${syncs}번 합쳤지만 아직 머지하지 못했습니다`);
   const behind = commitCount(wt, 'HEAD', target);
   const commits = git(wt, 'log', '--no-merges', '--format=%h %s', '-n', '20', `HEAD..${target}`).split('\n').filter(Boolean);
-  const m = gitRaw(wt, ['merge', '--no-ff', '--no-edit', '-m', core.recordMessage(run, { kind: 'sync', branch: defaultBranch }, []), target]);
+  const m = gitRaw(wt, ['merge', '--no-ff', '--no-edit', '-m', core.syncMessage(run, defaultBranch), target]);
   if (m.code === 0) {
     const head = headCommit(wt);
     core.store.tx(() => {
