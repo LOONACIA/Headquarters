@@ -16,6 +16,7 @@ import type { AppPaths } from '../paths.js';
 import { BranchNamingSchema, type DesignOutput, formatZodError } from '../schemas.js';
 import type { Run, RunCrew, Store } from '../store.js';
 import { removeRunWorktree } from '../prune.js';
+import { gitRaw } from '../git.js';
 import { type TryOutReason, TryOuts, type TryOutState } from '../tryout.js';
 import { gateOf, isTerminal } from './machine.js';
 import { LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings } from './limit-handover.js';
@@ -250,9 +251,14 @@ export class Engine {
     } catch (e) {
       return { action, blockers: [`최종 결재 정보를 읽지 못했습니다: ${e instanceof Error ? e.message : String(e)}`] };
     }
-    // 이 결재 전에 완료 처리를 하다 막혀 돌아왔으면(막힘·충돌·오류) 다시 하지 않는다: 같은 일을 되풀이하지 않고 사람이 본다
-    const last = this.store.lastStage(runId);
+    // 이 결재 전에 완료 처리를 하다 막혀 돌아왔으면(막힘·충돌·오류) 다시 하지 않는다: 같은 일을 되풀이하지 않고 사람이 본다.
+    // 고쳐 오게 한 뒤에는 다시 할 수 있다 (사용자의 저장소 상태는 완료 처리가 다시 확인한다)
+    const stages = this.store.listStages(runId);
+    const last = stages.at(-1);
     const completionFailed = last?.kind === 'complete' && last.status !== 'succeeded' ? (last.detail ?? '완료 처리가 끝나지 않았습니다') : null;
+    // 머지·push하는 것은 브랜치다. 감정한 커밋(lastAppCommit)과 다르면 감정받지 않은 커밋이 섞인다
+    const tip = run.branch ? gitRaw(this.#core.worktree(run), ['rev-parse', '--verify', '-q', `refs/heads/${run.branch}^{commit}`]).stdout.trim() : '';
+    const moved = !run.lastAppCommit || tip !== run.lastAppCommit || info.head !== run.lastAppCommit;
     const blockers = completionBlockers({
       completion: action,
       finalUnpassed: run.stageInput.finalUnpassed === true,
@@ -261,7 +267,8 @@ export class Engine {
       commits: info.commits,
       risky: info.risky,
       conflicts: info.conflicts,
-      synced: info.synced !== null,
+      synced: stages.some((s) => s.kind === 'complete' && s.outcome === 'sync-conflict'),
+      moved,
       remote: info.remote,
       completionFailed,
     });

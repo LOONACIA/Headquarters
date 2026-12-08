@@ -1,12 +1,12 @@
 // 결재 위임 (설계 결정 56): 의뢰를 붙인 세션이 사람 대신 결재할 수 있는 범위.
 // 머지·PR·취소는 전부 맡긴 실행(결정 58)에서만 받고, 머지·PR은 막는 까닭이 없을 때 거래처의 완료 방식 하나만 받는다.
 // 일을 되돌려 보내는 결정은 의뢰마다 3번까지, 위임을 거두면 아무것도 받지 않는다.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { completionBlockers, delegableActions, delegateHandles, gateStopKey, MAX_DELEGATED_RETURNS, runBrief, type CompletionFacts, type HqEvent } from '@hq/core';
+import { completionBlockers, delegableActions, delegateHandles, gateStopKey, MAX_DELEGATED_RETURNS, runBrief, type CompletionFacts, type HqEvent, type VerifyOutput } from '@hq/core';
 import { git } from '../src/git.js';
-import { harness, type Harness } from './harness.js';
+import { harness, IMPLEMENTED, implementItemCount, type Harness } from './harness.js';
 
 const NEVER = ['merge', 'pr', 'cancel'];
 
@@ -150,6 +150,7 @@ describe('결재 위임', { timeout: 60_000 }, () => {
       risky: [],
       conflicts: [],
       synced: false,
+      moved: false,
       remote: null,
       completionFailed: null,
     };
@@ -166,7 +167,8 @@ describe('결재 위임', { timeout: 60_000 }, () => {
       ['.env', { risky: ['.env'] }],
       ['확인하지 못했', { conflicts: null }],
       ['src/cart.js', { conflicts: ['src/cart.js'] }],
-      ['충돌을 구현 담당이', { synced: true }],
+      ['충돌을 구현 담당에게', { synced: true }],
+      ['감정한 뒤에 브랜치가', { moved: true }],
       ['원격', { completion: 'pr', remote: null }],
       ['앞서 완료 처리가 막혔', { completionFailed: '저장소에 커밋하지 않은 변경이 있어 머지하지 않았습니다' }],
     ];
@@ -245,5 +247,74 @@ describe('결재 위임', { timeout: 60_000 }, () => {
     expect(actions).toEqual(['rework', 'cancel']);
     expect(delegateHandles('final', actions)).toBe(false);
     expect(() => decide(h, run.id, 'merge')).toThrow(/지금은 세션이 merge할 수 없습니다/);
+  });
+
+  it('전부 맡김: 사람이 보지 않은 코드는 세션이 머지하지 못한다 (구현 담당이 푼 충돌은 고쳐 오게 한 뒤에도, 감정 뒤에 더한 커밋)', async () => {
+    const SYNC = '기본 브랜치(main)와 합치기';
+    const keepBoth = (text: string) => text.replace(/^<{7}[^\n]*\n([\s\S]*?)^={7}\r?\n([\s\S]*?)^>{7}[^\n]*\n/gm, (_m, ours: string, theirs: string) => ours + theirs);
+    const h = harness({
+      implement: (req) => ({
+        structured: IMPLEMENTED,
+        act: req.prompt.includes(SYNC)
+          ? (r) => writeFileSync(path.join(r.cwd, 'src', 'cart.js'), keepBoth(readFileSync(path.join(r.cwd, 'src', 'cart.js'), 'utf8')))
+          : req.prompt.includes('주석 한 줄')
+            ? (r) => writeFileSync(path.join(r.cwd, 'src', 'note.js'), '// 주석\n')
+            : implementItemCount,
+      }),
+    });
+    const blockers = (id: string) => h.engine.delegatedCompletion(id)!.blockers;
+    const run = h.engine.createRun('sample', '전부 맡긴 의뢰', { delegatedAll: true });
+    await h.engine.advance(run.id);
+    decide(h, run.id, 'approve');
+    await h.engine.advance(run.id);
+    // main의 같은 자리에 다른 커밋: 충돌로 세션은 머지하지 못하고, 사람이 머지를 골라 구현 담당이 충돌을 푼다
+    writeFileSync(path.join(h.t.repo, 'src', 'cart.js'), `${readFileSync(path.join(h.t.repo, 'src', 'cart.js'), 'utf8')}\nexport const DISCOUNT_RATE = 0;\n`);
+    git(h.t.repo, 'commit', '-qam', '할인 추가');
+    expect(blockers(run.id)).toEqual(['기본 브랜치와 충돌합니다: src/cart.js']);
+    h.engine.submitDecision(run.id, 'final', { action: 'merge' });
+    await h.engine.advance(run.id);
+    expect(h.store.getRun(run.id)!.status).toBe('awaiting_final_approval');
+    // 세션이 고쳐 오게 해 다시 감정에 합격해도, 구현 담당이 푼 합치기 커밋은 브랜치에 남아 사람이 본다
+    decide(h, run.id, 'rework', { feedback: '주석 한 줄 더해 주세요' });
+    await h.engine.advance(run.id);
+    expect(h.store.getRun(run.id)!.status).toBe('awaiting_final_approval');
+    expect(blockers(run.id)).toEqual([expect.stringContaining('충돌을 구현 담당에게 맡긴 적이 있습니다')]);
+    expect(() => decide(h, run.id, 'merge')).toThrow(/고를 수 없는 행동/);
+
+    // 감정 뒤에 작업 사본에 더한 커밋 (세션이나 사용자가 직접 고침): 감정받지 않은 코드
+    const other = h.engine.createRun('sample', '전부 맡긴 둘째 의뢰', { delegatedAll: true });
+    await h.engine.advance(other.id);
+    decide(h, other.id, 'approve');
+    await h.engine.advance(other.id);
+    expect(blockers(other.id)).toEqual([]);
+    const wt = h.store.getRun(other.id)!.worktreePath!;
+    writeFileSync(path.join(wt, 'src', 'cart.js'), 'export function total() { return -1; }\n');
+    git(wt, 'commit', '-qam', '직접 고침');
+    expect(blockers(other.id)).toEqual(['감정한 뒤에 브랜치가 바뀌었습니다 (감정받지 않은 커밋)']);
+    expect(() => decide(h, other.id, 'merge')).toThrow(/고를 수 없는 행동/);
+  });
+
+  it('전부 맡김: 감정에 떨어진 호출에서 세션이 최종 결재로 보내도 머지하지 못한다', async () => {
+    const fail: VerifyOutput = {
+      results: [
+        { id: 'AC-1', verdict: 'fail', defect: 'implementation', reason: '틀림', evidence: [] },
+        { id: 'AC-2', verdict: 'pass', defect: 'none', reason: '', evidence: [] },
+      ],
+      notes: '',
+    };
+    const h = harness({ verify: () => ({ structured: fail }) }, { maxImplRetries: 0 });
+    const run = h.engine.createRun('sample', '전부 맡긴 의뢰', { delegatedAll: true });
+    await h.engine.advance(run.id);
+    decide(h, run.id, 'approve');
+    await h.engine.advance(run.id);
+    expect(h.store.getRun(run.id)!.status).toBe('escalated');
+    decide(h, run.id, 'final');
+    await h.engine.advance(run.id);
+    expect(h.engine.delegatedCompletion(run.id)!.blockers).toEqual([
+      '검사나 검증을 통과하지 못한 채 최종 결재에 왔습니다',
+      '검증 판정이 통과가 아닙니다 (fail)',
+      '통과하지 못한 기준이 있습니다: AC-1',
+    ]);
+    expect(() => decide(h, run.id, 'merge')).toThrow(/고를 수 없는 행동/);
   });
 });

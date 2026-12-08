@@ -465,8 +465,21 @@ export class HqService {
     let notice: Notice | null = null;
     // 결재를 세션에 맡긴 의뢰에서 세션이 맡아 정하는 결재는 알리지 않는다: 세션이 정하거나, 사람이 봐야 하면 세션이 대화에서 알린다.
     // 세션이 머지·PR을 고를 수 없는 최종 결재(전부 맡기지 않음, 조건이 맞지 않음)와 세션이 최종 결재로 돌려보내기·취소밖에 못 하는 결재
-    // (머지·PR이 막힘, 되돌려 보낼 횟수를 다 씀)는 알린다 (설계 결정 56, 58)
-    if (e.type === 'gate.waiting') notice = delegateHandles(e.gate, this.engine.delegatedActions(runId)) ? null : { kind: 'gate', runId, gate: e.gate, title: title(), ...reason };
+    // (머지·PR이 막힘, 되돌려 보낼 횟수를 다 씀)는 알린다 (설계 결정 56, 58).
+    // 세션이 완료를 고를 수 있는지는 git으로 본다(충돌 등). 이 이벤트는 엔진의 쓰기 트랜잭션 안에서 오기도 하므로(감정 끝),
+    // 잠금을 쥔 채 git을 부르지 않게 트랜잭션이 끝난 뒤(마이크로태스크)에 본다
+    if (e.type === 'gate.waiting') {
+      const gate = e.gate;
+      queueMicrotask(() => {
+        let handles = false;
+        try {
+          handles = delegateHandles(gate, this.engine.delegatedActions(runId));
+        } catch {
+          // 세션이 맡는지 알 수 없으면 알린다 (마이크로태스크에서 던지면 백엔드 프로세스가 죽는다)
+        }
+        if (!handles) this.#o.push({ type: 'notice', notice: { kind: 'gate', runId, gate, title: title(), ...reason } });
+      });
+    }
     // 세션이 취소했으면 사람에게 알린다 (사람이 취소한 것은 사람이 안다). 세션의 머지·PR은 완료·납품 알림으로 간다
     else if (e.type === 'gate.decided' && e.by === 'session' && e.action === 'cancel') notice = { kind: 'cancelled', runId, title: title(), ...(e.note ? { reason: e.note } : {}) };
     else if (e.type === 'run.status' && (e.status === 'done' || e.status === 'failed')) {

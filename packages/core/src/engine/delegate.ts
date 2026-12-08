@@ -65,8 +65,13 @@ export interface CompletionFacts {
   risky: readonly string[];
   /** 지금 머지하면 충돌하는 파일 (확인하지 못했으면 null) */
   conflicts: readonly string[] | null;
-  /** 기본 브랜치를 합치다 난 충돌을 구현 담당이 풀었음 */
+  /**
+   * 이 실행에서 기본 브랜치를 합치다 충돌이 나 구현 담당에게 맡긴 적이 있음 (기록에서 본다: 그 뒤 고쳐 오게 하기·감정을 거쳐도
+   * 구현 담당이 푼 합치기 커밋은 브랜치에 남는다)
+   */
   synced: boolean;
+  /** 브랜치 끝(머지·push할 것)이나 작업 사본의 HEAD가 HQ가 커밋하고 감정한 커밋이 아님 (감정 뒤에 누가 커밋함) */
+  moved: boolean;
   /** PR 원격 저장소 주소 (없으면 null) */
   remote: string | null;
   /** 이 결재 전에 완료 처리(머지·PR)를 하다 막혔으면 그 까닭 */
@@ -88,13 +93,14 @@ export function completionBlockers(f: CompletionFacts): string[] {
     const broken = f.report.checks.filter((c) => c.newFailures.length > 0).map((c) => c.name);
     if (broken.length) out.push(`새로 실패한 검사가 있습니다: ${broken.join(', ')}`);
   }
+  if (f.moved) out.push('감정한 뒤에 브랜치가 바뀌었습니다 (감정받지 않은 커밋)');
   if (f.commits === 0) out.push('바뀐 것이 없습니다 (머지할 커밋이 없음)');
   const open = (f.steps ?? []).filter((s) => !s.passed).map((s) => s.step);
   if (open.length) out.push(`통과하지 못한 단계가 있습니다: ${open.join(', ')}`);
   if (f.risky.length) out.push(`주의할 파일이 바뀌었습니다: ${f.risky.slice(0, 5).join(', ')}${f.risky.length > 5 ? ` 외 ${f.risky.length - 5}개` : ''}`);
   if (f.conflicts === null) out.push('기본 브랜치와 충돌하는지 확인하지 못했습니다');
   else if (f.conflicts.length) out.push(`기본 브랜치와 충돌합니다: ${f.conflicts.slice(0, 5).join(', ')}`);
-  if (f.synced) out.push('기본 브랜치를 합치다 난 충돌을 구현 담당이 풀었습니다 (사람이 확인)');
+  if (f.synced) out.push('기본 브랜치를 합치다 난 충돌을 구현 담당에게 맡긴 적이 있습니다 (사람이 확인)');
   if (f.completion === 'pr' && !f.remote) out.push('PR을 만들 원격 저장소가 없습니다');
   if (f.completionFailed) out.push(`앞서 완료 처리가 막혔습니다: ${f.completionFailed}`);
   return out;
