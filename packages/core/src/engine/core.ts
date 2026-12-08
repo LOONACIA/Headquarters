@@ -147,15 +147,18 @@ export class EngineCore {
   }
 
   /**
-   * 같은 단계·회차의 바로 앞 시도가 작업 오류로 끝났으면 그 오류 (stageFailed의 자동 재시도나 사람이 시킨 재시도).
-   * 새 단계를 시작하기 전에 부른다. 다시 맡는 에이전트가 같은 실패(구조화 출력 형식, 앱의 규칙 검사)를 되풀이하지 않게 프롬프트에 넣는다
+   * 같은 일을 다시 하는 것이면 앞 시도의 오류 (stageFailed의 자동 재시도나 사람이 시킨 "같은 작업 다시").
+   * 새 단계를 시작하기 전에 부른다. 다시 맡는 에이전트가 같은 실패(구조화 출력 형식, 앱의 규칙 검사)를 되풀이하지 않게 프롬프트에 넣는다.
+   * 이 의뢰의 마지막 단계가 같은 단계·회차의 작업 오류여야 하고, 그 뒤 사람이 다른 길을 고르지 않았어야 한다.
+   * 구현은 실패한 회차 번호를 다시 쓰므로, 설계 복귀·최종 결재로·고쳐 오기 뒤의 구현이 같은 회차여도 앞 오류는 그 일과 상관없다
    */
   previousError(run: Run, kind: StageKind, round: number): string | undefined {
-    const last = this.store
-      .listStages(run.id)
-      .filter((s) => s.kind === kind && s.round === round)
-      .at(-1);
-    return last?.status === 'failed' && last.outcome === 'error' && last.detail?.trim() ? last.detail : undefined;
+    const last = this.store.listStages(run.id).at(-1);
+    if (!last || last.kind !== kind || last.round !== round || last.status !== 'failed' || last.outcome !== 'error' || !last.detail?.trim()) return undefined;
+    const since = last.endedAt ?? last.startedAt;
+    const decided = (['design', 'final', 'escalation'] as const).flatMap((g) => this.store.decisionsOf(run.id, g)).filter((d) => d.createdAt >= since);
+    const sameWork = decided.every((d) => d.gate === 'escalation' && (d.decision as { action?: string }).action === 'retry_stage');
+    return sameWork ? last.detail : undefined;
   }
 
   interrupted(run: Run, stage: Stage): AdvanceResult {

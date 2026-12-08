@@ -176,7 +176,9 @@ ${criteriaList(i.previous.criteria, i.previous.steps.length > 1)}
     }
     // 다시 설계는 새 세션이라 앞서 낸 질문과 제안안을 모른다. 질문마다 제안안과 사람의 답을 함께 준다 (답이 없으면 제안안대로)
     const asked = i.previous.openQuestions.map((q) => {
-      const a = i.answers?.[q.id]?.trim();
+      // 질문 ID가 constructor 같은 이름이어도 프로토타입의 것을 읽지 않게 자기 속성만
+      const v = i.answers && Object.hasOwn(i.answers, q.id) ? i.answers[q.id] : undefined;
+      const a = typeof v === 'string' ? v.trim() : '';
       return `- ${q.id}: ${q.question}\n  - 제안안: ${q.proposal}\n  - 사람의 답: ${a || '없음 (제안안대로 정함)'}`;
     });
     // 앞 설계의 질문 목록에 없는 답 (기록이 맞지 않을 때도 버리지 않는다)

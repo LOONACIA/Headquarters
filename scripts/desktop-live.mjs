@@ -7,7 +7,8 @@
 //   --fake   가짜 에이전트로 이 스크립트의 흐름만 빠르게 확인
 //   --show   창을 띄워 진행을 눈으로 본다 (길드장이 직접 볼 때만)
 //   --roles  등록한 뒤 거래처 설정의 고급 칸에서 역할을 바꾸고, 그 에이전트가 그 단계를 했는지 본다
-//   --keep   임시 폴더(샘플 저장소, 앱 데이터)를 지우지 않는다. 통과하고 --out을 주었으면 지우고, 실패하거나 --out이 없으면(스크린샷이 그 안) 남긴다
+//   --keep   임시 폴더(샘플 저장소, 앱 데이터)를 지우지 않는다. --fake로 통과하고 --out을 주었으면 지운다. 진짜 에이전트 시험은 늘 남긴다
+//            (real-trial 스킬의 기록: hq status의 단계별 시간·토큰과 감정서는 앱 데이터에만 있음. 기록을 다 적은 뒤 지운다)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -225,8 +226,8 @@ log(summary);
 writeFileSync(path.join(out, 'timeline.txt'), `${timeline.join('\n')}\n`);
 const ok = !(failed.length || exitCode);
 console.log(`스크린샷과 기록: ${out}`);
-if (ok && values.out && !values.keep) {
-  // 통과: 샘플 저장소·앱 데이터는 지운다 (스크린샷과 기록은 --out 폴더에 남음)
+if (ok && values.fake && values.out && !values.keep) {
+  // 가짜 에이전트로 통과: 샘플 저장소·앱 데이터는 지운다 (스크린샷과 기록은 --out 폴더에 남음)
   try {
     rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   } catch (e) {

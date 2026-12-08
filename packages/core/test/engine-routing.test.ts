@@ -234,6 +234,27 @@ describe('검증 결과 라우팅', () => {
 });
 
 describe('사람에게 넘긴 실행에서 고르는 행동', () => {
+  it('앞 오류는 같은 일을 다시 할 때만 넘긴다: "같은 작업 다시"는 받고, 설계 복귀 뒤의 구현은 받지 않는다', async () => {
+    const failing: FakeHandler = (_req, call) => (call <= 2 ? { outcome: 'agent_error', error: `망치가 부러짐 ${call}` } : { structured: IMPLEMENTED, act: implementItemCount });
+    // 같은 작업 다시: 자동 재시도(둘째)와 사람이 시킨 재시도(셋째)는 바로 앞 오류를 받는다. 첫 시도는 받지 않는다
+    const a = harness({ implement: failing });
+    const ida = await toImplement(a);
+    expect((await a.engine.advance(ida)).status).toBe('escalated');
+    a.engine.submitDecision(ida, 'escalation', { action: 'retry_stage' });
+    await a.engine.advance(ida);
+    expect(a.codex.requests.map((r) => r.prompt.match(/망치가 부러짐 \d/)?.[0] ?? null)).toEqual([null, '망치가 부러짐 1', '망치가 부러짐 2']);
+    // 설계 복귀: 구현은 실패한 회차 번호를 다시 쓰지만, 바뀐 명세로 하는 일이라 앞 오류와 상관없다
+    const b = harness({ implement: failing });
+    const idb = await toImplement(b);
+    expect((await b.engine.advance(idb)).status).toBe('escalated');
+    b.engine.submitDecision(idb, 'escalation', { action: 'redesign' });
+    expect((await b.engine.advance(idb)).status).toBe('awaiting_design_approval');
+    b.engine.submitDecision(idb, 'design', { action: 'approve' });
+    await b.engine.advance(idb);
+    expect(b.codex.requests).toHaveLength(3);
+    expect(b.codex.requests[2]?.prompt).not.toContain('망치가 부러짐');
+  }, 60_000);
+
   it('재설계: 길드장 메모가 설계자에게 수정 요청으로 간다', async () => {
     const h = harness({ verify: () => verdicts(res('AC-1', 'fail', 'implementation'), res('AC-2', 'pass')) }, { maxImplRetries: 0 });
     const id = await toImplement(h);
