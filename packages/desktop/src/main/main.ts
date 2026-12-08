@@ -5,11 +5,24 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notificati
 import { noticeText, trayTooltip } from '../shared/attention.js';
 import type { MethodName, Push, WaitingGate } from '@hq/service/protocol';
 import { Backend } from './backend.js';
+import { ELECTRON_SHORTCUT, ensureStartShortcut, startShortcut } from './start-shortcut.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.resolve(here, '../renderer');
 const PRELOAD = path.resolve(here, '../preload/preload.cjs');
 const ICON = path.resolve(here, '../../assets/icon.png');
+/** 시작 메뉴 바로 가기용 (Windows 바로 가기는 .ico나 exe만 아이콘으로 받는다) */
+const ICON_ICO = path.resolve(here, '../../assets/icon.ico');
+/**
+ * Windows 앱 ID와 알림 활성기 CLSID. 정하지 않으면 electron.exe를 쓰는 다른 앱과 같은 electron.app.Electron이 되어
+ * 작업 표시줄에서 함께 묶이고 시작 메뉴의 Electron 바로 가기(Electron 아이콘)를 따른다 (start-shortcut.ts)
+ */
+const APP_ID = 'Headquarters.GuildHall';
+const TOAST_CLSID = '{45776D5D-20A5-4677-ACFC-1F04D9CB8080}';
+if (process.platform === 'win32') {
+  app.setAppUserModelId(APP_ID);
+  app.setToastActivatorCLSID(TOAST_CLSID);
+}
 /**
  * 점검·에이전트용 숨김 실행: 창을 한 번도 보이지 않고 포커스도 가져가지 않는다. 화면은 CDP 스크린샷으로 본다.
  * Windows는 한 번도 보인 적 없는 창을 초당 1프레임으로 묶는다 (장면의 걷기가 10배 느려지고 스크린샷 한 장에 3~4초).
@@ -127,6 +140,9 @@ function createWindow(): void {
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.removeMenu();
+  // 작업 표시줄에 고정하면 electron.exe만이 아니라 HQ를 여는 바로 가기로 (HQ 아이콘)
+  if (process.platform === 'win32')
+    win.setAppDetails({ appId: APP_ID, appIconPath: ICON_ICO, relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: 'Headquarters' });
   win.on('focus', () => win?.flashFrame(false));
   win.once('ready-to-show', () => {
     if (!HIDDEN) win?.show();
@@ -214,6 +230,13 @@ app.whenReady().then(async () => {
     showAttention(await backend.call('runs.attention', {}));
   });
   backend = startBackend();
+  // 점검·실험 실행(숨김, HQ_HOME)은 길드장의 시작 메뉴를 건드리지 않는다
+  if (process.platform === 'win32' && !QUIET && !process.env.HQ_HOME) {
+    const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', ELECTRON_SHORTCUT);
+    // 못 써도 앱은 그대로 연다 (작업 표시줄 아이콘만 Electron 것으로 보임)
+    const r = ensureStartShortcut(lnk, startShortcut({ exe: process.execPath, appDir: app.getAppPath(), appId: APP_ID, toastClsid: TOAST_CLSID, icon: ICON_ICO }));
+    if (r === 'failed') console.warn(`시작 메뉴 바로 가기를 쓰지 못했습니다: ${lnk}`);
+  }
   createWindow();
   createTray();
   try {

@@ -87,3 +87,17 @@ const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const out = new URL('../assets/icon.png', import.meta.url);
 writeFileSync(out, png);
 console.log(`아이콘: ${out.pathname} (${png.length} bytes)`);
+
+// Windows 시작 메뉴 바로 가기용 .ico (작업 표시줄과 알림이 이 아이콘을 쓴다): 같은 PNG를 그대로 담는다 (Vista부터 PNG가 든 ICO를 읽음)
+const dir = Buffer.alloc(22);
+dir.writeUInt16LE(1, 2); // 종류: 아이콘
+dir.writeUInt16LE(1, 4); // 그림 1개
+dir[6] = N >= 256 ? 0 : N; // 0은 256
+dir[7] = N >= 256 ? 0 : N;
+dir.writeUInt16LE(1, 10); // 면
+dir.writeUInt16LE(32, 12); // 화소당 비트
+dir.writeUInt32LE(png.length, 14);
+dir.writeUInt32LE(dir.length, 18);
+const ico = new URL('../assets/icon.ico', import.meta.url);
+writeFileSync(ico, Buffer.concat([dir, png]));
+console.log(`아이콘: ${ico.pathname}`);
