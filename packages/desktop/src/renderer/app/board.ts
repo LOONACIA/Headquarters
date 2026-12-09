@@ -1,5 +1,5 @@
 // 의뢰 게시판: 거래처 고르기, 카드 목록(진행 중·검수 중·끝난 의뢰), 찾기, 아래 단추 줄, 목록 읽기
-import type { RunSummary } from '@hq/service/protocol';
+import { goalHeadline, type RunSummary } from '@hq/service/protocol';
 import { runLook } from '../../shared/labels.js';
 import { runMatches, searchWords } from '../../shared/run-search.js';
 import { api } from '../api.js';
@@ -25,9 +25,9 @@ export function renderFilter(): void {
   els.filter.title = cur ? `거래처: ${cur.name}\n${cur.repoPath}` : '거래처: 모두';
 }
 
+/** 카드·위 띠·파티 판에 보이는 의뢰 제목. 마크다운 제목 기호(# )는 뺀다: 장부·알림과 같은 제목 */
 export function shortGoal(goal: string): string {
-  const first = goal.split('\n')[0] ?? goal;
-  return first.length > 70 ? `${first.slice(0, 68)}…` : first;
+  return goalHeadline(goal, 70);
 }
 
 export function renderList(): void {

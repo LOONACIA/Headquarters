@@ -23,8 +23,11 @@ export function splitGoals(text: string): string[] {
   return out;
 }
 
-/** 목록에 보여 줄 첫 줄 (마크다운 제목 기호는 뺀다) */
+/**
+ * 목록에 보여 줄 첫 줄. 마크다운 제목 기호("# ")는 뺀다 (뒤에 빈칸이 있을 때만: "#123 버그"의 이슈 번호는 남김).
+ * 기호만 있는 줄은 건너뛴다: 게시판 카드 제목이 비지 않게
+ */
 export function goalHeadline(goal: string, max = 60): string {
-  const first = (goal.trim().split('\n')[0] ?? '').replace(/^#+\s*/, '').trim();
+  const first = goal.split('\n').map((l) => l.trim().replace(/^#+(?:\s+|$)/, '').trim()).find((l) => l !== '') ?? '';
   return first.length > max ? `${first.slice(0, max - 1)}…` : first;
 }

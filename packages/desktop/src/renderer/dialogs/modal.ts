@@ -3,12 +3,19 @@ import { h } from '../dom.js';
 
 export type Toast = (level: 'info' | 'warn' | 'error', message: string) => void;
 
-/** 확인 상자 (window.confirm 대신). 확인하면 true */
-export function ask(message: string, o: { ok?: string; danger?: boolean; title?: string } = {}): Promise<boolean> {
+/** 확인 상자가 다루는 의뢰 (의뢰 제목과 실행 ID). 결재·철회 상자에서 어느 의뢰인지 보이게 */
+export interface AskSubject {
+  title: string;
+  id: string;
+}
+
+/** 확인 상자 (window.confirm 대신). 확인하면 true. subject를 주면 글 위에 그 의뢰를 적는다 */
+export function ask(message: string, o: { ok?: string; danger?: boolean; title?: string; subject?: AskSubject } = {}): Promise<boolean> {
   return new Promise((resolve) => {
     const ok = h('button', { class: `btn ${o.danger ? 'danger' : 'primary'}`, type: 'button', dataset: { role: 'ok' } }, o.ok ?? '확인') as HTMLButtonElement;
     const no = h('button', { class: 'btn', type: 'button', dataset: { role: 'cancel' } }, '취소') as HTMLButtonElement;
-    const dlg = modal(o.title ?? '확인', h('div', { class: 'dialog-body' }, h('p', null, message)), h('div', { class: 'buttons' }, ok, no));
+    const subject = o.subject ? h('p', { class: 'ask-subject' }, h('b', null, o.subject.title), ' ', h('span', { class: 'mono hint' }, o.subject.id)) : null;
+    const dlg = modal(o.title ?? '확인', h('div', { class: 'dialog-body' }, subject, h('p', null, message)), h('div', { class: 'buttons' }, ok, no));
     dlg.classList.add('ask');
     let answer = false;
     ok.onclick = () => ((answer = true), dlg.close());

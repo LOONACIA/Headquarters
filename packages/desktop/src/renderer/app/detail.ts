@@ -34,7 +34,19 @@ export function renderBanner(): void {
   );
 }
 
+/**
+ * 오른쪽 칸이 고른 의뢰의 것이 아니면(다른 카드를 눌러 그 의뢰를 읽는 중) 누르지 못하게 막는다.
+ * 막지 않으면 카드를 누르자마자 누른 결재 단추가 앞 의뢰에 간다 (A를 고르고 보상 수령을 눌렀는데 C가 머지됨, 2026-12-09 검토).
+ * 읽기가 실패해도 풀지 않는다: 앞 의뢰의 결재 단추가 고른 의뢰의 것처럼 남으면 안 된다 (다시 누르거나 다음 상세 읽기에 풀림)
+ */
+export function syncDetailLock(): void {
+  const stale = state.detail !== null && state.detail.run.id !== state.selected;
+  els.detail.inert = stale;
+  els.detail.classList.toggle('stale', stale);
+}
+
 export function renderHead(): void {
+  syncDetailLock();
   const d = state.detail;
   if (!d) {
     replace(els.head, welcomePanel());

@@ -74,6 +74,42 @@
   font-family: var(--px);
   font-size: 11px;
 }
+/* 호출의 선택지도 설계·최종 결재의 단추 줄(.gate-actions)처럼 패널 아래에 붙인다: 실패한 검사·마지막 감정서가 길어도 보이게 */
+.gate-escalation .options {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 12px -10px -8px;
+  padding: 2px 10px 4px;
+  background: #3a2e20;
+  border-top: 2px solid #6b4e1c;
+}
+/* 낮은 창: 선택지는 단추만 한 줄로 모으고 설명은 권하는 것 하나만 아래에 (나머지 설명은 단추에 마우스를 올리면).
+   1100×700에서 권하는 단추가 칸 아래 끝에 반쯤 걸리던 것 */
+@media (max-height: 820px) {
+  .gate-escalation .options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 4px;
+  }
+  .gate-escalation .options .option {
+    display: contents;
+  }
+  .gate-escalation .options .option > .hint {
+    display: none;
+  }
+  .gate-escalation .options .option.recommended > .hint {
+    display: block;
+    flex-basis: 100%;
+    order: 1;
+  }
+  .gate-escalation .options .btn,
+  .gate-escalation .options .btn:active:not(:disabled) {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
 
 /* ---------------------------------------------------------------- 브랜치 이름 규칙 (길드·거래처 설정) */
 .branch-field .branch-follow,

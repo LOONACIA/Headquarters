@@ -1,7 +1,8 @@
 // 의뢰 상세의 칸들이 함께 쓰는 것: 화면 쪽 일(PanelCtx), 결재하는 동안 버튼 잠그기, 상태 배지.
 import { runLook } from '../../shared/labels.js';
-import type { Decision, RunDetail } from '@hq/service/protocol';
+import { goalHeadline, type Decision, type RunDetail } from '@hq/service/protocol';
 import { api } from '../api.js';
+import type { AskSubject } from '../dialogs/modal.js';
 import { errorText, h } from '../dom.js';
 
 export interface PanelCtx {
@@ -54,6 +55,11 @@ export async function decide(ctx: PanelCtx, runId: string, d: Decision) {
   const r = await api.call('runs.decide', { runId, ...d });
   ctx.decided?.(runId);
   return r;
+}
+
+/** 결재·철회 확인 상자에 적을 의뢰 (상자만 보고도 어느 의뢰를 머지·철회하는지 알게) */
+export function askSubject(run: Pick<RunDetail['run'], 'goal' | 'id'>): AskSubject {
+  return { title: goalHeadline(run.goal, 80), id: run.id };
 }
 
 /** 상태 배지. PR로 납품한 완료 실행은 PR 결과(검수 중, 돌려보냄 등)로 */

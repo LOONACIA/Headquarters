@@ -10,7 +10,7 @@ import { errorText, h, replace, type Child } from '../dom.js';
 import { markdown } from '../markdown.js';
 import { icon } from '../pixel/view.js';
 import { memberName } from '../skin.js';
-import { type PanelCtx, act, decide } from './common.js';
+import { type PanelCtx, act, askSubject, decide } from './common.js';
 import { tryOutBox } from './tryout.js';
 import { resultsList, reportView } from './report.js';
 
@@ -44,7 +44,7 @@ export function revokeDelegationButton(d: RunDetail, ctx: PanelCtx): HTMLButtonE
   // 잠긴 채 남는다. 단추도 끄지 않는다 (끄면 포커스가 사라진다. 안내 상자를 뺄 때 dropDelegationBox가 결재 제목으로 옮김)
   let busy = false;
   revoke.onclick = async () => {
-    if (busy || !(await ask('결재 위임을 거둘까요? 이 의뢰의 결재는 이제 길드장만 합니다.', { ok: '위임 거두기' }))) return;
+    if (busy || !(await ask('결재 위임을 거둘까요? 이 의뢰의 결재는 이제 길드장만 합니다.', { ok: '위임 거두기', subject: askSubject(d.run) }))) return;
     busy = true;
     revoke.classList.add('busy');
     try {
@@ -144,7 +144,7 @@ function designGate(d: RunDetail, g: DesignGateView, ctx: PanelCtx): HTMLElement
     void act(revise, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'revise', answers: a, feedback: feedback.value.trim() } }), '수정을 요청했습니다');
   };
   cancel.onclick = async () => {
-    if (await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
+    if (await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true, subject: askSubject(d.run) })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'design', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
   };
   feedback.oninput = sync;
   const questions = design.openQuestions.map((q) => {
@@ -250,13 +250,13 @@ function finalGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']
     void act(rework, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'rework', feedback: feedback.value.trim() } }), `${implementer}에게 고칠 점을 넘겼습니다`);
   };
   merge.onclick = async () => {
-    if (await ask(`${josa(info.branch, '을', '를')} 기본 브랜치에 머지할까요?`, { ok: '머지' })) void act(merge, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
+    if (await ask(`${josa(info.branch, '을', '를')} 기본 브랜치에 머지할까요?`, { ok: '머지', subject: askSubject(d.run) })) void act(merge, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'merge' } }), '보상을 받으러 갑니다 (머지)');
   };
   pr.onclick = async () => {
-    if (await ask(`${josa(info.branch, '을', '를')} ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기' })) void act(pr, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
+    if (await ask(`${josa(info.branch, '을', '를')} ${info.remote}에 push하고 PR을 만들까요?`, { ok: 'PR 만들기', subject: askSubject(d.run) })) void act(pr, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'pr' } }), '납품 요청서를 만듭니다 (PR)');
   };
   cancel.onclick = async () => {
-    if (await ask('이 의뢰를 철회할까요? 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
+    if (await ask('이 의뢰를 철회할까요? 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true, subject: askSubject(d.run) })) void act(cancel, ctx, () => decide(ctx, runId, { gate: 'final', decision: { action: 'cancel' } }), '의뢰를 철회했습니다');
   };
   return h(
     'section',
@@ -443,7 +443,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
     const recommended = action === advice.recommend;
     const b = h('button', { class: `btn ${action === 'cancel' ? 'danger' : recommended ? 'primary' : ''}`, title: t.hint }, t.label) as HTMLButtonElement;
     b.onclick = async () => {
-      if (action === 'cancel' && !(await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true }))) return;
+      if (action === 'cancel' && !(await ask('이 의뢰를 철회할까요?', { ok: '의뢰 철회', danger: true, subject: askSubject(d.run) }))) return;
       const decision = action === 'redesign' || action === 'restart_step' ? { action, ...(feedback.value.trim() ? { feedback: feedback.value.trim() } : {}) } : { action };
       void act(b, ctx, () => decide(ctx, runId, { gate: 'escalation', decision: decision as never }), `${t.label}: 전달했습니다`);
     };

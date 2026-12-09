@@ -8,7 +8,7 @@ import { errorText } from '../dom.js';
 import { gateKey, type TabId } from '../panels.js';
 import { rememberCrew } from '../skin.js';
 import { matchesSearch, renderList } from './board.js';
-import { loadTypical, renderBanner, renderHead, renderTabBody, renderTabs } from './detail.js';
+import { loadTypical, renderBanner, renderHead, renderTabBody, renderTabs, syncDetailLock } from './detail.js';
 import { refreshLogLines } from './log.js';
 import { hall, view } from './scene-view.js';
 import { els, state } from './state.js';
@@ -28,6 +28,8 @@ export function takeEarly(se: StoredEvent): boolean {
 
 export async function select(runId: string | null): Promise<void> {
   state.selected = runId;
+  // 그 의뢰를 읽을 때까지 앞 의뢰의 상세(결재 패널, 철회 단추)는 누를 수 없게
+  syncDetailLock();
   state.gateKey = '';
   // 찾는 중에 결과에 없는 의뢰를 고르면 (알림, 다음 결재, 새 의뢰, 장부) 찾기를 지워 그 카드가 보이게
   if (runId && state.query) {

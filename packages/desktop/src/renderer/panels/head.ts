@@ -1,17 +1,17 @@
 // 의뢰 상세의 머리: 상태 칩, 제목, 사유, 단계·회차 요약, 철회·이어 가기·다시 붙이기.
 import type { PrState, Project } from '@hq/core';
 import { PR_STATE_TEXT, afterText, decisionText, josa, retryText, roundsOf, runLook } from '../../shared/labels.js';
-import type { RunDetail, RunSummary } from '@hq/service/protocol';
+import { goalHeadline, type RunDetail, type RunSummary } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { ask } from '../dialogs.js';
 import { errorText, h, type Child } from '../dom.js';
 import { icon } from '../pixel/view.js';
-import { type PanelCtx, isTerminalStatus, act, statusBadge } from './common.js';
+import { type PanelCtx, isTerminalStatus, act, askSubject, statusBadge } from './common.js';
 import { revokeDelegationButton } from './gates.js';
 
-/** 의뢰의 첫 줄 (제목으로 쓴다) */
+/** 의뢰의 첫 줄 (제목으로 쓴다). 마크다운 제목 기호(# )는 뺀다: 장부·알림과 같은 제목 */
 export function goalTitle(goal: string): string {
-  return (goal.trim().split('\n')[0] ?? goal).trim();
+  return goalHeadline(goal, Infinity);
 }
 const goalRest = (goal: string) => goal.trim().includes('\n');
 /** 긴 글을 n자로 줄인다 */
@@ -70,7 +70,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   ];
   const cancel = h('button', { class: 'btn danger small' }, '의뢰 철회') as HTMLButtonElement;
   cancel.onclick = async () => {
-    if (!(await ask('이 의뢰를 철회할까요? 일하던 에이전트를 멈춥니다. 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true }))) return;
+    if (!(await ask('이 의뢰를 철회할까요? 일하던 에이전트를 멈춥니다. 브랜치는 남깁니다.', { ok: '의뢰 철회', danger: true, subject: askSubject(r) }))) return;
     void act(cancel, ctx, () => api.call('runs.cancel', { runId: r.id }), '철회를 요청했습니다');
   };
   const resume = h('button', { class: 'btn small' }, '이어 가기') as HTMLButtonElement;
@@ -80,7 +80,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   const canResume = !terminal && !d.gate && d.driving === null && !waiting;
   const startNow = h('button', { class: 'btn small', id: 'start-now', title: '앞 의뢰를 기다리지 않고 지금의 기본 브랜치에서 시작합니다' }, '기다리지 않고 시작') as HTMLButtonElement;
   startNow.onclick = async () => {
-    if (!(await ask('앞 의뢰를 기다리지 않고 지금 시작할까요? 앞 의뢰의 변경 없이 지금의 기본 브랜치에서 시작합니다.', { ok: '지금 시작' }))) return;
+    if (!(await ask('앞 의뢰를 기다리지 않고 지금 시작할까요? 앞 의뢰의 변경 없이 지금의 기본 브랜치에서 시작합니다.', { ok: '지금 시작', subject: askSubject(r) }))) return;
     void act(startNow, ctx, () => api.call('runs.startNow', { runId: r.id }), '기다리지 않고 시작합니다');
   };
   return h(

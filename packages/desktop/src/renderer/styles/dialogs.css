@@ -26,6 +26,14 @@
   background: var(--panel);
   border-top: 2px solid var(--edge);
 }
+/* 확인 상자가 다루는 의뢰 (결재·철회 상자) */
+.ask-subject {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.22);
+  border-left: 4px solid var(--gold);
+  line-height: 1.5;
+}
 .dialog::backdrop {
   background: rgba(10, 8, 14, 0.65);
 }
