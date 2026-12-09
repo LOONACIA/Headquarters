@@ -1,7 +1,7 @@
 // 사용 한도로 다른 에이전트에게 넘기기 (설계 11절): 넘겨받을 에이전트 고르기와 엔진의 상태 전이
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { git, handoverCandidates, parseLimitMarks, returnRoles, stillLimited, surelyReleased, UNKNOWN_LIMIT_MS, type AgentRunRequest, type DesignOutput, type HandoverRole, type SubscriptionUsage, type VerifyOutput } from '@hq/core';
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS, type Harness } from './harness.js';
 
@@ -159,6 +159,75 @@ describe('사용 한도 넘기기', { timeout: 60_000 }, () => {
     expect(h.store.getRun(runId)!.config.roles.verify).toBe('claude-code');
     expect(handovers(h)).toEqual([{ type: 'limit.handover', role: 'verify', from: 'antigravity', to: 'claude-code', resetAt: expect.any(Number) }]);
     expect(h.codex.requests.filter((r) => r.role === 'verify')).toEqual([]);
+  });
+
+  it('쉬는 동안 길드장 몫 에이전트의 사용량 창이 재개 시각보다 먼저 리셋되면, 그때 다시 넘겨 이어 간다', async () => {
+    const h = harness({ design: anyRole, verify: () => limit(3_600_000) });
+    // Claude의 5시간 창: 처음 읽은 때부터 1.5초 뒤에 리셋된다
+    let resetsAt = 0;
+    h.claude.readUsage = () => {
+      const now = Date.now();
+      resetsAt ||= now + 1_500;
+      const before = now < resetsAt;
+      return Promise.resolve({
+        agent: 'claude-code',
+        ok: true,
+        checkedAt: now,
+        windows: [
+          { label: '5시간', usedPercent: before ? 99 : 4, resetsAt: before ? resetsAt : resetsAt + 18_000_000 },
+          { label: '주간', usedPercent: 14, resetsAt: null },
+        ],
+      });
+    };
+    const runId = await toImplement(h);
+    expect((await h.engine.advance(runId)).status).toBe('paused_usage_limit');
+    const pausedUntil = h.store.getRun(runId)!.pausedUntil!;
+    expect(handovers(h)).toEqual([]);
+
+    // 재개 시각(1시간 뒤)이 아니라 Claude의 창이 리셋되는 때 깨어난다
+    expect(await h.engine.waitForResume(runId, { marginMs: 0, pollMs: 50, signal: AbortSignal.timeout(15_000) })).toBe('ready');
+    expect((await h.engine.advance(runId)).status).toBe('awaiting_final_approval');
+    const run = h.store.getRun(runId)!;
+    expect(run.config.roles.verify).toBe('claude-code');
+    expect(run.limitedAgents).toEqual({ antigravity: { until: pausedUntil, at: expect.any(Number) } });
+    expect(handovers(h)).toEqual([{ type: 'limit.handover', role: 'verify', from: 'antigravity', to: 'claude-code', resetAt: pausedUntil }]);
+    // 화면의 여관과 장부의 휴식 시간이 끝난다
+    expect(h.events.map((e) => e.type).filter((t) => t.startsWith('limit.'))).toEqual(['limit.paused', 'limit.handover', 'limit.resumed']);
+  });
+
+  it('다시 넘겨 보는 사이 사람이 고른 에이전트로 재개하면, 사람이 고른 것만 남고 그대로 이어 간다', async () => {
+    const h = harness({ design: anyRole, verify: () => limit(3_600_000) });
+    // 첫 읽기는 99%(곧 리셋), 다시 넘겨 볼 때의 읽기는 사람이 재개할 때까지 붙잡아 둔다
+    let reads = 0;
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    h.claude.readUsage = async () => {
+      const now = Date.now();
+      if (++reads === 1) return { agent: 'claude-code', ok: true, checkedAt: now, windows: [{ label: '5시간', usedPercent: 99, resetsAt: now + 300 }] };
+      await held;
+      return { agent: 'claude-code', ok: true, checkedAt: now, windows: [{ label: '5시간', usedPercent: 4, resetsAt: now + 18_000_000 }] };
+    };
+    const runId = await toImplement(h);
+    expect((await h.engine.advance(runId)).status).toBe('paused_usage_limit');
+    expect(await h.engine.waitForResume(runId, { marginMs: 0, pollMs: 20, signal: AbortSignal.timeout(15_000) })).toBe('ready');
+    const retrying = h.engine.advance(runId);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect((await h.engine.resumeWith(runId, 'claude-code')).status).toBe('verifying');
+    release();
+    expect((await retrying).status).toBe('awaiting_final_approval');
+    expect(handovers(h)).toEqual([{ type: 'limit.handover', role: 'verify', from: 'antigravity', to: 'claude-code', resetAt: expect.any(Number), cause: 'chosen' }]);
+  });
+
+  it('엔진을 다시 켜면 쉬는 의뢰의 첫 진행에서 넘기기를 다시 해 본다', async () => {
+    const h = harness({ design: anyRole, verify: () => limit(3_600_000) });
+    h.claude.readUsage = usage(85); // 리셋 시각을 몰라 다시 해 볼 때를 정하지 못함
+    const runId = await toImplement(h);
+    expect((await h.engine.advance(runId)).status).toBe('paused_usage_limit');
+
+    h.claude.readUsage = usage(30);
+    h.reopen();
+    expect((await h.engine.advance(runId)).status).toBe('awaiting_final_approval');
+    expect(h.store.getRun(runId)!.config.roles.verify).toBe('claude-code');
   });
 
   it('구현을 넘겨받은 에이전트도 감정은 받지 않는다: 받을 에이전트가 없으면 쉰다', async () => {

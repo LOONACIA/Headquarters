@@ -18,7 +18,19 @@ import type { EscalationInfo, Run, RunPatch, Stage, StepProgress, Store } from '
 import type { StageOutputs } from '../stage-output.js';
 import { criteriaOfStep, stepCountOf } from '../steps.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
-import { handoverCandidates, type HandoverRole, LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited, surelyReleased } from './limit-handover.js';
+import {
+  handoverCandidates,
+  type HandoverRole,
+  LIMIT_HANDOVER_SETTING_KEY,
+  type LimitHandoverSettings,
+  limitEndsAt,
+  OWNER_USAGE_CAP,
+  parseLimitHandover,
+  returnRoles,
+  stillLimited,
+  surelyReleased,
+  usageDropsAt,
+} from './limit-handover.js';
 import type { Guideline } from './prompts.js';
 import { GhCli, type PrDriver, prTitle } from './pr.js';
 import { type PathMasker, repoPathMasker } from '../redact.js';
@@ -55,6 +67,11 @@ export class EngineCore {
   readonly #lastActivity = new Map<string, { activity: string; at: number }>();
   /** 사람이 골라 재개할 때의 후보를 거르는 준비 확인 결과 (readyResumeChoices). 상세를 읽을 때마다 CLI를 띄우지 않게 잠깐 둔다 */
   readonly #ready = new Map<string, { ok: boolean; at: number }>();
+  /**
+   * 사용 한도로 쉬는 의뢰에서 넘기기를 다시 해 볼 시각 (설계 11절). null이면 재개 시각까지 다시 해 보지 않는다.
+   * 이 프로세스에만 둔다: 엔진을 다시 켜면 없으므로 그 의뢰의 첫 진행에서 바로 다시 해 본다
+   */
+  readonly #handoverRetry = new Map<string, number | null>();
 
   constructor(deps: EngineDeps) {
     this.store = deps.store;
@@ -195,58 +212,118 @@ export class EngineCore {
 
   /**
    * 한도에 걸린 역할을 넘겨받을 에이전트를 찾아 이 의뢰의 역할 배정을 바꾼다. 넘겼으면 true.
-   * 넘긴 역할은 넘겨받은 에이전트가 계속 맡는다 (돌아가면 세션이 또 끊김, 단계 경계에서는 돌려줌: returnAtNextStep). 구현이면 앞 담당의 세션은 버린다
+   * 넘긴 역할은 넘겨받은 에이전트가 계속 맡는다 (돌아가면 세션이 또 끊김, 단계 경계에서는 돌려줌: returnAtNextStep). 구현이면 앞 담당의 세션은 버린다.
+   * 넘기지 못했는데 받지 못한 까닭이 재개 시각(resetAt) 전에 풀리면 그 시각을 적어 두어, 쉬는 동안 다시 해 본다(retryHandover)
    */
   async handover(stale: Run, role: EngineRole, blocked: string, resetAt: number | undefined): Promise<boolean> {
     const settings = this.limitHandover();
+    this.#handoverRetry.set(stale.id, null);
     if (!settings.enabled) return false;
     const run = this.mustRun(stale.id);
-    const limitedAgents = { ...run.limitedAgents, [blocked]: { until: resetAt ?? null, at: this.now() } };
-    const candidates = handoverCandidates({ role, roles: run.config.roles, agents: Object.keys(this.adapters), limited: stillLimited(limitedAgents, this.now()), coders: this.coders(run) });
+    const now = this.now();
+    const blockedMark = { until: resetAt ?? null, at: now };
+    const limitedAgents = { ...run.limitedAgents, [blocked]: blockedMark };
+    const coders = this.coders(run);
+    const pick = (limited: readonly string[]) => handoverCandidates({ role, roles: run.config.roles, agents: Object.keys(this.adapters), limited, coders });
+    const candidates = pick(stillLimited(limitedAgents, now));
+    /** 받지 못한 에이전트가 받을 수 있게 되는 시각 (아는 것만) */
+    const lifts: { agent: string; at: number }[] = [];
     for (const agent of candidates) {
-      const why = await this.cannotTakeOver(agent, settings);
-      if (why) {
-        this.log(run.id, 'info', `${agent}에게 넘기지 않습니다: ${why}`);
+      const no = await this.cannotTakeOver(agent, settings);
+      if (no) {
+        this.log(run.id, 'info', `${agent}에게 넘기지 않습니다: ${no.why}`);
+        if (no.until) lifts.push({ agent, at: no.until });
         continue;
       }
-      const roles = { ...run.config.roles, [role]: agent };
-      this.store.updateRun(run.id, { config: { ...run.config, roles }, limitedAgents, ...(role === 'implement' ? { implSessionId: null } : {}) });
-      // 한도 메시지 원본은 바로 앞 stage.ended(limit)의 detail에 남는다
-      this.emit(run.id, { type: 'limit.handover', role, from: blocked, to: agent, ...(resetAt ? { resetAt } : {}) });
-      return true;
+      const done = this.store.locked(() => {
+        // 넘겨받을 수 있는지 보는 사이(준비 확인·사용량 읽기) 사람이 쉬는 의뢰를 다른 에이전트로 재개했으면 손대지 않는다 (resumeWith)
+        const cur = this.mustRun(run.id);
+        if (cur.status !== run.status || cur.config.roles[role] !== blocked) return false;
+        const roles = { ...cur.config.roles, [role]: agent };
+        this.store.updateRun(run.id, { config: { ...cur.config, roles }, limitedAgents: { ...cur.limitedAgents, [blocked]: blockedMark }, ...(role === 'implement' ? { implSessionId: null } : {}) });
+        // 한도 메시지 원본은 바로 앞 stage.ended(limit)의 detail에 남는다
+        this.emit(run.id, { type: 'limit.handover', role, from: blocked, to: agent, ...(resetAt ? { resetAt } : {}) });
+        return true;
+      });
+      this.#handoverRetry.delete(run.id);
+      return done;
     }
-    this.log(run.id, 'info', `${STAGE_LABEL[role]}을(를) 넘겨받을 에이전트가 없어 한도가 풀리기를 기다립니다`);
+    // 이 의뢰에서 앞서 한도에 걸렸던 에이전트는 막힌 것으로 보는 때가 지나면 받을 수 있다
+    for (const agent of pick([blocked])) {
+      const mark = limitedAgents[agent];
+      const ends = mark ? limitEndsAt(mark) : 0;
+      if (!candidates.includes(agent) && ends > now) lifts.push({ agent, at: ends });
+    }
+    // 재개 시각을 모르면 쉬는 동안 아무도 진행하지 않으므로(길드장이 재개) 다시 해 볼 시각을 두지 않는다
+    const next = resetAt ? lifts.filter((l) => l.at < resetAt).sort((a, b) => a.at - b.at)[0] : undefined;
+    this.#handoverRetry.set(run.id, next?.at ?? null);
+    this.log(
+      run.id,
+      'info',
+      `${STAGE_LABEL[role]}을(를) 넘겨받을 에이전트가 없어 한도가 풀리기를 기다립니다${next ? `. ${new Date(next.at).toLocaleString()}에 ${next.agent}에게 다시 넘겨 봅니다` : ''}`,
+    );
     return false;
   }
 
-  /** 넘겨받지 못하는 까닭 (준비 안 됨, 길드장 몫의 사용률). 받을 수 있으면 null */
-  async cannotTakeOver(agent: string, settings: LimitHandoverSettings): Promise<string | null> {
+  /** 넘겨받지 못하는 까닭(준비 안 됨, 길드장 몫의 사용률)과, 알면 그 까닭이 풀리는 시각. 받을 수 있으면 null */
+  async cannotTakeOver(agent: string, settings: LimitHandoverSettings): Promise<{ why: string; until?: number } | null> {
     const adapter = this.adapters[agent];
-    if (!adapter) return '어댑터가 없습니다';
+    if (!adapter) return { why: '어댑터가 없습니다' };
     try {
       const ready = await adapter.checkReady();
-      if (!ready.ok) return `준비되지 않았습니다${ready.detail ? ` (${oneLine(ready.detail, 120)})` : ''}`;
+      if (!ready.ok) return { why: `준비되지 않았습니다${ready.detail ? ` (${oneLine(ready.detail, 120)})` : ''}` };
     } catch (e) {
-      return `준비 확인에 실패했습니다 (${oneLine(errMessage(e), 120)})`;
+      return { why: `준비 확인에 실패했습니다 (${oneLine(errMessage(e), 120)})` };
     }
     if (!settings.ownerAgents.includes(agent)) return null;
     // 사람이 직접 쓰는 에이전트: 사용률을 읽지 못하면 사람 몫을 지키는 쪽으로 넘기지 않는다
     const owner = '사람이 직접 쓰는 에이전트';
-    if (!adapter.readUsage) return `${owner}인데 사용량을 읽을 수 없습니다`;
+    if (!adapter.readUsage) return { why: `${owner}인데 사용량을 읽을 수 없습니다` };
     try {
       const u = await adapter.readUsage();
-      if (!u.ok || u.windows.length === 0) return `${owner}인데 사용량을 읽지 못했습니다${u.error ? ` (${oneLine(u.error, 120)})` : ''}`;
+      if (!u.ok || u.windows.length === 0) return { why: `${owner}인데 사용량을 읽지 못했습니다${u.error ? ` (${oneLine(u.error, 120)})` : ''}` };
       const top = Math.max(...u.windows.map((w) => w.usedPercent));
-      return top >= OWNER_USAGE_CAP ? `${owner}라 사용률 ${OWNER_USAGE_CAP}% 아래일 때만 넘겨받습니다 (지금 ${top}%)` : null;
+      if (top < OWNER_USAGE_CAP) return null;
+      const why = `${owner}라 사용률 ${OWNER_USAGE_CAP}% 아래일 때만 넘겨받습니다 (지금 ${top}%)`;
+      const until = usageDropsAt(u.windows, OWNER_USAGE_CAP, this.now());
+      return until ? { why, until } : { why };
     } catch (e) {
-      return `${owner}인데 사용량을 읽지 못했습니다 (${oneLine(errMessage(e), 120)})`;
+      return { why: `${owner}인데 사용량을 읽지 못했습니다 (${oneLine(errMessage(e), 120)})` };
     }
   }
 
-  resumeFromPause(run: Run): AdvanceResult | undefined {
+  /** 쉬는 의뢰에서 넘기기를 다시 해 볼 시각 (없으면 null) */
+  handoverRetryAt(runId: string): number | null {
+    return this.#handoverRetry.get(runId) ?? null;
+  }
+
+  /**
+   * 쉬는 동안 넘기기를 다시 해 본다 (설계 11절): 적어 둔 시각이 지났거나, 이 프로세스에서 아직 해 보지 않았을 때(엔진을 다시 켬).
+   * 넘겼으면 쉬기 전 단계로 돌아가 넘겨받은 에이전트가 이어 간다 (true)
+   */
+  async retryHandover(run: Run): Promise<boolean> {
+    const at = this.#handoverRetry.get(run.id);
+    if (at === null || (at !== undefined && this.now() < at)) return false;
+    // 쉬게 한 역할. 그 역할은 아직 막힌 에이전트가 맡고 있다
+    const role = run.pausedFrom ? PAUSED_ROLE[run.pausedFrom] : undefined;
+    if (!role) {
+      this.#handoverRetry.set(run.id, null);
+      return false;
+    }
+    if (!(await this.handover(run, role, run.config.roles[role], run.pausedUntil ?? undefined))) return false;
+    this.move(this.mustRun(run.id), run.pausedFrom ?? 'designing', { pausedFrom: null, pausedUntil: null });
+    this.emit(run.id, { type: 'limit.resumed' });
+    return true;
+  }
+
+  async resumeFromPause(run: Run): Promise<AdvanceResult | undefined> {
     if (run.pausedUntil && this.now() < run.pausedUntil) {
+      if (await this.retryHandover(run)) return undefined;
+      // 다시 넘겨 보는 사이 사람이 재개했으면 바뀐 상태로 이어 간다
+      if (this.mustRun(run.id).status !== 'paused_usage_limit') return undefined;
       return { runId: run.id, status: run.status, reason: `재개 가능 시각: ${new Date(run.pausedUntil).toLocaleString()}` };
     }
+    this.#handoverRetry.delete(run.id);
     const to = run.pausedFrom ?? 'designing';
     // 풀리는 시각을 모르던 한도는 쉬고 나면 풀렸다고 본다 (다시 넘겨받을 수 있게)
     const limitedAgents = Object.fromEntries(Object.entries(run.limitedAgents).filter(([, m]) => m.until !== null));
@@ -323,8 +400,8 @@ export class EngineCore {
     if (!before.choices.some((c) => c.agent === agent)) {
       throw new Error(`${agent}에게는 ${STAGE_LABEL[before.role]}을(를) 맡길 수 없습니다 (고를 수 있는 에이전트: ${before.choices.map((c) => c.agent).join(', ') || '없음'})`);
     }
-    const why = await this.cannotTakeOver(agent, { enabled: true, ownerAgents: [] });
-    if (why) throw new Error(`${agent}: ${why}`);
+    const no = await this.cannotTakeOver(agent, { enabled: true, ownerAgents: [] });
+    if (no) throw new Error(`${agent}: ${no.why}`);
     return this.store.locked(() => {
       const run = this.mustRun(runId);
       const now = this.resumeChoices(run);
@@ -334,6 +411,7 @@ export class EngineCore {
       const next = this.store.updateRun(run.id, { config: { ...run.config, roles }, limitedAgents, ...(now.role === 'implement' ? { implSessionId: null } : {}) });
       this.emit(run.id, { type: 'limit.handover', role: now.role, from: now.from, to: agent, ...(run.pausedUntil ? { resetAt: run.pausedUntil } : {}), cause: 'chosen' });
       this.move(next, run.pausedFrom ?? 'designing', { pausedFrom: null, pausedUntil: null });
+      this.#handoverRetry.delete(run.id);
       this.emit(run.id, { type: 'limit.resumed', agent });
       return this.mustRun(run.id);
     });

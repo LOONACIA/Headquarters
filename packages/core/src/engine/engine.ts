@@ -51,6 +51,8 @@ export const CANCEL_REASON = '취소 요청을 받음';
 const ALREADY_DECIDED = '이미 결재했습니다. 이 실행의 차례가 오면 그 결재대로 이어 갑니다';
 /** 사용 한도 재개 시각에서 조금 더 기다린다 (시계 차이와 한도 해제 지연) */
 const RESUME_MARGIN_MS = 5_000;
+/** 쉬는 동안 넘기기를 다시 해 볼 시각에서 더 기다린다 (사용량 창의 리셋 시각은 분 단위로만 읽힘) */
+const HANDOVER_RETRY_MARGIN_MS = 60_000;
 
 /** signal이 오면 바로 끝나는 대기 */
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -613,18 +615,21 @@ export class Engine {
 
   /**
    * 사용 한도로 멈춘 실행을 재개 시각까지 기다린다 (개발용 CLI의 자동 재개, 설계 11절).
+   * 그 전에 넘기기를 다시 해 볼 시각이 있으면(넘겨받지 못한 까닭이 먼저 풀림) 그때 돌아온다.
    * ready면 advance()로 이어 간다. 다른 곳에서 취소하거나 재개하면 changed,
-   * 재개 시각을 모르면 manual(사람이 재개).
+   * 재개 시각을 모르면 manual(사람이 재개). marginMs는 두 시각 모두에 더하는 여유(주지 않으면 각자의 기본값)
    */
   async waitForResume(runId: string, o: { signal?: AbortSignal; pollMs?: number; marginMs?: number } = {}): Promise<ResumeWait> {
     const pollMs = o.pollMs ?? 1_000;
     const margin = o.marginMs ?? RESUME_MARGIN_MS;
+    const retryMargin = o.marginMs ?? HANDOVER_RETRY_MARGIN_MS;
     for (;;) {
       if (o.signal?.aborted) return 'aborted';
       const run = this.#core.mustRun(runId);
       if (run.status !== 'paused_usage_limit') return 'changed';
       if (!run.pausedUntil) return 'manual';
-      const left = run.pausedUntil + margin - this.#core.now();
+      const retryAt = this.#core.handoverRetryAt(runId);
+      const left = Math.min(run.pausedUntil + margin, retryAt === null ? Infinity : retryAt + retryMargin) - this.#core.now();
       if (left <= 0) return 'ready';
       await delay(Math.min(pollMs, left), o.signal);
     }
