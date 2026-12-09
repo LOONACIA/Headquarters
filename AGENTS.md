@@ -25,22 +25,6 @@
 - 타입 검사는 `npm run typecheck`로, 테스트를 고쳤으면 `npm run typecheck:test`로 한다. `tsc -b`는 화면 코드(`packages/desktop/src/renderer`)와 테스트 파일을 빼고, vitest는 타입을 보지 않는다.
 - 무엇을 바꾸면 어느 점검을 돌리는지는 [cross-layer 스킬](.agents/skills/cross-layer/SKILL.md) 4절에 있다. 빌드부터 하는 점검(`npm run look`, `npm run check:desktop`)과 `npm test`는 몇 분 걸리므로 도구 시간 제한을 넉넉히 주거나 배경에서 돌린다.
 
-## 문서
-
-- 문서는 목적마다 따로 있다. 한 문서에 다른 목적의 글을 섞지 않는다.
-
-  | 문서 | 쓰는 것 | 언제 고치나 |
-  |---|---|---|
-  | `docs/design.md`, `ui-concept.md`, `engine-detach.md`, `hq-skill.md` | 지금 동작 | 동작을 바꿀 때 그 절을 고친다. 지난 동작, 진행 순서, 실물 시험 기록은 쓰지 않는다 |
-  | `docs/decisions.md` | 왜 그렇게 정했나, 버린 안 | 새 결정은 끝에 다음 번호로 |
-  | `docs/open.md` | 할 일, 확인하지 못한 것, 리스크 | 하면 지운다 |
-  | `docs/validation.md` | 기술·가설 검증, 진짜 에이전트나 실제 거래처로 처음 지나간 길 | 처음 지나가면 4절에 한 줄 |
-  | `docs/development.md` | 스크립트, 환경 변수, 데이터 폴더 | npm 스크립트나 `HQ_*` 변수를 더하거나 바꿀 때 |
-  | `README.md` | 사용자가 보는 동작과 실행 | 사용자가 보는 동작이 바뀔 때 |
-
-- 코드 주석은 "설계 N절", "engine-detach.md N절", "결정 N"으로 문서를 가리킨다. 절과 결정의 번호는 바꾸지 않는다. 새 절은 끝이나 관련 절 아래에 더한다.
-- 검토 기록(지적·재현·고친 것)은 문서에 쓰지 않는다([second-eye 스킬](.agents/skills/second-eye/SKILL.md) 6절).
-
 ## 작업 사본
 
 - git worktree에서는 먼저 `npm ci`와 `npm run build`를 한다. Electron 실행 파일이 없다고 하면 `node node_modules/electron/install.js`로 푼다. 작업 사본이 이 저장소 안(`.claude/worktrees/`)에 있으면 `npm ci`를 빠뜨려도 바깥 `node_modules`가 잡혀, 원래 작업 사본의 패키지(`@hq/*`)로 돈다.

@@ -28,7 +28,7 @@ core (엔진·저장소, 엔진 용어)
 | 화면 | `packages/desktop/src/renderer/api.ts`로 부름, `app/push.ts`의 `onPush`(이벤트를 게시판·상세에 나눔. 칸마다의 모듈은 `renderer/main.ts` 머리 주석), `shared/labels.ts`(상태·이벤트 글), `panels/*`, `dialogs/*`, `shared/scene.ts`(장면) | 글은 여기서 짓는다. 화면 번들이 엔진 값을 쓰려면 2절 |
 | 다른 화면 | `packages/plain-ui/src/index.ts` | 화면에 건네는 것(알림 `Notice`, 거절 까닭)이 늘었으면 여기도 |
 | CLI | `packages/cli/src/format.ts`, `commands/status.ts` | `hq status`·`hq list`·`hq log`에 보일지. `hq log`는 모르는 이벤트를 어떻게 보이는지 본다 |
-| 문서 | `docs/design.md`의 그 절, `README.md`(사용자가 보는 동작), `docs/hq-skill.md`(hq 명령이 바뀌면), `docs/development.md`(스크립트·환경 변수가 바뀌면) | 결정이면 `docs/decisions.md` 끝에 절 하나. 문서마다 무엇을 쓰는지는 AGENTS.md "문서" |
+| 문서 | `docs/design.md`의 그 절, `README.md`(사용자가 보는 동작), `docs/hq-skill.md`(hq 명령이 바뀌면), `docs/development.md`(스크립트·환경 변수가 바뀌면) | 결정이면 `docs/decisions.md` 끝에 절 하나 |
 
 이벤트를 읽는 곳은 여럿이다. 새 이벤트나 바뀐 이벤트는 다음을 모두 본다: `git grep -n "'<비슷한 이벤트 이름>'" -- packages/*/src`.
 - 기록 글 `packages/desktop/src/shared/labels.ts`, 장면 `shared/scene.ts`, 진행 줄 `shared/progress.ts`

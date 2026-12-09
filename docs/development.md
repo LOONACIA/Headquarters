@@ -91,7 +91,3 @@ Headquarters를 고치는 사람과 에이전트가 쓰는 스크립트, 테스�
 - 앱 데이터 폴더의 구성(`hq.db`, `runs/`, `worktrees/`, `agent-home/`)은 [design.md](design.md) 5.2절.
 - 엔진: `engine.json`(떼어 돈 엔진의 pid·파이프·토큰·판), `logs/engine.log`(엔진 출력, 화면이 없을 때 띄우지 않은 알림), `logs/tray.log`(트레이 도우미).
 - 점검과 테스트의 임시 폴더는 `%TEMP%` 아래 `hq-look-*`, `hq-desktop-*`, `hq-live-*`, `hq-detach-*`, `hq-넘기기-*`, `hq-smoke-*`, `hq-cancel-*`, `hq-desktop-fake`다.
-
-## 6. 문서
-
-어느 문서에 무엇을 쓰는지는 AGENTS.md "문서"에 있다. 문서 목록은 [design.md](design.md) 머리에 있다.
