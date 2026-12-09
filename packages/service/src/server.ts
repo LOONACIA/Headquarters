@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters } from '@hq/adapters';
 import { appPaths, hiddenOnlyAppCapture, NewerSchemaError, Store } from '@hq/core';
 import type { EngineMethods, MethodName, TrayHandover, WireIn, WireOut } from './protocol/rpc.js';
-import { fillNotice, isNoticeTemplates, noticeSound, type Notice, type NoticeTemplateKey } from './protocol/attention.js';
+import { fillNotice, isNoticeTemplates, noticeKey, noticeSound, type Notice, type NoticeTemplateKey } from './protocol/attention.js';
 import { clearEngineInfo, engineBuild, type EngineInfo, enginePipeName, readEngineInfo, writeEngineInfo } from './engine-pipe.js';
 import { spawnTray, validTray } from './engine-tray.js';
 import { createFakeAgents } from './fake-agents.js';
@@ -145,7 +145,7 @@ const service = new HqService({
   ...(listen ? { screens: () => hub?.screens() ?? [] } : {}),
   onNewerSchema: (e) => void outdated(e),
   push: (push) => {
-    broadcast({ push });
+    if (push.type !== 'notice' || !screenNoticeKeys || screenNoticeKeys.has(noticeKey(push.notice))) broadcast({ push });
     if (!listen) return;
     // 밖에서 엔진까지 끄라고 함(hq app --quit --engine): 화면에 알린 뒤 끝낸다 (끄라고 한 쪽이 앱 데이터 폴더를 놓아주기를 기다림)
     if (push.type === 'quit' && push.engine) void shutdown(0);
@@ -187,9 +187,20 @@ function validNotices(v: unknown): Notices | null {
 }
 /** 화면이 맡긴 알림 (ui.notices). 화면이 없을 때 이것으로 짓는다 */
 let notices: Notices | null = null;
+/**
+ * 붙은 화면이 맡긴 틀에 있던 알림 자리 (엔진 글로 채우기 전). 이 엔진보다 옛 화면은 새 알림 종류를 모르고, 받으면 주 프로세스가 틀을 못 찾아 던진다:
+ * 여기 없는 종류는 화면에 보내지 않는다. null이면(아직 맡기지 않음, 같은 빌드의 자식 엔진) 모두 보낸다. 다음 엔진에도 넘긴다
+ */
+let screenNoticeKeys: Set<string> | null = null;
+const templateKeys = (v: unknown): Set<string> | null => {
+  const t = (v as { templates?: unknown } | null)?.templates;
+  return typeof t === 'object' && t !== null ? new Set(Object.keys(t)) : null;
+};
 if (handedNotices) {
   try {
-    notices = validNotices(JSON.parse(handedNotices));
+    const handed = JSON.parse(handedNotices) as { screenKeys?: unknown };
+    notices = validNotices(handed);
+    screenNoticeKeys = Array.isArray(handed.screenKeys) ? new Set(handed.screenKeys.filter((k): k is string => typeof k === 'string')) : null;
   } catch {
     notices = null;
   }
@@ -280,7 +291,7 @@ function spawnSuccessor(): void {
       ...process.env,
       ...successorEnv,
       HQ_ENGINE_AFTER: String(process.pid),
-      ...(notices ? { HQ_ENGINE_NOTICES: JSON.stringify(notices) } : {}),
+      ...(notices ? { HQ_ENGINE_NOTICES: JSON.stringify({ ...notices, ...(screenNoticeKeys ? { screenKeys: [...screenNoticeKeys] } : {}) }) } : {}),
       ...(tray ? { HQ_ENGINE_TRAY: JSON.stringify(tray) } : {}),
     };
     const child = spawn(process.execPath, [entry], { cwd: paths.root, env, detached: true, stdio: ['ignore', out, out], windowsHide: true });
@@ -364,6 +375,7 @@ function onRequest(conn: Conn, msg: WireIn): void {
     const p = validNotices(msg.params);
     if (!p) return conn.write({ id: msg.id, error: '알림 글 틀의 모양이 맞지 않습니다' });
     notices = p;
+    screenNoticeKeys = templateKeys(msg.params);
     ok();
     return;
   }

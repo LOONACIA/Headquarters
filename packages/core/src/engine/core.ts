@@ -18,7 +18,7 @@ import type { EscalationInfo, Run, RunPatch, Stage, StepProgress, Store } from '
 import type { StageOutputs } from '../stage-output.js';
 import { criteriaOfStep, stepCountOf } from '../steps.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
-import { handoverCandidates, type HandoverRole, LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited } from './limit-handover.js';
+import { handoverCandidates, type HandoverRole, LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited, surelyReleased } from './limit-handover.js';
 import type { Guideline } from './prompts.js';
 import { GhCli, type PrDriver, prTitle } from './pr.js';
 import { type PathMasker, repoPathMasker } from '../redact.js';
@@ -32,6 +32,8 @@ const MAX_STAGE_FAILURES = 2;
 
 /** 사용 한도로 쉬기 전 상태에서 에이전트를 부르던 역할 */
 const PAUSED_ROLE: Partial<Record<RunStatus, EngineRole>> = { designing: 'design', implementing: 'implement', verifying: 'verify' };
+/** 재개 후보의 준비 확인 결과를 두는 시간 */
+const READY_TTL_MS = 60_000;
 
 /** 역할별 시간 제한(초) */
 function roleTimeoutSec(run: Run, role: EngineRole): number {
@@ -51,6 +53,8 @@ export class EngineCore {
   readonly #listeners = new Set<(e: StoredEvent) => void>();
   /** 활동 이벤트 묶기: 에이전트별 마지막 발행 */
   readonly #lastActivity = new Map<string, { activity: string; at: number }>();
+  /** 사람이 골라 재개할 때의 후보를 거르는 준비 확인 결과 (readyResumeChoices). 상세를 읽을 때마다 CLI를 띄우지 않게 잠깐 둔다 */
+  readonly #ready = new Map<string, { ok: boolean; at: number }>();
 
   constructor(deps: EngineDeps) {
     this.store = deps.store;
@@ -285,6 +289,30 @@ export class EngineCore {
   }
 
   /**
+   * resumeChoices에서 준비 확인(설치·로그인)이 실패하는 에이전트를 뺀 것: 화면·CLI가 보이는 후보. 고르면 늘 실패할 단추를 보이지 않는다.
+   * 확인 결과는 READY_TTL_MS 동안 둔다 (resumeWith는 고른 때 다시 확인한다)
+   */
+  async readyResumeChoices(run: Run): Promise<ResumeChoices | null> {
+    const c = this.resumeChoices(run);
+    if (!c) return null;
+    const ok = await Promise.all(c.choices.map((x) => this.#isReady(x.agent)));
+    return { ...c, choices: c.choices.filter((_, i) => ok[i]) };
+  }
+
+  async #isReady(agent: string): Promise<boolean> {
+    const hit = this.#ready.get(agent);
+    if (hit && this.now() - hit.at < READY_TTL_MS) return hit.ok;
+    let ok = false;
+    try {
+      ok = (await this.adapters[agent]?.checkReady())?.ok ?? false;
+    } catch {
+      ok = false;
+    }
+    this.#ready.set(agent, { ok, at: this.now() });
+    return ok;
+  }
+
+  /**
    * 사용 한도로 쉬는 실행을 사람이 고른 에이전트로 지금 재개한다 (설계 결정 64). 재개 시각을 기다리지 않는다.
    * 엔진이 넘길 때처럼 그 역할을 고른 에이전트에게 넘기고(구현이면 앞 담당의 세션은 버림), 쉬기 전 상태로 돌린다. 진행은 부른 쪽이 한다.
    * 고른 에이전트의 막힌 기록은 지운다 (사람이 풀렸다고 봄). 고를 수 없거나 준비되지 않았으면 던진다
@@ -313,7 +341,7 @@ export class EngineCore {
 
   /**
    * 단계로 나눈 의뢰의 다음 단계를 열 때: 사용 한도로 넘겼던 구현·감정을 원래 담당에게 돌려준다 (설계 결정 64).
-   * 다음 단계의 구현·감정은 어차피 새 세션이라 끊기는 세션이 없다. 원래 담당이 아직 막혀 있으면 그대로 둔다.
+   * 다음 단계의 구현·감정은 어차피 새 세션이라 끊기는 세션이 없다. 원래 담당의 한도가 풀렸다고 확실히 알 때만 돌려준다 (surelyReleased).
    * 돌려준 배정을 준다 (바꿀 것이 없으면 지금 배정). 저장은 부른 쪽이 상태를 옮기며 한다
    */
   returnAtNextStep(run: Run): Run['config']['roles'] {
@@ -322,7 +350,7 @@ export class EngineCore {
       if (e.type === 'limit.handover') original[e.role] ??= e.from;
     }
     if (!original.implement && !original.verify) return run.config.roles;
-    const back = returnRoles({ roles: run.config.roles, original, limited: stillLimited(run.limitedAgents, this.now()), coders: this.coders(run) });
+    const back = returnRoles({ roles: run.config.roles, original, released: surelyReleased(run.limitedAgents, this.now()), coders: this.coders(run) });
     if (!back.implement && !back.verify) return run.config.roles;
     for (const role of ['implement', 'verify'] as const) {
       const to = back[role];

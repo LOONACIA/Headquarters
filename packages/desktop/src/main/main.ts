@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
 import { NOTICE_TEMPLATES, noticeText, trayTooltip } from '../shared/attention.js';
-import type { MethodName, Push, WaitingGate } from '@hq/service/protocol';
+import { noticeKey, type MethodName, type Push, type WaitingGate } from '@hq/service/protocol';
 import { Backend, wantsDetached } from './backend.js';
 import { ELECTRON_SHORTCUT, ensureStartShortcut, startShortcut } from './start-shortcut.js';
 import { ensureShortcutName } from './shortcut-name.js';
@@ -74,6 +74,8 @@ function notify(p: Push): void {
   if (p.type !== 'notice') return;
   if (QUIET || win?.isFocused()) return;
   const { notice } = p;
+  // 이 화면보다 새 엔진이 모르는 종류를 보내면 버린다 (틀이 없어 던지면 백엔드 줄 처리가 멈춤. 엔진도 맡긴 틀에 없는 종류는 보내지 않는다)
+  if (!(noticeKey(notice) in NOTICE_TEMPLATES)) return;
   // 결재가 생기면 작업 표시줄 단추도 깜빡인다 (창을 열면 멈춤)
   if (notice.kind === 'gate') win?.flashFrame(true);
   if (!Notification.isSupported()) return;

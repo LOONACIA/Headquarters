@@ -51,10 +51,14 @@ const oneLine = (s: string, max = 120): string => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
+/** 알림에 쓰는 글 틀의 자리 */
+export function noticeKey(n: Notice): NoticeTemplateKey {
+  return n.kind === 'gate' ? `gate:${n.gate}` : n.kind;
+}
+
 /** 틀로 알림 글을 짓는다 */
 export function fillNotice(templates: NoticeTemplates, n: Notice): { title: string; body: string } {
-  const key: NoticeTemplateKey = n.kind === 'gate' ? `gate:${n.gate}` : n.kind;
-  const t = templates[key];
+  const t = templates[noticeKey(n)];
   const reason = 'reason' in n && n.reason ? oneLine(n.reason) : '';
   const fill = (s: string) => s.replace(/\{(title|reason)\}/g, (_m, k: string) => (k === 'title' ? n.title : reason));
   return { title: fill(t.title), body: fill(reason && t.reasonBody ? t.reasonBody : t.body) };

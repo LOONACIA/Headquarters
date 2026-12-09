@@ -62,7 +62,7 @@ export {
 export { approvedSpecOf, MAX_DESIGN_RETURNS, readSpec, splitTrailingJson } from './engine/util.js';
 export { baseDrift, PR_REMOTE } from './engine/stage-complete.js';
 export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
-export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited, UNKNOWN_LIMIT_MS, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';
+export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited, surelyReleased, UNKNOWN_LIMIT_MS, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';
 export { TRY_OUT_MAX_MS, tryOutKind, TryOuts, type TryOutReason, type TryOutsOptions, type TryOutState } from './tryout.js';
 export { checksConfigHash, COMMIT_HOOK_CHECK, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';

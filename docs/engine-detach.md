@@ -61,6 +61,7 @@
 
 - 보내는 법(`service/src/notify.ts`): Windows PowerShell 5.1의 WinRT(`ToastNotificationManager`)로 화면의 앱 ID에 보낸다. 제목·까닭에서 ANSI 색 코드 묶음과 XML 1.0에 못 쓰는 문자를 걷어낸다(짝 맞는 서로게이트는 둠).
 - 글은 화면의 것이어야 세계관 낱말이 맞는데, 엔진은 화면 말을 모른다(설계 12절 경계). 그래서 화면이 붙으면 앱 ID, 누르면 열 주소, 글 틀(`NoticeTemplates`, 앱이 띄우는 알림과 같은 `desktop/src/shared/attention.ts`의 `NOTICE_TEMPLATES`)을 엔진에 맡기고(`ui.notices`), 떨어진 뒤에는 그 틀로 짓는다. 맡긴 틀이 없으면(화면이 한 번도 붙지 않음) 엔진 말로 짓는다. 다음 엔진에는 넘긴다(3.8).
+- 엔진과 화면의 빌드가 다를 수 있다(3.7·3.8). 옛 화면이 맡긴 틀에 새 알림의 자리가 없으면 그 자리는 엔진 말로 채워 짓는다. 그 화면에는 맡긴 틀에 없는 종류의 알림을 보내지 않는다: 옛 화면은 틀을 찾지 못해 주 프로세스에서 던진다. 새 화면도 모르는 종류는 버린다.
 - 누르면 앱이 등록한 프로토콜 주소 `hq-guildhall://open/<실행 id>`가 열려 앱이 뜨고 그 의뢰를 고른다(`HKCU\Software\Classes\hq-guildhall`, `app.setAsDefaultProtocolClient`). 알림의 기본 활성화는 쓰지 않는다: Electron이 등록한 활성기 CLSID가 앱 폴더 없이 `electron.exe`만 띄워(2026-12-09 레지스트리에서 확인) HQ가 아니라 빈 Electron이 열린다.
 - 주소는 떼어 돈 엔진에 붙었고 점검·실험 실행(조용, `HQ_HOME`)이 아닐 때만 등록한다. 주소가 없으면 엔진은 알림을 띄우지 않고 기록(`logs/engine.log`의 "(알림, 띄우지 않음)")만 남긴다. 그래서 `HQ_HOME`으로 연 실험 앱은 화면이 없을 때 알리지 않는다.
 - 작업 표시줄 깜빡임과 결재 대기 표시는 창이 있을 때의 것이라 화면에 둔다.

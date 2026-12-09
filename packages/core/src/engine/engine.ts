@@ -196,9 +196,12 @@ export class Engine {
     return v;
   }
 
-  /** 사용 한도로 쉬는 실행을 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64). 쉬는 중이 아니면 null */
-  resumeChoices(runId: string): ResumeChoices | null {
-    return this.#core.resumeChoices(this.#core.mustRun(runId));
+  /**
+   * 사용 한도로 쉬는 실행을 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64). 쉬는 중이 아니면 null.
+   * 준비 확인(설치·로그인)이 실패하는 에이전트는 뺀다 (확인 결과는 1분 둔다)
+   */
+  resumeChoices(runId: string): Promise<ResumeChoices | null> {
+    return this.#core.readyResumeChoices(this.#core.mustRun(runId));
   }
 
   /**

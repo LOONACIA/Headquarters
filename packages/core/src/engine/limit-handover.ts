@@ -70,28 +70,41 @@ export function handoverCandidates(i: {
 type StepRole = 'implement' | 'verify';
 
 /**
+ * 한도가 풀렸다고 확실히 아는 에이전트: 풀리는 시각을 알고 그 시각이 지났다. 돌려주기(returnRoles)에 쓴다.
+ * 시각을 모르는 한도는 UNKNOWN_LIMIT_MS가 지나도 넣지 않는다: 넘길 때는 틀려도 다음 후보로 넘어갈 뿐이지만, 돌려줄 때 틀리면
+ * 지금 잘 맡고 있는 담당(사람이 고른 담당 포함)을 무르고 의뢰가 다시 쉰다. 기록이 없는 에이전트(기록 전의 의뢰, 쉬었다 재개해 지운 것)도 모른다
+ */
+export function surelyReleased(limited: Readonly<Record<string, LimitMark>>, now: number): string[] {
+  return Object.entries(limited)
+    .filter(([, m]) => m.until !== null && m.until <= now)
+    .map(([agent]) => agent);
+}
+
+/**
  * 단계로 나눈 의뢰가 다음 단계로 갈 때 넘겼던 구현·감정을 원래 담당에게 돌려줄 배정 (설계 결정 64). 바꿀 것이 없으면 빈 객체.
- * 다음 단계의 구현·감정은 어차피 새 세션이라 돌려줘도 끊기는 세션이 없다. 원래 담당이 아직 막혀 있으면 그 역할은 그대로 둔다.
+ * 다음 단계의 구현·감정은 어차피 새 세션이라 돌려줘도 끊기는 세션이 없다. 원래 담당의 한도가 풀렸다고 확실히 알 때만 돌려준다(surelyReleased).
  * 돌려준 뒤에도 넘길 때의 규칙을 지킨다: 구현과 감정은 다른 에이전트가 맡고, 새로 감정을 맡는 에이전트는 이 의뢰에서 구현한 적이 없어야 한다.
- * 둘 다 원래 담당으로 돌아가 길드장의 처음 배정이 되면 그 배정 그대로 둔다 (처음부터 같은 에이전트에게 맡긴 배정 포함)
+ * 길드장이 처음부터 같은 에이전트에게 구현과 감정을 맡겼으면 그 배정으로 돌아가는 것은 된다
  */
 export function returnRoles(i: {
   /** 지금 역할 배정 */
   roles: Readonly<Record<HandoverRole, string>>;
   /** 넘기기 전의 담당 (넘긴 적이 있는 역할만) */
   original: Readonly<Partial<Record<HandoverRole, string>>>;
-  /** 지금 막혀 있다고 아는 에이전트 */
-  limited: readonly string[];
+  /** 한도가 풀렸다고 확실히 아는 에이전트 (surelyReleased) */
+  released: readonly string[];
   /** 이 의뢰에서 구현을 맡았던 에이전트 */
   coders: readonly string[];
 }): Partial<Record<StepRole, string>> {
   const back = (role: StepRole): string | undefined => {
     const o = i.original[role];
-    return o && o !== i.roles[role] && !i.limited.includes(o) ? o : undefined;
+    return o && o !== i.roles[role] && i.released.includes(o) ? o : undefined;
   };
   const assigned = { implement: i.original.implement ?? i.roles.implement, verify: i.original.verify ?? i.roles.verify };
   const allowed = (implement: string, verify: string): boolean =>
-    (implement === assigned.implement && verify === assigned.verify) || (implement !== verify && (verify === i.roles.verify || !i.coders.includes(verify)));
+    implement === verify
+      ? assigned.implement === assigned.verify && implement === assigned.implement
+      : verify === i.roles.verify || !i.coders.includes(verify);
   const implement = back('implement');
   const verify = back('verify');
   // 둘 다 돌려줄 수 없으면 하나씩

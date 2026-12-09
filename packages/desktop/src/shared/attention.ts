@@ -37,7 +37,7 @@ export const NOTICE_TEMPLATES: NoticeTemplates = {
   cancelled: { title: '세션이 의뢰를 철회함 · {title}', body: '결재를 위임받은 세션이 철회했습니다.', reasonBody: '근거: {reason}' },
   failed: { title: '의뢰 실패 · {title}', body: '기록을 확인해 주세요.', reasonBody: '{reason}' },
   // 까닭(에이전트의 한도 메시지 원문)은 기록에 있다. 알림에는 할 일만
-  paused: { title: '여관에서 휴식 · {title}', body: '사용 한도가 언제 풀리는지 몰라 저절로 이어 가지 않습니다. 한도가 풀리면 이어 가거나, 다른 에이전트에게 맡겨 지금 이어 가세요.' },
+  paused: { title: '여관에서 휴식 · {title}', body: '사용 한도가 언제 풀리는지 몰라 저절로 이어 가지 않습니다. 한도가 풀리면 이어 가세요. 맡을 수 있는 다른 에이전트가 있으면 지금 맡길 수도 있습니다.' },
 };
 
 /** Windows 알림 글 */

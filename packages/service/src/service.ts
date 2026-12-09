@@ -211,8 +211,11 @@ export class HqService {
         return { runs: r.runs, worktrees: r.worktrees, warnings: r.warnings };
       },
       'runs.list': ({ projectId, statuses, limit }) => o.store.listRuns({ ...(projectId ? { projectId } : {}), ...(statuses?.length ? { statuses } : {}), limit: limit ?? 100 }).map((r) => this.#summary(r)),
-      'runs.get': ({ runId }) => {
+      'runs.get': async ({ runId }) => {
+        // 재개 후보는 준비 확인(CLI를 띄움)을 기다린 뒤 실행을 읽는다: 그사이 쉬기가 끝났으면 후보를 버린다 (쉬는 중이 아니면 기다리지 않음)
+        const choices = await this.engine.resumeChoices(this.#run(runId).id);
         const run = this.#run(runId);
+        const resumeChoices = run.status === 'paused_usage_limit' ? choices : null;
         const gate = gateOf(run.status);
         const delegate = run.delegated && gate ? { handles: delegateHandles(gate, this.engine.delegatedActions(run.id)), all: run.delegatedAll, completion: this.engine.delegatedCompletion(run.id) } : null;
         return {
@@ -222,7 +225,7 @@ export class HqService {
           gateView: this.#gateView(run),
           tryOut: this.engine.tryOut(run.id),
           delegate,
-          resumeChoices: this.engine.resumeChoices(run.id),
+          resumeChoices,
         };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),

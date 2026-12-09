@@ -46,8 +46,8 @@ export async function statusCommand(argv: string[]): Promise<number> {
   const { store } = ctx;
   try {
     const run = resolveRun(store, positionals[0]);
-    // 사용 한도로 쉬면 다른 에이전트로 지금 재개할 때 고를 수 있는 것 (설계 결정 64, 엔진이 정함)
-    const choices = run.status === 'paused_usage_limit' ? openEngine(ctx).resumeChoices(run.id) : null;
+    // 사용 한도로 쉬면 다른 에이전트로 지금 재개할 때 고를 수 있는 것 (설계 결정 64, 엔진이 정하고 준비되지 않은 에이전트는 뺌)
+    const choices = run.status === 'paused_usage_limit' ? await openEngine(ctx).resumeChoices(run.id) : null;
     if (values.json) {
       console.log(JSON.stringify({ run, stages: store.listStages(run.id), attempts: store.listAttempts(run.id), ...(choices ? { resumeChoices: choices } : {}) }, null, 2));
       return 0;

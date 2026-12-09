@@ -93,7 +93,7 @@ export function onPush(p: Push): void {
     // 세션이 철회한 의뢰도: 길드장이 고른 것이 아니라서
     else if (p.notice.kind === 'cancelled') toast('warn', `결재를 위임받은 세션이 의뢰를 철회했습니다: ${p.notice.title}${p.notice.reason ? ` (근거: ${p.notice.reason})` : ''}`);
     // 재개 시각을 모르는 휴식: 길드장이 이어 가야 한다 (설계 결정 64)
-    else if (p.notice.kind === 'paused') toast('warn', `사용 한도가 언제 풀리는지 몰라 쉽니다. 풀리면 [이어 가기], 지금 다른 에이전트에게 맡길 수도 있습니다: ${p.notice.title}`);
+    else if (p.notice.kind === 'paused') toast('warn', `사용 한도가 언제 풀리는지 몰라 쉽니다. 풀리면 [이어 가기], 맡을 수 있는 다른 에이전트가 있으면 지금 맡길 수도 있습니다: ${p.notice.title}`);
   } else if (p.type === 'decided') {
     // 밖(hq decide)에서 결재가 들어옴: 카드의 결재 대기와 결재 패널을 "결재함 · 차례 기다림"으로.
     // 길드장이 결재 패널에 쓰는 중이면 패널을 지우지 않고 알리기만 한다 (쓰던 글을 잃지 않게. 거두면 그 글로 직접 결재)
