@@ -15,6 +15,7 @@ import {
   markDesktopAlive,
   runsToAdopt,
   takeDesktopQuit,
+  type DesktopQuitRequest,
   detectUserName,
   Engine,
   delegateHandles,
@@ -64,6 +65,11 @@ export interface ServiceOptions {
   resumeMarginMs?: number;
   /** 스킬 폴더 (테스트용). 주지 않은 곳은 기본: ~/.claude/skills(CLAUDE_CONFIG_DIR가 있으면 그 아래), ~/.agents/skills */
   skillsDirs?: Partial<Record<HqSkillTarget, string>>;
+  /**
+   * 엔진을 화면과 떼어 돌릴 때(docs/engine-detach.md): 지금 붙은 화면의 pid. 살아 있다는 표시에 함께 적는다 (설계안 3.6절).
+   * 주면 밖에서 앱을 끄라고 할 때(hq app --quit) 화면만 끄고 엔진은 계속 돈다 (--engine이면 엔진까지, 결정 59)
+   */
+  screens?: () => number[];
 }
 
 /** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
@@ -311,12 +317,33 @@ export class HqService {
     return h(params ?? ({} as Params<M>));
   }
 
+  /**
+   * 할 일이 있음 (떼어 돈 엔진이 스스로 끝나도 되는지, 설계안 3.4절): 진행 중이거나 차례를 기다리는 실행(사용 한도 재개 대기 포함),
+   * 그리고 밖(hq submit)에서 붙여 곧 맡을 의뢰. 결재 대기만 있는 의뢰는 할 일이 아니다 (사람이 화면을 열어야 진행)
+   */
+  busy(): boolean {
+    if (this.driver.held().length > 0) return true;
+    if (runsToAdopt(this.#o.store, Number.POSITIVE_INFINITY).some((r) => !this.driver.seen(r.id))) return true;
+    // 세션이 밖(hq decide)에서 결재했지만 다음 차례(3초)가 아직 넣지 않은 의뢰
+    return this.#o.store.listRuns({ statuses: GATE_STATUSES, limit: 500 }).some((r) => this.engine.decidedGate(r.id)?.by === 'session');
+  }
+
+  /** 쉬는 틈에 멈춘다 (엔진을 다시 켤 때, 설계안 3.8절): 새 단계·새 의뢰를 시작하지 않고 도는 단계가 끝날 때까지 */
+  drain(): Promise<void> {
+    return this.driver.drain();
+  }
+
   /** 앱을 열 때: 끝나지 않았고 결재를 기다리지 않는 실행을 이어 간다 (결재했지만 반영되기 전에 앱을 닫은 실행 포함) */
   resumeUnfinished(): string[] {
+    // 앞 엔진(쉬는 틈에 다시 켜며 넘김, 또는 비정상 종료)이 살아 있다는 표시에 남긴 진행 중인 실행도 이어 간다.
+    // 그동안 화면에서 누른 재개(재개 시각을 모르는 사용 한도)는 DB에 남지 않고 그 목록에만 있다
+    const prev = desktopAlive(this.#o.store);
+    const inherited = new Set(prev && prev.pid !== process.pid ? (prev.holding ?? []) : []);
+    if (prev && prev.pid !== process.pid) this.#predecessor = prev.pid;
     const out: string[] = [];
     for (const run of this.#o.store.listRuns({ limit: 500 })) {
       if (isTerminal(run.status) || (gateOf(run.status) && !this.engine.decidedGate(run.id))) continue;
-      if (run.status === 'paused_usage_limit' && !run.pausedUntil) continue;
+      if (run.status === 'paused_usage_limit' && !run.pausedUntil && !inherited.has(run.id)) continue;
       this.driver.ensure(run.id);
       out.push(run.id);
     }
@@ -326,8 +353,12 @@ export class HqService {
   #handoffs: ReturnType<typeof setInterval> | undefined;
   /** 화면에 알린 밖(hq decide)의 결정 번호 */
   #seenOutside = new Set<number>();
-  /** 밖(hq app --quit)에서 끄라고 해서 주 프로세스에 알렸음: 더 맡지 않는다 */
+  /** 밖(hq app --quit)에서 엔진까지 끄라고 해서 알렸음: 더 맡지 않는다 */
   #quitAsked = false;
+  /** 끝내는 중: 살아 있다는 표시를 다시 쓰지 않는다 (지운 표시를 화면이 떨어질 때 되살리지 않게) */
+  #closing = false;
+  /** 이 엔진이 시작할 때 살아 있다는 표시에 있던 앞 엔진의 pid: 그 앞으로 남은 끄라는 요청(hq app --quit)도 받는다 */
+  #predecessor: number | null = null;
 
   /**
    * 앱 밖(hq submit, 다른 에이전트)에서 붙인 의뢰를 몇 초마다 찾아 맡고, 앱이 살아 있다는 표시를 고쳐 쓴다.
@@ -338,13 +369,17 @@ export class HqService {
     if (this.#handoffs) return;
     const tick = () => {
       try {
-        // 진행 중인 의뢰도 함께 적는다 (hq wait가 '앱은 열렸는데 아무도 진행하지 않음'을 가리게)
-        markDesktopAlive(this.#o.store, process.pid, Date.now(), this.driver.held());
-        // 밖에서 끄라고 함: 주 프로세스가 트레이의 끝내기처럼 정상 종료한다 (백엔드도 그때 닫힘, 진행 중인 실행은 다음에 이어 감)
-        if (!this.#quitAsked && takeDesktopQuit(this.#o.store, process.pid)) {
-          this.#quitAsked = true;
-          this.#o.push({ type: 'quit' });
+        this.#markAlive();
+        // 밖에서 끄라고 함: 화면(주 프로세스)이 트레이의 끝내기처럼 정상 종료한다.
+        // 엔진이 화면의 자식이면 함께 닫힌다 (진행 중인 실행은 다음에 이어 감). 떼어 돌면 화면만 끄고, 엔진까지 끄라고 했을 때만 엔진도
+        const quit = this.#quitAsked ? null : this.#takeQuit();
+        if (quit) {
+          const engine = !this.#o.screens || quit.engine === true;
+          if (engine) this.#quitAsked = true;
+          this.#o.push({ type: 'quit', ...(engine ? { engine: true } : {}) });
         }
+        // 끄는 중이면 맡지 않는다. 쉬는 틈에 다시 켜는 중이면 맡되 시작하지 않고 다음 엔진에 넘긴다 (Driver.ensure).
+        // 그래야 그동안 붙인 의뢰와 세션의 결재가 '아무도 진행하지 않음'으로 보이지 않고, 세션의 결재가 화면에도 알려진다
         if (this.#quitAsked) return;
         for (const run of runsToAdopt(this.#o.store)) {
           // 이번에 열린 동안 맡은 적이 있는 의뢰는 다시 맡지 않는다 (시작에 실패해 접수 상태로 남아도. 다시 열면 이어 가기가 맡음)
@@ -376,6 +411,38 @@ export class HqService {
     this.#handoffs.unref?.();
   }
 
+  /**
+   * 밖(hq app --quit)에서 끄라는 요청. 다시 켜는 틈에 앞 엔진 앞으로 남은 요청(앞 엔진이 보기 전에 끝남)도 받되,
+   * 화면만 끄는 요청은 화면이 다시 붙은 뒤에 가져간다 (붙기 전에 가져가면 알림이 아무에게도 가지 않고 요청만 사라짐).
+   * 1분이 지난 것은 버린다 (나중에 연 화면이 지난 요청에 꺼지지 않게)
+   */
+  #takeQuit(): DesktopQuitRequest | null {
+    const own = takeDesktopQuit(this.#o.store, process.pid);
+    if (own || this.#predecessor === null) return own;
+    const now = Date.now();
+    const stale = (r: DesktopQuitRequest) => now - r.at > 60_000;
+    const r = takeDesktopQuit(this.#o.store, this.#predecessor, (q) => stale(q) || q.engine === true || (this.#o.screens?.().length ?? 1) > 0);
+    return r && !stale(r) ? r : null;
+  }
+
+  /** 진행 중인 의뢰와 붙은 화면도 함께 적는다 (hq wait가 '앱은 열렸는데 아무도 진행하지 않음'을, hq app이 화면이 열렸는지를 가리게) */
+  #markAlive(): void {
+    markDesktopAlive(this.#o.store, process.pid, Date.now(), this.driver.held(), this.#o.screens?.());
+  }
+
+  /**
+   * 화면이 붙거나 떨어졌을 때 (떼어 돈 엔진): 살아 있다는 표시를 다음 차례(3초)까지 기다리지 않고 바로 고쳐 쓴다.
+   * 막 연 화면을 hq app이 못 보거나 hq app --quit이 '화면이 없다'며 그냥 돌아가지 않게. 밖의 의뢰를 맡기 시작하기 전에는 적지 않는다
+   */
+  screensChanged(): void {
+    if (!this.#handoffs || this.#closing) return;
+    try {
+      this.#markAlive();
+    } catch {
+      // 저장소가 잠깐 잠김: 다음 차례에 적힘
+    }
+  }
+
   #prs: { timer: ReturnType<typeof setInterval>; abort: AbortController } | undefined;
 
   /**
@@ -405,14 +472,26 @@ export class HqService {
     this.#prs = { timer, abort };
   }
 
-  async close(): Promise<void> {
+  /**
+   * 끝낸다. handover: 쉬는 틈에 멈춘 뒤 다음 엔진에 넘기며 끝남 (설계안 3.8절) — 살아 있다는 표시를 지우지 않고 넘길 실행을 적어 둔다.
+   * 다음 엔진이 뜰 때까지 hq wait가 '앱이 닫힘'이나 '아무도 진행하지 않음'으로 보지 않게 (다음 엔진이 못 뜨면 45초 뒤 닫힘으로 보임)
+   */
+  async close(o: { handover?: boolean } = {}): Promise<void> {
+    this.#closing = true;
     if (this.#handoffs) clearInterval(this.#handoffs);
     if (this.#prs) {
       clearInterval(this.#prs.timer);
       this.#prs.abort.abort();
     }
+    if (o.handover && this.#handoffs) {
+      try {
+        this.#markAlive();
+      } catch {
+        // 저장소가 잠깐 잠김: 표시는 45초 뒤 낡음
+      }
+    }
     // 앱이 꺼졌다고 바로 알 수 있게 (hq submit이 "앱이 열려 있지 않음"을 알림)
-    if (desktopAlive(this.#o.store)?.pid === process.pid) this.#o.store.setSetting(DESKTOP_ALIVE_KEY, null);
+    else if (desktopAlive(this.#o.store)?.pid === process.pid) this.#o.store.setSetting(DESKTOP_ALIVE_KEY, null);
     await this.engine.closeTryOuts();
     this.usage.stop();
     await this.driver.stopAll();

@@ -27,6 +27,48 @@ export type Notice =
   | { kind: 'delivered'; runId: string; title: string; url: string }
   | { kind: 'returned'; runId: string; title: string; url: string };
 
+/** 알림 글 틀의 자리: 결재는 결재 종류마다 */
+export type NoticeTemplateKey = `gate:${GateKind}` | Exclude<Notice['kind'], 'gate'>;
+
+/**
+ * 알림 글 틀. 자리는 {title}(의뢰 제목)과 {reason}(까닭, 한 줄로 줄임). reasonBody는 까닭이 있을 때의 본문이고, 없거나 까닭이 없으면 body.
+ * 화면이 자기 말로 짓고, 엔진을 떼어 돌리면 붙어 있는 동안 엔진에 맡겨 둔다. 화면이 없을 때 엔진이 이 틀로 Windows 알림을 짓는다 (설계안 3.5절)
+ */
+export interface NoticeTemplate {
+  title: string;
+  body: string;
+  reasonBody?: string;
+}
+
+export type NoticeTemplates = Record<NoticeTemplateKey, NoticeTemplate>;
+
+/** 소리를 낼 알림: 길드장이 할 일이 생겼을 때만 (결재, 돌려보낸 납품) */
+export const noticeSound = (n: Notice): boolean => n.kind === 'gate' || n.kind === 'returned';
+
+const oneLine = (s: string, max = 120): string => {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+
+/** 틀로 알림 글을 짓는다 */
+export function fillNotice(templates: NoticeTemplates, n: Notice): { title: string; body: string } {
+  const key: NoticeTemplateKey = n.kind === 'gate' ? `gate:${n.gate}` : n.kind;
+  const t = templates[key];
+  const reason = 'reason' in n && n.reason ? oneLine(n.reason) : '';
+  const fill = (s: string) => s.replace(/\{(title|reason)\}/g, (_m, k: string) => (k === 'title' ? n.title : reason));
+  return { title: fill(t.title), body: fill(reason && t.reasonBody ? t.reasonBody : t.body) };
+}
+
+/** 맡긴 글 틀이 모양이 맞는지 (파이프로 받은 값) */
+export function isNoticeTemplates(v: unknown, keys: readonly NoticeTemplateKey[]): v is NoticeTemplates {
+  if (typeof v !== 'object' || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return keys.every((k) => {
+    const t = r[k] as Record<string, unknown> | undefined;
+    return typeof t === 'object' && t !== null && typeof t.title === 'string' && typeof t.body === 'string' && (t.reasonBody === undefined || typeof t.reasonBody === 'string');
+  });
+}
+
 /** 다음에 볼 결재: 오래 기다린 것부터. 지금 보는 실행은 뺀다 */
 export function nextWaiting(waiting: readonly WaitingGate[], current: string | null): WaitingGate | null {
   return [...waiting].filter((w) => w.runId !== current).sort((a, b) => a.since - b.since || a.runId.localeCompare(b.runId))[0] ?? null;

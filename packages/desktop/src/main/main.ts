@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
-import { noticeText, trayTooltip } from '../shared/attention.js';
+import { NOTICE_TEMPLATES, noticeText, trayTooltip } from '../shared/attention.js';
 import type { MethodName, Push, WaitingGate } from '@hq/service/protocol';
 import { Backend } from './backend.js';
 import { ELECTRON_SHORTCUT, ensureStartShortcut, startShortcut } from './start-shortcut.js';
@@ -22,6 +22,11 @@ const APP_ID = 'Headquarters.GuildHall';
 /** 작업 표시줄 우클릭 메뉴·시작 메뉴·알림에 보일 앱 이름 */
 const APP_NAME = 'Headquarters';
 const TOAST_CLSID = '{45776D5D-20A5-4677-ACFC-1F04D9CB8080}';
+/**
+ * 엔진을 떼어 돌릴 때 화면이 없으면 엔진이 Windows 알림을 띄운다(docs/engine-detach.md 3.5절). 누르면 이 주소(뒤에 실행 id)로 앱을 연다.
+ * 알림의 기본 활성화는 Electron이 등록한 활성기가 앱 폴더 없이 electron.exe만 띄워 HQ가 열리지 않는다
+ */
+const PROTOCOL = 'hq-guildhall';
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_ID);
   app.setToastActivatorCLSID(TOAST_CLSID);
@@ -49,6 +54,10 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let backend: Backend | null = null;
 let quitting = false;
+/** 엔진이 쉬는 틈에 다시 켜려고 끝나는 중 (끝나면 새 엔진을 띄워 붙는다, 설계안 3.8절) */
+let restarting = false;
+/** 알림을 눌러(hq-guildhall 주소) 열 실행: 화면이 준비되면 고른다 */
+let focusAfterBoot: string | null = null;
 const stderrTail: string[] = [];
 
 function send(p: Push): void {
@@ -103,16 +112,23 @@ function showAttention(waiting: readonly WaitingGate[]): void {
 }
 
 function startBackend(): Backend {
-  const b = new Backend({
+  const b: Backend = new Backend({
     onPush: (p) => {
-      // hq app --quit: 트레이의 끝내기와 같다 (진행 중인 의뢰는 다음에 열 때 이어 감)
+      // hq app --quit: 트레이의 끝내기와 같다 (자식 엔진이면 진행 중인 의뢰는 다음에 열 때 이어 감, 떼어 돈 엔진은 계속 돎)
       if (p.type === 'quit') return void quit();
+      if (p.type === 'engine' && p.state === 'draining') restarting = true;
       send(p);
       notify(p);
       if (p.type === 'attention') showAttention(p.waiting);
     },
     onExit: (code) => {
-      if (quitting) return;
+      if (quitting || b !== backend) return;
+      // 쉬는 틈에 다시 켜는 엔진이 끝남: 새 엔진을 띄워 붙는다 (지금 디스크의 빌드로)
+      if (restarting) {
+        restarting = false;
+        void connectBackend();
+        return;
+      }
       send({ type: 'log', level: 'error', message: `백엔드가 예기치 않게 끝났습니다 (종료 코드 ${code}). ${stderrTail.slice(-3).join(' | ')}` });
     },
     onStderr: (line) => {
@@ -122,6 +138,68 @@ function startBackend(): Backend {
     },
   });
   return b;
+}
+
+/** 엔진을 띄우거나(붙고) 화면에 알린다. 처음 열 때, 다시 시작 단추, 쉬는 틈에 다시 켠 뒤 */
+async function connectBackend(): Promise<void> {
+  const b = startBackend();
+  backend = b;
+  try {
+    await b.ready;
+    send({ type: 'log', level: 'info', message: 'backend:ready' });
+    // 알림을 눌러 열었으면 그 의뢰를 고르게 (화면이 다 읽힌 뒤에. 화면은 첫 시작이 끝날 때까지 들고 있음)
+    const focus = focusAfterBoot;
+    focusAfterBoot = null;
+    if (focus && win) {
+      const go = () => send({ type: 'log', level: 'info', message: `focus:${focus}` });
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', go);
+      else go();
+    }
+    showAttention(await b.call('runs.attention', {}));
+  } catch (e) {
+    send({ type: 'log', level: 'error', message: `백엔드를 시작하지 못했습니다: ${e instanceof Error ? e.message : String(e)}` });
+    return;
+  }
+  refreshTray();
+  if (!b.detached) return;
+  // 화면이 없을 때 엔진이 지을 알림의 글 틀과 누르면 열 주소를 맡긴다 (설계안 3.5절)
+  void b.callEngine('ui.notices', { appId: APP_ID, launch: registerProtocol() ? `${PROTOCOL}://open/` : null, templates: NOTICE_TEMPLATES }).catch(() => {});
+  // 화면을 고쳐 다시 켰는데 엔진은 옛 빌드: 도는 단계가 끝나면 새 엔진으로 바꾼다 (설계안 3.7·3.8절)
+  if (b.stale) {
+    send({ type: 'log', level: 'info', message: `엔진이 이전 빌드로 돌고 있습니다 (${b.stale})` });
+    // 엔진이 끝나면 새 엔진을 띄운다. 엔진의 '다시 켜는 중' 알림을 기다리지 않는다 (도는 단계가 없으면 엔진이 곧바로 끝남)
+    restarting = true;
+    // 다시 켜기를 모르는 옛 엔진(시제품)이면: 트레이의 "엔진까지 끄기"로 끄면 다음에 새 엔진을 띄운다
+    void b.callEngine('engine.restartWhenIdle', {}).catch((e: unknown) => {
+      // 답 전에 엔진이 끝났으면 새 엔진을 띄우는 중이다 (onExit)
+      if (b !== backend || b.exited) return;
+      restarting = false;
+      send({ type: 'log', level: 'warn', message: `엔진을 쉬는 틈에 다시 켜지 못했습니다 (${e instanceof Error ? e.message : String(e)}). 트레이의 "엔진까지 끄기"로 끄면 새 엔진으로 바뀝니다` });
+    });
+  }
+}
+
+/**
+ * 알림을 누르면 앱을 여는 주소를 등록한다 (HKCU의 hq-guildhall 프로토콜, 앱 폴더를 인자로). 점검·실험 실행(조용, HQ_HOME)은 하지 않는다.
+ * 떼어 돈 엔진에 붙었을 때만 (엔진 알림에만 씀)
+ */
+function registerProtocol(): boolean {
+  if (process.platform !== 'win32' || QUIET || process.env.HQ_HOME) return false;
+  const args = [app.getAppPath()];
+  if (app.isDefaultProtocolClient(PROTOCOL, process.execPath, args)) return true;
+  return app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, args);
+}
+
+/** 실행 인자에서 알림이 연 주소의 실행 id */
+function focusFromArgv(argv: readonly string[]): string | null {
+  const arg = argv.find((a) => a.toLowerCase().startsWith(`${PROTOCOL}:`));
+  if (!arg) return null;
+  try {
+    const id = decodeURIComponent(new URL(arg).pathname.replace(/^\/+/, ''));
+    return /^[\w-]{1,80}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -149,6 +227,10 @@ function createWindow(): void {
   if (process.platform === 'win32')
     win.setAppDetails({ appId: APP_ID, appIconPath: ICON_ICO, relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: APP_NAME });
   win.on('focus', () => win?.flashFrame(false));
+  // 엔진을 다시 켜는 중이라는 알림이 화면이 읽히기 전에 왔으면 다시 보낸다 (이미 도는 엔진에 붙으면 화면보다 빠름)
+  win.webContents.on('did-finish-load', () => {
+    if (restarting) send({ type: 'engine', state: 'draining' });
+  });
   win.once('ready-to-show', () => {
     if (!HIDDEN) win?.show();
   });
@@ -175,21 +257,34 @@ function createTray(): void {
     return;
   }
   tray.setToolTip('Headquarters — 길드 본부');
+  refreshTray();
+  tray.on('click', () => (win?.show(), win?.focus()));
+}
+
+/** 트레이 메뉴: 떼어 돈 엔진에 붙었으면 화면만 끄기와 엔진까지 끄기를 나눈다 (설계 결정 59) */
+function refreshTray(): void {
+  if (!tray) return;
+  const detached = backend?.detached === true;
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '길드 본부 열기', click: () => (win?.show(), win?.focus()) },
       { type: 'separator' },
-      { label: '끝내기 (진행 중인 의뢰는 다음에 이어 감)', click: () => void quit() },
+      ...(detached
+        ? [
+            { label: '끝내기 (엔진은 진행 중인 의뢰를 마치고 스스로 끝남)', click: () => void quit() },
+            { label: '엔진까지 끄기 (진행 중인 의뢰는 다음에 이어 감)', click: () => void quit({ engine: true }) },
+          ]
+        : [{ label: '끝내기 (진행 중인 의뢰는 다음에 이어 감)', click: () => void quit() }]),
     ]),
   );
-  tray.on('click', () => (win?.show(), win?.focus()));
 }
 
-async function quit(): Promise<void> {
+/** 앱을 끝낸다. 떼어 돈 엔진이면 화면만 끄고, engine이면 엔진까지 (진행 중인 의뢰는 다음 엔진이 이어 감) */
+async function quit(o: { engine?: boolean } = {}): Promise<void> {
   if (quitting) return;
   quitting = true;
   try {
-    await backend?.shutdown();
+    await backend?.shutdown(o);
   } finally {
     tray?.destroy();
     app.exit(0);
@@ -202,10 +297,13 @@ async function openExternal(url: string): Promise<void> {
   else await shell.openExternal(url);
 }
 
-app.on('second-instance', (_e, _argv, _cwd, data) => {
+app.on('second-instance', (_e, argv, _cwd, data) => {
   if (HIDDEN || (data as { hidden?: boolean } | null)?.hidden) return;
   win?.show();
   win?.focus();
+  // 엔진의 알림을 눌러 열었으면 그 의뢰를 고른다
+  const focus = focusFromArgv(argv);
+  if (focus) send({ type: 'log', level: 'info', message: `focus:${focus}` });
 });
 
 app.whenReady().then(async () => {
@@ -230,11 +328,16 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('hq:restartBackend', async () => {
     if (backend && !backend.exited) return;
-    backend = startBackend();
-    await backend.ready;
-    showAttention(await backend.call('runs.attention', {}));
+    await connectBackend();
+    if (!backend || backend.exited) throw new Error('백엔드를 시작하지 못했습니다');
   });
-  backend = startBackend();
+  // 쉬는 틈을 기다리지 않고 엔진을 지금 바꾼다: 도는 단계는 중단되고 새 엔진이 다시 한다
+  ipcMain.handle('hq:restartEngineNow', async () => {
+    if (!backend?.detached || backend.exited) return;
+    restarting = true;
+    await backend.callEngine('engine.stop', {});
+  });
+  focusAfterBoot = focusFromArgv(process.argv);
   // 점검·실험 실행(숨김, HQ_HOME)은 길드장의 시작 메뉴를 건드리지 않는다
   if (process.platform === 'win32' && !QUIET && !process.env.HQ_HOME) {
     const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', ELECTRON_SHORTCUT);
@@ -246,13 +349,7 @@ app.whenReady().then(async () => {
   }
   createWindow();
   createTray();
-  try {
-    await backend.ready;
-    send({ type: 'log', level: 'info', message: 'backend:ready' });
-    showAttention(await backend.call('runs.attention', {}));
-  } catch (e) {
-    send({ type: 'log', level: 'error', message: `백엔드를 시작하지 못했습니다: ${e instanceof Error ? e.message : String(e)}` });
-  }
+  await connectBackend();
 });
 
 app.on('window-all-closed', () => {

@@ -1,6 +1,8 @@
-// 서비스 서버 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
+// 서비스 서버(엔진) 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
 // 기본은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다.
-// HQ_ENGINE_DETACHED=1이면(시제품, docs/engine-detach.md) 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다. 앱을 끝내면 연결만 닫는다.
+// HQ_ENGINE_DETACHED=1이면(docs/engine-detach.md, 설계 결정 59) 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다.
+// 앱을 끝내면 연결만 닫고(엔진은 할 일을 마치면 스스로 끝남), 엔진까지 끄라고 하면 engine.stop.
+// 붙은 엔진이 지금 디스크의 빌드와 다르면(stale) 화면이 쉬는 틈에 다시 켜게 한다 (설계안 3.7·3.8절, main.ts).
 // 숨김 실행(HQ_HIDDEN, 점검)은 떼지 않는다(설계안 3.9절). 떼기를 시험하는 점검만 HQ_ENGINE_DETACHED=force.
 // 값이 없어도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
 import { spawn } from 'node:child_process';
@@ -10,8 +12,8 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { type EngineInfo, engineRoot, readEngineInfo } from '@hq/service/engine-pipe';
-import type { MethodName, Params, Push, Result, WireOut } from '@hq/service/protocol';
+import { engineBuild, type EngineInfo, engineRoot, readEngineInfo } from '@hq/service/engine-pipe';
+import type { EngineMethodName, EngineMethods, MethodName, Params, Push, Result, WireOut } from '@hq/service/protocol';
 
 export interface BackendOptions {
   /** 시스템 node 실행 파일 (기본: PATH의 node) */
@@ -61,6 +63,12 @@ export class Backend {
   /** 끝내기: 자식이면 app.shutdown 뒤 끝날 때까지, 떼어 돈 엔진이면 연결만 닫음 */
   #close: (timeoutMs: number) => Promise<void> = async () => {};
   #detached = false;
+  /** 붙은 엔진이 옛 빌드·판임 (까닭). 같거나 자식 엔진이면 null */
+  #stale: string | null = null;
+  /** 떼어 돈 엔진과의 연결이 닫힘 */
+  #socketClosed: Promise<void> = Promise.resolve();
+  /** 붙은 떼어 돈 엔진의 pid (엔진까지 끄기가 시간 안에 안 끝나면 끔) */
+  #enginePid: number | null = null;
   readonly #o: BackendOptions;
   #markReady: () => void = () => {};
   #markFailed: (e: Error) => void = () => {};
@@ -69,8 +77,10 @@ export class Backend {
     this.#o = o;
     // 서비스 서버 (화면과 무관한 @hq/service). 앱 버전을 알려 준다
     const entry = fileURLToPath(import.meta.resolve('@hq/service/server'));
-    const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
-    const env: NodeJS.ProcessEnv = { ...(o.env ?? process.env), HQ_APP_VERSION: version };
+    const pkgFile = fileURLToPath(new URL('../../package.json', import.meta.url));
+    const { version } = JSON.parse(readFileSync(pkgFile, 'utf8')) as { version: string };
+    // 판 파일도 알려 준다: 엔진이 다음 엔진을 띄울 때 그 엔진은 디스크의 판을 읽음 (server.ts)
+    const env: NodeJS.ProcessEnv = { ...(o.env ?? process.env), HQ_APP_VERSION: version, HQ_APP_VERSION_FILE: pkgFile };
     const node = o.node ?? process.env.HQ_NODE ?? 'node';
     this.ready = new Promise((resolve, reject) => {
       this.#markReady = resolve;
@@ -85,6 +95,11 @@ export class Backend {
   /** 떼어 돈 엔진에 붙어 있음 (앱을 끝내면 연결만 닫음) */
   get detached(): boolean {
     return this.#detached;
+  }
+
+  /** 붙은 떼어 돈 엔진이 지금 디스크의 빌드나 앱 판과 다르면 그 까닭 (화면을 고쳐 다시 켰는데 엔진은 옛 것) */
+  get stale(): string | null {
+    return this.#stale;
   }
 
   async #start(node: string, entry: string, env: NodeJS.ProcessEnv, version: string, detach: boolean): Promise<void> {
@@ -134,18 +149,23 @@ export class Backend {
       this.#ended(null);
       return;
     }
-    this.#attachTo(found, version);
+    // 방금 띄운 엔진은 지금 빌드다 (지문이 어긋나도 옛 것으로 보지 않음: 다시 켜기가 되풀이되지 않게)
+    this.#attachTo(found, version, true);
   }
 
-  #attachTo({ info, socket }: { info: EngineInfo; socket: net.Socket }, version: string): void {
+  #attachTo({ info, socket }: { info: EngineInfo; socket: net.Socket }, version: string, spawned = false): void {
     this.#detached = true;
+    this.#enginePid = info.pid;
+    this.#stale = spawned ? null : staleReason(info, version);
+    this.#socketClosed = new Promise((r) => socket.once('close', () => r()));
     socket.setEncoding('utf8');
     socket.on('error', (e) => this.#o.onStderr?.(`엔진 연결 오류: ${e.message}`));
     socket.on('close', () => this.#ended(null));
     this.#wire(socket);
-    socket.write(`${JSON.stringify({ hello: { token: info.token, version } })}\n`);
+    // screen: 붙은 화면 수와 hq app --quit이 기다릴 pid (설계안 3.6절)
+    socket.write(`${JSON.stringify({ hello: { token: info.token, version, screen: process.pid } })}\n`);
     this.#setSender((line) => socket.write(line));
-    this.#o.onStderr?.(`엔진(pid ${info.pid})에 붙었습니다`);
+    this.#o.onStderr?.(`엔진(pid ${info.pid})에 붙었습니다${this.#stale ? ` (${this.#stale})` : ''}`);
     this.#close = async () => {
       if (socket.destroyed) return;
       await new Promise<void>((r) => {
@@ -195,17 +215,59 @@ export class Backend {
   }
 
   call<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
+    return this.#call(method, params) as Promise<Result<M>>;
+  }
+
+  /** 엔진 서버가 직접 받는 메서드 (엔진 끄기, 쉬는 틈에 다시 켜기, 알림 글 틀 맡기) */
+  callEngine<M extends EngineMethodName>(method: M, params: EngineMethods[M]['params']): Promise<EngineMethods[M]['result']> {
+    return this.#call(method, params) as Promise<EngineMethods[M]['result']>;
+  }
+
+  #call(method: string, params: unknown): Promise<unknown> {
     if (this.#exited) return Promise.reject(new Error('백엔드가 실행 중이 아닙니다'));
     const id = this.#next++;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      this.#pending.set(id, { resolve, reject });
       this.#send(`${JSON.stringify({ id, method, params })}\n`);
     });
   }
 
-  /** 자식 엔진: 진행 중인 실행을 중단하고 끝낸다 (다음에 열면 이어 감). 시간 안에 안 끝나면 강제 종료. 떼어 돈 엔진: 연결만 닫는다 */
-  async shutdown(timeoutMs = 15_000): Promise<void> {
+  /**
+   * 앱을 끝낼 때. 자식 엔진: 진행 중인 실행을 중단하고 끝낸다 (다음에 열면 이어 감). 시간 안에 안 끝나면 강제 종료.
+   * 떼어 돈 엔진: 연결만 닫는다 (엔진은 할 일을 마치면 스스로 끝남). engine이면 엔진까지 끄고 끝날 때까지 기다린다
+   */
+  async shutdown(o: { engine?: boolean; timeoutMs?: number } = {}): Promise<void> {
     if (this.#exited) return;
-    await this.#close(timeoutMs);
+    if (this.#detached && o.engine) {
+      // 엔진이 끝나며 연결이 닫힌다 (진행 중인 실행을 멈추는 동안 기다림). 응답도 닫힘도 시간 안에 없으면(엔진이 멎음) 자식 엔진처럼 나무째 끈다
+      const stopped = (async () => {
+        await this.callEngine('engine.stop', {}).catch(() => {});
+        await this.#socketClosed;
+        return true;
+      })();
+      const ok = await Promise.race([stopped, new Promise<false>((r) => setTimeout(() => r(false), o.timeoutMs ?? 15_000))]);
+      if (!ok && this.#enginePid) {
+        this.#o.onStderr?.(`엔진(pid ${this.#enginePid})이 시간 안에 끝나지 않아 강제로 끕니다`);
+        spawn('taskkill', ['/PID', String(this.#enginePid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
+      }
+      return;
+    }
+    await this.#close(o.timeoutMs ?? 15_000);
   }
+}
+
+/**
+ * 붙은 엔진이 이 화면과 다른 빌드·판인 까닭. 지문을 적지 않은 엔진은 지문을 적기 전의 옛 엔진(시제품)이다.
+ * 지금 빌드의 지문을 만들지 못하면 판만 본다
+ */
+function staleReason(info: EngineInfo, version: string): string | null {
+  if (info.version !== version) return `엔진 판 ${info.version}, 화면 판 ${version}`;
+  let now: string | null = null;
+  try {
+    now = engineBuild();
+  } catch {
+    return null;
+  }
+  if (!info.build) return `엔진이 빌드 지문을 적지 않음 (지문을 적기 전의 엔진), 지금 빌드 ${now}`;
+  return info.build !== now ? `엔진 빌드 ${info.build}, 지금 빌드 ${now}` : null;
 }

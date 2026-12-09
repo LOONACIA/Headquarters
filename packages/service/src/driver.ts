@@ -25,6 +25,10 @@ export class Driver {
   /** 이번에 열린 동안 한 번이라도 맡은 실행 (밖에서 붙인 의뢰 맡기가 같은 실행을 다시 맡지 않게) */
   readonly #seen = new Set<string>();
   readonly #idle = new Set<() => void>();
+  /** 쉬는 틈에 멈추기 (drain): 도는 단계는 끝까지 두고 다음 단계를 시작하지 않는다 */
+  readonly #pause = new AbortController();
+  /** 쉬는 틈에 멈추며 놓은 실행: 다음 엔진이 이어 가므로 진행 중으로 센다 (hq wait가 '아무도 진행하지 않음'으로 보지 않게) */
+  readonly #handedOver = new Set<string>();
   #limit: number;
 
   constructor(
@@ -44,9 +48,9 @@ export class Driver {
     return this.#active.has(runId) ? 'running' : this.#queue.includes(runId) ? 'queued' : null;
   }
 
-  /** 진행 중이거나 차례를 기다리는 실행 (사용 한도 휴식 중은 진행 중에 듦) */
+  /** 진행 중이거나 차례를 기다리는 실행 (사용 한도 휴식 중은 진행 중에 듦). 쉬는 틈에 멈추는 중이면 다음 엔진에 넘길 실행도 */
   held(): string[] {
-    return [...this.#active.keys(), ...this.#queue];
+    return [...new Set([...this.#active.keys(), ...this.#queue, ...this.#handedOver])];
   }
 
   /** 이번에 열린 동안 맡은 적이 있는지 */
@@ -54,9 +58,13 @@ export class Driver {
     return this.#seen.has(runId);
   }
 
-  /** 실행을 진행 목록에 넣는다 (이미 있으면 그대로) */
+  /** 실행을 진행 목록에 넣는다 (이미 있으면 그대로). 쉬는 틈에 멈추는 중이면 넣지 않는다 (다음 엔진이 시작할 때 이어 감) */
   ensure(runId: string): void {
     this.#seen.add(runId);
+    if (this.#pause.signal.aborted) {
+      if (!this.#active.has(runId)) this.#handedOver.add(runId);
+      return;
+    }
     if (this.#active.has(runId) || this.#queue.includes(runId)) return;
     this.#queue.push(runId);
     this.options.onChange(runId, 'queued');
@@ -78,6 +86,25 @@ export class Driver {
     this.#queue.splice(0);
     for (const ac of this.#active.values()) ac.abort();
     await this.whenIdle();
+  }
+
+  /**
+   * 쉬는 틈에 멈춘다 (엔진을 다시 켤 때, docs/engine-detach.md 3.8절): 새 단계를 시작하지 않고, 도는 단계는 끝까지 둔다.
+   * 차례를 기다리던 실행과 사용 한도 재개를 기다리던 실행은 바로 놓는다. 모두 멈추면 끝난다. 놓은 실행은 다음 엔진이 이어 간다 (resumeUnfinished)
+   */
+  async drain(): Promise<void> {
+    this.#pause.abort();
+    for (const runId of this.#queue.splice(0)) {
+      this.#handedOver.add(runId);
+      this.options.onChange(runId, null);
+    }
+    this.#notifyIdle();
+    await this.whenIdle();
+  }
+
+  /** 쉬는 틈에 멈추는 중 */
+  get draining(): boolean {
+    return this.#pause.signal.aborted;
   }
 
   /** 진행 중인 실행과 대기열이 모두 빌 때까지 */
@@ -115,7 +142,9 @@ export class Driver {
   /** 결재, 끝, 중단, 재개 시각을 모르는 사용 한도에서 멈춘다. 결재는 결정이 오면 다시 ensure */
   async #loop(runId: string, signal: AbortSignal): Promise<void> {
     try {
-      await driveRun(this.engine, runId, { signal, ...(this.options.resumeMarginMs !== undefined ? { resumeMarginMs: this.options.resumeMarginMs } : {}) });
+      const stop = await driveRun(this.engine, runId, { signal, pause: this.#pause.signal, ...(this.options.resumeMarginMs !== undefined ? { resumeMarginMs: this.options.resumeMarginMs } : {}) });
+      // 쉬는 틈에 멈춘 실행은 다음 엔진이 이어 간다 (결재·끝·시각을 모르는 멈춤은 넘기지 않음)
+      if (stop.kind === 'interrupted' && this.#pause.signal.aborted && !signal.aborted) this.#handedOver.add(runId);
     } catch (e) {
       if (e instanceof LeaseError) this.options.log('warn', `${runId}: 다른 프로세스가 진행 중이라 이어 가지 않습니다 (${e.message})`);
       else this.options.log('error', `${runId}: 진행 중 오류 — ${e instanceof Error ? e.message : String(e)}`);

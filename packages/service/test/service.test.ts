@@ -2,7 +2,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { appPaths, desktopAlive, Engine, gitRaw, runBrief, Store, type Run } from '@hq/core';
+import { appPaths, desktopAlive, Engine, gitRaw, markDesktopAlive, runBrief, Store, type Run } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/fake-agents.js';
 import { HqService } from '../src/service.js';
@@ -317,6 +317,21 @@ describe('앱 서비스', { timeout: 60_000 }, () => {
     expect(store.getRun(queued.id)?.status).toBe('awaiting_design_approval');
     // 게이트에서 기다리는 실행은 다시 열어도 진행하지 않는다
     expect(service.resumeUnfinished()).toEqual([]);
+  });
+
+  it('엔진을 바꿔 다시 열면 앞 엔진이 쥐고 있던 실행도 이어 간다: 그동안 누른 재개(재개 시각을 모르는 사용 한도)를 잃지 않는다', async () => {
+    const { t, store, service } = setup();
+    const project = await addProject(service, t.repo);
+    const paused = service.engine.createRun(project.id, '사용 한도로 멈춘 의뢰');
+    store.updateRun(paused.id, { status: 'paused_usage_limit', pausedUntil: null });
+    // 재개 시각을 모르는 멈춤은 사람이 재개를 누를 때까지 그대로 (이 엔진 자신의 표시는 앞 엔진의 것이 아님)
+    expect(service.resumeUnfinished()).toEqual([]);
+    markDesktopAlive(store, process.pid, Date.now(), [paused.id]);
+    expect(service.resumeUnfinished()).toEqual([]);
+    // 앞 엔진(쉬는 틈에 다시 켜며 넘김)이 남긴 표시에 있으면 이어 간다. 화면에서 누른 재개는 DB에 남지 않고 그 목록에만 있다
+    markDesktopAlive(store, process.pid + 1, Date.now(), [paused.id]);
+    expect(service.resumeUnfinished()).toEqual([paused.id]);
+    await service.driver.whenIdle();
   });
 
   it('거래처 설정 고치기: 준 항목만 바뀌고, 이미 접수한 의뢰는 접수 때 설정 그대로', async () => {

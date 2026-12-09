@@ -1,7 +1,7 @@
 // driveRun: CLI와 데스크톱 진행기가 함께 쓰는 진행 규칙 (게이트, 사용 한도 자동 재개, 중단)
 import { describe, expect, it } from 'vitest';
 import { driveRun, Engine } from '@hq/core';
-import { DESIGN, harness, type Harness } from './harness.js';
+import { DESIGN, harness, IMPLEMENTED, implementItemCount, type Harness } from './harness.js';
 
 const OTHER_PID = 424_242;
 
@@ -72,6 +72,41 @@ describe('driveRun', { timeout: 30_000 }, () => {
     const run = h.engine.createRun('sample', '수량 세기');
     const stop = await driveRun(h.engine, run.id, { onWaitResume: () => void setTimeout(() => otherProcess(h).requestCancel(run.id), 50) });
     expect(stop).toMatchObject({ kind: 'ended', run: { status: 'cancelled' } });
+  });
+
+  it('쉬는 틈에 멈추기: 도는 단계는 끝까지 하고 다음 단계 전에 멈추며, 다시 부르면 그다음 단계부터 이어 간다', async () => {
+    const pause = new AbortController();
+    const h = harness({
+      // 구현 중에 멈추라고 함: 구현은 끝까지 하고(중단 없음) 검사 단계를 시작하지 않아야 한다
+      implement: async (req) => {
+        pause.abort();
+        await new Promise((r) => setTimeout(r, 100));
+        return { structured: IMPLEMENTED, act: () => implementItemCount(req) };
+      },
+    });
+    const run = h.engine.createRun('sample', '수량 세기');
+    await driveRun(h.engine, run.id);
+    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+    const stop = await driveRun(h.engine, run.id, { pause: pause.signal });
+    expect(stop).toMatchObject({ kind: 'interrupted', waiting: false });
+    const stages = h.store.listStages(run.id);
+    expect(stages.filter((s) => s.kind === 'implement').map((s) => s.status)).toEqual(['succeeded']);
+    expect(stages.filter((s) => s.status === 'interrupted' || s.status === 'running')).toEqual([]);
+    expect(stages.some((s) => s.kind === 'checks' || s.kind === 'verify')).toBe(false);
+    expect(h.codex.requests).toHaveLength(1);
+    // 새 엔진(다음 프로세스)이 이어 가면 구현을 다시 하지 않고 최종 결재까지
+    const next = await driveRun(h.reopen(), run.id);
+    expect(next).toMatchObject({ kind: 'gate', gate: 'final' });
+    expect(h.codex.requests).toHaveLength(1);
+  });
+
+  it('쉬는 틈에 멈추기는 사용 한도 재개를 기다리는 중이면 바로 멈추고 상태는 그대로', async () => {
+    const h = harness({ design: () => ({ outcome: 'limit', limit: { resetAt: Date.now() + 60_000, detail: '한도' } }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: [] }); // 넘기지 않고 쉬는 경우
+    const run = h.engine.createRun('sample', '수량 세기');
+    const pause = new AbortController();
+    const stop = await driveRun(h.engine, run.id, { pause: pause.signal, onWaitResume: () => setTimeout(() => pause.abort(), 50) });
+    expect(stop).toMatchObject({ kind: 'interrupted', waiting: true, run: { status: 'paused_usage_limit' } });
   });
 
   it('이미 중단 신호가 온 채로 부르면 진행하지 않고 interrupted로 돌려준다', async () => {

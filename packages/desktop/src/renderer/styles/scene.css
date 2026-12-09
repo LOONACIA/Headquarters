@@ -49,6 +49,14 @@
 .down-banner.show {
   display: flex;
 }
+.down-banner .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* 떼어 돈 엔진을 새 빌드로 바꾸는 중 (고장이 아님) */
+.down-banner.info {
+  background: #2f3a5a;
+}
 .hq-view {
   position: relative;
   flex: 0 0 auto;

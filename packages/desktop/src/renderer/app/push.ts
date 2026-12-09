@@ -107,17 +107,30 @@ export function onPush(p: Push): void {
     updateTryOut(p.state);
   } else if (p.type === 'quit') {
     // 주 프로세스가 받아 앱을 끈다 (화면에는 오지 않음)
+  } else if (p.type === 'engine') {
+    // 떼어 돈 엔진이 쉬는 틈에 다시 켜는 중 (화면을 고쳐 다시 켰는데 엔진은 옛 빌드였음, docs/engine-detach.md 3.8절).
+    // 그동안 결재는 받지만 반영은 새 엔진이 한다. 끝나면 주 프로세스가 새 엔진에 붙고 backend:ready가 온다
+    replace(
+      els.down,
+      h('span', null, icon('warn'), ' 엔진을 새 빌드로 바꾸는 중입니다. 진행 중인 단계가 끝나면 새 엔진으로 다시 붙습니다 (그동안 새 단계는 시작하지 않음)'),
+      h('button', { class: 'btn small', title: '진행 중인 단계는 중단되고 새 엔진이 그 단계를 다시 합니다', onclick: () => void api.restartEngineNow().catch((e: unknown) => toast('error', errorText(e))) }, '지금 바꾸기'),
+    );
+    els.down.classList.add('show', 'info');
   } else if (p.message === 'backend:ready') {
     // 새 백엔드는 지난 백엔드의 써 보기를 모른다
     tryOutSeen.clear();
     state.backendDown = false;
-    els.down.classList.remove('show');
+    els.down.classList.remove('show', 'info');
     void boot();
   } else if (p.message.startsWith('focus:')) {
-    void select(p.message.slice('focus:'.length));
+    // 알림을 눌러 앱을 열었음: 첫 시작 전이면 시작이 고를 의뢰로
+    const runId = p.message.slice('focus:'.length);
+    if (booted) void select(runId);
+    else focusFirst = runId;
   } else {
     if (p.level === 'error' && p.message.includes('백엔드가')) {
       state.backendDown = true;
+      els.down.classList.remove('info');
       replace(els.down, h('span', null, icon('warn'), ` ${p.message}`), h('button', { class: 'btn small', onclick: () => void api.restartBackend().then(() => toast('info', '백엔드를 다시 시작했습니다'), (e: unknown) => toast('error', errorText(e))) }, '다시 시작'));
       els.down.classList.add('show');
     }
@@ -126,6 +139,8 @@ export function onPush(p: Push): void {
 }
 
 let booted = false;
+/** 첫 시작에서 고를 의뢰 (엔진의 알림을 눌러 열었을 때) */
+let focusFirst: string | null = null;
 export async function boot(): Promise<void> {
   try {
     const info = await api.call('app.info', {});
@@ -139,7 +154,8 @@ export async function boot(): Promise<void> {
     if (!booted) {
       booted = true;
       const first = state.runs.find((x) => x.gate) ?? state.runs.find((x) => x.driving) ?? null;
-      await select(first?.run.id ?? null);
+      await select(focusFirst ?? first?.run.id ?? null);
+      focusFirst = null;
       checkSkill();
     } else if (state.selected) await select(state.selected);
   } catch (e) {

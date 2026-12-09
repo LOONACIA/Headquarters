@@ -31,7 +31,7 @@ import type {
   TryOutState,
   ProjectDraft,
 } from '@hq/core';
-import type { Notice, WaitingGate } from './attention.js';
+import type { Notice, NoticeTemplates, WaitingGate } from './attention.js';
 import type { LedgerRow } from './ledger.js';
 import type { ListedFile } from './diff.js';
 import type { TypicalTimes } from './typical.js';
@@ -206,9 +206,34 @@ export type Push =
   | { type: 'pr'; runId: string }
   /** 밖(hq decide, 결재를 위임받은 세션)에서 이 실행의 결재가 들어옴. 이벤트가 없으므로 화면이 목록과 상세를 다시 읽는다 */
   | { type: 'decided'; runId: string }
-  /** 밖(hq app --quit)에서 앱을 끄라고 함. 주 프로세스가 받아 정상 종료한다 (화면에는 보내지 않음) */
-  | { type: 'quit' };
+  /**
+   * 밖(hq app --quit)에서 앱을 끄라고 함. 주 프로세스가 받아 정상 종료한다 (화면에는 보내지 않음).
+   * engine: 엔진도 함께 끝난다 (엔진을 떼어 돌릴 때 --engine. 엔진이 화면의 자식이면 늘)
+   */
+  | { type: 'quit'; engine?: boolean }
+  /** 떼어 돈 엔진이 쉬는 틈에 끝나려고 새 단계를 시작하지 않음 (다시 켜기, docs/engine-detach.md 3.8절). 끝나면 화면이 새 엔진을 띄워 붙는다 */
+  | { type: 'engine'; state: 'draining' };
+
+/**
+ * 엔진 서버(server.ts)가 서비스에 넘기지 않고 직접 받는 메서드. 엔진을 화면과 떼어 돌릴 때 뜻이 있다 (docs/engine-detach.md).
+ * 화면의 주 프로세스만 부른다 (화면 코드는 부르지 않음)
+ */
+export interface EngineMethods {
+  /** 화면이 끝날 때: 자식 엔진(stdio)은 함께 끝나고(진행 중인 의뢰는 중단), 떼어 돈 엔진은 이 연결만 뗀다 */
+  'app.shutdown': { params: Record<string, never>; result: { ok: true } };
+  /** 엔진까지 끈다 (진행 중인 의뢰는 중단, 다음 엔진이 이어 감) */
+  'engine.stop': { params: Record<string, never>; result: { ok: true } };
+  /** 쉬는 틈에 다시 켜기 (3.8절): 새 단계를 시작하지 않고 도는 단계가 모두 끝나면 끝난다. 화면이 새 엔진을 띄워 붙는다 */
+  'engine.restartWhenIdle': { params: Record<string, never>; result: { ok: true } };
+  /**
+   * 화면이 없을 때 엔진이 보낼 Windows 알림 (3.5절): 화면의 앱 ID, 누르면 열 주소(화면이 등록한 프로토콜. 없으면 알림 대신 엔진 기록에만), 글 틀.
+   * 화면이 붙을 때마다 맡긴다
+   */
+  'ui.notices': { params: { appId: string; launch: string | null; templates: NoticeTemplates }; result: { ok: true } };
+}
+
+export type EngineMethodName = keyof EngineMethods;
 
 /** stdio 한 줄 */
-export type WireIn = { id: number; method: MethodName; params: unknown };
+export type WireIn = { id: number; method: MethodName | EngineMethodName; params: unknown };
 export type WireOut = { id: number; result: unknown } | { id: number; error: string } | { push: Push } | { ready: true };

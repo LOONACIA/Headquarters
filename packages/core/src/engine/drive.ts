@@ -22,7 +22,13 @@ export type DriveStop =
   | { kind: 'ended'; run: Run };
 
 export interface DriveRunOptions {
+  /** 중단: 도는 단계도 멈춘다 (다음에 그 단계를 다시 함) */
   signal?: AbortSignal;
+  /**
+   * 쉬는 틈에 멈추기: 도는 단계는 끝까지 두고 다음 단계를 시작하기 전에, 사용 한도 재개를 기다리는 중이면 바로 멈춘다.
+   * interrupted로 돌려준다 (엔진을 다시 켤 때, docs/engine-detach.md 3.8절)
+   */
+  pause?: AbortSignal;
   /** 사용 한도 재개 시각 뒤에 더 기다리는 시간 (기본은 엔진 값, 테스트용) */
   resumeMarginMs?: number;
   /** 사용 한도로 멈춰 재개 시각까지 기다리기 시작할 때 */
@@ -36,15 +42,18 @@ export async function driveRun(engine: Engine, runId: string, o: DriveRunOptions
     if (!run) throw new Error(`실행 ${runId}이(가) 없습니다`);
     return run;
   };
+  // 재개 기다리기는 둘 중 하나만 와도 멈춘다
+  const stops = [o.signal, o.pause].filter((s): s is AbortSignal => s !== undefined);
+  const waitSignal = stops.length ? { signal: stops.length > 1 ? AbortSignal.any(stops) : (stops[0] as AbortSignal) } : {};
   for (;;) {
-    const r = await engine.advance(runId, signal);
+    const r = await engine.advance(runId, { ...signal, ...(o.pause ? { pause: o.pause } : {}) });
     const run = current();
     if (r.interrupted) return { kind: 'interrupted', run, waiting: false };
     if (r.gate) return { kind: 'gate', gate: r.gate, run };
     if (run.status !== 'paused_usage_limit') return { kind: 'ended', run };
     if (!run.pausedUntil) return { kind: 'paused', run };
     o.onWaitResume?.(run, run.pausedUntil);
-    const w = await engine.waitForResume(runId, { ...signal, ...(o.resumeMarginMs !== undefined ? { marginMs: o.resumeMarginMs } : {}) });
+    const w = await engine.waitForResume(runId, { ...waitSignal, ...(o.resumeMarginMs !== undefined ? { marginMs: o.resumeMarginMs } : {}) });
     if (w === 'aborted') return { kind: 'interrupted', run: current(), waiting: true };
     // 기다리는 사이 재개 시각이 지워졌으면 시각을 모르는 멈춤과 같다
     if (w === 'manual') return { kind: 'paused', run: current() };

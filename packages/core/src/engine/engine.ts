@@ -502,7 +502,12 @@ export class Engine {
   }
 
   // ---------- 진행 ----------
-  async advance(runId: string, options: { signal?: AbortSignal } = {}): Promise<AdvanceResult> {
+  /**
+   * 사람이 손대야 하는 곳(결재, 시각을 모르는 사용 한도)이나 끝까지 진행한다.
+   * signal은 도는 단계도 중단한다(다음에 그 단계를 다시 함). pause는 도는 단계를 끝까지 두고 다음 단계를 시작하기 전에 멈춘다
+   * (엔진을 쉬는 틈에 다시 켤 때, docs/engine-detach.md 3.8절). 둘 다 interrupted로 돌려주고 상태는 그대로라 다시 부르면 이어 간다
+   */
+  async advance(runId: string, options: { signal?: AbortSignal; pause?: AbortSignal } = {}): Promise<AdvanceResult> {
     this.#acquire(runId);
     // 바깥 신호(Ctrl+C)와 다른 프로세스의 취소 요청(hq cancel)을 한 신호로 모은다
     const inner = new AbortController();
@@ -525,7 +530,7 @@ export class Engine {
           run = this.#core.mustRun(runId);
         }
         if (run.cancelRequestedAt && !isTerminal(run.status)) return this.#core.cancel(run, CANCEL_REASON);
-        if (inner.signal.aborted) return { runId, status: run.status, interrupted: true };
+        if (inner.signal.aborted || options.pause?.aborted) return { runId, status: run.status, interrupted: true };
         const stop = await this.#step(run, inner.signal);
         if (stop) {
           // 단계가 취소 요청으로 멈췄으면 중단이 아니라 취소로 끝낸다

@@ -2,7 +2,7 @@
 // submit은 접수만 한다. 진행은 열려 있는 데스크톱 앱이 맡고, 결재는 길드장이 앱에서 한다(이 명령은 결재하지 않는다).
 // --delegate로 붙이면 그 세션이 hq gate·hq decide로 결재를 대신한다 (설계 결정 56, commands/delegate.ts).
 import { parseArgs } from 'node:util';
-import { desktopAlive, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
+import { desktopAlive, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, screenOpen, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun } from '../context.js';
 import { parseRolesOption, readGoal, rolesLine } from './run.js';
 
@@ -22,7 +22,7 @@ export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
                       사용자에게 확인받았을 때만. 머지·PR·취소는 여전히 사람이 앱에서 하고, 앱에서 거둘 수 있다
   --delegate-all      결재 전부 맡김: --delegate에 더해 취소와, 조건이 맞을 때 거래처의 완료 방식(머지나 PR)까지
                       세션이 한다. 조건(모든 기준 합격, 주의할 파일·충돌 없음 등)은 앱이 확인한다. 사용자가 그렇게 허락했을 때만
-  --json              {"id", "projectId", "status", "appRunning", "roles", "delegated", "delegatedAll"}를 출력`;
+  --json              {"id", "projectId", "status", "appRunning", "screenOpen", "roles", "delegated", "delegatedAll"}를 출력`;
 
 export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 
@@ -75,18 +75,23 @@ export async function submitCommand(argv: string[]): Promise<number> {
     const delegatedAll = values['delegate-all'] === true;
     const delegated = values.delegate === true || delegatedAll;
     const run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated, delegatedAll });
-    const appRunning = desktopAlive(ctx.store) !== null;
+    const alive = desktopAlive(ctx.store);
+    const appRunning = alive !== null;
+    // 엔진을 화면과 떼어 돌리면 엔진만 돌고 화면은 닫혀 있을 수 있다: 진행은 하지만 결재하려면 화면을 연다
+    const screen = screenOpen(alive);
     if (values.json) {
-      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, roles: run.config.roles, delegated, delegatedAll }));
+      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, screenOpen: screen, roles: run.config.roles, delegated, delegatedAll }));
       return 0;
     }
     console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}${roles ? ` · ${rolesLine(run)}` : ''}`);
     if (delegatedAll) console.log(`결재를 이 세션에 전부 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (취소와, 조건이 맞으면 ${run.config.completion === 'pr' ? 'PR' : '머지'}까지).`);
     else if (delegated) console.log('결재를 이 세션에 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (머지·PR·취소는 앱에서).');
     console.log(
-      appRunning
-        ? '열려 있는 앱이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다.'
-        : '앱이 열려 있지 않습니다. 앱을 열면 맡아 진행합니다 (npm run desktop). 결재는 앱에서 합니다.',
+      !appRunning
+        ? '앱이 열려 있지 않습니다. 앱을 열면 맡아 진행합니다 (npm run desktop). 결재는 앱에서 합니다.'
+        : screen
+          ? '열려 있는 앱이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다.'
+          : '앱의 엔진이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다 (화면은 닫혀 있음: hq app으로 엶).',
     );
     console.log(`기다리기: hq wait ${run.id}`);
     return 0;

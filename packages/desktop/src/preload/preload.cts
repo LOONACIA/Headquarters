@@ -14,4 +14,5 @@ contextBridge.exposeInMainWorld('hq', {
   pickFolder: () => ipcRenderer.invoke('hq:pickFolder') as Promise<string | null>,
   openExternal: (url: string) => ipcRenderer.invoke('hq:openExternal', url),
   restartBackend: () => ipcRenderer.invoke('hq:restartBackend'),
+  restartEngineNow: () => ipcRenderer.invoke('hq:restartEngineNow'),
 });

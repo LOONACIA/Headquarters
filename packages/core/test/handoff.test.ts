@@ -34,10 +34,17 @@ describe('앱 밖에서 의뢰 넘기기', { timeout: 30_000 }, () => {
 
   it('끄라는 요청은 적힌 앱만 가져가고 한 번만: 나중에 연 앱은 지난 요청에 꺼지지 않는다', () => {
     h = harness();
-    requestDesktopQuit(h.store, 1234);
-    expect(takeDesktopQuit(h.store, 5678)).toBe(false);
-    expect(takeDesktopQuit(h.store, 1234)).toBe(true);
-    expect(takeDesktopQuit(h.store, 1234)).toBe(false);
+    requestDesktopQuit(h.store, 1234, 1_000);
+    expect(takeDesktopQuit(h.store, 5678)).toBeNull();
+    expect(takeDesktopQuit(h.store, 1234)).toEqual({ pid: 1234, at: 1_000 });
+    expect(takeDesktopQuit(h.store, 1234)).toBeNull();
+    // 엔진까지 끄라는 요청은 그 뜻을 함께 가져간다 (떼어 돈 엔진이 화면만 끌지 함께 끝날지 가름)
+    requestDesktopQuit(h.store, 1234, 2_000, { engine: true });
+    expect(takeDesktopQuit(h.store, 1234)).toEqual({ pid: 1234, at: 2_000, engine: true });
+    // 받지 않겠다고 하면(전할 화면이 아직 없음) 지우지 않고 두어 나중에 가져간다
+    requestDesktopQuit(h.store, 1234, 3_000);
+    expect(takeDesktopQuit(h.store, 1234, () => false)).toBeNull();
+    expect(takeDesktopQuit(h.store, 1234, (r) => r.at === 3_000)).toEqual({ pid: 1234, at: 3_000 });
   });
 
   it('요약: 앱을 기다림 → 설계 결재(결정 전·후) → 최종 결재와 마지막 감정', async () => {

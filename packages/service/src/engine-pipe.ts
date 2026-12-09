@@ -1,9 +1,10 @@
 // 엔진을 화면과 떼어 돌릴 때(docs/engine-detach.md, 시제품)의 연결 정보: 파이프 이름과 앱 데이터 폴더의 engine.json.
 // 데스크톱 주 프로세스(Electron)도 부르므로 @hq/core를 가져오지 않는다 (core는 시스템 Node용 better-sqlite3를 연다).
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** engine.json: 도는 엔진이 시작할 때 쓰고 끝날 때 지운다. 화면은 이것으로 파이프와 토큰을 안다 */
 export interface EngineInfo {
@@ -12,12 +13,15 @@ export interface EngineInfo {
   /** 연결의 첫 줄(인사)에 같은 값을 줘야 받아 준다. 파이프는 Everyone이 읽을 수 있어서 (설계안 3.1절) */
   token: string;
   version: string;
+  /** 엔진이 시작할 때의 빌드 지문 (engineBuild). 화면이 지금 디스크의 것과 비교한다 (설계안 3.7절) */
+  build?: string;
   started: number;
 }
 
 /** 첫 줄 인사 */
 export interface EngineHello {
-  hello: { token: string; version: string };
+  /** screen: 화면(Electron 주 프로세스)의 pid. 화면이 아닌 연결은 주지 않는다 (붙은 화면 수에 들지 않음) */
+  hello: { token: string; version: string; screen?: number };
 }
 
 /** 앱 데이터 루트: core의 appDataRoot와 같게 (HQ_HOME, 없으면 %APPDATA%\Headquarters) */
@@ -62,4 +66,25 @@ export function writeEngineInfo(root: string, info: Omit<EngineInfo, 'token'> & 
 /** 끝날 때: 내가 쓴 것만 지운다 (다른 엔진이 이미 덮어썼으면 둠) */
 export function clearEngineInfo(root: string, pid: number): void {
   if (readEngineInfo(root)?.pid === pid) rmSync(engineInfoFile(root), { force: true });
+}
+
+/**
+ * 엔진 빌드의 지문 (설계안 3.7절): 서비스·core·adapters의 dist에 있는 .js 파일 내용의 해시.
+ * 개발 중에는 앱 버전은 같고 빌드만 달라진다. 엔진은 시작할 때 engine.json에 적고, 화면은 붙을 때 지금 디스크의 것과 비교한다.
+ * 화면과 엔진이 같은 설치의 이 파일을 쓰므로 같은 폴더들을 본다 (내용이 같으면 다시 빌드해도 같음)
+ */
+export function engineBuild(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const dirs = [here, ...['@hq/core', '@hq/adapters'].map((p) => path.dirname(fileURLToPath(import.meta.resolve(p))))];
+  const h = createHash('sha256');
+  for (const dir of dirs) {
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.js'))
+      .sort();
+    for (const f of files) {
+      h.update(`${path.basename(path.dirname(dir))}/${f.replaceAll('\\', '/')}\0`);
+      h.update(readFileSync(path.join(dir, f)));
+    }
+  }
+  return h.digest('hex').slice(0, 16);
 }

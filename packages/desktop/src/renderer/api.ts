@@ -7,6 +7,7 @@ interface HqBridge {
   pickFolder(): Promise<string | null>;
   openExternal(url: string): Promise<void>;
   restartBackend(): Promise<void>;
+  restartEngineNow(): Promise<void>;
 }
 
 declare global {
@@ -25,4 +26,6 @@ export const api = {
   pickFolder: (): Promise<string | null> => window.hq.pickFolder(),
   openExternal: (url: string): Promise<void> => window.hq.openExternal(url),
   restartBackend: (): Promise<void> => window.hq.restartBackend(),
+  /** 떼어 돈 엔진을 쉬는 틈을 기다리지 않고 지금 바꾼다 (도는 단계는 중단되고 새 엔진이 다시 함) */
+  restartEngineNow: (): Promise<void> => window.hq.restartEngineNow(),
 };

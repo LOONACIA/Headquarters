@@ -12,7 +12,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await new Promise((r) => s.close(() => r(null)));
 });
 
-async function hub() {
+async function hub(onScreens?: (screens: number[]) => void) {
   const name = `hq-test-${randomBytes(6).toString('hex')}`;
   const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
   const server = net.createServer();
@@ -22,6 +22,7 @@ async function hub() {
     version: '1',
     log: () => {},
     onMessage: (conn, msg) => conn.write({ id: msg.id, result: 'ok' }),
+    ...(onScreens ? { onScreens } : {}),
   });
   await new Promise<void>((r) => server.listen(pipe, () => r()));
   return { pipe, ...h };
@@ -81,5 +82,31 @@ describe('엔진 파이프의 인사 (Everyone이 읽는 파이프라 보안 경
     expect(await good.closed(100)).toBe(false);
     good.end();
     silent.end();
+  }, 30_000);
+});
+
+describe('붙은 화면 (떼어 돈 엔진이 스스로 끝나기·알림을 정함)', () => {
+  it('인사를 마치고 pid를 준 연결만 화면이고, 끊기면 빠진다', async () => {
+    const seen: number[][] = [];
+    const h = await hub((s) => seen.push(s));
+    const hello = (screen: unknown, token = TOKEN) => JSON.stringify({ hello: { token, version: '1', screen } });
+    // 토큰이 틀리면 pid를 줘도 화면이 아니다
+    const wrong = await client(h.pipe, [hello(111, 'b'.repeat(48))]);
+    expect(await wrong.closed()).toBe(true);
+    // pid가 아닌 값은 화면이 아닌 연결 (요청은 할 수 있음). 인사는 첫 줄만 보므로 값마다 연결을 따로
+    const odd = await Promise.all(['222', -1, 0, 1.5, 2 ** 53, null].map((v) => client(h.pipe, [hello(v)])));
+    const plain = await client(h.pipe, [JSON.stringify({ hello: { token: TOKEN, version: '1' } })]);
+    const a = await client(h.pipe, [hello(333)]);
+    const b = await client(h.pipe, [hello(444)]);
+    await expect.poll(() => [...odd, plain, a, b].every((c) => c.received().length === 1)).toBe(true);
+    expect(h.screens().sort()).toEqual([333, 444]);
+    a.end();
+    await expect.poll(() => h.screens()).toEqual([444]);
+    b.end();
+    await expect.poll(() => h.screens()).toEqual([]);
+    expect(seen.at(-1)).toEqual([]);
+    expect(seen.flat().every((pid) => pid === 333 || pid === 444)).toBe(true);
+    for (const c of odd) c.end();
+    plain.end();
   }, 30_000);
 });

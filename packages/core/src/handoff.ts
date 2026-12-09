@@ -13,7 +13,10 @@ import type { Run, Store } from './store.js';
 /** HQ가 띄운 에이전트 프로세스에 붙이는 표시. 값은 역할. 에이전트가 HQ에 의뢰를 또 붙이지 않게 막는 데 쓴다 */
 export const GUILD_AGENT_ENV = 'HQ_GUILD_AGENT';
 
-/** 데스크톱 앱이 살아 있다는 표시 (설정 키). 앱이 몇 초마다 고쳐 쓴다 */
+/**
+ * 앱(엔진)이 살아 있다는 표시 (설정 키). 엔진(서비스 서버)이 몇 초마다 고쳐 쓴다.
+ * 엔진을 화면과 떼어 돌리면(docs/engine-detach.md) 뜻은 "엔진이 돈다"이고, 붙은 화면은 ui에 따로 적는다 (설계안 3.6절)
+ */
 export const DESKTOP_ALIVE_KEY = 'desktop.alive';
 /**
  * 이보다 오래 고쳐 쓰지 않았으면 앱이 꺼진 것으로 본다. 앱의 git 호출은 동기라 큰 저장소의 worktree 만들기·머지가
@@ -28,47 +31,65 @@ export const STALL_AFTER_MS = 20_000;
 const OWNER_FRESH_MS = 30_000;
 
 export interface DesktopAlive {
+  /** 엔진(서비스 서버)의 pid */
   pid: number;
   /** 마지막으로 고쳐 쓴 시각 (ms) */
   at: number;
   /** 앱이 진행 중이거나 차례를 기다리게 둔 의뢰 (사용 한도 휴식 중 포함) */
   holding?: string[];
+  /**
+   * 엔진에 붙은 화면(Electron 주 프로세스)의 pid. 엔진을 떼어 돌릴 때만 있다.
+   * 없으면 화면이 엔진을 자식으로 띄운 것이라 엔진이 돌면 화면도 열려 있다
+   */
+  ui?: number[];
 }
 
-export function markDesktopAlive(store: Store, pid: number, now = Date.now(), holding: readonly string[] = []): void {
-  store.setSetting(DESKTOP_ALIVE_KEY, { pid, at: now, holding: [...holding] } satisfies DesktopAlive);
+export function markDesktopAlive(store: Store, pid: number, now = Date.now(), holding: readonly string[] = [], ui?: readonly number[]): void {
+  store.setSetting(DESKTOP_ALIVE_KEY, { pid, at: now, holding: [...holding], ...(ui ? { ui: [...ui] } : {}) } satisfies DesktopAlive);
 }
 
-/** 앱이 열려 있으면 그 표시, 아니면 null */
+/** 앱(엔진)이 돌고 있으면 그 표시, 아니면 null */
 export function desktopAlive(store: Store, now = Date.now()): DesktopAlive | null {
   const v = store.getSetting<DesktopAlive>(DESKTOP_ALIVE_KEY);
   if (!v || typeof v.at !== 'number' || now - v.at > DESKTOP_ALIVE_STALE_MS) return null;
   return v;
 }
 
+/** 화면(창)이 열려 있음: 엔진이 돌고, 떼어 돌리면 붙은 화면이 하나 이상 */
+export function screenOpen(alive: DesktopAlive | null): boolean {
+  return alive !== null && (!Array.isArray(alive.ui) || alive.ui.length > 0);
+}
+
 /**
- * 앱을 끄라는 요청 (설정 키). `hq app --quit`이 그때 열린 앱(살아 있다는 표시의 pid)을 적어 두면, 그 앱이 표시를 고쳐 쓸 때
- * 보고 지운 뒤 트레이의 끝내기처럼 정상 종료한다. pid를 적으므로 나중에 연 앱은 지난 요청에 꺼지지 않는다
+ * 앱을 끄라는 요청 (설정 키). `hq app --quit`이 그때 도는 엔진(살아 있다는 표시의 pid)을 적어 두면, 그 엔진이 표시를 고쳐 쓸 때
+ * 보고 지운 뒤 붙은 화면에 끄라고 알린다. 화면은 트레이의 끝내기처럼 정상 종료한다.
+ * 엔진을 떼어 돌리면 화면만 끄고 엔진은 할 일을 마치면 스스로 끝난다. engine이면 엔진까지 끈다 (설계 결정 59).
+ * pid를 적으므로 나중에 연 앱은 지난 요청에 꺼지지 않는다
  */
 export const DESKTOP_QUIT_KEY = 'desktop.quit';
 
 export interface DesktopQuitRequest {
-  /** 끌 앱의 pid (DesktopAlive.pid) */
+  /** 받을 엔진의 pid (DesktopAlive.pid) */
   pid: number;
   /** 요청한 시각 (ms) */
   at: number;
+  /** 엔진까지 끈다 (진행 중인 의뢰는 중단, 다음 엔진이 이어 감). 엔진이 화면의 자식이면 늘 함께 꺼진다 */
+  engine?: boolean;
 }
 
-export function requestDesktopQuit(store: Store, pid: number, now = Date.now()): void {
-  store.setSetting(DESKTOP_QUIT_KEY, { pid, at: now } satisfies DesktopQuitRequest);
+export function requestDesktopQuit(store: Store, pid: number, now = Date.now(), o: { engine?: boolean } = {}): void {
+  store.setSetting(DESKTOP_QUIT_KEY, { pid, at: now, ...(o.engine ? { engine: true } : {}) } satisfies DesktopQuitRequest);
 }
 
-/** 이 앱(pid)을 끄라는 요청이 있으면 지우고 true. 다른 앱을 향한 요청은 그대로 둔다 */
-export function takeDesktopQuit(store: Store, pid: number): boolean {
+/**
+ * 이 엔진(pid)을 향한 요청이 있으면 지우고 그 요청. 다른 엔진을 향한 요청은 그대로 둔다.
+ * accept가 false면 지우지 않고 둔다 (지금은 전할 화면이 없어 나중에 가져갈 때)
+ */
+export function takeDesktopQuit(store: Store, pid: number, accept?: (request: DesktopQuitRequest) => boolean): DesktopQuitRequest | null {
   const v = store.getSetting<DesktopQuitRequest>(DESKTOP_QUIT_KEY);
-  if (!v || v.pid !== pid) return false;
+  if (!v || v.pid !== pid || (accept && !accept(v))) return null;
   store.setSetting(DESKTOP_QUIT_KEY, null);
-  return true;
+  return v;
 }
 
 /**
@@ -128,8 +149,10 @@ export interface RunBrief {
    */
   delegate: { returnsLeft: number; all: boolean } | null;
   finished: boolean;
-  /** 앱이 열려 있음 */
+  /** 앱(엔진)이 돌고 있어 붙인 의뢰를 맡아 진행함 */
   appRunning: boolean;
+  /** 결재할 화면(창)이 열려 있음. 엔진을 떼어 돌리면 화면 없이 엔진만 돌 수 있다 (그때 결재하려면 hq app으로 연다) */
+  screenOpen: boolean;
   /** 아무 프로세스도 잡지 않은 채 접수만 됨 (앱이 꺼져 있으면 여기서 멈춤) */
   waitingForApp: boolean;
   /** 사용 한도로 쉬는 중이면 재개 시각 (ms, 모르면 null) */
@@ -196,6 +219,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     delegate: run.delegated && !finished ? { returnsLeft: delegatedReturnsLeft(store.delegatedDecisions(run.id)), all: run.delegatedAll } : null,
     finished,
     appRunning: alive !== null,
+    screenOpen: screenOpen(alive),
     waitingForApp: run.status === 'queued' && run.ownerPid === null,
     pausedUntil: run.status === 'paused_usage_limit' ? run.pausedUntil : null,
     branch: run.branch,
