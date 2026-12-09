@@ -85,6 +85,15 @@ describe('detectProjectConfig: Node', () => {
     expect(d.kind).toBe('Node (npm) · Electron');
   });
 
+  it('-w가 npm·pnpm 자신의 것(작업 공간)이면 검사에 남기고, 띄운 프로그램의 것이면 감시로 뺀다', () => {
+    const own = detectProjectConfig(repo({ 'package.json': { scripts: { typecheck: 'pnpm -w run typecheck:all', build: 'tsc -b && npm run build:renderer -w @hq/desktop' } } }));
+    expect(own.checks.map((c) => c.name)).toEqual(['typecheck', 'build']);
+    const tool = detectProjectConfig(
+      repo({ 'package.json': { scripts: { typecheck: 'npx tsc -w', lint: 'npm run a -w x && rollup -c -w', test: 'npm test -w x -- -w', build: 'pnpm --filter x exec tsc -w' } } }),
+    );
+    expect(tool.checks).toEqual([]);
+  });
+
   it('create-react-app 테스트는 감시를 끄고, 스크립트에 포트가 있으면 그 포트를 쓴다', () => {
     const cra = detectProjectConfig(repo({ 'package.json': { scripts: { test: 'react-scripts test', start: 'react-scripts start' }, dependencies: { 'react-scripts': '5' } } }));
     expect(cra.checks[0]?.command).toBe('npm test -- --watchAll=false');

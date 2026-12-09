@@ -91,8 +91,28 @@ const CHECK_SCRIPTS: [string, string[]][] = [
   ['build', ['build']],
 ];
 
-/** 감시 모드로 끝나지 않는 스크립트 */
-const WATCHING = /(?:^|\s)(?:--watch(?:All)?(?:=true)?|-w)(?=\s|$)|\b(?:vitest|jest)\s+watch\b|\bnodemon\b|\bchokidar\b/;
+/** 감시 모드로 끝나지 않는 스크립트 (-w는 watching()이 따로 본다) */
+const WATCHING = /(?:^|\s)--watch(?:All)?(?:=true)?(?=\s|$)|\b(?:vitest|jest)\s+watch\b|\bnodemon\b|\bchokidar\b/;
+
+/**
+ * 감시 모드로 끝나지 않는 스크립트인지.
+ * -w는 tsc·rollup·webpack 같은 도구에는 감시지만 npm에는 --workspace <이름>, pnpm에는 --workspace-root라,
+ * 명령(&&, ||, ;, |)마다 누구의 -w인지 본다. npm·pnpm으로 시작하는 명령에서 exec·dlx나 -- 앞에 있으면 npm·pnpm의 것이다.
+ */
+function watching(body: string): boolean {
+  if (WATCHING.test(body)) return true;
+  return body.split(/&&|\|\||[;|]/).some((part) => {
+    const words = part.trim().split(/\s+/);
+    let i = 0;
+    while (i < words.length && (/^\w+=/.test(words[i] as string) || words[i] === 'cross-env')) i++;
+    const own = /^p?npm$/.test(words[i] ?? '');
+    return words.some((w, at) => {
+      if (w !== '-w' || at < i) return false;
+      if (!own) return true;
+      return words.slice(i + 1, at).some((b) => b === '--' || b === 'exec' || b === 'dlx');
+    });
+  });
+}
 /** 검사로 돌리기엔 무거운 꾸리기(설치 파일 만들기) */
 const PACKAGING = /\belectron-builder\b|\belectron-forge\s+(?:make|package|publish)\b|\btauri\s+build\b|\bpkg\s/;
 
@@ -179,7 +199,7 @@ function nodeProject(repo: string): Found | null {
     if (!key) continue;
     const body = scripts[key] as string;
     if (name === 'test' && /no test specified/.test(body)) continue;
-    if (WATCHING.test(body)) {
+    if (watching(body)) {
       notes.push(`"${key}" 스크립트는 감시 모드로 끝나지 않아 검사에서 뺐습니다: ${short(body)}`);
       continue;
     }
