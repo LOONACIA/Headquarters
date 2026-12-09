@@ -40,6 +40,12 @@ describe('claudeArgs', () => {
     expect(args).toContain('--strict-mcp-config');
     expect(args).not.toContain('--dangerously-skip-permissions');
   });
+
+  it('작업 폴더 밖 읽기는 읽기 전용에만 --add-dir로 열고, 쓰기 모드에서는 열지 않는다', () => {
+    const dirs = ['C:\\hq\\runs\\r1\\artifacts\\checks-s3', 'C:\\hq\\runs\\r1\\e2e\\round-1'];
+    expect(claudeArgs(request({ role: 'verify', readDirs: dirs })).slice(-5)).toEqual(['--add-dir', ...dirs, '--tools', 'Read,Grep,Glob']);
+    expect(claudeArgs(request({ role: 'implement', access: 'workspace-write', readDirs: dirs }))).not.toContain('--add-dir');
+  });
 });
 
 describe('parseClaude (녹화)', () => {

@@ -509,9 +509,9 @@ export class EngineCore {
     schema: z.ZodType<T>,
     access: AgentAccess,
     signal: AbortSignal | undefined,
-    opts: { resumeSessionId?: string; part?: string } = {},
+    opts: { resumeSessionId?: string; part?: string; readDirs?: readonly string[] } = {},
   ): Promise<AgentOutcome<T>> {
-    const { resumeSessionId, part } = opts;
+    const { resumeSessionId, part, readDirs } = opts;
     const agentId = this.agentFor(run, role);
     const adapter = this.adapters[agentId];
     if (!adapter) return { kind: 'failed', message: `어댑터가 없습니다: ${agentId}` };
@@ -537,6 +537,7 @@ export class EngineCore {
         logName,
         timeoutMs: roleTimeoutSec(run, role) * 1000,
         ...(resumeSessionId ? { resumeSessionId } : {}),
+        ...(readDirs?.length ? { readDirs } : {}),
         ...(model ? { model } : {}),
         ...(signal ? { signal } : {}),
       });

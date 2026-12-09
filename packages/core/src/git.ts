@@ -273,6 +273,16 @@ export function diffForReview(cwd: string, base: string, maxBytes = 120_000): { 
   return { diff: Buffer.from(diff, 'utf8').subarray(0, maxBytes).toString('utf8'), truncated: true, stat };
 }
 
+/**
+ * 검증자에게 줄 커밋 메시지 (오래된 것부터, 짧은 해시와 본문). 감정 담당은 git 명령을 못 쓰거나(Claude·agy 읽기 전용)
+ * worktree의 git 폴더를 읽지 못해, 커밋 본문을 보는 기준을 판단할 수 없었다 (2026-12-09 의뢰 20261209-0126)
+ */
+export function commitMessagesForReview(cwd: string, base: string, maxBytes = 20_000): { text: string; truncated: boolean } {
+  const text = git(cwd, 'log', '--reverse', '--no-color', '--format=%h %B', `${base}..HEAD`);
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return { text, truncated: false };
+  return { text: Buffer.from(text, 'utf8').subarray(0, maxBytes).toString('utf8'), truncated: true };
+}
+
 /** base 커밋에서 파일 내용 (없으면 null) */
 export function showFileAt(cwd: string, commit: string, file: string): string | null {
   const r = gitRaw(cwd, ['show', `${commit}:${file}`]);

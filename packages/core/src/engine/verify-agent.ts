@@ -1,6 +1,6 @@
 // 감정 담당에게 판정 받기 (설계 7.2절): 리뷰만이면 한 번에, E2E 기준이 있으면 테스트 작성 → 앱이 실행 → 판정. 감정 담당이 바꾼 파일은 되돌린다.
 // E2E는 웹 앱(개발 서버 + 브라우저)과 데스크톱 앱(숨은 데스크톱 + UI Automation) 두 가지다. 첫 화면을 떠 주고, 테스트를 받아 돌리고, 같은 대화에서 판정받는 흐름은 같다.
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { git, gitRaw } from '../git.js';
 import { type DesktopE2eApp, DesktopE2eError } from '../e2e/desktop.js';
@@ -37,10 +37,18 @@ type E2eOptions = { prior?: readonly { id: string; code: string }[]; criteria?: 
 export async function verifyReview(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput, signal: AbortSignal | undefined): Promise<VerifyRun> {
   const wt = core.worktree(run);
   const before = new Set(untrackedAndModified(wt));
-  const r = await core.runAgent(run, stage, 'verify', verifyPrompt(context), VerifyOutputSchema, 'read-only', signal);
+  const r = await core.runAgent(run, stage, 'verify', verifyPrompt(context), VerifyOutputSchema, 'read-only', signal, { readDirs: verifyReadDirs(core, run, stage, context) });
   const verifierModifiedFiles = restoreAfterVerify(core, run, stage.round, before);
   if (r.kind !== 'ok') return { stop: await core.agentStop(run, stage, r) };
   return { data: r.data, model: r.result.meta.model ?? null, verifierModifiedFiles };
+}
+
+/**
+ * 감정 담당이 작업 폴더 밖에서 읽을 폴더: 이번 검사의 산출물(설계 7.3절)과 이번 회차의 앱 그림·E2E 폴더. 있는 것만.
+ * 프롬프트가 이 폴더의 그림 경로를 주는데, Claude는 열어 주지 않으면 작업 폴더 밖을 읽지 못한다 (2026-12-09 의뢰 20261209-0126)
+ */
+function verifyReadDirs(core: EngineCore, run: Run, stage: Stage, context: VerifyPromptInput): string[] {
+  return [context.artifacts?.dir, core.paths.run(run.id).e2e(stage.round)].filter((d): d is string => !!d && existsSync(d));
 }
 
 /**
@@ -119,7 +127,7 @@ async function verifyWebE2e(core: EngineCore, run: Run, stage: Stage, context: V
         return failed(core, run, stage, '첫 화면 DOM을 뜨지 못했습니다', e);
       }
       writeFileSync(path.join(e2eDir, 'dom.html'), snap.html);
-      const w = await writeTests(core, run, stage, verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }), signal, e2eIds);
+      const w = await writeTests(core, run, stage, verifyE2eWritePrompt({ ...context, url: dev.url, dom: snap.html, domTruncated: snap.truncated }), signal, e2eIds, verifyReadDirs(core, run, stage, context));
       if ('stop' in w) return w;
       written = w;
       if (w.tests.length) {
@@ -217,6 +225,7 @@ async function verifyDesktopE2e(core: EngineCore, run: Run, stage: Stage, contex
       verifyDesktopE2eWritePrompt({ ...context, command, tree: snap.tree, treeTruncated: snap.truncated, title: snap.title, screenshot: snap.screenshot, wpf: snap.wpf }),
       signal,
       e2eIds,
+      verifyReadDirs(core, run, stage, context),
     );
     if ('stop' in w) return w;
     written = w;
@@ -261,12 +270,12 @@ function applyPrior(core: EngineCore, run: Run, context: VerifyPromptInput, e2eD
 }
 
 /** ① 테스트 작성 (리뷰 메모 포함). e2e 기준 ID만, 기준마다 첫 테스트만 실행한다 */
-async function writeTests(core: EngineCore, run: Run, stage: Stage, prompt: string, signal: AbortSignal | undefined, e2eIds: readonly string[]): Promise<Stop | Written> {
+async function writeTests(core: EngineCore, run: Run, stage: Stage, prompt: string, signal: AbortSignal | undefined, e2eIds: readonly string[], readDirs: readonly string[]): Promise<Stop | Written> {
   const wt = core.worktree(run);
   const runRoot = core.paths.run(run.id).root;
   const e2eDir = core.paths.run(run.id).e2e(stage.round);
   const before = new Set(untrackedAndModified(wt));
-  const w = await core.runAgent(run, stage, 'verify', prompt, E2eWriteOutputSchema, 'read-only', signal, { part: 'write' });
+  const w = await core.runAgent(run, stage, 'verify', prompt, E2eWriteOutputSchema, 'read-only', signal, { part: 'write', readDirs });
   const modified = restoreAfterVerify(core, run, stage.round, before);
   if (w.kind !== 'ok') return { stop: await core.agentStop(run, stage, w) };
   const tests: Tests = [];
@@ -317,7 +326,7 @@ async function judgeE2e(
     ...(x.desktop ? { desktop: x.desktop } : {}),
     ...(x.written.sessionId ? {} : { standalone: { context, tests, review: x.written.data.review } }),
   });
-  const j = await core.runAgent(run, stage, 'verify', judgePrompt, VerifyOutputSchema, 'read-only', signal, { part: 'judge', ...(x.written.sessionId ? { resumeSessionId: x.written.sessionId } : {}) });
+  const j = await core.runAgent(run, stage, 'verify', judgePrompt, VerifyOutputSchema, 'read-only', signal, { part: 'judge', readDirs: verifyReadDirs(core, run, stage, context), ...(x.written.sessionId ? { resumeSessionId: x.written.sessionId } : {}) });
   const modified = restoreAfterVerify(core, run, stage.round, before) || x.written.modified;
   if (j.kind !== 'ok') return { stop: await core.agentStop(run, stage, j) };
   return {

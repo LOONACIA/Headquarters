@@ -36,6 +36,8 @@ export function claudeArgs(req: AgentRunRequest): string[] {
   // 쓰기 모드: 파일 편집은 자동 승인(작업 폴더 안만), 명령은 전체 허용. 그 밖의 권한 요청은 자동 거부
   if (write) args.push('--permission-mode', 'acceptEdits', '--allowedTools', WRITE_ALLOWED);
   // 가변 인자 옵션은 뒤 인자를 삼키므로 맨 끝에 둔다 (S2).
+  // 작업 폴더 밖 읽기: 읽기 전용(감정)에만. 쓰기 모드에서는 acceptEdits가 그 폴더의 편집까지 자동 승인한다
+  if (!write && req.readDirs?.length) args.push('--add-dir', ...req.readDirs);
   args.push('--tools', write ? WRITE_TOOLS : READ_ONLY_TOOLS);
   return args;
 }

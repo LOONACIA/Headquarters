@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AppWindowError } from '../e2e/window.js';
-import { diffForReview } from '../git.js';
+import { commitMessagesForReview, diffForReview } from '../git.js';
 import { freshAppEnv } from '../proc.js';
 import type { Criterion } from '../schemas.js';
 import { collectArtifacts } from './artifacts.js';
@@ -35,7 +35,8 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
   // 단계로 나눈 의뢰: 이번 단계의 기준과 이번 단계의 변경만 판정한다. 의뢰서는 전체를 준다 (설계 3.3절)
   const stepped = stepCountOf(spec) > 1;
   const current = core.stepCriteria(run, spec);
-  const diff = diffForReview(wt, verifyDiffBase(core, run));
+  const diffBase = verifyDiffBase(core, run);
+  const diff = diffForReview(wt, diffBase);
   const context: VerifyPromptInput = {
     specMarkdown: spec.specMarkdown,
     criteria: current,
@@ -43,6 +44,7 @@ export async function verifyStage(core: EngineCore, run: Run, signal: AbortSigna
     diff: diff.diff,
     diffTruncated: diff.truncated,
     diffStat: diff.stat,
+    commits: commitMessagesForReview(wt, diffBase),
     guidelines: core.guidelines(run),
     ...(previouslyBlocked.length ? { previouslyBlocked } : {}),
     ...(guildRequests.length ? { guildRequests } : {}),

@@ -551,6 +551,8 @@ export interface VerifyPromptInput {
   diff: string;
   diffTruncated: boolean;
   diffStat: string;
+  /** diff와 같은 범위의 커밋 메시지 (git.ts commitMessagesForReview) */
+  commits?: { text: string; truncated: boolean };
   guidelines: readonly Guideline[];
   /** blocked 재검증: 직전 회차에서 판단하지 못한 기준과 이유 */
   previouslyBlocked?: readonly { id: string; reason: string }[];
@@ -715,7 +717,7 @@ ${prior}${requests}## 정해진 검사 결과 (앱이 실행)
 
 ${checks}
 
-${blocked}${previousErrorSection(i.previousError)}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, lockfile 제외)
+${blocked}${previousErrorSection(i.previousError)}${appWindowSection(i.appWindow)}${artifactsSection(i.artifacts, i.specMarkdown.includes(ARTIFACTS_ENV))}${guidelinesSection(i.guidelines)}${commitsSection(i.commits, step)}## 변경 사항 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, lockfile 제외)
 
 \`\`\`
 ${i.diffStat.trim()}
@@ -725,6 +727,20 @@ ${i.diffStat.trim()}
 ${i.diff.trim()}
 \`\`\`
 ${i.diffTruncated ? '\n(diff가 커서 뒷부분을 잘랐습니다. 필요하면 파일을 직접 읽으세요.)\n' : ''}`;
+}
+
+/** 이번 변경의 커밋 메시지: 감정 담당이 git을 못 써도 커밋 본문을 보는 기준을 판단하게 */
+function commitsSection(c: VerifyPromptInput['commits'], step: StepContext | undefined): string {
+  if (!c?.text.trim()) return '';
+  return `## 커밋 메시지 (${step ? `이번 단계: 단계 ${step.n} 시작..HEAD` : 'base..HEAD'}, 오래된 것부터)
+
+앱이 \`git log\`로 뽑았습니다. 각 커밋은 짧은 해시와 메시지(제목, 빈 줄, 본문)입니다. 끝 표기(\`Headquarters-Run:\`, \`Co-authored-by:\`)는 앱이 붙인 것입니다.
+
+\`\`\`text
+${c.text.trim()}
+\`\`\`
+${c.truncated ? '\n(커밋 메시지가 길어 뒷부분을 잘랐습니다.)\n' : ''}
+`;
 }
 
 /** 테스트 오류를 한 줄로 (프롬프트에 넣을 길이로) */

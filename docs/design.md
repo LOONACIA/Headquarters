@@ -261,6 +261,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 | 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
+| 감정을 Claude에게 맡길 때 | 설계 명령과 같고 `--tools` 앞에 `--add-dir <검사 산출물 폴더> <runs/<id>/e2e/round-N>`(있는 폴더만). 프롬프트가 주는 그림이 작업 폴더 밖에 있는데, Claude 파일 도구는 작업 폴더 밖 읽기를 거부한다(2026-12-09 의뢰 `20261209-0126`, `--add-dir`이 있으면 읽힘을 진짜 Claude로 확인). 쓰기 모드에는 주지 않는다(`acceptEdits`가 그 폴더의 편집까지 승인함) |
 | 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)"]}}'` (결정 50, S11). 이어 가기는 `--conversation`에 같은 옵션 |
 | 설계를 Codex·Antigravity에게 맡길 때 | Codex는 구현 명령과 같고 권한 프로필만 읽기 전용, `--output-schema`는 설계 스키마. agy는 검증 명령과 같은 읽기 전용(deny 규칙)에 설계 스키마. 둘 다 진짜 에이전트로 머지까지 지나갔다([validation.md](validation.md) 4절) |
 
@@ -457,7 +458,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 |---|---|---|
 | 설계 (Claude) | 목표, 저장소(읽기), 게이트에서 받은 답변과 수정 요청. 다시 설계할 때는 직전 spec과 기준, 감정서의 스펙 결함 항목(기준 ID와 이유), 사람에게 넘긴 실행에서 고른 재설계의 메모도 받음. | 구현·검증 에이전트의 대화 |
 | 구현 (Codex) | 승인한 명세와 완료 기준(프롬프트에 그대로), 기준선에서 이미 실패하던 항목. 재시도할 때는 실패한 검사의 새 실패 항목과 출력 끝부분, 또는 감정서의 fail/implementation 항목(이유와 근거)만 받음. 그 밖에는 최종 게이트에서 사람이 적은 고칠 점, "처음부터 다시"의 막힌 곳과 메모(3.2절), 머지 전에 기본 브랜치를 합치다 충돌한 파일(9절)을 받음. | Claude의 설계 대화, 감정서 전체, blocked 항목 |
-| 검증 (Antigravity) | 승인한 명세와 완료 기준, base..HEAD diff, 정해진 검사 결과(기준선 실패만 남은 검사는 그렇게 표시). blocked 재검증 때는 직전 회차의 blocked 기준과 이유. | Codex의 대화와 추론, 이전 회차의 감정서 전체 |
+| 검증 (Antigravity) | 승인한 명세와 완료 기준, base..HEAD diff와 같은 범위의 커밋 메시지, 정해진 검사 결과(기준선 실패만 남은 검사는 그렇게 표시). blocked 재검증 때는 직전 회차의 blocked 기준과 이유. 커밋 메시지는 2026-12-09에 넣었다: 읽기 전용 감정 담당은 git 명령을 못 쓰거나(Claude·agy) 작업 사본의 git 폴더(거래처 `.git/worktrees/…`)를 읽지 못해, 커밋 본문을 보는 기준을 판단하지 못했다(의뢰 `20261209-0126`). | Codex의 대화와 추론, 이전 회차의 감정서 전체 |
 
 - 구현을 재시도할 때 Codex는 **자기** 이전 세션을 이어서(resume) 진행한다. 설계 복귀 뒤에는 새 스레드로 시작하고, 이전 구현은 worktree에 남아 있다고 알려 준다.
 - 검증 에이전트는 매 회차 새 세션으로 시작한다.
@@ -521,7 +522,7 @@ CLI처럼 화면이 없는 거래처는 결과가 그림(렌더, 차트, 이미�
 
 - 앱이 구현 회차의 정해진 검사를 돌릴 때 환경 변수 `HQ_ARTIFACTS_DIR`로 빈 폴더(`runs/<run-id>/artifacts/checks-s<단계 ID>/`, 작업 사본 밖)를 준다. 기준선 검사와 구현 담당의 샌드박스에는 주지 않으므로 테스트는 변수가 있을 때만 파일을 남긴다.
 - 설계 담당은 그림으로 확인할 결과면 테스트가 남길 파일 이름을 명세에 적고, 그 기준을 `review`로 쓴다(기준에 파일 이름과 볼 것). 검증 종류는 늘리지 않는다.
-- 감정 프롬프트에는 그 폴더의 그림 경로(PNG·JPEG, 이름순 최대 24개, 하나에 8MB 이하)와 그 밖의 파일 이름을 넣는다. 감정은 그림 기준을 그림을 열어 판정하고, 기준이 말하는 그림이 없으면 `fail(implementation)`이다. 명세가 `HQ_ARTIFACTS_DIR`를 말하는데 폴더가 비었으면 그것도 알린다.
+- 감정 프롬프트에는 그 폴더의 그림 경로(PNG·JPEG, 이름순 최대 24개, 하나에 8MB 이하)와 그 밖의 파일 이름을 넣는다. 감정은 그림 기준을 그림을 열어 판정하고, 기준이 말하는 그림이 없으면 `fail(implementation)`이다. 명세가 `HQ_ARTIFACTS_DIR`를 말하는데 폴더가 비었으면 그것도 알린다. Claude 감정에는 이 폴더와 그 회차의 `e2e/round-N`(앱 첫 화면 그림)을 `--add-dir`로 읽게 연다(4.2절 표). Codex 읽기 전용 샌드박스는 원래 작업 폴더 밖도 읽는다. agy 읽기 전용(deny 규칙만)이 작업 폴더 밖을 읽는지는 확인하지 않았다.
 - 폴더를 훑을 때 연결(심볼릭 링크·정션)은 따라가지 않는다.
 - 감정서(`artifacts`)와 결재 화면에 같은 그림을 보인다.
 
