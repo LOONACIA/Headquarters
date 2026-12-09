@@ -122,7 +122,7 @@ Playwright가 붙은 채 숨은 데스크톱에 띄우면 앱의 `ready-to-show`
 - `HQ_HOME=<임시 폴더>`: 데이터, 화면 저장소, 단일 실행 잠금을 사용자의 앱과 나눈다. 이것이 없으면 사용자의 앱이 열려 있을 때 잠금에 막혀 바로 끝난다.
 - `HQ_FAKE_AGENTS=1`: 진짜 에이전트를 부르지 않는다 (사용 한도를 쓰지 않음).
 
-엔진을 화면과 떼어 돌리는 모드(`HQ_ENGINE_DETACHED`, docs/engine-detach.md)는 숨김 실행에서 `=1`로는 켜지지 않는다. 그 모드의 화면을 보려면 `=force`를 준다.
+엔진을 화면과 떼어 돌리는 모드(`HQ_ENGINE_DETACHED`, docs/engine-detach.md)는 길드장 앱의 기본이지만, `appEnv()`로 띄운 앱(`HQ_HOME`·`HQ_QUIET`)은 값이 없으면 켜지지 않고 숨김 실행(`HQ_HIDDEN`)은 `=1`로도 켜지지 않는다. 그 모드의 화면을 보려면 `=force`를 준다.
 - 엔진은 앱을 끝내도 남는다. 숨김 실행은 트레이를 띄우지 않으므로, 할 일이 없으면 5분 뒤 스스로 끝난다.
 - 임시 폴더를 바로 지우려면 먼저 같은 `HQ_HOME`으로 `hq app --quit --engine`을 부른다.
 

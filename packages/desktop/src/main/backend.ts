@@ -1,10 +1,9 @@
 // 서비스 서버(엔진) 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
-// 기본은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다.
-// HQ_ENGINE_DETACHED=1이면(docs/engine-detach.md, 설계 결정 59) 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다.
+// 길드장의 앱은 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다 (docs/engine-detach.md, 설계 결정 59·60·61, wantsDetached).
 // 앱을 끝내면 연결만 닫는다. 엔진은 트레이에 남고(트레이의 끄기나 창 닫기 설정 '종료'로 끔, main.ts), 트레이가 없으면 할 일을 마치고 스스로 끝난다.
 // 붙은 엔진이 지금 디스크의 빌드와 다르면(stale) 화면이 쉬는 틈에 다시 켜게 한다 (설계안 3.7·3.8절, main.ts).
-// 숨김 실행(HQ_HIDDEN, 점검)은 떼지 않는다(설계안 3.9절). 떼기를 시험하는 점검만 HQ_ENGINE_DETACHED=force.
-// 값이 없어도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
+// 점검·숨김 실행과 HQ_ENGINE_DETACHED=0은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다(설계안 3.9절).
+// 그래도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -22,6 +21,19 @@ export interface BackendOptions {
   onPush: (p: Push) => void;
   onExit: (code: number | null) => void;
   onStderr?: (line: string) => void;
+}
+
+/**
+ * 엔진을 떼어 띄울지. 값이 없으면 길드장의 앱만 뗀다(설계 결정 61): 점검·숨김 실행(HQ_HIDDEN, HQ_QUIET)과
+ * 다른 앱 데이터 폴더(HQ_HOME: 가짜 에이전트 앱, 거래처가 HQ일 때 직접 써 보기)는 자식 엔진이라 끝난 뒤 남는 엔진·트레이가 없다.
+ * =0은 늘 자식 엔진(예전 모드), =1은 숨김 실행 말고는 뗌, =force는 숨김 실행도 뗌(떼기 점검).
+ */
+export function wantsDetached(env: NodeJS.ProcessEnv): boolean {
+  const want = env.HQ_ENGINE_DETACHED;
+  if (want === 'force') return true;
+  if (want === '0' || env.HQ_HIDDEN === '1') return false;
+  if (want === '1') return true;
+  return env.HQ_QUIET !== '1' && !env.HQ_HOME;
 }
 
 /** 떼어 돈 엔진이 파이프를 열 때까지 기다리는 시간 */
@@ -83,9 +95,7 @@ export class Backend {
       this.#markFailed = reject;
     });
     this.#send = (line) => this.#queued.push(line);
-    const want = env.HQ_ENGINE_DETACHED;
-    const detach = want === 'force' || (want === '1' && env.HQ_HIDDEN !== '1');
-    void this.#start(node, entry, env, version, detach);
+    void this.#start(node, entry, env, version, wantsDetached(env));
   }
 
   /** 떼어 돈 엔진에 붙어 있음 (앱을 끝내면 연결만 닫음) */

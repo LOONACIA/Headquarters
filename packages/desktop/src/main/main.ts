@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
 import { NOTICE_TEMPLATES, noticeText, trayTooltip } from '../shared/attention.js';
 import type { MethodName, Push, WaitingGate } from '@hq/service/protocol';
-import { Backend } from './backend.js';
+import { Backend, wantsDetached } from './backend.js';
 import { ELECTRON_SHORTCUT, ensureStartShortcut, startShortcut } from './start-shortcut.js';
 import { ensureShortcutName } from './shortcut-name.js';
 
@@ -397,8 +397,8 @@ app.whenReady().then(async () => {
   });
   createWindow();
   // 자식 엔진으로 열면 엔진을 기다리지 않고 이 앱의 트레이를 둔다 (엔진이 늦거나 뜨지 못해도 창을 닫으면 트레이로 숨게).
-  // 떼기 값이 있으면 트레이는 엔진의 것이라 두지 않는다
-  if (!process.env.HQ_ENGINE_DETACHED) createTray();
+  // 엔진을 떼면 트레이는 엔진의 것이라 두지 않는다
+  if (!wantsDetached(process.env)) createTray();
   await connectBackend();
 });
 

@@ -71,10 +71,12 @@ npm install
 npm run desktop        # 데스크톱 앱 (진짜 에이전트)
 npm run desktop:fake   # 가짜 에이전트로 화면만 둘러보기 (진짜 에이전트를 부르지 않음, 앱 데이터는 %TEMP%\hq-desktop-fake)
 npm run hq -- --help   # 개발용 CLI
-npm run hq -- app --quit   # 열린 앱 끄기 (트레이의 끝내기와 같음. desktop:fake로 연 앱은 HQ_HOME을 그 폴더로 줘야 끔. 엔진을 떼어 돌리면 화면만 끄고 엔진은 트레이에 남음, --engine이면 엔진까지)
+npm run hq -- app --quit   # 열린 앱(화면) 끄기. 엔진은 트레이에 남아 의뢰를 계속함, --engine이면 엔진까지 (desktop:fake로 연 앱은 HQ_HOME을 그 폴더로 줘야 끔)
 ```
 
 앱 데이터는 `%APPDATA%\Headquarters`에 있습니다. `HQ_HOME` 환경 변수로 바꿀 수 있습니다.
+
+의뢰를 진행하는 엔진은 앱(창)과 따로 돕니다. 창을 닫아도 엔진은 트레이 아이콘으로 남아 의뢰를 계속하고, 트레이의 끄기로 끕니다(길드 설정의 "창을 닫으면"을 "종료"로 두면 창과 함께 꺼짐). 화면을 고쳐 앱을 다시 열어도 진행 중인 의뢰가 끊기지 않습니다. `HQ_ENGINE_DETACHED=0`으로 열면 예전처럼 엔진이 앱과 함께 끝납니다. `HQ_HOME`으로 연 앱(`desktop:fake` 등)과 점검은 엔진을 떼지 않습니다.
 
 ## 다른 에이전트에서 의뢰 넘기기
 
