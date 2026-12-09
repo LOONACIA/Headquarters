@@ -41,6 +41,7 @@ export function noticeLine(n: Notice): string {
   if (n.kind === 'delivered') return `PR을 보냄 (머지되면 끝남) · ${n.title} (${n.url})`;
   if (n.kind === 'returned') return `PR이 머지되지 않고 닫힘 · ${n.title} (${n.url})`;
   if (n.kind === 'cancelled') return `세션이 취소함 · ${n.title}${n.reason ? ` (${n.reason})` : ''}`;
+  if (n.kind === 'paused') return `사용 한도로 멈춤, 사람이 재개해야 함 · ${n.title}${n.reason ? ` (${n.reason})` : ''}`;
   return `${n.kind === 'done' ? '끝남' : '실패'} · ${n.title}${n.reason ? ` (${n.reason})` : ''}`;
 }
 

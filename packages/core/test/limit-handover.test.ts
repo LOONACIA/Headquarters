@@ -2,7 +2,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { git, handoverCandidates, type AgentRunRequest, type HandoverRole, type SubscriptionUsage } from '@hq/core';
+import { git, handoverCandidates, parseLimitMarks, returnRoles, stillLimited, UNKNOWN_LIMIT_MS, type AgentRunRequest, type DesignOutput, type HandoverRole, type SubscriptionUsage, type VerifyOutput } from '@hq/core';
 import { DESIGN, harness, IMPLEMENTED, implementItemCount, PASS, type Harness } from './harness.js';
 
 describe('넘겨받을 에이전트 고르기', () => {
@@ -35,6 +35,49 @@ describe('넘겨받을 에이전트 고르기', () => {
     expect(handoverCandidates({ role: 'design', roles, agents, limited: ['claude-code'], coders: [] })).toEqual(['codex', 'antigravity']);
     expect(handoverCandidates({ role: 'implement', roles, agents, limited: ['codex'], coders: ['codex'] })).toEqual(['claude-code']);
     expect(handoverCandidates({ role: 'verify', roles, agents, limited: ['antigravity'], coders: ['codex'] })).toEqual(['claude-code']);
+  });
+
+  it('단계 경계에서 돌려줄 배정 (결정 64): 막히지 않은 원래 담당에게만 돌려주고, 길드장의 처음 배정이 아니면 구현과 감정을 나눈다', () => {
+    const agents = ['a', 'b', 'c'];
+    const subsets = agents.reduce<string[][]>((acc, x) => [...acc, ...acc.map((s) => [...s, x])], [[]]);
+    const maybe = [undefined, ...agents];
+    for (const implement of agents)
+      for (const verify of agents)
+        for (const oi of maybe)
+          for (const ov of maybe)
+            for (const limited of subsets)
+              for (const coders of subsets) {
+                const roles = { design: 'a', implement, verify };
+                const original = { ...(oi ? { implement: oi } : {}), ...(ov ? { verify: ov } : {}) };
+                const got = returnRoles({ roles, original, limited, coders });
+                for (const role of ['implement', 'verify'] as const) {
+                  const to = got[role];
+                  if (to === undefined) continue;
+                  expect(to).toBe(original[role]);
+                  expect(to).not.toBe(roles[role]);
+                  expect(limited).not.toContain(to);
+                }
+                const after = { ...roles, ...got };
+                const firstAssignment = after.implement === (oi ?? implement) && after.verify === (ov ?? verify);
+                if (Object.keys(got).length && !firstAssignment) {
+                  expect(after.implement).not.toBe(after.verify);
+                  if (got.verify) expect(coders).not.toContain(got.verify);
+                }
+              }
+    // 기본 배치에서 Codex가 넘긴 구현: 한도가 풀렸으면 돌려주고, 아직 막혔으면 그대로
+    const roles = { design: 'claude-code', implement: 'claude-code', verify: 'antigravity' };
+    const coders = ['codex', 'claude-code'];
+    expect(returnRoles({ roles, original: { implement: 'codex' }, limited: [], coders })).toEqual({ implement: 'codex' });
+    expect(returnRoles({ roles, original: { implement: 'codex' }, limited: ['codex'], coders })).toEqual({});
+  });
+
+  it('2026-12-09 전 형식의 막힘 기록도 읽는다: 시각을 아는 것은 그 시각까지, 모르는 것은 이미 풀린 것으로', () => {
+    const now = Date.now();
+    const until = now + 2 * UNKNOWN_LIMIT_MS;
+    const marks = parseLimitMarks({ codex: until, antigravity: null, 'claude-code': { until: null, at: now } });
+    expect(marks).toEqual({ codex: { until, at: 0 }, antigravity: { until: null, at: 0 }, 'claude-code': { until: null, at: now } });
+    expect(stillLimited(marks, now).sort()).toEqual(['claude-code', 'codex']);
+    expect(stillLimited(marks, now + UNKNOWN_LIMIT_MS)).toEqual(['codex']);
   });
 });
 
@@ -119,5 +162,81 @@ describe('사용 한도 넘기기', { timeout: 60_000 }, () => {
     expect(run.config.roles).toEqual({ design: 'claude-code', implement: 'claude-code', verify: 'antigravity' });
     expect(handovers(h).map((e) => e.role)).toEqual(['implement']);
     expect(h.events.filter((e) => e.type === 'limit.paused')).toEqual([{ type: 'limit.paused', agent: 'antigravity', resetAt: expect.any(Number) }]);
+  });
+});
+
+/** 2단계로 나눈 의뢰서 (단계 1: AC-1, 단계 2: AC-2) */
+const STEP_DESIGN: DesignOutput = {
+  ...DESIGN,
+  slug: 'cart-bundle',
+  specMarkdown: '# 장바구니 묶음\n\n## 단계\n\n1. 개수: itemCount\n2. 비우기: clear\n',
+  criteria: [
+    { id: 'AC-1', desc: 'itemCount(items)는 qty 합계를 돌려준다', verify: 'test', step: 1 },
+    { id: 'AC-2', desc: 'clear()는 빈 배열을 돌려준다', verify: 'test', step: 2 },
+  ],
+  steps: [
+    { name: '개수', goal: 'itemCount를 더한다' },
+    { name: '비우기', goal: 'clear를 더한다' },
+  ],
+  splitReason: '두 기능을 따로 감정하려고 나눴다',
+};
+const PASS_ALL: VerifyOutput = { results: ['AC-1', 'AC-2'].map((id) => ({ id, verdict: 'pass', defect: 'none', reason: '확인함', evidence: [] })), notes: '' };
+const isStep2 = (req: AgentRunRequest) => req.prompt.includes('이번에 맡을 것은 단계 2');
+/** 구현 프롬프트의 단계대로: 단계 1은 itemCount, 단계 2는 다른 파일에 clear */
+const stepWork = { structured: IMPLEMENTED, act: (req: AgentRunRequest) => (isStep2(req) ? writeFileSync(path.join(req.cwd, 'src', 'clear.js'), 'export function clear() {\n  return [];\n}\n') : implementItemCount(req)) };
+/** 어떤 직무든 맡는 단계 의뢰 응답 */
+const stepRole = (req: AgentRunRequest) => (req.role === 'design' ? { structured: STEP_DESIGN } : req.role === 'implement' ? stepWork : { structured: PASS_ALL });
+
+describe('사용 한도 넘기기: 사람이 고르기, 단계 경계에서 돌려주기 (결정 64)', { timeout: 90_000 }, () => {
+  it.each([
+    { name: '한도가 풀렸으면 원래 담당에게 돌려준다', resetInMs: 300, returned: true },
+    { name: '아직 막혔으면 넘겨받은 에이전트가 계속 맡는다', resetInMs: 3_600_000, returned: false },
+  ])('단계로 나눈 의뢰에서 넘긴 구현은 다음 단계를 열 때: $name', async ({ resetInMs, returned }) => {
+    let calls = 0;
+    const h = harness({ design: stepRole, implement: () => (++calls === 1 ? limit(resetInMs) : stepWork), verify: () => ({ structured: PASS_ALL }) });
+    h.claude.readUsage = usage(30);
+    const runId = await toImplement(h);
+    expect((await h.engine.advance(runId)).status).toBe('awaiting_final_approval');
+    expect(h.store.getRun(runId)).toMatchObject({ step: 2, stepCount: 2 });
+
+    const first = { type: 'limit.handover', role: 'implement', from: 'codex', to: 'claude-code', resetAt: expect.any(Number) };
+    const claudeImpl = h.claude.requests.filter((r) => r.role === 'implement');
+    if (returned) {
+      expect(h.store.getRun(runId)!.config.roles.implement).toBe('codex');
+      expect(handovers(h)).toEqual([first, { type: 'limit.handover', role: 'implement', from: 'claude-code', to: 'codex', cause: 'returned' }]);
+      // 단계 2는 원래 담당이 새 세션으로
+      expect(h.codex.requests).toHaveLength(2);
+      expect(isStep2(h.codex.requests[1]!)).toBe(true);
+      expect(h.codex.requests[1]?.resumeSessionId).toBeUndefined();
+      expect(claudeImpl.map(isStep2)).toEqual([false]);
+    } else {
+      expect(h.store.getRun(runId)!.config.roles.implement).toBe('claude-code');
+      expect(handovers(h)).toEqual([first]);
+      expect(h.codex.requests).toHaveLength(1);
+      expect(claudeImpl.map(isStep2)).toEqual([false, true]);
+    }
+  });
+
+  it('넘길 에이전트가 없어 쉬는 의뢰를 사람이 고른 에이전트로 지금 재개한다. 규칙에 어긋나는 에이전트는 고를 수 없고, 다음 단계에서 아직 막힌 원래 담당에게 돌려주지 않는다', async () => {
+    let calls = 0;
+    // 언제 풀리는지 모르는 한도: 사람이 재개해야 한다
+    const h = harness({ design: stepRole, implement: () => (++calls === 1 ? { outcome: 'limit' as const, limit: { detail: '주간 한도' } } : stepWork), verify: () => ({ structured: PASS_ALL }) });
+    h.engine.setLimitHandover({ enabled: false, ownerAgents: ['claude-code'] });
+    const runId = await toImplement(h);
+    expect((await h.engine.advance(runId)).status).toBe('paused_usage_limit');
+    expect(h.store.getRun(runId)!.pausedUntil).toBeNull();
+
+    // 구현은 감정 담당(Antigravity)이 맡을 수 없다. 사람이 직접 쓰는 에이전트는 사용률을 보지 않고 고를 수 있다
+    expect(h.engine.resumeChoices(runId)).toEqual({ role: 'implement', from: 'codex', choices: [{ agent: 'claude-code', owner: true }] });
+    await expect(h.engine.resumeWith(runId, 'antigravity')).rejects.toThrow('맡길 수 없습니다');
+    expect((await h.engine.resumeWith(runId, 'claude-code')).status).toBe('implementing');
+    expect((await h.engine.advance(runId)).status).toBe('awaiting_final_approval');
+
+    expect(h.store.getRun(runId)!.config.roles.implement).toBe('claude-code');
+    expect(handovers(h)).toEqual([{ type: 'limit.handover', role: 'implement', from: 'codex', to: 'claude-code', cause: 'chosen' }]);
+    const taken = h.claude.requests.filter((r) => r.role === 'implement');
+    expect(taken.map(isStep2)).toEqual([false, true]);
+    expect(taken[0]?.prompt).toContain('사용 한도에 걸려');
+    expect(h.codex.requests).toHaveLength(1);
   });
 });

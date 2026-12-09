@@ -22,6 +22,7 @@ import type {
   PrState,
   Project,
   ProjectSuggestionResult,
+  ResumeChoices,
   RoleOverride,
   Run,
   RunCrew,
@@ -94,6 +95,8 @@ export interface RunDetail extends RunSummary {
    * 최종 결재에서 세션이 고를 수 있는 완료와 그것을 막는 까닭 (전부 맡김의 최종 결재만). 그 밖에는 null
    */
   delegate: { handles: boolean; all: boolean; completion: DelegatedCompletion | null } | null;
+  /** 사용 한도로 쉬는 동안: 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64, runs.resume의 agent). 그 밖에는 null */
+  resumeChoices: ResumeChoices | null;
 }
 
 /** 직접 써 보기 상태 (엔진의 것 그대로) */
@@ -188,7 +191,11 @@ export interface Methods {
   'runs.cancel': { params: { runId: string }; result: CancelResult };
   /** 결재 위임을 거둔다 (설계 결정 56). 그 뒤 결재는 사람만 한다. 이미 거뒀으면 그대로 */
   'runs.revokeDelegation': { params: { runId: string }; result: Run };
-  'runs.resume': { params: { runId: string }; result: { ok: true } };
+  /**
+   * 멈춘 실행을 다시 진행기에 넣는다. agent: 사용 한도로 쉬는 실행을 그 에이전트로 지금 재개한다
+   * (쉬는 역할을 넘기고 재개 시각을 기다리지 않음, 설계 결정 64. 고를 수 있는 것은 runs.get의 resumeChoices)
+   */
+  'runs.resume': { params: { runId: string; agent?: string }; result: { ok: true } };
   /** 앞 실행을 기다리는 실행을 기다리지 않고 지금의 기본 브랜치에서 시작한다 (앞 실행을 뗌, 차례 잇기 설계 결정 62) */
   'runs.startNow': { params: { runId: string }; result: Run };
   /** diff가 너무 크면 앞부분만 싣고(truncated) 전체 파일 목록(listing)을 함께 준다 */

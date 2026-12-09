@@ -1,7 +1,7 @@
 // hq status / hq list / hq log
 import { parseArgs } from 'node:util';
-import { AFTER_BROKEN_TEXT, afterState, gateOf, isTerminal, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STATUS_LABEL, type Run, type RunStatus, type Store } from '@hq/core';
-import { CliError, openContext, resolveRun } from '../context.js';
+import { AFTER_BROKEN_TEXT, afterState, gateOf, isTerminal, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STAGE_LABEL, STATUS_LABEL, type ResumeChoices, type Run, type RunStatus, type Store } from '@hq/core';
+import { CliError, openContext, openEngine, resolveRun } from '../context.js';
 import { clock, formatStored, PR_STATE_TEXT } from '../format.js';
 import { displayWidth, padDisplay } from './doctor.js';
 
@@ -42,14 +42,17 @@ export async function statusCommand(argv: string[]): Promise<number> {
     console.log(STATUS_HELP);
     return 0;
   }
-  const { store } = openContext();
+  const ctx = openContext();
+  const { store } = ctx;
   try {
     const run = resolveRun(store, positionals[0]);
+    // 사용 한도로 쉬면 다른 에이전트로 지금 재개할 때 고를 수 있는 것 (설계 결정 64, 엔진이 정함)
+    const choices = run.status === 'paused_usage_limit' ? openEngine(ctx).resumeChoices(run.id) : null;
     if (values.json) {
-      console.log(JSON.stringify({ run, stages: store.listStages(run.id), attempts: store.listAttempts(run.id) }, null, 2));
+      console.log(JSON.stringify({ run, stages: store.listStages(run.id), attempts: store.listAttempts(run.id), ...(choices ? { resumeChoices: choices } : {}) }, null, 2));
       return 0;
     }
-    printStatus(store, run);
+    printStatus(store, run, choices);
     return 0;
   } finally {
     store.close();
@@ -64,7 +67,7 @@ const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], stri
   after: '앞 실행이 머지되지 않고 끝남',
 };
 
-function printStatus(store: Store, run: Run): void {
+function printStatus(store: Store, run: Run, choices: ResumeChoices | null): void {
   const lines: string[] = [
     `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ' · 단독 실행 (걷어낸 비교 실험의 기록)' : ''}`,
     `의뢰: ${run.goal}`,
@@ -82,6 +85,10 @@ function printStatus(store: Store, run: Run): void {
   if (run.prUrl && run.prCheckError) lines.push(`PR 상태를 읽지 못함 (${run.prCheckedAt ? new Date(run.prCheckedAt).toLocaleString() : '?'}): ${run.prCheckError.split(/\r?\n/)[0]}`);
   if (run.cancelRequestedAt && !isTerminal(run.status)) lines.push(`취소 요청됨 (${new Date(run.cancelRequestedAt).toLocaleString()}) — 진행 중인 프로세스가 멈추면 취소됩니다`);
   if (run.status === 'paused_usage_limit') lines.push(run.pausedUntil ? `재개 가능: ${new Date(run.pausedUntil).toLocaleString()}` : '재개 시각을 모릅니다. 한도가 풀리면 hq resume');
+  if (choices?.choices.length) {
+    const list = choices.choices.map((c) => `${c.agent}${c.limitedUntil !== undefined ? ` (이 실행에서 한도에 걸림${c.limitedUntil ? `, ${new Date(c.limitedUntil).toLocaleString()}에 풀림` : ''})` : ''}${c.owner ? ' (사람이 직접 쓰는 에이전트)' : ''}`);
+    lines.push(`다른 에이전트로 지금 재개: hq resume ${run.id} --agent <에이전트> — ${choices.from} 대신 ${STAGE_LABEL[choices.role]} 담당을 맡을 수 있는 에이전트: ${list.join(', ')}`);
+  }
   if (run.ownerPid) lines.push(`진행 중인 프로세스: pid ${run.ownerPid}${run.heartbeatAt ? ` (heartbeat ${secs(Date.now() - run.heartbeatAt)} 전)` : ''}`);
   console.log(lines.join('\n'));
 

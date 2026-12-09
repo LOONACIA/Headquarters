@@ -215,7 +215,15 @@ export class HqService {
         const run = this.#run(runId);
         const gate = gateOf(run.status);
         const delegate = run.delegated && gate ? { handles: delegateHandles(gate, this.engine.delegatedActions(run.id)), all: run.delegatedAll, completion: this.engine.delegatedCompletion(run.id) } : null;
-        return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id), delegate };
+        return {
+          ...this.#summary(run),
+          stages: o.store.listStages(run.id),
+          attempts: o.store.listAttempts(run.id),
+          gateView: this.#gateView(run),
+          tryOut: this.engine.tryOut(run.id),
+          delegate,
+          resumeChoices: this.engine.resumeChoices(run.id),
+        };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
       'runs.create': ({ projectId, goal, crew, roles, after }) => {
@@ -270,9 +278,11 @@ export class HqService {
         const [r] = await this.engine.followPrs({ runIds: [run.id], force: true });
         return { state: r?.state ?? this.#run(run.id).prState, error: r?.error ?? null };
       },
-      'runs.resume': ({ runId }) => {
+      'runs.resume': async ({ runId, agent }) => {
         const run = this.#run(runId);
         if (isTerminal(run.status)) throw new Error(`이미 끝난 실행입니다: ${run.id}`);
+        // 고른 에이전트로 지금 재개 (설계 결정 64): 재개 시각을 기다리던 진행기는 상태가 바뀐 것을 보고 이어 가고, 진행기에 없으면 넣는다
+        if (agent !== undefined) await this.engine.resumeWith(run.id, agent);
         this.driver.ensure(run.id);
         return { ok: true };
       },
@@ -605,6 +615,14 @@ export class HqService {
   #onAttentionEvent(runId: string, e: StoredEvent['event']): void {
     if (e.type === 'pr.state') {
       if (e.state === 'closed') this.#o.push({ type: 'notice', notice: { kind: 'returned', runId, title: goalHeadline(this.#o.store.getRun(runId)?.goal ?? runId), url: e.url } });
+      return;
+    }
+    // 재개 시각을 모르는 사용 한도 멈춤: 사람이 재개해야 한다 (설계 결정 64). 시각을 알면 진행기가 저절로 재개하므로 알리지 않는다
+    if (e.type === 'limit.paused') {
+      if (!e.resetAt) {
+        const run = this.#o.store.getRun(runId);
+        this.#o.push({ type: 'notice', notice: { kind: 'paused', runId, title: goalHeadline(run?.goal ?? runId), ...(run?.statusReason ? { reason: run.statusReason } : {}) } });
+      }
       return;
     }
     if (e.type !== 'gate.waiting' && e.type !== 'gate.decided' && e.type !== 'run.status') return;

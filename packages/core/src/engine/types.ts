@@ -85,6 +85,21 @@ export type CancelResult =
 
 /** waitForResume 결과 */
 export type ResumeWait = 'ready' | 'changed' | 'manual' | 'aborted';
+
+/** 사용 한도로 쉬는 실행을 사람이 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64) */
+export interface ResumeChoices {
+  /** 쉬는 단계의 역할 */
+  role: 'design' | 'implement' | 'verify';
+  /** 지금 담당 (한도에 걸려 쉬는 에이전트) */
+  from: string;
+  choices: {
+    agent: string;
+    /** 이 의뢰에서 한도에 걸려 아직 막혀 있다고 아는 에이전트: 풀리는 시각 (ms, 모르면 null). 사람은 그래도 고를 수 있다 */
+    limitedUntil?: number | null;
+    /** 사람이 직접 쓰는 에이전트 (한도 넘기기 설정). 엔진이 넘길 때는 사용률을 보지만 사람이 고르면 보지 않는다 */
+    owner?: true;
+  }[];
+}
 export interface EscalationGateInfo {
   kind: EscalationInfo['kind'];
   from: RunStatus | null;

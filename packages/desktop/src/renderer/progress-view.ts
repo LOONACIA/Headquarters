@@ -58,7 +58,10 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
     case 'paused_usage_limit': {
       const l = o.scene.limit;
       const who = l ? namesFor(o.detail.run.id, o.scene).member(l.agent) : '길드원';
-      return { text: `${who} 휴식 · ${l?.resetAt ? `${resumeAt(l.resetAt, o.now)}에 다시 시작합니다` : '길드장이 이어 가기를 눌러야 다시 시작합니다'}` };
+      // 다른 에이전트에게 맡겨 지금 이어 갈 수도 있다 (설계 결정 64, 상세 머리의 단추)
+      const other = !!o.detail.resumeChoices?.choices.length;
+      if (l?.resetAt) return { text: `${who} 휴식 · ${resumeAt(l.resetAt, o.now)}에 다시 시작합니다${other ? ' (다른 에이전트에게 맡기면 지금)' : ''}` };
+      return { text: `${who} 휴식 · 길드장이 이어 가${other ? '거나 다른 에이전트에게 맡겨' : '기를 눌러'}야 다시 시작합니다` };
     }
     case 'done': {
       // PR로 납품한 의뢰는 머지돼야 완료: 그 전에는 납품까지 걸린 시간

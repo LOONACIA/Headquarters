@@ -173,7 +173,7 @@ export async function waitCommand(argv: string[]): Promise<number> {
 
 const GATE_TEXT = { design: '설계 결재를 기다림 (앱에서)', final: '최종 결재를 기다림 (앱에서)', escalation: '길드장 호출 (앱에서 정해야 함)' } as const;
 const STOP_TEXT = {
-  paused: '사용 한도로 멈춤 · 재개 시각을 몰라 앱에서 재개해야 함',
+  paused: '사용 한도로 멈춤 · 재개 시각을 몰라 앱에서 재개해야 함 (한도가 풀린 뒤 [이어 가기], 또는 다른 에이전트에게 맡겨 지금 이어 가기)',
   app_closed: '앱이 닫혀 있어 진행하지 않음 (hq app으로 열면 이어 감)',
   stalled: '앱은 열려 있지만 이 의뢰를 아무도 진행하지 않음 (앱의 기록을 확인)',
 } as const;

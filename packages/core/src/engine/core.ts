@@ -18,17 +18,20 @@ import type { EscalationInfo, Run, RunPatch, Stage, StepProgress, Store } from '
 import type { StageOutputs } from '../stage-output.js';
 import { criteriaOfStep, stepCountOf } from '../steps.js';
 import { assertTransition, gateOf, isTerminal } from './machine.js';
-import { handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings, OWNER_USAGE_CAP, parseLimitHandover, stillLimited } from './limit-handover.js';
+import { handoverCandidates, type HandoverRole, LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited } from './limit-handover.js';
 import type { Guideline } from './prompts.js';
 import { GhCli, type PrDriver, prTitle } from './pr.js';
 import { type PathMasker, repoPathMasker } from '../redact.js';
 import { gateRound } from '../handoff.js';
 import { coAuthorTrailers, type CommitStyle, defaultCommitStyle, formatCommitMessage, RUN_TRAILER, syncTitle } from '../commit-message.js';
-import type { AdvanceResult, AgentOutcome, ApprovedSpec, EngineDeps, EngineRole } from './types.js';
+import type { AdvanceResult, AgentOutcome, ApprovedSpec, EngineDeps, EngineRole, ResumeChoices } from './types.js';
 import { approvedSpecOf, errMessage, oneLine, splitTrailingJson } from './util.js';
 
 /** 같은 단계의 인프라·에이전트 오류는 1회 자동 재시도 (설계 3.1절) */
 const MAX_STAGE_FAILURES = 2;
+
+/** 사용 한도로 쉬기 전 상태에서 에이전트를 부르던 역할 */
+const PAUSED_ROLE: Partial<Record<RunStatus, EngineRole>> = { designing: 'design', implementing: 'implement', verifying: 'verify' };
 
 /** 역할별 시간 제한(초) */
 function roleTimeoutSec(run: Run, role: EngineRole): number {
@@ -178,25 +181,24 @@ export class EngineCore {
     const resetAt = limit.resetAt && limit.resetAt > this.now() ? limit.resetAt : undefined;
     if (await this.handover(run, limit.role, limit.agent, resetAt)) return undefined;
     if (limit.resetAt && !resetAt) this.log(run.id, 'warn', `${limit.agent} 한도의 재개 시각(${new Date(limit.resetAt).toLocaleString()})이 이미 지났습니다. 자동으로 재개하지 않습니다`);
-    const next = this.move(this.mustRun(run.id), 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: resetAt ?? null }, limit.detail);
+    // 쉬는 동안 사람이 다른 에이전트로 재개해도 막힌 담당을 알게 남긴다 (단계 경계에서 아직 막힌 담당에게 돌려주지 않게)
+    const cur = this.mustRun(run.id);
+    const limitedAgents = { ...cur.limitedAgents, [limit.agent]: { until: resetAt ?? null, at: this.now() } };
+    const next = this.move(cur, 'paused_usage_limit', { pausedFrom: run.status, pausedUntil: resetAt ?? null, limitedAgents }, limit.detail);
     this.emit(run.id, { type: 'limit.paused', agent: limit.agent, ...(resetAt ? { resetAt } : {}) });
     return { runId: run.id, status: next.status, reason: limit.detail };
   }
 
   /**
    * 한도에 걸린 역할을 넘겨받을 에이전트를 찾아 이 의뢰의 역할 배정을 바꾼다. 넘겼으면 true.
-   * 넘긴 역할은 의뢰가 끝날 때까지 넘겨받은 에이전트가 맡는다 (돌아가면 세션이 또 끊김). 구현이면 앞 담당의 세션은 버린다
+   * 넘긴 역할은 넘겨받은 에이전트가 계속 맡는다 (돌아가면 세션이 또 끊김, 단계 경계에서는 돌려줌: returnAtNextStep). 구현이면 앞 담당의 세션은 버린다
    */
   async handover(stale: Run, role: EngineRole, blocked: string, resetAt: number | undefined): Promise<boolean> {
     const settings = this.limitHandover();
     if (!settings.enabled) return false;
     const run = this.mustRun(stale.id);
-    const limitedAgents = { ...run.limitedAgents, [blocked]: resetAt ?? null };
-    const coders = this.store
-      .listAttempts(run.id)
-      .filter((a) => a.role === 'implement')
-      .map((a) => a.agent);
-    const candidates = handoverCandidates({ role, roles: run.config.roles, agents: Object.keys(this.adapters), limited: stillLimited(limitedAgents, this.now()), coders });
+    const limitedAgents = { ...run.limitedAgents, [blocked]: { until: resetAt ?? null, at: this.now() } };
+    const candidates = handoverCandidates({ role, roles: run.config.roles, agents: Object.keys(this.adapters), limited: stillLimited(limitedAgents, this.now()), coders: this.coders(run) });
     for (const agent of candidates) {
       const why = await this.cannotTakeOver(agent, settings);
       if (why) {
@@ -243,10 +245,91 @@ export class EngineCore {
     }
     const to = run.pausedFrom ?? 'designing';
     // 풀리는 시각을 모르던 한도는 쉬고 나면 풀렸다고 본다 (다시 넘겨받을 수 있게)
-    const limitedAgents = Object.fromEntries(Object.entries(run.limitedAgents).filter(([, until]) => until !== null));
+    const limitedAgents = Object.fromEntries(Object.entries(run.limitedAgents).filter(([, m]) => m.until !== null));
     this.move(run, to, { pausedFrom: null, pausedUntil: null, limitedAgents });
     this.emit(run.id, { type: 'limit.resumed' });
     return undefined;
+  }
+
+  /** 이 의뢰에서 구현을 맡았던 에이전트 (감정을 넘겨받지 않음) */
+  coders(run: Run): string[] {
+    return [
+      ...new Set(
+        this.store
+          .listAttempts(run.id)
+          .filter((a) => a.role === 'implement')
+          .map((a) => a.agent),
+      ),
+    ];
+  }
+
+  /**
+   * 사용 한도로 쉬는 실행을 사람이 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64). 쉬는 중이 아니면 null.
+   * 넘길 때의 규칙(구현한 에이전트는 감정하지 않고, 감정 담당은 구현하지 않음)은 지키고, 막힌 기록과 사람 몫의 사용률 상한은 사람이 넘는다
+   */
+  resumeChoices(run: Run): ResumeChoices | null {
+    const role = run.status === 'paused_usage_limit' && run.pausedFrom ? PAUSED_ROLE[run.pausedFrom] : undefined;
+    if (!role) return null;
+    const limited = stillLimited(run.limitedAgents, this.now());
+    const owners = this.limitHandover().ownerAgents;
+    const agents = handoverCandidates({ role, roles: run.config.roles, agents: Object.keys(this.adapters), limited: [], coders: this.coders(run) });
+    return {
+      role,
+      from: run.config.roles[role],
+      choices: agents.map((agent) => ({
+        agent,
+        ...(limited.includes(agent) ? { limitedUntil: run.limitedAgents[agent]?.until ?? null } : {}),
+        ...(owners.includes(agent) ? { owner: true as const } : {}),
+      })),
+    };
+  }
+
+  /**
+   * 사용 한도로 쉬는 실행을 사람이 고른 에이전트로 지금 재개한다 (설계 결정 64). 재개 시각을 기다리지 않는다.
+   * 엔진이 넘길 때처럼 그 역할을 고른 에이전트에게 넘기고(구현이면 앞 담당의 세션은 버림), 쉬기 전 상태로 돌린다. 진행은 부른 쪽이 한다.
+   * 고른 에이전트의 막힌 기록은 지운다 (사람이 풀렸다고 봄). 고를 수 없거나 준비되지 않았으면 던진다
+   */
+  async resumeWith(runId: string, agent: string): Promise<Run> {
+    const before = this.resumeChoices(this.mustRun(runId));
+    if (!before) throw new Error(`사용 한도로 쉬는 실행이 아닙니다 (상태: ${this.mustRun(runId).status})`);
+    if (!before.choices.some((c) => c.agent === agent)) {
+      throw new Error(`${agent}에게는 ${STAGE_LABEL[before.role]}을(를) 맡길 수 없습니다 (고를 수 있는 에이전트: ${before.choices.map((c) => c.agent).join(', ') || '없음'})`);
+    }
+    const why = await this.cannotTakeOver(agent, { enabled: true, ownerAgents: [] });
+    if (why) throw new Error(`${agent}: ${why}`);
+    return this.store.locked(() => {
+      const run = this.mustRun(runId);
+      const now = this.resumeChoices(run);
+      if (!now || now.role !== before.role || now.from !== before.from || !now.choices.some((c) => c.agent === agent)) throw new Error('그사이 실행이 바뀌었습니다. 다시 읽어 주세요');
+      const { [agent]: _cleared, ...limitedAgents } = run.limitedAgents;
+      const roles = { ...run.config.roles, [now.role]: agent };
+      const next = this.store.updateRun(run.id, { config: { ...run.config, roles }, limitedAgents, ...(now.role === 'implement' ? { implSessionId: null } : {}) });
+      this.emit(run.id, { type: 'limit.handover', role: now.role, from: now.from, to: agent, ...(run.pausedUntil ? { resetAt: run.pausedUntil } : {}), cause: 'chosen' });
+      this.move(next, run.pausedFrom ?? 'designing', { pausedFrom: null, pausedUntil: null });
+      this.emit(run.id, { type: 'limit.resumed', agent });
+      return this.mustRun(run.id);
+    });
+  }
+
+  /**
+   * 단계로 나눈 의뢰의 다음 단계를 열 때: 사용 한도로 넘겼던 구현·감정을 원래 담당에게 돌려준다 (설계 결정 64).
+   * 다음 단계의 구현·감정은 어차피 새 세션이라 끊기는 세션이 없다. 원래 담당이 아직 막혀 있으면 그대로 둔다.
+   * 돌려준 배정을 준다 (바꿀 것이 없으면 지금 배정). 저장은 부른 쪽이 상태를 옮기며 한다
+   */
+  returnAtNextStep(run: Run): Run['config']['roles'] {
+    const original: Partial<Record<HandoverRole, string>> = {};
+    for (const { event: e } of this.store.eventsOfType(run.id, ['limit.handover'])) {
+      if (e.type === 'limit.handover') original[e.role] ??= e.from;
+    }
+    if (!original.implement && !original.verify) return run.config.roles;
+    const back = returnRoles({ roles: run.config.roles, original, limited: stillLimited(run.limitedAgents, this.now()), coders: this.coders(run) });
+    if (!back.implement && !back.verify) return run.config.roles;
+    for (const role of ['implement', 'verify'] as const) {
+      const to = back[role];
+      if (to) this.emit(run.id, { type: 'limit.handover', role, from: run.config.roles[role], to, cause: 'returned' });
+    }
+    // 돌려받는 담당은 이 의뢰의 배정에 있던 에이전트다 (넘기기 기록의 from)
+    return { ...run.config.roles, ...(back as Partial<Run['config']['roles']>) };
   }
 
   /** 에이전트가 정상으로 끝나지 않았을 때 단계 처리 */

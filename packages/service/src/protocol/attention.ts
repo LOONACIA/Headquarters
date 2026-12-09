@@ -18,10 +18,11 @@ export interface WaitingGate {
  * gate: 결재를 기다리기 시작함 (reason: 사람 호출이면 엔진이 적은 까닭).
  * done·failed: 실행이 끝남 (reason: 엔진이 적은 까닭). 취소는 사람이 한 일이라 보내지 않는다.
  * delivered: PR로 납품하고 끝남 (의뢰인이 머지해야 완료). returned: 의뢰인이 PR을 머지하지 않고 닫음 (PR 따라가기가 발견)
+ * paused: 사용 한도로 멈췄는데 재개 시각을 몰라 사람이 재개해야 함 (설계 결정 64). 시각을 알아 저절로 재개하는 멈춤은 알리지 않는다. reason: 한도 메시지
  */
 export type Notice =
   | { kind: 'gate'; runId: string; gate: GateKind; title: string; reason?: string }
-  | { kind: 'done' | 'failed'; runId: string; title: string; reason?: string }
+  | { kind: 'done' | 'failed' | 'paused'; runId: string; title: string; reason?: string }
   /** 결재를 위임받은 세션이 취소함 (reason: 세션의 근거) */
   | { kind: 'cancelled'; runId: string; title: string; reason?: string }
   | { kind: 'delivered'; runId: string; title: string; url: string }

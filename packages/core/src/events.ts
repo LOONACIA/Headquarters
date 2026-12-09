@@ -89,8 +89,12 @@ export type HqEvent =
   | { type: 'pr.state'; url: string; state: 'open' | 'merged' | 'closed'; at?: string }
   | { type: 'limit.paused'; agent: string; resetAt?: number }
   | { type: 'limit.resumed'; agent?: string }
-  /** 담당(from)이 사용 한도에 걸려 같은 단계를 다른 에이전트(to)가 이어받음. 그 역할은 의뢰가 끝날 때까지 to가 맡는다 (설계 11절) */
-  | { type: 'limit.handover'; role: 'design' | 'implement' | 'verify'; from: string; to: string; resetAt?: number }
+  /**
+   * 역할 배정이 진행 중에 바뀜 (설계 11절). 그 뒤로 그 역할은 to가 맡는다.
+   * cause가 없으면 담당(from)이 사용 한도에 걸려 같은 단계를 다른 에이전트(to)가 이어받은 것이다.
+   * chosen: 사용 한도로 쉬는 실행을 사람이 to로 재개함. returned: 단계로 나눈 의뢰의 다음 단계에서 원래 담당(to)에게 돌려줌 (둘 다 설계 결정 64, 그 전 기록에는 없다)
+   */
+  | { type: 'limit.handover'; role: 'design' | 'implement' | 'verify'; from: string; to: string; resetAt?: number; cause?: 'chosen' | 'returned' }
   | { type: 'integrity.violation'; kind: string; detail: string }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string };
 

@@ -17,6 +17,7 @@ export const ENGINE_NOTICE_TEMPLATES: NoticeTemplates = {
   returned: { title: 'PR이 닫힘 · {title}', body: 'PR이 머지되지 않고 닫혔습니다.' },
   cancelled: { title: '세션이 취소함 · {title}', body: '결재를 위임받은 세션이 취소했습니다.', reasonBody: '근거: {reason}' },
   failed: { title: '실패 · {title}', body: '기록을 확인해 주세요.', reasonBody: '{reason}' },
+  paused: { title: '사용 한도로 멈춤 · {title}', body: '언제 풀리는지 몰라 저절로 이어 가지 않습니다. 한도가 풀리면 이어 가거나, 다른 에이전트를 골라 지금 이어 가세요.' },
 };
 
 const XML_ESC: Record<string, string> = { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' };

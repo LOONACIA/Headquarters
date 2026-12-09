@@ -1,6 +1,8 @@
 // 사용 한도로 다른 에이전트에게 넘기기 (설계 11절). 순수 함수와 길드 설정만 둔다.
 // 담당이 한도에 걸리면 리셋까지 쉬는 대신, 같은 단계를 다른 에이전트가 새 세션으로 이어받는다.
-// 넘긴 역할은 의뢰가 끝날 때까지 넘겨받은 에이전트가 맡는다 (돌아가면 세션이 또 끊김).
+// 넘긴 역할은 넘겨받은 에이전트가 계속 맡는다 (돌아가면 세션이 또 끊김). 단, 단계로 나눈 의뢰의 다음 단계는 어차피 새 세션이라
+// 그때 원래 담당이 풀렸으면 돌려준다 (설계 결정 64).
+import type { LimitMark } from '../store.js';
 
 export type HandoverRole = 'design' | 'implement' | 'verify';
 
@@ -27,10 +29,16 @@ export function parseLimitHandover(v: unknown): LimitHandoverSettings {
   };
 }
 
-/** 아직 막혀 있는 에이전트 (풀리는 시각을 모르는 것은 막힌 채로 본다) */
-export function stillLimited(limited: Readonly<Record<string, number | null>>, now: number): string[] {
+/**
+ * 풀리는 시각을 모르는 한도를 막힌 것으로 보는 시간. 짧게 잡는다: 틀려서 아직 막힌 에이전트에게 넘기면 곧바로 다시 걸려 다음으로 넘어갈 뿐이지만,
+ * 길게 잡아 풀린 에이전트를 빼면 넘겨받을 에이전트가 없어 의뢰가 쉰다
+ */
+export const UNKNOWN_LIMIT_MS = 60 * 60_000;
+
+/** 아직 막혀 있는 에이전트 (풀리는 시각을 모르는 것은 걸린 뒤 UNKNOWN_LIMIT_MS 동안) */
+export function stillLimited(limited: Readonly<Record<string, LimitMark>>, now: number): string[] {
   return Object.entries(limited)
-    .filter(([, until]) => until === null || until > now)
+    .filter(([, m]) => (m.until === null ? m.at + UNKNOWN_LIMIT_MS > now : m.until > now))
     .map(([agent]) => agent);
 }
 
@@ -57,4 +65,39 @@ export function handoverCandidates(i: {
   if (i.role === 'verify') return out.filter((a) => a !== i.roles.implement && !i.coders.includes(a));
   if (i.role === 'implement') return out.filter((a) => a !== i.roles.verify);
   return [...out.filter((a) => a !== i.roles.verify), ...out.filter((a) => a === i.roles.verify)];
+}
+
+type StepRole = 'implement' | 'verify';
+
+/**
+ * 단계로 나눈 의뢰가 다음 단계로 갈 때 넘겼던 구현·감정을 원래 담당에게 돌려줄 배정 (설계 결정 64). 바꿀 것이 없으면 빈 객체.
+ * 다음 단계의 구현·감정은 어차피 새 세션이라 돌려줘도 끊기는 세션이 없다. 원래 담당이 아직 막혀 있으면 그 역할은 그대로 둔다.
+ * 돌려준 뒤에도 넘길 때의 규칙을 지킨다: 구현과 감정은 다른 에이전트가 맡고, 새로 감정을 맡는 에이전트는 이 의뢰에서 구현한 적이 없어야 한다.
+ * 둘 다 원래 담당으로 돌아가 길드장의 처음 배정이 되면 그 배정 그대로 둔다 (처음부터 같은 에이전트에게 맡긴 배정 포함)
+ */
+export function returnRoles(i: {
+  /** 지금 역할 배정 */
+  roles: Readonly<Record<HandoverRole, string>>;
+  /** 넘기기 전의 담당 (넘긴 적이 있는 역할만) */
+  original: Readonly<Partial<Record<HandoverRole, string>>>;
+  /** 지금 막혀 있다고 아는 에이전트 */
+  limited: readonly string[];
+  /** 이 의뢰에서 구현을 맡았던 에이전트 */
+  coders: readonly string[];
+}): Partial<Record<StepRole, string>> {
+  const back = (role: StepRole): string | undefined => {
+    const o = i.original[role];
+    return o && o !== i.roles[role] && !i.limited.includes(o) ? o : undefined;
+  };
+  const assigned = { implement: i.original.implement ?? i.roles.implement, verify: i.original.verify ?? i.roles.verify };
+  const allowed = (implement: string, verify: string): boolean =>
+    (implement === assigned.implement && verify === assigned.verify) || (implement !== verify && (verify === i.roles.verify || !i.coders.includes(verify)));
+  const implement = back('implement');
+  const verify = back('verify');
+  // 둘 다 돌려줄 수 없으면 하나씩
+  const tries: Partial<Record<StepRole, string>>[] = [
+    { ...(implement ? { implement } : {}), ...(verify ? { verify } : {}) },
+    ...(implement && verify ? [{ implement }, { verify }] : []),
+  ];
+  return tries.find((t) => Object.keys(t).length > 0 && allowed(t.implement ?? i.roles.implement, t.verify ?? i.roles.verify)) ?? {};
 }

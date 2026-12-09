@@ -21,7 +21,7 @@ export { branchProblem, detectUserName, repoBranchPrefixes, uniqueBranch, type B
 export { runShellCommand, shellEnv, type ShellResult } from './shell.js';
 export { decodeOutput, legacyDecoder, LineDecoder } from './text.js';
 export { riskyFiles } from './risky.js';
-export { NewerSchemaError, parseCrew, SCHEMA_VERSION, Store, TransitionConflict, type Attempt, type Decision, type DecisionBy, type EscalationInfo, type ImplementInput, type PrState, type Project, type Run, type RunCrew, type RunPatch, type Stage, type StageInput, type StageStatus, type StepProgress, type SucceededStage } from './store.js';
+export { NewerSchemaError, parseCrew, parseLimitMarks, SCHEMA_VERSION, Store, TransitionConflict, type Attempt, type Decision, type DecisionBy, type EscalationInfo, type ImplementInput, type LimitMark, type PrState, type Project, type Run, type RunCrew, type RunPatch, type Stage, type StageInput, type StageStatus, type StepProgress, type SucceededStage } from './store.js';
 export type { ArtifactsReport, ImplementStageOutput, StageOutputs, VerifyReport } from './stage-output.js';
 export { assertTransition, canTransition, gateOf, isTerminal, STATUS_LABEL } from './engine/machine.js';
 export { countVerdicts, normalizeResults, route, routeChecksFailure, type RouteDecision, type RouteInput } from './engine/route.js';
@@ -46,6 +46,7 @@ export {
   type StepGateInfo,
   type CancelResult,
   type ResumeWait,
+  type ResumeChoices,
   ESCALATION_ACTIONS,
   type EscalationAction,
   type AdvanceResult,
@@ -61,7 +62,7 @@ export {
 export { approvedSpecOf, MAX_DESIGN_RETURNS, readSpec, splitTrailingJson } from './engine/util.js';
 export { baseDrift, PR_REMOTE } from './engine/stage-complete.js';
 export { driveRun, type DriveRunOptions, type DriveStop } from './engine/drive.js';
-export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';
+export { DEFAULT_LIMIT_HANDOVER, handoverCandidates, LIMIT_HANDOVER_SETTING_KEY, OWNER_USAGE_CAP, parseLimitHandover, returnRoles, stillLimited, UNKNOWN_LIMIT_MS, type HandoverRole, type LimitHandoverSettings } from './engine/limit-handover.js';
 export { TRY_OUT_MAX_MS, tryOutKind, TryOuts, type TryOutReason, type TryOutsOptions, type TryOutState } from './tryout.js';
 export { checksConfigHash, COMMIT_HOOK_CHECK, extractFailures, judgeCheck, normalizeFailure, type CheckOutcome, type CheckVerdict } from './checks.js';
 export { runMetrics, type AgentUsageSummary, type CriteriaScore, type RunMetrics } from './metrics.js';

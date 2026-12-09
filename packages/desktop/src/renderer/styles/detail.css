@@ -369,8 +369,13 @@
 }
 .detail-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+/* 단추가 여럿이면(쉬는 의뢰의 "○○에게 맡겨 이어 가기") 글을 접지 말고 단추째 다음 줄로 */
+.detail-actions > .btn {
+  white-space: nowrap;
 }
 .gate {
   margin: 14px 0;

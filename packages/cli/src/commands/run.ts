@@ -51,6 +51,8 @@ export const RESUME_HELP = `사용법: hq resume [실행 ID] [옵션]
 ID는 앞부분이나 끝부분만 써도 됩니다.
 
 옵션:
+  --agent <에이전트>       사용 한도로 쉬는 실행을 이 에이전트에게 맡겨 지금 재개 (재개 시각을 기다리지 않음)
+                           고를 수 있는 에이전트는 hq status <실행 ID>에 나옵니다
   --auto-approve-design    (개발용) 설계를 묻지 않고 승인
   --auto-final <값>        (개발용) merge | pr | cancel
   --json                   이벤트를 JSON 줄로 출력`;
@@ -102,7 +104,7 @@ export function readGoal(positionals: string[], goalFile: string | undefined): s
 }
 
 export async function resumeCommand(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: COMMON });
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { ...COMMON, agent: { type: 'string' } } });
   if (values.help) {
     console.log(RESUME_HELP);
     return 0;
@@ -115,7 +117,17 @@ export async function resumeCommand(argv: string[]): Promise<number> {
       console.log('이미 끝난 실행입니다.');
       return run.status === 'done' ? 0 : 1;
     }
-    return await drive(ctx, openEngine(ctx), run.id, gateOptions(values), values.json ?? false);
+    const engine = openEngine(ctx);
+    // 고른 에이전트로 지금 재개 (설계 결정 64): 쉬는 역할을 넘긴 뒤 평소처럼 진행한다
+    if (values.agent !== undefined) {
+      try {
+        const resumed = await engine.resumeWith(run.id, values.agent);
+        console.log(`${values.agent}에게 맡겨 지금 재개합니다 · ${rolesLine(resumed)}\n`);
+      } catch (e) {
+        throw new CliError(e instanceof Error ? e.message : String(e), 1);
+      }
+    }
+    return await drive(ctx, engine, run.id, gateOptions(values), values.json ?? false);
   } finally {
     ctx.store.close();
   }

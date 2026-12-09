@@ -30,11 +30,14 @@ export function applyRoute(
       if (steps && cur.step < cur.stepCount) {
         const next = cur.step + 1;
         const head = cur.lastAppCommit as string;
-        core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: roles.implement, artifact: 'report', fromRole: 'verify', toRole: 'implement' });
+        // 다음 단계는 새 세션이라, 사용 한도로 넘겼던 구현·감정은 원래 담당이 풀렸으면 돌려준다 (설계 결정 64)
+        const nextRoles = core.returnAtNextStep(cur);
+        const config = nextRoles === roles ? {} : { config: { ...cur.config, roles: nextRoles } };
+        core.emit(run.id, { type: 'artifact.handoff', from: roles.verify, to: nextRoles.implement, artifact: 'report', fromRole: 'verify', toRole: 'implement' });
         core.move(
           run,
           'implementing',
-          { ...tidy, step: next, steps: [...steps, { base: head, start: head, passedRound: null }], implRetries: 0, implSessionId: null, stageInput: rest },
+          { ...tidy, ...config, step: next, steps: [...steps, { base: head, start: head, passedRound: null }], implRetries: 0, implSessionId: null, stageInput: rest },
           `단계 ${cur.step}/${cur.stepCount} 합격. 다음 단계(${next}/${cur.stepCount})를 구현합니다`,
         );
         return undefined;

@@ -22,7 +22,7 @@ import { gateOf, isTerminal } from './machine.js';
 import { LIMIT_HANDOVER_SETTING_KEY, type LimitHandoverSettings } from './limit-handover.js';
 import { gateRound, gateStopKey } from '../handoff.js';
 import { completionBlockers, delegableActions, type DelegatedCompletion, delegatedFields, type DelegatedInput, delegatedReturnsLeft, isReturnAction, MAX_DELEGATED_RETURNS } from './delegate.js';
-import type { AdvanceResult, CancelResult, DesignGateBranch, DesignGateLock, EngineDeps, EscalationAction, EscalationGateInfo, FinalGateInfo, GateDecision, ResumeWait } from './types.js';
+import type { AdvanceResult, CancelResult, DesignGateBranch, DesignGateLock, EngineDeps, EscalationAction, EscalationGateInfo, FinalGateInfo, GateDecision, ResumeChoices, ResumeWait } from './types.js';
 import { localDate } from './util.js';
 import { EngineCore } from './core.js';
 import { applyDesignDecision, checkBranch, designForGate, designStage } from './stage-design.js';
@@ -194,6 +194,20 @@ export class Engine {
     const v = { enabled: s.enabled, ownerAgents: [...new Set(s.ownerAgents)] };
     this.store.setSetting(LIMIT_HANDOVER_SETTING_KEY, v);
     return v;
+  }
+
+  /** 사용 한도로 쉬는 실행을 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64). 쉬는 중이 아니면 null */
+  resumeChoices(runId: string): ResumeChoices | null {
+    return this.#core.resumeChoices(this.#core.mustRun(runId));
+  }
+
+  /**
+   * 사용 한도로 쉬는 실행을 사람이 고른 에이전트로 지금 재개한다 (설계 결정 64): 그 역할을 넘기고 쉬기 전 상태로 돌린다.
+   * 진행은 부른 쪽이 advance()·driveRun으로 한다 (재개 시각을 기다리던 진행기는 상태가 바뀐 것을 보고 이어 간다)
+   */
+  resumeWith(runId: string, agent: string): Promise<Run> {
+    this.store.assertSchema();
+    return this.#core.resumeWith(runId, agent);
   }
 
   #newRunId(): string {

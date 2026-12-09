@@ -84,8 +84,13 @@ export function describeEvent(e: HqEvent): string | undefined {
       return `⏸ ${e.agent} 사용 한도${e.resetAt ? ` — 재개 ${new Date(e.resetAt).toLocaleString()}` : ''}`;
     case 'limit.resumed':
       return '▶ 사용 한도 해제, 재개';
-    case 'limit.handover':
-      return `⇄ ${e.from} 사용 한도 — ${e.to}가 ${STAGE_LABEL[e.role]}을(를) 이어받음${e.resetAt ? ` (${e.from} 재개 ${new Date(e.resetAt).toLocaleString()})` : ''}`;
+    case 'limit.handover': {
+      const until = e.resetAt ? ` (${e.from} 재개 ${new Date(e.resetAt).toLocaleString()})` : '';
+      // 설계 결정 64: 사람이 쉬는 실행을 다른 에이전트로 재개함, 다음 단계에서 원래 담당에게 돌려줌
+      if (e.cause === 'chosen') return `⇄ ${e.from} 사용 한도로 쉬는 중 — 사람이 ${STAGE_LABEL[e.role]}을(를) ${e.to}에게 맡겨 재개${until}`;
+      if (e.cause === 'returned') return `⇄ 다음 단계부터 ${STAGE_LABEL[e.role]}을(를) 원래 담당 ${e.to}에게 돌려줌 (그동안 ${e.from}이(가) 맡음)`;
+      return `⇄ ${e.from} 사용 한도 — ${e.to}가 ${STAGE_LABEL[e.role]}을(를) 이어받음${until}`;
+    }
     case 'integrity.violation':
       return `⚠ 무결성(${e.kind}): ${e.detail}`;
     case 'log':

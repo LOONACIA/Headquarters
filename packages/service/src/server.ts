@@ -174,11 +174,16 @@ async function shutdown(code = 0, o: { handover?: boolean } = {}): Promise<void>
 
 const NOTICE_KEYS = Object.keys(ENGINE_NOTICE_TEMPLATES) as NoticeTemplateKey[];
 type Notices = EngineMethods['ui.notices']['params'];
-/** 화면이 맡긴 알림의 모양을 본다 (화면의 ui.notices, 앞 엔진이 넘긴 값) */
+/**
+ * 화면이 맡긴 알림의 모양을 본다 (화면의 ui.notices, 앞 엔진이 넘긴 값).
+ * 이 엔진보다 옛 화면·엔진이 맡긴 틀에는 새 알림의 자리가 없다: 그 자리는 엔진 글로 채운다 (틀 전체를 버리면 알림을 띄우지 못함)
+ */
 function validNotices(v: unknown): Notices | null {
   const p = v as Partial<Notices> | null;
-  if (!p || typeof p !== 'object' || typeof p.appId !== 'string' || !(p.launch === null || typeof p.launch === 'string') || !isNoticeTemplates(p.templates, NOTICE_KEYS)) return null;
-  return { appId: p.appId, launch: p.launch, templates: p.templates };
+  if (!p || typeof p !== 'object' || typeof p.appId !== 'string' || !(p.launch === null || typeof p.launch === 'string') || typeof p.templates !== 'object' || p.templates === null) return null;
+  const templates = { ...ENGINE_NOTICE_TEMPLATES, ...p.templates };
+  if (!isNoticeTemplates(templates, NOTICE_KEYS)) return null;
+  return { appId: p.appId, launch: p.launch, templates };
 }
 /** 화면이 맡긴 알림 (ui.notices). 화면이 없을 때 이것으로 짓는다 */
 let notices: Notices | null = null;

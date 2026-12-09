@@ -2,7 +2,9 @@
 // 어느 저장소에서든 돌도록: 설계는 기준 2개와 열린 질문 1개, 구현은 파일 하나, 검증은 모두 합격.
 // 목표의 첫 문단에 다음 낱말이 있으면 화면 점검용 상황을 만든다 (의뢰마다 처음 몇 번만. 가짜 의뢰서가 첫 문단만 담아서). 구현은 어느 에이전트가 맡아도 같다:
 //   [휴식]  도른의 첫 구현이 사용 한도에 걸림(4초 뒤 재개) → 여관에서 쉬다가 자동으로 이어 감.
-//           길드 설정에서 사용 한도 넘기기를 켜 두면(기본) 다른 에이전트가 바로 이어받는다 (길드장이 직접 쓰는 에이전트, 기본 Claude Code의 가짜 사용률은 상한 80% 아래. 도른의 주간은 경고 색을 보려고 86)
+//           길드 설정에서 사용 한도 넘기기를 켜 두면(기본) 다른 에이전트가 바로 이어받는다 (길드장이 직접 쓰는 에이전트, 기본 Claude Code의 가짜 사용률은 상한 80% 아래. 도른의 주간은 경고 색을 보려고 86).
+//           [단계]와 함께 쓰면 단계 2를 열 때 한도가 풀린 원래 담당에게 구현을 돌려준다 (설계 결정 64)
+//   [긴휴식] [휴식]과 같지만 언제 풀리는지 모르는 한도 → 넘기기를 껐으면 길드장이 이어 가거나 다른 에이전트를 고를 때까지 쉰다 (알림이 감)
 //   [호출]  도른의 구현이 두 번 오류 → 자동 재시도 1회 뒤 길드장 호출 → "같은 작업 다시"로 이어 감
 //   [불합격] AC-2의 첫 감정에서 구현 결함으로 불합격 → 도른이 같은 세션으로 다시 구현 → 다음 감정 합격
 //   [복귀]  AC-2의 첫 감정에서 명세 결함 → 엘린이 다시 설계(AC-2가 바뀜) → 설계 결재 → 다시 구현 → 합격
@@ -45,9 +47,10 @@ function resolveKeepingBoth(cwd: string): string[] {
 
 export function createFakeAgents(): Record<string, AgentAdapter> {
   // 의뢰(worktree)마다 상황과 구현 호출 횟수
-  const scenario = new Map<string, { kind: 'limit' | 'escalate' | null; calls: number }>();
+  const scenario = new Map<string, { kind: 'limit' | 'longLimit' | 'escalate' | null; calls: number }>();
+  const kindOf = (prompt: string) => (marked(prompt, '[긴휴식]') ? ('longLimit' as const) : marked(prompt, '[휴식]') ? ('limit' as const) : marked(prompt, '[호출]') ? ('escalate' as const) : null);
   const implScenario = (req: { cwd: string; prompt: string }) => {
-    const sc = scenario.get(req.cwd) ?? { kind: marked(req.prompt, '[휴식]') ? ('limit' as const) : marked(req.prompt, '[호출]') ? ('escalate' as const) : null, calls: 0 };
+    const sc = scenario.get(req.cwd) ?? { kind: kindOf(req.prompt), calls: 0 };
     sc.calls += 1;
     scenario.set(req.cwd, sc);
     return sc;
@@ -170,6 +173,9 @@ export function createFakeAgents(): Record<string, AgentAdapter> {
     const sc = implScenario(req);
     if (sc.kind === 'limit' && sc.calls === 1) {
       return { delayMs: delayMs(), events: [{ type: 'message', text: '힘이 다 빠졌어요… 잠깐 쉬고 올게요.' }], outcome: 'limit', error: '사용 한도 (가짜)', limit: { resetAt: Date.now() + 4_000, detail: '가짜 사용 한도: 4초 뒤 재개' } };
+    }
+    if (sc.kind === 'longLimit' && sc.calls === 1) {
+      return { delayMs: delayMs(), events: [{ type: 'message', text: '힘이 다 빠졌어요… 언제 돌아올지 모르겠어요.' }], outcome: 'limit', error: '사용 한도 (가짜)', limit: { detail: '가짜 사용 한도: 언제 풀리는지 모름' } };
     }
     if (sc.kind === 'escalate' && sc.calls <= 2) {
       return { delayMs: delayMs(), events: [{ type: 'message', text: '앗, 망치가 부러졌어요!' }], outcome: 'agent_error', error: '가짜 오류: 망치가 부러짐' };

@@ -255,6 +255,33 @@ export interface StageInput {
   finalUnpassed?: true;
 }
 
+/** 이 의뢰에서 사용 한도에 걸린 에이전트 하나 (설계 11절) */
+export interface LimitMark {
+  /** 풀리는 시각 (ms). 모르면 null */
+  until: number | null;
+  /** 걸린 시각 (ms). 2026-12-09 전 기록에서 읽은 것은 0 */
+  at: number;
+}
+
+/**
+ * 저장된 막힘 기록을 읽는다. 2026-12-09 전 기록은 풀리는 시각(ms)이나 null만 적었다: 걸린 시각을 0으로 읽어
+ * 시각을 모르는 것은 이미 풀린 것으로 본다 (다시 걸리면 그때 다시 넘긴다)
+ */
+export function parseLimitMarks(v: unknown): Record<string, LimitMark> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return {};
+  const out: Record<string, LimitMark> = {};
+  for (const [agent, m] of Object.entries(v as Record<string, unknown>)) {
+    if (m === null) out[agent] = { until: null, at: 0 };
+    else if (typeof m === 'number') out[agent] = { until: m, at: 0 };
+    else if (typeof m === 'object') {
+      const { until, at } = m as Record<string, unknown>;
+      if (until !== null && typeof until !== 'number') continue;
+      out[agent] = { until, at: typeof at === 'number' ? at : 0 };
+    }
+  }
+  return out;
+}
+
 export interface Run {
   id: string;
   projectId: string;
@@ -288,8 +315,11 @@ export interface Run {
    * 역할 배정(roles)만 진행 중에 바뀐다: 담당이 사용 한도에 걸려 다른 에이전트에게 넘기면 그 역할은 의뢰가 끝날 때까지 넘겨받은 에이전트가 맡는다 (설계 11절)
    */
   config: ProjectConfig;
-  /** 이 의뢰에서 사용 한도에 걸린 에이전트와 풀리는 시각 (ms, 모르면 null). 넘겨받을 에이전트를 고를 때 뺀다. 시각을 모르는 것은 쉬었다 재개하면 지운다 */
-  limitedAgents: Record<string, number | null>;
+  /**
+   * 이 의뢰에서 사용 한도에 걸린 에이전트. 넘겨받을 에이전트를 고를 때 빼고, 단계 경계에서 원래 담당에게 돌려줄 때 본다.
+   * 풀리는 시각을 모르는 것은 걸린 뒤 한동안(UNKNOWN_LIMIT_MS) 막힌 것으로 보고, 쉬었다 재개하면 지운다
+   */
+  limitedAgents: Record<string, LimitMark>;
   /** 이 의뢰를 맡은 길드원 (길드장이 고르거나 화면이 쉬는 길드원으로 채움). 엔진은 읽지 않는다 */
   crew: RunCrew;
   /**
@@ -490,7 +520,7 @@ function toRun(r: Row): Run {
     setupDone: r.setup_done === 1,
     setupExcludes: (parse(r.setup_excludes_json) as string[] | null) ?? [],
     config: parseProjectConfig(parse(r.config_json)),
-    limitedAgents: (parse(r.limited_agents_json) as Record<string, number | null> | null) ?? {},
+    limitedAgents: parseLimitMarks(parse(r.limited_agents_json)),
     crew: parseCrew(parse(r.crew_json)),
     delegated: r.delegated === 1,
     delegatedAll: r.delegated === 1 && r.delegated_all === 1,

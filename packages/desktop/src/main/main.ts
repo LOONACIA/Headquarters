@@ -69,7 +69,7 @@ function send(p: Push): void {
   win?.webContents.send('hq:push', p);
 }
 
-/** 결재 시작, 의뢰 완료·실패·납품, PR을 돌려보냄: 창을 보고 있지 않을 때만 Windows 알림. 누르면 그 의뢰를 연다 */
+/** 결재 시작, 의뢰 완료·실패·납품, PR을 돌려보냄, 길드장이 이어 가야 하는 휴식: 창을 보고 있지 않을 때만 Windows 알림. 누르면 그 의뢰를 연다 */
 function notify(p: Push): void {
   if (p.type !== 'notice') return;
   if (QUIET || win?.isFocused()) return;

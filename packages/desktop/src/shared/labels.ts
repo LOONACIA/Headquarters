@@ -449,8 +449,14 @@ export function describe(e: HqEvent, names: Names = PLAIN): string | null {
       return `${josa(name(e.agent), '이', '가')} 여관에서 휴식 (${names.agent(e.agent)} 사용 한도${e.resetAt ? `, ${new Date(e.resetAt).toLocaleString()}까지` : ''})`;
     case 'limit.resumed':
       return '휴식을 마치고 다시 일함';
-    case 'limit.handover':
-      return `${josa(names.agent(e.from), '이', '가')} 사용 한도에 걸려, ${names.duty(e.role)}(${AGENT_DUTY_TEXT[e.role] ?? e.role})의 일을 ${josa(names.agent(e.to), '이', '가')} 이어받음${e.resetAt ? ` (${names.agent(e.from)} 한도는 ${new Date(e.resetAt).toLocaleString()}에 풀림)` : ''}`;
+    case 'limit.handover': {
+      const duty = `${names.duty(e.role)}(${AGENT_DUTY_TEXT[e.role] ?? e.role})`;
+      const until = e.resetAt ? ` (${names.agent(e.from)} 한도는 ${new Date(e.resetAt).toLocaleString()}에 풀림)` : '';
+      // 설계 결정 64: 길드장이 쉬는 의뢰를 다른 에이전트로 재개함, 다음 단계에서 원래 담당에게 돌려줌
+      if (e.cause === 'chosen') return `${josa(names.agent(e.from), '이', '가')} 사용 한도로 쉬는 동안, 길드장이 ${duty}의 일을 ${names.agent(e.to)}에게 맡겨 이어 감${until}`;
+      if (e.cause === 'returned') return `${duty}의 일을 다음 단계부터 원래 맡던 ${names.agent(e.to)}에게 돌려줌 (${names.agent(e.to)} 사용 한도가 풀림. 그동안은 ${josa(names.agent(e.from), '이', '가')} 맡음)`;
+      return `${josa(names.agent(e.from), '이', '가')} 사용 한도에 걸려, ${duty}의 일을 ${josa(names.agent(e.to), '이', '가')} 이어받음${until}`;
+    }
     case 'integrity.violation':
       return `경고: ${e.detail}`;
     case 'log':

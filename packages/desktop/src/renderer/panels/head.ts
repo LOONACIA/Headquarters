@@ -1,11 +1,12 @@
 // 의뢰 상세의 머리: 상태 칩, 제목, 사유, 단계·회차 요약, 철회·이어 가기·다시 붙이기.
 import type { PrState, Project } from '@hq/core';
-import { PR_STATE_TEXT, afterText, decisionText, josa, retryText, roundsOf, runLook } from '../../shared/labels.js';
+import { AGENT_DUTY_TEXT, PR_STATE_TEXT, afterText, agentText, decisionText, josa, retryText, roundsOf, runLook } from '../../shared/labels.js';
 import { goalHeadline, type RunDetail, type RunSummary } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { ask } from '../dialogs.js';
 import { errorText, h, type Child } from '../dom.js';
 import { icon } from '../pixel/view.js';
+import { memberName } from '../skin.js';
 import { type PanelCtx, isTerminalStatus, act, askSubject, statusBadge } from './common.js';
 import { revokeDelegationButton } from './gates.js';
 
@@ -103,8 +104,33 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
       ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost
         ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
         : null
-      : h('div', { class: 'detail-actions' }, canResume ? resume : null, waiting ? startNow : null, r.delegated && !d.gate ? revokeDelegationButton(d, ctx) : null, d.gate ? null : cancel),
+      : h('div', { class: 'detail-actions' }, canResume ? resume : null, resumeWithButtons(d, ctx), waiting ? startNow : null, r.delegated && !d.gate ? revokeDelegationButton(d, ctx) : null, d.gate ? null : cancel),
   );
+}
+
+/**
+ * 사용 한도로 쉬는 의뢰를 다른 에이전트에게 맡겨 지금 이어 가기 (설계 결정 64). 재개 시각을 기다리지 않는다.
+ * 고를 수 있는 에이전트는 엔진이 정한다 (구현한 에이전트는 감정하지 않고, 감정 담당은 구현하지 않음)
+ */
+function resumeWithButtons(d: RunDetail, ctx: PanelCtx): HTMLElement[] {
+  const c = d.resumeChoices;
+  if (!c) return [];
+  const duty = `${memberName(c.role, d.run.id)}(${AGENT_DUTY_TEXT[c.role] ?? c.role})`;
+  const how = c.role === 'implement' ? '하다 만 변경은 작업 폴더에 남아 있어 그 위에서 이어 갑니다.' : '이 단계를 처음부터 다시 합니다.';
+  return c.choices.map(({ agent, limitedUntil, owner }) => {
+    const name = agentText(agent);
+    const notes = [
+      limitedUntil !== undefined ? `${josa(name, '은', '는')} 이 의뢰에서 사용 한도에 걸렸습니다 (${limitedUntil ? `${new Date(limitedUntil).toLocaleString()}에 풀림` : '언제 풀리는지 모름'}).` : '',
+      owner ? `${josa(name, '은', '는')} 길드장이 직접 쓰는 에이전트라 저절로 넘길 때는 사용률을 보지만, 여기서 고르면 보지 않습니다.` : '',
+    ].filter(Boolean);
+    const b = h('button', { class: 'btn small', dataset: { resumeWith: agent }, title: `${duty}의 일을 ${name}에게 맡겨, 한도가 풀리기를 기다리지 않고 지금 이어 갑니다` }, `${name}에게 맡겨 이어 가기`) as HTMLButtonElement;
+    b.onclick = async () => {
+      const message = [`${duty}의 일을 ${name}에게 맡겨 지금 이어 갈까요?`, how, ...notes].join(' ');
+      if (!(await ask(message, { ok: '맡겨 이어 가기', subject: askSubject(d.run) }))) return;
+      void act(b, ctx, () => api.call('runs.resume', { runId: d.run.id, agent }), `${name}에게 맡겨 이어 갑니다`);
+    };
+    return b;
+  });
 }
 
 /**
