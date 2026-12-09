@@ -781,10 +781,10 @@ export class Store {
 
   /**
    * 앞 실행을 뗀다 (기다리지 않고 시작). 아직 접수 상태이고 그 앞 실행을 기다릴 때만 바꾼다: 다른 프로세스가 먼저 시작했거나
-   * 취소했으면 false. updated_at은 건드리지 않는다 (진행한 것이 아님)
+   * 취소했으면 false. updated_at도 고친다 (기다린 시간이 hq wait에 멈춤으로 보이지 않게)
    */
   clearAfter(id: string, expected: string): boolean {
-    return this.db.prepare("UPDATE runs SET after_run_id = NULL WHERE id = ? AND status = 'queued' AND after_run_id = ?").run(id, expected).changes === 1;
+    return this.db.prepare("UPDATE runs SET after_run_id = NULL, updated_at = ? WHERE id = ? AND status = 'queued' AND after_run_id = ?").run(nowIso(), id, expected).changes === 1;
   }
 
   listRunsWithWorktree({ projectId }: { projectId?: string } = {}): Run[] {

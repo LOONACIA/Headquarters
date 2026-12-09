@@ -178,7 +178,7 @@ export interface Methods {
   /** 의뢰를 맡은 길드원을 남긴다 (화면의 꾸밈 값) */
   'runs.setCrew': { params: { runId: string; crew: RunCrew }; result: Run };
   /**
-   * 의뢰 여러 건을 순서대로 붙인다. 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름).
+   * 의뢰 여러 건을 순서대로 붙인다. chain이 아니면 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름).
    * after: 첫 의뢰의 앞 실행. chain: 둘째부터 바로 앞 의뢰를 앞 실행으로 (차례 잇기, 설계 결정 62: 하나씩 머지된 뒤에 다음이 시작)
    */
   'runs.createMany': { params: { projectId: string; goals: string[]; roles?: RoleOverride; after?: string; chain?: boolean }; result: Run[] };

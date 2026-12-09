@@ -14,6 +14,8 @@ export function goalTitle(goal: string): string {
   return (goal.trim().split('\n')[0] ?? goal).trim();
 }
 const goalRest = (goal: string) => goal.trim().includes('\n');
+/** 긴 글을 n자로 줄인다 */
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** 순서 대기, 결재함, 앞 의뢰 기다림 표시 (진행 중은 따로) */
 export function drivingChip(s: Pick<RunSummary, 'driving' | 'decided' | 'after' | 'run'>): HTMLElement | null {
@@ -59,7 +61,8 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   // 셋째 값: 시각 줄 (작은 창에서 결재를 기다리는 동안은 숨겨 결재 칸에 자리를 준다. 날짜는 실행 ID와 기록 탭에도 있음)
   const meta: [string, string | null, 'when'?][] = [
     ['거래처', project ? project.name : r.projectId],
-    ['앞 의뢰', d.after ? `${d.after.title ?? d.after.runId} · ${afterText(d.after)}` : null],
+    // 시작한 뒤에는 기록에 남으므로 기다리는 동안과 앞 의뢰 호출에서만 (작은 창에서 결재 칸을 밀어내지 않게 제목은 줄임)
+    ['앞 의뢰', d.after && (r.status === 'queued' || r.escalation?.kind === 'after') ? `${clip(d.after.title ?? d.after.runId, 32)} · ${afterText(d.after)}` : null],
     ['브랜치', r.branch],
     ...progressMeta(d, terminal),
     ['접수', new Date(r.createdAt).toLocaleString(), 'when'],

@@ -162,7 +162,7 @@ export interface RunBrief {
   appRunning: boolean;
   /** 결재할 화면(창)이 열려 있음. 엔진을 떼어 돌리면 화면 없이 엔진만 돌 수 있다 (그때 결재하려면 hq app으로 연다) */
   screenOpen: boolean;
-  /** 아무 프로세스도 잡지 않은 채 접수만 됨 (앱이 꺼져 있으면 여기서 멈춤) */
+  /** 아무 프로세스도 잡지 않은 채 접수만 됨 (앱이 꺼져 있으면 여기서 멈춤). 앞 실행을 기다리는 동안은 아님 */
   waitingForApp: boolean;
   /**
    * 앞 실행 (차례 잇기, 설계 결정 62). state: 아직 기다림(waiting: on이 run이면 앞 실행이 진행 중, pr이면 PR 머지를 기다림),
@@ -219,7 +219,11 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
 
   const alive = desktopAlive(store, now);
   const ownerFresh = run.ownerPid !== null && run.heartbeatAt !== null && now - run.heartbeatAt < OWNER_FRESH_MS;
-  const quietFor = now - Math.max(Date.parse(run.updatedAt), run.heartbeatAt ?? 0);
+  // 앞 실행을 기다리던 실행은 기다리는 동안 updated_at이 그대로다: 앞 실행이 끝나거나 그 PR의 머지·닫힘을 본 때부터 센다
+  // (그러지 않으면 앞 실행이 끝나자마자, 앱이 깨우기 전에 멈춘 것으로 보인다)
+  const pred = run.afterRunId && run.status === 'queued' ? store.getRun(run.afterRunId) : undefined;
+  const settledAt = pred ? Math.max(Date.parse(pred.updatedAt), pred.finishedAt ? Date.parse(pred.finishedAt) : 0, pred.prCheckedAt ? Date.parse(pred.prCheckedAt) : 0) : 0;
+  const quietFor = now - Math.max(Date.parse(run.updatedAt), run.heartbeatAt ?? 0, settledAt);
   const after = run.afterRunId ? { id: run.afterRunId, ...afterView(store, run.afterRunId) } : null;
   // 앞 실행을 기다리는 접수 상태는 멈춘 것이 아니다 (앞 실행이 머지되면 앱이 시작한다)
   const waitingAfter = run.status === 'queued' && after?.state === 'waiting';
@@ -243,7 +247,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     finished,
     appRunning: alive !== null,
     screenOpen: screenOpen(alive),
-    waitingForApp: run.status === 'queued' && run.ownerPid === null,
+    waitingForApp: run.status === 'queued' && run.ownerPid === null && !waitingAfter,
     after,
     pausedUntil: run.status === 'paused_usage_limit' ? run.pausedUntil : null,
     branch: run.branch,

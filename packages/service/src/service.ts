@@ -382,6 +382,8 @@ export class HqService {
   #seenOutside = new Set<number>();
   /** 밖(hq app --quit)에서 엔진까지 끄라고 해서 알렸음: 더 맡지 않는다 */
   #quitAsked = false;
+  /** 앞 실행을 기다려 맡지 않은 실행 가운데 화면에 알린 것 (차례 잇기: 밖에서 붙인 것을 게시판이 알게) */
+  readonly #announced = new Set<string>();
   /** DB가 이 코드보다 새 판으로 올라간 것을 봄: 더 맡지 않는다 (설계 결정 63) */
   #outdated = false;
   /** 끝내는 중: 살아 있다는 표시를 다시 쓰지 않는다 (지운 표시를 화면이 떨어질 때 되살리지 않게) */
@@ -418,11 +420,20 @@ export class HqService {
         // 끄는 중이면 맡지 않는다. 쉬는 틈에 다시 켜는 중이면 맡되 시작하지 않고 다음 엔진에 넘긴다 (Driver.ensure).
         // 그래야 그동안 붙인 의뢰와 세션의 결재가 '아무도 진행하지 않음'으로 보이지 않고, 세션의 결재가 화면에도 알려진다
         if (this.#quitAsked) return;
+        // 앞 실행이 다른 프로세스(hq cancel, hq run)에서 끝났거나 앱이 꺼진 사이에 끝난 실행을 기다리던 실행 (이벤트가 오지 않음).
+        // 밖의 의뢰 맡기보다 먼저: 앱에서 만든 실행을 밖에서 만든 것으로 맡아 기록하지 않게
+        this.#wakeAfter();
         for (const run of runsToAdopt(this.#o.store)) {
           // 이번에 열린 동안 맡은 적이 있는 의뢰는 다시 맡지 않는다 (시작에 실패해 접수 상태로 남아도. 다시 열면 이어 가기가 맡음)
           if (this.driver.seen(run.id)) continue;
           this.driver.ensure(run.id);
           this.#o.push({ type: 'log', level: 'info', message: `밖에서 만든 실행을 맡았습니다: ${goalHeadline(run.goal)} (${run.id})` });
+        }
+        // 밖(hq submit --after)에서 붙여 앞 실행을 기다리는 실행은 맡지 않으므로(진행기 알림이 없음) 화면에 한 번 알려 목록을 다시 읽게 한다
+        for (const run of this.#o.store.listWaitingAfter()) {
+          if (run.ownerPid !== null || this.#announced.has(run.id) || this.driver.seen(run.id)) continue;
+          this.#announced.add(run.id);
+          this.#o.push({ type: 'driver', runId: run.id, driving: null });
         }
         // 결재를 위임받은 세션이 밖(hq decide)에서 결재한 의뢰를 이어 간다 (설계 결정 56). 앱에서 한 결재는 runs.decide가 바로 넣는다.
         // 다른 프로세스의 결정이라 이벤트가 없으므로, 처음 본 결정은 화면에 알려 결재 대기·결재 패널을 거두게 한다 (차례를 기다리는 동안에도)
@@ -439,8 +450,6 @@ export class HqService {
           this.#publishAttention();
           for (const runId of fresh) this.#o.push({ type: 'decided', runId });
         }
-        // 앞 실행이 다른 프로세스(hq cancel, hq run)에서 끝났거나 앱이 꺼진 사이에 끝난 실행을 기다리던 실행 (이벤트가 오지 않음)
-        this.#wakeAfter();
       } catch {
         // 저장소가 잠깐 잠김 등: 다음 차례에 다시
       }
@@ -539,6 +548,7 @@ export class HqService {
   /** 막 만든 실행을 진행기에 넣는다. 앞 실행을 기다리면 넣지 않는다 (앞 실행이 머지되면 깨운다) */
   #start(run: Run): void {
     if (!waitsAfter(this.#o.store, run)) this.driver.ensure(run.id);
+    else this.#announced.add(run.id);
   }
 
   /**

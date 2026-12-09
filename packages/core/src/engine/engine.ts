@@ -26,7 +26,7 @@ import type { AdvanceResult, CancelResult, DesignGateBranch, DesignGateLock, Eng
 import { localDate } from './util.js';
 import { EngineCore } from './core.js';
 import { applyDesignDecision, checkBranch, designForGate, designStage } from './stage-design.js';
-import { checkAfter, queuedStage } from './after.js';
+import { afterState, checkAfter, queuedStage } from './after.js';
 import { implementStage } from './stage-implement.js';
 import { checksStage } from './stage-checks.js';
 import { verifyStage } from './stage-verify.js';
@@ -352,6 +352,8 @@ export class Engine {
     const run = this.#core.mustRun(runId);
     const after = run.afterRunId;
     if (run.status !== 'queued' || !after) throw new Error(`앞 실행을 기다리는 실행이 아닙니다 (상태: ${run.status})`);
+    // 앞 실행이 이미 머지됨: 떼면 PR로 머지된 변경(원격 기본 브랜치)을 빼고 시작하므로, 그대로 두고 곧 시작하게 한다
+    if (afterState(this.store.getRun(after)).kind === 'ready') throw new Error(`앞 실행 ${after}이(가) 이미 머지되어 곧 그 위에서 시작합니다`);
     if (!this.store.clearAfter(run.id, after)) throw new Error('그사이 실행이 시작했거나 바뀌었습니다. 다시 읽어 주세요');
     this.#core.log(run.id, 'info', `앞 실행 ${after}을(를) 기다리지 않고 시작합니다`);
     return this.#core.mustRun(run.id);

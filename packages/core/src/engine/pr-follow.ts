@@ -26,15 +26,20 @@ export interface PrFollowResult {
   error?: string;
 }
 
+/** 뒤 실행이 기다리는 PR(차례 잇기, 설계 결정 62)을 확인하는 간격: 끝난 지 오래여도 (머지되면 뒤 실행이 곧 시작하게) */
+export const AWAITED_PR_INTERVAL_MS = 10 * 60_000;
+
 /** 확인할 때가 된 PR을 차례로 확인한다. runIds를 주면 그 실행만, force면 간격을 보지 않는다 */
 export async function followPrs(core: EngineCore, o: { runIds?: readonly string[]; force?: boolean; signal?: AbortSignal } = {}): Promise<PrFollowResult[]> {
   const want = o.runIds ? new Set(o.runIds) : null;
   const out: PrFollowResult[] = [];
+  const awaited = new Set(core.store.listWaitingAfter().map((r) => r.afterRunId));
   for (const run of core.store.listOpenPrRuns()) {
     if (want && !want.has(run.id)) continue;
     const now = core.now();
     if (!o.force) {
-      const every = prCheckInterval(run.finishedAt, now);
+      const base = prCheckInterval(run.finishedAt, now);
+      const every = awaited.has(run.id) ? Math.min(base ?? AWAITED_PR_INTERVAL_MS, AWAITED_PR_INTERVAL_MS) : base;
       if (every === null || (run.prCheckedAt && now - Date.parse(run.prCheckedAt) < every)) continue;
     }
     if (o.signal?.aborted) break;

@@ -32,7 +32,7 @@ export const DECIDE_HELP = `사용법: hq decide <실행 ID> --key <결재 표�
                    설계: approve | revise (answers나 feedback이 있어야 함) | cancel (전부 맡김)
                    최종: rework (feedback 필요) | merge 또는 pr (전부 맡김, 조건이 맞을 때) | cancel (전부 맡김)
                    호출: retry_stage | retry_implement | restart_step | reverify | redesign | final | start_now | cancel (전부 맡김)
-                   (start_now: 기다리던 앞 의뢰가 머지되지 않고 끝났을 때 앞 의뢰 없이 지금 시작)
+                   (start_now: 기다리던 앞 의뢰가 머지되지 않고 끝났거나 앞 의뢰 뒤의 준비가 거듭 실패했을 때 앞 의뢰 없이 지금 시작)
                    (지금 고를 수 있는 것만: hq gate의 delegate.actions)
                    feedback은 revise·rework·redesign·restart_step만, answers는 revise만 씁니다
                    note(근거)는 반드시. 기록과 앱 화면에 남습니다

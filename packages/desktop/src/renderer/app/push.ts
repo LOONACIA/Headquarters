@@ -39,6 +39,11 @@ export function onEvent(se: StoredEvent): void {
     renderList();
     if (se.runId === state.selected) renderBanner();
   }
+  // 차례 잇기: 이 의뢰를 앞 의뢰로 둔 의뢰의 표시(앞 의뢰 기다림, 기다리지 않고 시작)는 앞 의뢰가 끝나거나 PR 상태가 바뀌면 낡는다
+  if (se.event.type === 'run.status' || se.event.type === 'pr.state') {
+    if (state.runs.some((x) => x.after?.runId === se.runId)) scheduleList();
+    if (state.detail?.after?.runId === se.runId && state.detail.run.id === state.selected) scheduleDetail();
+  }
   if (takeEarly(se)) return;
   if (se.runId !== state.selected || se.id <= state.scene.lastEventId) return;
   state.scene = reduceScene(state.scene, se);

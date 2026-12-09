@@ -16,6 +16,8 @@ import { type Toast, modal } from './modal.js';
 
 const DRAFT_KEY = 'hq.newRunDraft';
 
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
 /**
  * 앞 의뢰로 고를 수 있는 의뢰 (차례 잇기, 설계 결정 62): 아직 끝나지 않았거나, 납품 요청서(PR)를 내고 머지를 기다리는 의뢰.
  * 이미 머지된 의뢰는 뒤에 붙일 까닭이 없고, 머지되지 않고 끝난 의뢰는 엔진이 받지 않는다
@@ -173,7 +175,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     if (n !== afterLoads) return;
     const pickable = list.filter((x) => afterPickable(x.run));
     const keep = after.value;
-    replace(after, [h('option', { value: '' }, NO_AFTER), ...pickable.map((x) => h('option', { value: x.run.id }, `${goalHeadline(x.run.goal)} · ${runLook(x.run).text} (${x.run.id})`))]);
+    replace(after, [h('option', { value: '' }, NO_AFTER), ...pickable.map((x) => h('option', { value: x.run.id, title: x.run.goal }, `${clip(goalHeadline(x.run.goal), 40)} · ${runLook(x.run).text} (${x.run.id})`))]);
     after.value = pickable.some((x) => x.run.id === keep) ? keep : '';
     afterField.hidden = pickable.length === 0;
   };
@@ -268,12 +270,18 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       const first = runs[0] as Run;
       if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
       dlg.close();
+      // 엔진이 아직 이전 판이면(새로 빌드한 앱을 열고 엔진이 바뀌기 전) 앞 의뢰를 모르고 그냥 접수한다: 돌려받은 의뢰로 확인한다
+      const asked = (i: number) => (chained && i > 0 ? (runs[i - 1] as Run).id : after.value || null);
+      const lost = runs.some((r, i) => r.afterRunId !== asked(i));
       const waits = first.afterRunId ? ' · 앞 의뢰가 머지되면 시작합니다' : '';
-      toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터${chained ? ' · 하나씩 머지되면 다음을 시작합니다' : waits}` : `의뢰를 접수했습니다: ${first.id}${waits}`);
+      if (lost) toast('warn', `의뢰를 접수했지만 앞 의뢰에 잇지 못했습니다 (엔진이 이전 판입니다). 바로 시작하니, 기다려야 하는 의뢰면 철회하고 엔진이 바뀐 뒤 다시 붙이세요: ${first.id}`);
+      else toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터${chained ? ' · 하나씩 머지되면 다음을 시작합니다' : waits}` : `의뢰를 접수했습니다: ${first.id}${waits}`);
       onCreated(first);
     } catch (e) {
       toast('error', errorText(e));
       submit.disabled = false;
+      // 그사이 앞 의뢰가 철회되었을 수 있다
+      if (after.value) void loadAfter();
     }
   };
   goal.focus();

@@ -144,6 +144,8 @@ export function escalationOptions(core: EngineCore, runId: string): EscalationAc
   // 앞 실행이 머지되지 않고 끝남: 앞 실행 없이 지금 시작하거나 취소만 (아직 아무 단계도 하지 않았다)
   if (kind === 'after') return ['start_now', 'cancel'];
   if (kind === 'stage_error' || kind === 'merge') out.push('retry_stage');
+  // 앞 실행 뒤의 준비(PR이 머지된 원격 기본 브랜치 가져오기 등)가 거듭 실패: 앞 실행을 떼고 지금의 기본 브랜치에서 시작할 수도 있다
+  if (kind === 'stage_error' && run.escalation?.from === 'queued' && run.afterRunId) out.push('start_now');
   if (routed) out.push('retry_implement');
   if (routed && canRestartStep(core, run)) out.push('restart_step');
   if (kind === 'verify') out.push('reverify');

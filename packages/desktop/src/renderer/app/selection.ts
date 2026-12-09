@@ -114,7 +114,7 @@ export async function refreshDetail(): Promise<void> {
     state.detail = d;
     const switched = applyGateTab(d);
     const i = state.runs.findIndex((x) => x.run.id === runId);
-    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving };
+    if (i >= 0) state.runs[i] = { run: d.run, gate: d.gate, driving: d.driving, ...(d.decided ? { decided: d.decided } : {}), ...(d.after ? { after: d.after } : {}) };
     renderList();
     renderBanner();
     renderHead();
