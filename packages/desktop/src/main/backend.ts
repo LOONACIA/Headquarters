@@ -5,7 +5,7 @@
 // 점검·숨김 실행과 HQ_ENGINE_DETACHED=0은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다(설계안 3.9절).
 // 그래도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, readFileSync } from 'node:fs';
+import { mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -47,6 +47,16 @@ const alive = (pid: number) => {
     return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 };
+
+/** 기록 파일에서 from 뒤에 쓴 마지막 두 줄 (': …'로, 없으면 빈 글) */
+function logTail(file: string, from: number): string {
+  try {
+    const lines = readFileSync(file).subarray(from).toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return lines.length ? `: ${lines.slice(-2).join(' | ')}` : '';
+  } catch {
+    return '';
+  }
+}
 
 /** engine.json의 엔진이 살아 있고 파이프에 붙으면 그 연결 */
 async function findEngine(root: string): Promise<{ info: EngineInfo; socket: net.Socket } | null> {
@@ -139,19 +149,28 @@ export class Backend {
     // 둘이 동시에 띄워도 파이프 이름이 잠금이라 하나만 남는다 (진 쪽은 종료 코드 3으로 끝남)
     const logs = path.join(root, 'logs');
     mkdirSync(logs, { recursive: true });
-    const out = openSync(path.join(logs, 'engine.log'), 'a');
+    const logFile = path.join(logs, 'engine.log');
+    const out = openSync(logFile, 'a');
+    // 이 엔진이 남길 기록의 시작 (붙기 전에 끝나면 그 까닭을 보이려고)
+    const from = statSync(logFile).size;
     // 현재 폴더는 앱 데이터 폴더로: 띄운 쪽의 폴더(작업 사본 등)를 엔진이 사는 동안 붙잡지 않게
     const child = spawn(node, [entry], { cwd: root, env: { ...env, HQ_ENGINE_LISTEN: '1' }, detached: true, stdio: ['ignore', out, out], windowsHide: true });
     child.unref();
-    this.#o.onStderr?.(`엔진을 따로 띄웠습니다 (pid ${child.pid}, 기록 ${path.join(logs, 'engine.log')})`);
+    // 붙기 전에 끝남: 종료 코드 3은 동시에 띄운 다른 엔진에 져서 끝난 것이라 그 엔진을 계속 찾는다.
+    // 그 밖(예: DB가 이 빌드보다 새 판, 설계 결정 63)은 기다리지 않고 기록의 끝 줄을 보인다
+    const ended: { code?: number | null } = {};
+    child.once('exit', (code) => (ended.code = code));
+    const failedEarly = () => ended.code !== undefined && ended.code !== 3;
+    this.#o.onStderr?.(`엔진을 따로 띄웠습니다 (pid ${child.pid}, 기록 ${logFile})`);
     const deadline = Date.now() + ATTACH_TIMEOUT_MS;
     let found = await findEngine(root);
-    while (!found && Date.now() < deadline) {
+    while (!found && !failedEarly() && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 200));
       found = await findEngine(root);
     }
     if (!found) {
-      this.#markFailed(new Error(`엔진에 붙지 못했습니다 (${ATTACH_TIMEOUT_MS / 1000}초). ${path.join(logs, 'engine.log')}를 보세요`));
+      const why = failedEarly() ? `엔진이 붙기 전에 끝났습니다 (종료 코드 ${ended.code})${logTail(logFile, from)}` : `엔진에 붙지 못했습니다 (${ATTACH_TIMEOUT_MS / 1000}초)`;
+      this.#markFailed(new Error(`${why}. ${logFile}를 보세요`));
       this.#ended(null);
       return;
     }

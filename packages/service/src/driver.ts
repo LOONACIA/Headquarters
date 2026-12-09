@@ -6,7 +6,7 @@
 //   제한을 넘는 실행은 순서를 기다린다. 결재를 기다리는 실행은 자리를 차지하지 않는다.
 //   같은 거래처의 의뢰도 서로 기다리지 않는다: 각자 시작할 때의 최신 기본 브랜치에서 갈라지고,
 //   합칠 때의 충돌은 최종 결재(기본 브랜치 변화 표시)와 머지 단계에서 다룬다.
-import { driveRun, LeaseError, type Engine } from '@hq/core';
+import { driveRun, LeaseError, NewerSchemaError, type Engine } from '@hq/core';
 
 export type DrivingState = 'running' | 'queued' | null;
 
@@ -147,6 +147,8 @@ export class Driver {
       if (stop.kind === 'interrupted' && this.#pause.signal.aborted && !signal.aborted) this.#handedOver.add(runId);
     } catch (e) {
       if (e instanceof LeaseError) this.options.log('warn', `${runId}: 다른 프로세스가 진행 중이라 이어 가지 않습니다 (${e.message})`);
+      // DB가 새 판으로 올라감 (설계 결정 63): 새 단계를 시작하지 않고 놓는다. 새 빌드의 엔진이 이어 간다
+      else if (e instanceof NewerSchemaError) this.options.log('warn', `${runId}: 이어 가지 않습니다 — ${e.message}`);
       else this.options.log('error', `${runId}: 진행 중 오류 — ${e instanceof Error ? e.message : String(e)}`);
     }
   }

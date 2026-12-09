@@ -508,6 +508,8 @@ export class Engine {
    * (엔진을 쉬는 틈에 다시 켤 때, docs/engine-detach.md 3.8절). 둘 다 interrupted로 돌려주고 상태는 그대로라 다시 부르면 이어 간다
    */
   async advance(runId: string, options: { signal?: AbortSignal; pause?: AbortSignal } = {}): Promise<AdvanceResult> {
+    // 다른 프로세스가 DB를 이 코드보다 새 판으로 올렸으면 새 단계를 시작하지 않는다 (NewerSchemaError, 설계 결정 63). 단계마다 다시 본다
+    this.store.assertSchema();
     this.#acquire(runId);
     // 바깥 신호(Ctrl+C)와 다른 프로세스의 취소 요청(hq cancel)을 한 신호로 모은다
     const inner = new AbortController();
@@ -531,6 +533,7 @@ export class Engine {
         }
         if (run.cancelRequestedAt && !isTerminal(run.status)) return this.#core.cancel(run, CANCEL_REASON);
         if (inner.signal.aborted || options.pause?.aborted) return { runId, status: run.status, interrupted: true };
+        this.store.assertSchema();
         const stop = await this.#step(run, inner.signal);
         if (stop) {
           // 단계가 취소 요청으로 멈췄으면 중단이 아니라 취소로 끝낸다

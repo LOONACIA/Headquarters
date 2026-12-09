@@ -557,6 +557,24 @@ function toAttempt(r: Row): Attempt {
   };
 }
 
+/** 이 코드가 아는 DB 판 (마이그레이션 수, `user_version`) */
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+/**
+ * DB가 이 코드보다 새 판이다 (설계 결정 63): 옛 판 코드는 새 열의 뜻을 모른 채 쓰므로 열지 않고, 연 뒤에 판이 오르면 새 단계를 시작하지 않는다.
+ * 새로 빌드한 hq·앱으로 열어야 한다
+ */
+export class NewerSchemaError extends Error {
+  readonly found: number;
+  readonly known: number;
+  constructor(found: number, known = SCHEMA_VERSION) {
+    super(`앱 데이터의 DB가 이 프로그램보다 새 판입니다 (DB 판 ${found}, 이 프로그램이 아는 판 ${known}). 옛 판 프로그램이 쓰면 새 판의 기록이 어긋나므로 열지 않습니다. 새로 빌드한 hq·앱으로 여세요`);
+    this.name = 'NewerSchemaError';
+    this.found = found;
+    this.known = known;
+  }
+}
+
 export class TransitionConflict extends Error {
   constructor(runId: string, expected: RunStatus, actual: RunStatus | undefined) {
     super(`실행 ${runId} 상태가 ${expected}가 아니라 ${actual ?? '(없음)'}입니다`);
@@ -571,29 +589,58 @@ export class Store {
     this.db = db;
   }
 
+  /** 연다. DB가 이 코드보다 새 판이면 아무것도 바꾸지 않고 닫은 뒤 NewerSchemaError를 던진다 (설계 결정 63) */
   static open(file: string): Store {
     if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
     const db = new Database(file);
-    db.pragma('journal_mode = WAL');
-    db.pragma('foreign_keys = ON');
-    db.pragma('busy_timeout = 5000');
-    const store = new Store(db);
-    store.migrate();
-    return store;
+    try {
+      db.pragma('busy_timeout = 5000');
+      const found = db.pragma('user_version', { simple: true }) as number;
+      if (found > SCHEMA_VERSION) throw new NewerSchemaError(found);
+      db.pragma('journal_mode = WAL');
+      db.pragma('foreign_keys = ON');
+      const store = new Store(db);
+      store.migrate();
+      return store;
+    } catch (e) {
+      db.close();
+      throw e;
+    }
   }
 
   close(): void {
     this.db.close();
   }
 
+  /**
+   * 판을 하나씩 올린다. 판은 쓰기 잠금 안에서 다시 읽는다: 다른 프로세스(앱의 엔진과 hq)가 함께 열어 같은 마이그레이션을 두 번 하지 않게.
+   * 그사이 다른 프로세스가 더 새 판으로 올렸으면 던진다
+   */
   private migrate(): void {
-    const version = this.db.pragma('user_version', { simple: true }) as number;
-    for (let v = version; v < MIGRATIONS.length; v++) {
-      this.db.transaction(() => {
-        this.db.exec(MIGRATIONS[v] as string);
-        this.db.pragma(`user_version = ${v + 1}`);
-      })();
+    // 판이 맞으면 쓰기 잠금을 잡지 않는다 (읽기 명령이 다른 프로세스의 긴 쓰기를 기다리지 않게)
+    while ((this.db.pragma('user_version', { simple: true }) as number) < SCHEMA_VERSION) {
+      this.db
+        .transaction(() => {
+          const v = this.db.pragma('user_version', { simple: true }) as number;
+          if (v >= SCHEMA_VERSION) return;
+          this.db.exec(MIGRATIONS[v] as string);
+          this.db.pragma(`user_version = ${v + 1}`);
+        })
+        .immediate();
     }
+    this.assertSchema();
+  }
+
+  /** 연 뒤에 다른 프로세스가 DB를 이 코드보다 새 판으로 올렸으면 그 판, 아니면 null (설계 결정 63) */
+  newerSchema(): number | null {
+    const v = this.db.pragma('user_version', { simple: true }) as number;
+    return v > SCHEMA_VERSION ? v : null;
+  }
+
+  /** 다른 프로세스가 DB를 새 판으로 올렸으면 던진다: 옛 판 코드가 새 단계를 시작하지 않게 (엔진의 advance가 단계마다 부름) */
+  assertSchema(): void {
+    const v = this.newerSchema();
+    if (v !== null) throw new NewerSchemaError(v);
   }
 
   tx<T>(fn: () => T): T {

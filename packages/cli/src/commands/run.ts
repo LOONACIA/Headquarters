@@ -1,7 +1,7 @@
 // hq run / hq resume: 파이프라인을 게이트, 일시정지, 종료 상태까지 진행한다 (설계 11절).
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { AGENT_IDS, driveRun, LeaseError, RUN_ROLES, STATUS_LABEL, type DriveStop, type Engine, type RoleOverride, type Run, type RunRole } from '@hq/core';
+import { AGENT_IDS, driveRun, LeaseError, NewerSchemaError, RUN_ROLES, STATUS_LABEL, type DriveStop, type Engine, type RoleOverride, type Run, type RunRole } from '@hq/core';
 import { CliError, openContext, openEngine, readTextFile, resolveProject, resolveRun, type Context } from '../context.js';
 import { formatStored } from '../format.js';
 import { handleGate, type GateIO, type GateOptions } from '../gates.js';
@@ -163,6 +163,8 @@ export async function drive(ctx: Pick<Context, 'store'>, engine: Engine, runId: 
         });
       } catch (e) {
         if (e instanceof LeaseError) throw new CliError(e.message, 1);
+        // 진행하는 동안 새로 빌드한 hq·앱이 DB 판을 올림 (설계 결정 63): 이 hq는 새 단계를 시작하지 않는다
+        if (e instanceof NewerSchemaError) throw new CliError(`${e.message}\n이어 가려면 새로 빌드한 hq로: hq resume ${runId}`, 1);
         throw e;
       }
       if (stop.kind === 'interrupted') {

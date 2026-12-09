@@ -13,6 +13,7 @@ import {
   uninstallHqSkill,
   desktopAlive,
   markDesktopAlive,
+  NewerSchemaError,
   runsToAdopt,
   takeDesktopQuit,
   type DesktopQuitRequest,
@@ -70,6 +71,11 @@ export interface ServiceOptions {
    * 주면 밖에서 앱을 끄라고 할 때(hq app --quit) 화면만 끄고 엔진은 계속 돈다 (--engine이면 엔진까지, 결정 59)
    */
   screens?: () => number[];
+  /**
+   * 다른 프로세스가 DB를 이 코드보다 새 판으로 올린 것을 처음 봤을 때 (설계 결정 63, 밖의 의뢰 맡기 차례마다 봄).
+   * 그 뒤로 이 서비스는 밖의 의뢰를 맡지 않는다. 엔진을 끝낼지는 부른 쪽이 정한다
+   */
+  onNewerSchema?: (e: NewerSchemaError) => void;
 }
 
 /** 앱 설정: 동시에 진행하는 실행 수 (null이면 제한 없음) */
@@ -355,6 +361,8 @@ export class HqService {
   #seenOutside = new Set<number>();
   /** 밖(hq app --quit)에서 엔진까지 끄라고 해서 알렸음: 더 맡지 않는다 */
   #quitAsked = false;
+  /** DB가 이 코드보다 새 판으로 올라간 것을 봄: 더 맡지 않는다 (설계 결정 63) */
+  #outdated = false;
   /** 끝내는 중: 살아 있다는 표시를 다시 쓰지 않는다 (지운 표시를 화면이 떨어질 때 되살리지 않게) */
   #closing = false;
   /** 이 엔진이 시작할 때 살아 있다는 표시에 있던 앞 엔진의 pid: 그 앞으로 남은 끄라는 요청(hq app --quit)도 받는다 */
@@ -369,6 +377,14 @@ export class HqService {
     if (this.#handoffs) return;
     const tick = () => {
       try {
+        // DB가 새 판으로 올라감: 옛 판 코드로 더 맡거나 이어 가지 않는다 (진행 중인 실행도 새 단계를 시작하지 않음)
+        if (this.#outdated) return;
+        const newer = this.#o.store.newerSchema();
+        if (newer !== null) {
+          this.#outdated = true;
+          this.#o.onNewerSchema?.(new NewerSchemaError(newer));
+          return;
+        }
         this.#markAlive();
         // 밖에서 끄라고 함: 화면(주 프로세스)이 트레이의 끝내기처럼 정상 종료한다.
         // 엔진이 화면의 자식이면 함께 닫힌다 (진행 중인 실행은 다음에 이어 감). 떼어 돌면 화면만 끄고, 엔진까지 끄라고 했을 때만 엔진도

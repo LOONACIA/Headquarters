@@ -10,7 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters } from '@hq/adapters';
-import { appPaths, hiddenOnlyAppCapture, Store } from '@hq/core';
+import { appPaths, hiddenOnlyAppCapture, NewerSchemaError, Store } from '@hq/core';
 import type { EngineMethods, MethodName, TrayHandover, WireIn, WireOut } from './protocol/rpc.js';
 import { fillNotice, isNoticeTemplates, noticeSound, type Notice, type NoticeTemplateKey } from './protocol/attention.js';
 import { clearEngineInfo, engineBuild, type EngineInfo, enginePipeName, readEngineInfo, writeEngineInfo } from './engine-pipe.js';
@@ -116,7 +116,17 @@ if (listen) {
   }, 3_000).unref();
 }
 
-const store = Store.open(paths.db);
+/** DB가 이 빌드보다 새 판이라 열지 않고 끝날 때의 종료 코드 (설계 결정 63) */
+const EXIT_NEWER_SCHEMA = 5;
+let store: Store;
+try {
+  store = Store.open(paths.db);
+} catch (e) {
+  // 화면은 표준 오류의 끝 줄(자식 엔진)이나 engine.log(떼어 돈 엔진)를 보인다: 스택 대신 까닭 한 줄로
+  toErr(e instanceof NewerSchemaError ? e.message : `앱 데이터(DB)를 열지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
+  if (info) clearEngineInfo(paths.root, process.pid);
+  process.exit(e instanceof NewerSchemaError ? EXIT_NEWER_SCHEMA : 1);
+}
 const fake = process.env.HQ_FAKE_AGENTS === '1';
 // 숨긴 앱(점검·화면 보기)이면 직접 써 보기의 앱도 보이지 않는 데스크톱에서 띄우고, 감정의 앱 창 찍기도 보이는 화면에서 다시 띄우지 않는다
 // (길드장 화면에 창을 띄우지 않게). HQ_QUIET만 있으면(점검의 --show) 길드장이 보겠다고 한 실행이라 보이는 화면에서 띄운다
@@ -133,6 +143,7 @@ const service = new HqService({
   ...(hidden ? { engine: { tryOut: { hidden: true }, appWindow: hiddenOnlyAppCapture } } : {}),
   // 떼어 돌면 붙은 화면을 살아 있다는 표시에 적고, hq app --quit은 화면만 끈다 (--engine이면 엔진까지)
   ...(listen ? { screens: () => hub?.screens() ?? [] } : {}),
+  onNewerSchema: (e) => void outdated(e),
   push: (push) => {
     broadcast({ push });
     if (!listen) return;
@@ -233,6 +244,21 @@ async function restartWhenIdle(): Promise<void> {
   toErr(`도는 단계가 모두 끝나 엔진을 끝냅니다 (다음 엔진이 이어 감${alone ? ', 붙은 화면이 없어 이 엔진이 띄움' : ''})`);
   if (alone) spawnSuccessor();
   await shutdown(0, { handover: true });
+}
+
+/**
+ * 다른 프로세스(새로 빌드한 hq·앱)가 DB를 이 빌드보다 새 판으로 올림 (설계 결정 63). 엔진은 이미 새 단계를 시작하지 않는다(advance).
+ * 떼어 돌면 쉬는 틈에 다시 켠다: 디스크의 지금 빌드로 다음 엔진이 뜨고, 그것도 옛 판이면 DB를 열지 못한 까닭을 남기고 끝난다.
+ * 자식 엔진이면 도는 단계를 끝내고 끝난다 (화면이 까닭을 보이고, 다시 시작하면 디스크의 빌드로 띄움)
+ */
+async function outdated(e: NewerSchemaError): Promise<void> {
+  if (closing || draining) return;
+  toErr(e.message);
+  broadcast({ push: { type: 'log', level: 'error', message: `${e.message}. 도는 단계가 끝나면 이 엔진을 끝냅니다` } });
+  if (listen) return restartWhenIdle();
+  draining = true;
+  await service.drain();
+  await shutdown(EXIT_NEWER_SCHEMA);
 }
 
 /** 이 엔진이 띄운 다음 엔진 (넘기는 틈에 트레이의 끄기를 누르면 함께 끈다) */

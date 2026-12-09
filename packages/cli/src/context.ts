@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters, type WindowsSandboxSelector } from '@hq/adapters';
-import { appPaths, Engine, git, gitRaw, hiddenOnlyAppCapture, isGitRepo, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
+import { appPaths, Engine, git, gitRaw, hiddenOnlyAppCapture, isGitRepo, NewerSchemaError, repoRoot, Store, type AppPaths, type Project, type Run } from '@hq/core';
 
 export class CliError extends Error {
   constructor(
@@ -56,6 +56,8 @@ export function openContext(): Context {
  * 읽기 명령까지 여기서 실패한다 (SQLite가 WAL 공유 메모리 파일을 만들어야 함). 스킬이 샌드박스 밖 실행을 요청하게 까닭을 적는다
  */
 function openFailure(e: unknown, db: string): CliError | null {
+  // 새로 빌드한 hq·앱이 DB 판을 올림 (설계 결정 63): 이 hq는 옛 빌드다
+  if (e instanceof NewerSchemaError) return new CliError(`${e.message}\n  앱 데이터: ${db}`);
   const code = (e as { code?: unknown } | null)?.code;
   if (typeof code !== 'string' || !/^(SQLITE_(CANTOPEN|READONLY|PERM|AUTH|IOERR)|EPERM|EACCES)/.test(code)) return null;
   const message = e instanceof Error ? e.message : String(e);
