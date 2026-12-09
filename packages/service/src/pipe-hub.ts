@@ -19,7 +19,7 @@ export interface PipeConn {
 export interface PipeHub {
   /** 인사를 마친 연결 모두에게 */
   broadcast: (m: unknown) => void;
-  /** 붙은 화면의 pid (설계안 3.6절: 살아 있다는 표시의 ui, 스스로 끝나기·알림은 화면이 없을 때) */
+  /** 붙은 화면의 pid (engine-detach.md 3.6절: 살아 있다는 표시의 ui, 스스로 끝나기·알림은 화면이 없을 때) */
   screens: () => number[];
   /** 붙은 트레이 도우미의 pid (설계 결정 60: 트레이가 있는 엔진은 끄기를 누를 때까지 산다) */
   trays: () => number[];

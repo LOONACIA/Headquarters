@@ -1,4 +1,4 @@
-// hq agent-run: 어댑터 하나를 단독으로 실행한다 (디버그용, 설계 10·16절).
+// hq agent-run: 어댑터 하나를 단독으로 실행한다 (디버그용, 설계 10절, docs/open.md 3절 리스크).
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';

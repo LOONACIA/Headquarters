@@ -1,4 +1,4 @@
-// hq doctor: 실행 환경 점검 (설계 10·16절).
+// hq doctor: 실행 환경 점검 (설계 10절, docs/open.md 3절 리스크).
 import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {

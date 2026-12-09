@@ -1,7 +1,6 @@
 # UI 콘셉트: 모험가 길드 본부
 
-> 처음 쓴 날: 2026-12-05 (②에서는 이 문서와 엔진의 화면용 이벤트만 준비했다). 화면은 ③에서 만들었고(`packages/desktop`), 이 문서는 지금 화면을 적는다.
-> 결정: 세계관 = 모험가 길드 본부 (설계 문서 결정 36번). 그림 = 코드로 그린 도트(픽셀 아트), 길드 홀 한 맵을 비스듬히 내려다보는 3D 도트 (결정 46번, 9절)
+화면(`packages/desktop`)이 지금 어떻게 그리고 무엇을 하는지 적는다. 세계관은 모험가 길드 본부(결정 36), 그림은 코드로 그린 도트(픽셀 아트)로 길드 홀 한 맵을 비스듬히 내려다보는 3D 도트다(결정 46, 9절). 8절의 이벤트 계약은 엔진이 지키는 약속이라 엔진을 고칠 때도 본다. "결정 N"은 [decisions.md](decisions.md), "설계 N절"은 [design.md](design.md)의 절이다.
 
 ## 1. 목표
 
@@ -141,7 +140,7 @@
 - 결재가 필요하면 창을 보고 있지 않을 때 Windows 알림도 보낸다(설계 11절).
 - 결재를 하나 끝내면 다른 결재가 기다릴 때 가장 오래 기다린 결재를 연다(받은 편지함처럼). 줄만 보여 주는 쪽 대신 길드장이 이쪽을 골랐다.
 
-## 8. 엔진 이벤트 계약 (②에서 구현)
+## 8. 엔진 이벤트 계약
 
 엔진은 아래 이벤트를 실시간으로 발행하고 `events` 테이블에 저장한다. 화면은 이 이벤트만 보고 그린다. 화면을 다시 열면 DB에서 현재 상태를 읽어 장면을 복원한다.
 
@@ -165,27 +164,27 @@
 
 활동 분류는 어댑터가 정규화하면서 정한다(예: Claude Read/Grep/Glob → reading, Codex `command_execution` → running, 테스트 명령이면 testing).
 
-②에서 정한 세부 (M2):
+세부 (이벤트 글):
 - 활동 설명(`detail`)의 worktree 절대 경로는 상대 경로로 바꾼다. 말풍선과 로그가 짧아진다.
 - 에이전트의 마지막 구조화 출력(JSON)은 말풍선(`agent.message`)으로 보내지 않고 `agent.activity`의 `reporting`("결과 보고")으로 보낸다.
 - 길드장(사람)은 이벤트에서 `guild-master`로 나타난다. 예: 설계가 끝나면 `artifact.handoff` spec claude-code → guild-master, 승인하면 guild-master → codex.
 - 화면 쪽 리스너에서 오류가 나도 엔진은 멈추지 않는다.
 
-②에서 정한 세부 (M3):
+세부 (검사와 되돌림):
 - 기준선 검사는 `stage.started` stage `baseline`과 `check.result` baseline=true로 온다. 같은 base로 이미 돌린 적이 있으면 outcome `cached`로 바로 끝난다.
 - 정해진 검사가 실패하면 `artifact.handoff` check_result checks → codex(시험 결과표를 공방으로), 검증이 구현 결함이면 report antigravity → codex, 스펙 결함이면 report antigravity → claude-code가 온다. blocked 재검증은 handoff 없이 `run.status` verifying → verifying(감정소에서 한 번 더)으로 온다.
 - 호출(escalated) 화면은 `engine.escalationForGate(runId)`로 넘긴 이유, 고를 수 있는 행동, 실패한 검사의 새 실패 항목, 마지막 감정서를 한 번에 받는다.
 
-②에서 정한 세부 (M4):
+세부 (E2E):
 - E2E 회차의 순서: `devserver` starting → ready → `artifact.handoff` e2e_tests antigravity → checks(감정사가 시험 지침서를 시험장에 맡김) → `e2e.result` 테스트마다 → `devserver` stopped → `artifact.handoff` e2e_tests checks → antigravity(결과와 스크린샷을 돌려줌) → `verify.result`.
 - 스크린샷은 앱 데이터 `runs/<run-id>/e2e/round-N/<기준 ID>.png`에 있다. 감정서 패널에서 기준마다 보여 줄 수 있다(report의 `e2e.tests[].screenshot`).
 
-②에서 정한 세부 (M5):
+세부 (철회, 여관, 납품):
 - 의뢰 철회(취소)는 `engine.cancel(runId)`(직접 써 보기를 먼저 끈 뒤 `requestCancel`). 진행 중이면 1초 안에 에이전트를 멈추고 `stage.ended` interrupted → `run.status` cancelled가 온다. 화면은 요청한 순간 "철회 중"을 보여 주면 된다.
 - 여관(사용 한도): `limit.paused`에 resetAt이 있으면 재개 시각을 보여 준다. 앱의 진행기와 개발용 CLI가 함께 쓰는 엔진의 `driveRun`이 그 시각(+5초)까지 기다렸다가 다시 진행한다. resetAt이 없으면 길드장이 깨워야 한다.
 - 최종 결재에서 머지와 PR 중 고른다(`finalGateInfo`의 `completion`이 프로젝트 기본, `remote`가 없으면 PR 비활성). PR이면 `pr.created` 뒤 `run.status` done이 오고, 실행에 `prUrl`이 남는다.
 
-## 9. 그림 (③, 2026-12-06 결정 · 2026-12-07 3D 도트로 바꿈)
+## 9. 그림 (2026-12-06 결정 · 2026-12-07 3D 도트로 바꿈)
 
 처음에는 AI로 생성한 SD 일러스트를 계획했다. 실제로는 **코드로 그린 도트(픽셀 아트)**로 정했다. 사용자가 스타일·외곽선·캐릭터 시안을 골랐다.
 본부 장면은 처음에 건물 단면도(2D)였다. 2026-12-07에 **길드 홀 한 맵을 비스듬히 내려다보는 3D 도트(스프라이트 스태킹)**로 바꿨다. 옛 단면도 코드는 지웠다.
@@ -249,16 +248,10 @@
 
 - 기존 게임이나 작품의 캐릭터, 그림, 배경을 흉내 내지 않는다. 길드 문장(방패와 별)도 오리지널이다.
 
-## 10. ③에서 정한 것과 남은 것
+## 10. 하지 않는 것
 
-정한 것:
-- 시점: 단면도로 시작해 3D 도트 한 맵으로 바꿨다 (2026-12-07, 9절)
-- 길드원 이름, 성격, 색: 엘린, 도른, 미라 (3절)
-- 그림: 이미지 생성 도구 없이 코드로 그린 도트 (9절)
-- 렌더링 방식: 프레임워크 없는 DOM + 캔버스 (설계 결정 45)
-- 트레이 아이콘과 알림: 트레이 아이콘에 마우스를 올리면 결재 대기 수, 창을 보고 있지 않을 때 결재 대기·완료·실패를 Windows 알림으로 (설계 11절)
+- 소리, 시간대에 따른 조명 (2026-12-07 길드장 결정. 만들어 본 브랜치는 지웠다)
+- 카메라 돌리기 (2026-12-08 길드장 결정, 9절)
+- 길드원에게 직접 지시하기 (7절)
 
-하지 않기로 한 것 (2026-12-07 길드장 결정): 소리, 시간대에 따른 조명. 만들어 본 브랜치는 지웠다.
-
-남은 것:
-- 화면 크기별 배치 (좁은 창에서 양옆 칸을 줄이고, 그림이 작으면 이름표를 이름만 보이는 것까지는 했다)
+트레이 아이콘과 Windows 알림은 설계 11절과 [engine-detach.md](engine-detach.md) 5절에, 화면 크기별 배치처럼 남은 일은 [open.md](open.md)에 있다.

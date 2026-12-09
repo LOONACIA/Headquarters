@@ -59,7 +59,7 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let backend: Backend | null = null;
 let quitting = false;
-/** 엔진이 쉬는 틈에 다시 켜려고 끝나는 중 (끝나면 새 엔진을 띄워 붙는다, 설계안 3.8절) */
+/** 엔진이 쉬는 틈에 다시 켜려고 끝나는 중 (끝나면 새 엔진을 띄워 붙는다, engine-detach.md 3.8절) */
 let restarting = false;
 /** 알림을 눌러(hq-guildhall 주소) 열 실행: 화면이 준비되면 고른다 */
 let focusAfterBoot: string | null = null;
@@ -175,11 +175,11 @@ async function connectBackend(): Promise<void> {
   }
   tray?.destroy();
   tray = null;
-  // 화면이 없을 때 엔진이 지을 알림의 글 틀과 누르면 열 주소를 맡긴다 (설계안 3.5절)
+  // 화면이 없을 때 엔진이 지을 알림의 글 틀과 누르면 열 주소를 맡긴다 (engine-detach.md 3.5절)
   void b.callEngine('ui.notices', { appId: APP_ID, launch: registerProtocol() ? `${PROTOCOL}://open/` : null, templates: NOTICE_TEMPLATES }).catch(() => {});
   // 엔진의 트레이 도우미: 이 앱의 Electron으로 띄우고, 트레이의 열기는 이 앱 폴더를 연다. 점검·숨김 실행은 트레이를 띄우지 않는다
   if (!QUIET) void b.callEngine('ui.tray', { exe: process.execPath, script: TRAY_SCRIPT, app: app.getAppPath() }).catch(() => {});
-  // 화면을 고쳐 다시 켰는데 엔진은 옛 빌드: 도는 단계가 끝나면 새 엔진으로 바꾼다 (설계안 3.7·3.8절)
+  // 화면을 고쳐 다시 켰는데 엔진은 옛 빌드: 도는 단계가 끝나면 새 엔진으로 바꾼다 (engine-detach.md 3.7·3.8절)
   if (b.stale) {
     send({ type: 'log', level: 'info', message: `엔진이 이전 빌드로 돌고 있습니다 (${b.stale})` });
     // 엔진이 끝나면 새 엔진을 띄운다. 엔진의 '다시 켜는 중' 알림을 기다리지 않는다 (도는 단계가 없으면 엔진이 곧바로 끝남)

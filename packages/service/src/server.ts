@@ -44,7 +44,7 @@ const version = appVersion();
 
 const paths = appPaths();
 const listen = process.env.HQ_ENGINE_LISTEN === '1';
-/** 떼어 돌 때: 붙은 화면도 할 일도 없이 이만큼 지나면 끝난다 (설계안 3.4절. 점검은 짧게) */
+/** 떼어 돌 때: 붙은 화면도 할 일도 없이 이만큼 지나면 끝난다 (engine-detach.md 3.4절. 점검은 짧게) */
 const idleMs = Number(process.env.HQ_ENGINE_IDLE_MS) > 0 ? Number(process.env.HQ_ENGINE_IDLE_MS) : 5 * 60_000;
 /** 다음 엔진을 스스로 띄울 때 넘길 값 (아래에서 지우므로 미리) */
 const successorEnv: NodeJS.ProcessEnv = { HQ_ENGINE_LISTEN: '1', ...(process.env.HQ_ENGINE_IDLE_MS ? { HQ_ENGINE_IDLE_MS: process.env.HQ_ENGINE_IDLE_MS } : {}) };
@@ -100,7 +100,7 @@ if (listen) {
     toErr(code === 'EADDRINUSE' ? `이 앱 데이터 폴더의 엔진이 이미 돌고 있습니다 (${pipe})` : `엔진 파이프를 열지 못했습니다: ${String(e)}`);
     process.exit(code === 'EADDRINUSE' ? 3 : 1);
   }
-  // 빌드 지문: 화면이 붙을 때 지금 디스크의 것과 비교해 옛 빌드면 쉬는 틈에 다시 켜게 한다 (설계안 3.7절)
+  // 빌드 지문: 화면이 붙을 때 지금 디스크의 것과 비교해 옛 빌드면 쉬는 틈에 다시 켜게 한다 (engine-detach.md 3.7절)
   let build: string | undefined;
   try {
     build = engineBuild();
@@ -229,7 +229,7 @@ function notifyWithoutScreen(n: Notice): void {
 
 let draining = false;
 /**
- * 쉬는 틈에 다시 켜기 (설계안 3.8절): 새 단계를 시작하지 않고, 도는 단계가 모두 끝나면 끝난다.
+ * 쉬는 틈에 다시 켜기 (engine-detach.md 3.8절): 새 단계를 시작하지 않고, 도는 단계가 모두 끝나면 끝난다.
  * 붙은 화면이 있으면 화면이 새 엔진을 띄워 붙고, 그사이 화면이 모두 꺼졌으면 다음 엔진을 스스로 띄운다 (이어 갈 쪽이 없어 의뢰가 멈추지 않게)
  */
 async function restartWhenIdle(): Promise<void> {
@@ -321,7 +321,7 @@ function onRequest(conn: Conn, msg: WireIn): void {
     void shutdown(0);
     return;
   }
-  // 파이프의 app.shutdown: 앱 끝내기는 화면만 뗀다 (설계안 3.4절)
+  // 파이프의 app.shutdown: 앱 끝내기는 화면만 뗀다 (engine-detach.md 3.4절)
   if (msg.method === 'app.shutdown') {
     ok();
     conn.detach?.();
@@ -385,7 +385,7 @@ if (pipeServer && info) {
   ensureTray();
   // 트레이가 붙어 있으면 트레이의 끄기를 누를 때까지 산다 (설계 결정 60).
   // 트레이가 없으면 붙은 화면도 할 일(에이전트·검사·개발 서버가 도는 단계, 차례·사용 한도 재개를 기다리는 의뢰)도 없이 idleMs가 지나면 끝난다.
-  // 결재 대기만 있는 의뢰는 할 일이 아니다 (사람이 화면을 열어야 진행). 화면이 다시 붙거나 할 일이 생기면 시계를 처음부터 (설계안 3.4절)
+  // 결재 대기만 있는 의뢰는 할 일이 아니다 (사람이 화면을 열어야 진행). 화면이 다시 붙거나 할 일이 생기면 시계를 처음부터 (engine-detach.md 3.4절)
   let idleSince: number | null = null;
   setInterval(
     () => {

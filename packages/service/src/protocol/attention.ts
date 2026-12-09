@@ -32,7 +32,7 @@ export type NoticeTemplateKey = `gate:${GateKind}` | Exclude<Notice['kind'], 'ga
 
 /**
  * 알림 글 틀. 자리는 {title}(의뢰 제목)과 {reason}(까닭, 한 줄로 줄임). reasonBody는 까닭이 있을 때의 본문이고, 없거나 까닭이 없으면 body.
- * 화면이 자기 말로 짓고, 엔진을 떼어 돌리면 붙어 있는 동안 엔진에 맡겨 둔다. 화면이 없을 때 엔진이 이 틀로 Windows 알림을 짓는다 (설계안 3.5절)
+ * 화면이 자기 말로 짓고, 엔진을 떼어 돌리면 붙어 있는 동안 엔진에 맡겨 둔다. 화면이 없을 때 엔진이 이 틀로 Windows 알림을 짓는다 (engine-detach.md 3.5절)
  */
 export interface NoticeTemplate {
   title: string;

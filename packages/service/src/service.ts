@@ -69,7 +69,7 @@ export interface ServiceOptions {
   /** 스킬 폴더 (테스트용). 주지 않은 곳은 기본: ~/.claude/skills(CLAUDE_CONFIG_DIR가 있으면 그 아래), ~/.agents/skills */
   skillsDirs?: Partial<Record<HqSkillTarget, string>>;
   /**
-   * 엔진을 화면과 떼어 돌릴 때(docs/engine-detach.md): 지금 붙은 화면의 pid. 살아 있다는 표시에 함께 적는다 (설계안 3.6절).
+   * 엔진을 화면과 떼어 돌릴 때(docs/engine-detach.md): 지금 붙은 화면의 pid. 살아 있다는 표시에 함께 적는다 (engine-detach.md 3.6절).
    * 주면 밖에서 앱을 끄라고 할 때(hq app --quit) 화면만 끄고 엔진은 계속 돈다 (--engine이면 엔진까지, 결정 59)
    */
   screens?: () => number[];
@@ -343,7 +343,7 @@ export class HqService {
   }
 
   /**
-   * 할 일이 있음 (떼어 돈 엔진이 스스로 끝나도 되는지, 설계안 3.4절): 진행 중이거나 차례를 기다리는 실행(사용 한도 재개 대기 포함),
+   * 할 일이 있음 (떼어 돈 엔진이 스스로 끝나도 되는지, engine-detach.md 3.4절): 진행 중이거나 차례를 기다리는 실행(사용 한도 재개 대기 포함),
    * 그리고 밖(hq submit)에서 붙여 곧 맡을 의뢰. 결재 대기만 있는 의뢰는 할 일이 아니다 (사람이 화면을 열어야 진행)
    */
   busy(): boolean {
@@ -353,7 +353,7 @@ export class HqService {
     return this.#o.store.listRuns({ statuses: GATE_STATUSES, limit: 500 }).some((r) => this.engine.decidedGate(r.id)?.by === 'session');
   }
 
-  /** 쉬는 틈에 멈춘다 (엔진을 다시 켤 때, 설계안 3.8절): 새 단계·새 의뢰를 시작하지 않고 도는 단계가 끝날 때까지 */
+  /** 쉬는 틈에 멈춘다 (엔진을 다시 켤 때, engine-detach.md 3.8절): 새 단계·새 의뢰를 시작하지 않고 도는 단계가 끝날 때까지 */
   drain(): Promise<void> {
     return this.driver.drain();
   }
@@ -521,7 +521,7 @@ export class HqService {
   }
 
   /**
-   * 끝낸다. handover: 쉬는 틈에 멈춘 뒤 다음 엔진에 넘기며 끝남 (설계안 3.8절) — 살아 있다는 표시를 지우지 않고 넘길 실행을 적어 둔다.
+   * 끝낸다. handover: 쉬는 틈에 멈춘 뒤 다음 엔진에 넘기며 끝남 (engine-detach.md 3.8절) — 살아 있다는 표시를 지우지 않고 넘길 실행을 적어 둔다.
    * 다음 엔진이 뜰 때까지 hq wait가 '앱이 닫힘'이나 '아무도 진행하지 않음'으로 보지 않게 (다음 엔진이 못 뜨면 45초 뒤 닫힘으로 보임)
    */
   async close(o: { handover?: boolean } = {}): Promise<void> {

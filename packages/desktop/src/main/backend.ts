@@ -1,8 +1,8 @@
 // 서비스 서버(엔진) 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
 // 길드장의 앱은 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다 (docs/engine-detach.md, 설계 결정 59·60·61, wantsDetached).
 // 앱을 끝내면 연결만 닫는다. 엔진은 트레이에 남고(트레이의 끄기나 창 닫기 설정 '종료'로 끔, main.ts), 트레이가 없으면 할 일을 마치고 스스로 끝난다.
-// 붙은 엔진이 지금 디스크의 빌드와 다르면(stale) 화면이 쉬는 틈에 다시 켜게 한다 (설계안 3.7·3.8절, main.ts).
-// 점검·숨김 실행과 HQ_ENGINE_DETACHED=0은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다(설계안 3.9절).
+// 붙은 엔진이 지금 디스크의 빌드와 다르면(stale) 화면이 쉬는 틈에 다시 켜게 한다 (engine-detach.md 3.7·3.8절, main.ts).
+// 점검·숨김 실행과 HQ_ENGINE_DETACHED=0은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다(engine-detach.md 3.9절).
 // 그래도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
@@ -185,7 +185,7 @@ export class Backend {
     socket.on('error', (e) => this.#o.onStderr?.(`엔진 연결 오류: ${e.message}`));
     socket.on('close', () => this.#ended(null));
     this.#wire(socket);
-    // screen: 붙은 화면 수와 hq app --quit이 기다릴 pid (설계안 3.6절)
+    // screen: 붙은 화면 수와 hq app --quit이 기다릴 pid (engine-detach.md 3.6절)
     socket.write(`${JSON.stringify({ hello: { token: info.token, version, screen: process.pid } })}\n`);
     this.#setSender((line) => socket.write(line));
     this.#o.onStderr?.(`엔진(pid ${info.pid})에 붙었습니다${this.#stale ? ` (${this.#stale})` : ''}`);

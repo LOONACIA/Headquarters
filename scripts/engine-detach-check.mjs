@@ -1,5 +1,5 @@
 // 엔진 떼기 점검 (docs/engine-detach.md, 설계 결정 59): 숨긴 앱 + 가짜 에이전트 + HQ_ENGINE_DETACHED=force
-// (숨김 실행은 =1로는 떼지 않는다, 설계안 3.9절).
+// (숨김 실행은 =1로는 떼지 않는다, engine-detach.md 3.9절).
 //   1) 앱이 엔진을 따로 띄워 붙는다 (엔진은 앱의 자식 트리 밖, engine.json)
 //   2) 의뢰를 붙이고 구현하는 중에 앱을 끝낸다 → 엔진은 살아 의뢰가 최종 결재까지 간다.
 //      화면이 없을 때 hq app --quit은 끌 화면이 없다고 하고 엔진을 두며, 엔진은 화면이 맡긴 글 틀로 알림을 짓는다 (점검이라 기록만)
@@ -88,7 +88,7 @@ const aliveNow = () => {
     store.close();
   }
 };
-/** 살아 있다는 표시의 붙은 화면 pid들 (설계안 3.6절) */
+/** 살아 있다는 표시의 붙은 화면 pid들 (engine-detach.md 3.6절) */
 const aliveUi = () => aliveNow()?.ui ?? [];
 const until = async (fn, label, ms = 90_000) => {
   const end = Date.now() + ms;
@@ -258,7 +258,7 @@ try {
   await until(() => !alive(electronPid), '앱 끝남', 30_000);
   check('구현 단계가 도는 중에 앱을 끝냄', implementing.length === 1);
   check('앱을 끝내도 엔진은 삶', alive(info.pid));
-  // 화면이 없으면 hq app --quit은 끌 것이 없고 엔진을 두고 간다 (화면 수는 살아 있다는 표시의 ui, 설계안 3.6절)
+  // 화면이 없으면 hq app --quit은 끌 것이 없고 엔진을 두고 간다 (화면 수는 살아 있다는 표시의 ui, engine-detach.md 3.6절)
   const noScreen = await hqApp(['--quit', '--json']);
   check('화면이 없으면 hq app --quit은 엔진을 두고 감', noScreen.status === 0 && noScreen.out?.wasRunning === false && noScreen.out?.engineRunning === true && alive(info.pid), noScreen.stdout);
 
@@ -336,7 +336,7 @@ try {
   check('대조: 엔진이 없으면 값 없이 연 앱은 자식 엔진을 띄우고 engine.json을 쓰지 않음', kids.length === 1 && !existsSync(infoFile), `자식 엔진 ${kids.length}개`);
   await fifth.app.close().catch(() => {});
 
-  // 7) 옛 빌드 엔진: 화면을 고쳐 다시 켰는데 엔진은 옛 것이면 쉬는 틈에 새 엔진으로 바꾼다 (설계안 3.7·3.8절).
+  // 7) 옛 빌드 엔진: 화면을 고쳐 다시 켰는데 엔진은 옛 것이면 쉬는 틈에 새 엔진으로 바꾼다 (engine-detach.md 3.7·3.8절).
   //    구현이 길게 (엔진은 A가 띄우므로 A의 값) 하고, 구현 중에 engine.json의 지문을 바꿔 옛 빌드를 흉내 낸다
   const slow = { ...env, HQ_FAKE_DELAY_MS: '6000' };
   const a = await launch(slow);

@@ -16,7 +16,7 @@ export const GUILD_AGENT_ENV = 'HQ_GUILD_AGENT';
 
 /**
  * 앱(엔진)이 살아 있다는 표시 (설정 키). 엔진(서비스 서버)이 몇 초마다 고쳐 쓴다.
- * 엔진을 화면과 떼어 돌리면(docs/engine-detach.md) 뜻은 "엔진이 돈다"이고, 붙은 화면은 ui에 따로 적는다 (설계안 3.6절)
+ * 엔진을 화면과 떼어 돌리면(docs/engine-detach.md) 뜻은 "엔진이 돈다"이고, 붙은 화면은 ui에 따로 적는다 (engine-detach.md 3.6절)
  */
 export const DESKTOP_ALIVE_KEY = 'desktop.alive';
 /**
