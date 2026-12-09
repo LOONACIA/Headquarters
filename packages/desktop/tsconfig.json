@@ -5,6 +5,6 @@
     "outDir": "dist",
     "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
-  "include": ["src/main", "src/shared", "src/preload"],
+  "include": ["src/main", "src/shared", "src/preload", "src/tray"],
   "references": [{ "path": "../core" }, { "path": "../service" }]
 }

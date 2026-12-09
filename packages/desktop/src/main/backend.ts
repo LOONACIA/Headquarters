@@ -1,7 +1,7 @@
 // 서비스 서버(엔진) 프로세스(시스템 Node) 관리와 JSON 줄 RPC 클라이언트.
 // 기본은 자식 프로세스(stdio)로 띄우고 앱을 끝내면 함께 끝낸다.
 // HQ_ENGINE_DETACHED=1이면(docs/engine-detach.md, 설계 결정 59) 앱과 따로 사는 엔진에 named pipe로 붙고, 없으면 띄운다.
-// 앱을 끝내면 연결만 닫고(엔진은 할 일을 마치면 스스로 끝남), 엔진까지 끄라고 하면 engine.stop.
+// 앱을 끝내면 연결만 닫는다. 엔진은 트레이에 남고(트레이의 끄기나 창 닫기 설정 '종료'로 끔, main.ts), 트레이가 없으면 할 일을 마치고 스스로 끝난다.
 // 붙은 엔진이 지금 디스크의 빌드와 다르면(stale) 화면이 쉬는 틈에 다시 켜게 한다 (설계안 3.7·3.8절, main.ts).
 // 숨김 실행(HQ_HIDDEN, 점검)은 떼지 않는다(설계안 3.9절). 떼기를 시험하는 점검만 HQ_ENGINE_DETACHED=force.
 // 값이 없어도 이미 따로 도는 엔진이 있으면 거기에 붙는다 (같은 DB를 두 엔진이 나눠 맡지 않게).
@@ -65,10 +65,6 @@ export class Backend {
   #detached = false;
   /** 붙은 엔진이 옛 빌드·판임 (까닭). 같거나 자식 엔진이면 null */
   #stale: string | null = null;
-  /** 떼어 돈 엔진과의 연결이 닫힘 */
-  #socketClosed: Promise<void> = Promise.resolve();
-  /** 붙은 떼어 돈 엔진의 pid (엔진까지 끄기가 시간 안에 안 끝나면 끔) */
-  #enginePid: number | null = null;
   readonly #o: BackendOptions;
   #markReady: () => void = () => {};
   #markFailed: (e: Error) => void = () => {};
@@ -155,9 +151,7 @@ export class Backend {
 
   #attachTo({ info, socket }: { info: EngineInfo; socket: net.Socket }, version: string, spawned = false): void {
     this.#detached = true;
-    this.#enginePid = info.pid;
     this.#stale = spawned ? null : staleReason(info, version);
-    this.#socketClosed = new Promise((r) => socket.once('close', () => r()));
     socket.setEncoding('utf8');
     socket.on('error', (e) => this.#o.onStderr?.(`엔진 연결 오류: ${e.message}`));
     socket.on('close', () => this.#ended(null));
@@ -234,24 +228,10 @@ export class Backend {
 
   /**
    * 앱을 끝낼 때. 자식 엔진: 진행 중인 실행을 중단하고 끝낸다 (다음에 열면 이어 감). 시간 안에 안 끝나면 강제 종료.
-   * 떼어 돈 엔진: 연결만 닫는다 (엔진은 할 일을 마치면 스스로 끝남). engine이면 엔진까지 끄고 끝날 때까지 기다린다
+   * 떼어 돈 엔진: 연결만 닫는다 (엔진은 트레이에 남음. 엔진까지 끄는 것은 엔진 트레이의 끄기, 설계 결정 60)
    */
-  async shutdown(o: { engine?: boolean; timeoutMs?: number } = {}): Promise<void> {
+  async shutdown(o: { timeoutMs?: number } = {}): Promise<void> {
     if (this.#exited) return;
-    if (this.#detached && o.engine) {
-      // 엔진이 끝나며 연결이 닫힌다 (진행 중인 실행을 멈추는 동안 기다림). 응답도 닫힘도 시간 안에 없으면(엔진이 멎음) 자식 엔진처럼 나무째 끈다
-      const stopped = (async () => {
-        await this.callEngine('engine.stop', {}).catch(() => {});
-        await this.#socketClosed;
-        return true;
-      })();
-      const ok = await Promise.race([stopped, new Promise<false>((r) => setTimeout(() => r(false), o.timeoutMs ?? 15_000))]);
-      if (!ok && this.#enginePid) {
-        this.#o.onStderr?.(`엔진(pid ${this.#enginePid})이 시간 안에 끝나지 않아 강제로 끕니다`);
-        spawn('taskkill', ['/PID', String(this.#enginePid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
-      }
-      return;
-    }
     await this.#close(o.timeoutMs ?? 15_000);
   }
 }

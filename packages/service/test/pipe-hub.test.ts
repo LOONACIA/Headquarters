@@ -110,3 +110,25 @@ describe('붙은 화면 (떼어 돈 엔진이 스스로 끝나기·알림을 정
     plain.end();
   }, 30_000);
 });
+
+describe('붙은 트레이 (설계 결정 60: 트레이가 붙은 엔진은 끄기를 누를 때까지 산다)', () => {
+  it('인사에 pid를 준 트레이는 화면으로 세지 않고, pid가 아닌 값은 트레이가 아니며, 끊기면 빠진다', async () => {
+    const seen: number[][] = [];
+    const h = await hub((s) => seen.push(s));
+    const hello = (tray: unknown, token = TOKEN, extra: object = {}) => JSON.stringify({ hello: { token, version: '1', tray, ...extra } });
+    const wrong = await client(h.pipe, [hello(111, 'b'.repeat(48))]);
+    expect(await wrong.closed()).toBe(true);
+    const odd = await Promise.all(['222', -1, 0, 1.5, 2 ** 53, null].map((v) => client(h.pipe, [hello(v)])));
+    const t = await client(h.pipe, [hello(555)]);
+    // 화면이라고도 하면 화면 (트레이로 세어 엔진이 화면 없이 사는 일이 없게)
+    const both = await client(h.pipe, [hello(666, TOKEN, { screen: 777 })]);
+    await expect.poll(() => [...odd, t, both].every((c) => c.received().length === 1)).toBe(true);
+    expect(h.trays()).toEqual([555]);
+    expect(h.screens()).toEqual([777]);
+    t.end();
+    await expect.poll(() => h.trays()).toEqual([]);
+    expect(seen.flat().every((pid) => pid === 777)).toBe(true);
+    for (const c of odd) c.end();
+    both.end();
+  }, 30_000);
+});

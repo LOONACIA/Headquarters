@@ -1,4 +1,7 @@
 // Electron 주 프로세스: 창, 알림, 트레이, 백엔드 프로세스와 화면 사이 중계.
+// 엔진을 떼어 돌리면(설계 결정 59·60) 트레이는 엔진의 것이라(tray/tray.ts) 이 앱은 트레이를 만들지 않고, 창을 닫으면 설정대로
+// 앱만 끝나거나(트레이로, 기본: 엔진은 트레이에 남음) 앱과 엔진이 함께 끝난다(종료).
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
@@ -12,6 +15,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.resolve(here, '../renderer');
 const PRELOAD = path.resolve(here, '../preload/preload.cjs');
 const ICON = path.resolve(here, '../../assets/icon.png');
+/** 떼어 돈 엔진이 띄울 트레이 도우미 (설계 결정 60) */
+const TRAY_SCRIPT = path.resolve(here, '../tray/tray.js');
 /** 시작 메뉴 바로 가기용 (Windows 바로 가기는 .ico나 exe만 아이콘으로 받는다) */
 const ICON_ICO = path.resolve(here, '../../assets/icon.ico');
 /**
@@ -105,8 +110,11 @@ function badgeImage(): Electron.NativeImage {
   return badge;
 }
 
+/** 마지막으로 받은 결재 대기 (트레이를 나중에 만들 때) */
+let lastWaiting: readonly WaitingGate[] = [];
 /** 결재 대기 수를 트레이 글과 작업 표시줄 표시로 */
 function showAttention(waiting: readonly WaitingGate[]): void {
+  lastWaiting = waiting;
   tray?.setToolTip(trayTooltip(waiting));
   if (process.platform === 'win32' && win && !QUIET) win.setOverlayIcon(waiting.length ? badgeImage() : null, waiting.length ? `결재 대기 ${waiting.length}건` : '');
 }
@@ -160,21 +168,28 @@ async function connectBackend(): Promise<void> {
     send({ type: 'log', level: 'error', message: `백엔드를 시작하지 못했습니다: ${e instanceof Error ? e.message : String(e)}` });
     return;
   }
-  refreshTray();
-  if (!b.detached) return;
+  // 자식 엔진이면 이 앱의 트레이. 떼어 돈 엔진이면 트레이는 엔진이 띄운다 (설계 결정 60): 값 없이 열었는데 따로 도는 엔진에 붙었으면 미리 둔 트레이를 치운다
+  if (!b.detached) {
+    createTray();
+    return;
+  }
+  tray?.destroy();
+  tray = null;
   // 화면이 없을 때 엔진이 지을 알림의 글 틀과 누르면 열 주소를 맡긴다 (설계안 3.5절)
   void b.callEngine('ui.notices', { appId: APP_ID, launch: registerProtocol() ? `${PROTOCOL}://open/` : null, templates: NOTICE_TEMPLATES }).catch(() => {});
+  // 엔진의 트레이 도우미: 이 앱의 Electron으로 띄우고, 트레이의 열기는 이 앱 폴더를 연다. 점검·숨김 실행은 트레이를 띄우지 않는다
+  if (!QUIET) void b.callEngine('ui.tray', { exe: process.execPath, script: TRAY_SCRIPT, app: app.getAppPath() }).catch(() => {});
   // 화면을 고쳐 다시 켰는데 엔진은 옛 빌드: 도는 단계가 끝나면 새 엔진으로 바꾼다 (설계안 3.7·3.8절)
   if (b.stale) {
     send({ type: 'log', level: 'info', message: `엔진이 이전 빌드로 돌고 있습니다 (${b.stale})` });
     // 엔진이 끝나면 새 엔진을 띄운다. 엔진의 '다시 켜는 중' 알림을 기다리지 않는다 (도는 단계가 없으면 엔진이 곧바로 끝남)
     restarting = true;
-    // 다시 켜기를 모르는 옛 엔진(시제품)이면: 트레이의 "엔진까지 끄기"로 끄면 다음에 새 엔진을 띄운다
+    // 다시 켜기를 모르는 옛 엔진(시제품)이면: 트레이도 끄기도 모르므로 창 닫기 '종료'(engine.stop으로 대신)나 hq app --quit --engine으로 끈다
     void b.callEngine('engine.restartWhenIdle', {}).catch((e: unknown) => {
       // 답 전에 엔진이 끝났으면 새 엔진을 띄우는 중이다 (onExit)
       if (b !== backend || b.exited) return;
       restarting = false;
-      send({ type: 'log', level: 'warn', message: `엔진을 쉬는 틈에 다시 켜지 못했습니다 (${e instanceof Error ? e.message : String(e)}). 트레이의 "엔진까지 끄기"로 끄면 새 엔진으로 바뀝니다` });
+      send({ type: 'log', level: 'warn', message: `엔진을 쉬는 틈에 다시 켜지 못했습니다 (${e instanceof Error ? e.message : String(e)}). 길드 설정의 "창을 닫으면"을 "종료"로 두고 창을 닫아 엔진을 끈 뒤 다시 열면 새 엔진으로 바뀝니다` });
     });
   }
 }
@@ -235,8 +250,15 @@ function createWindow(): void {
     if (!HIDDEN) win?.show();
   });
   win.on('close', (e) => {
-    // 진행 중인 의뢰가 있으면 창만 숨기고 트레이에 남는다
-    if (!quitting && tray) {
+    if (quitting) return;
+    // 떼어 돈 엔진: 창을 닫으면 앱이 끝난다. 길드 설정의 "창을 닫으면"이 트레이로(기본)면 엔진은 트레이에 남고, 종료면 엔진도 끈다 (설계 결정 60)
+    if (backend?.detached) {
+      e.preventDefault();
+      void quit({ engine: closeAction() === 'quit' });
+      return;
+    }
+    // 자식 엔진: 진행 중인 의뢰가 있으면 창만 숨기고 트레이에 남는다
+    if (tray) {
       e.preventDefault();
       win?.hide();
     }
@@ -249,42 +271,63 @@ function createWindow(): void {
   void win.loadURL('hq://app/index.html');
 }
 
+/** 창을 닫으면 (떼어 돈 엔진일 때): tray는 앱만 끝냄(엔진은 트레이에 남음, 기본), quit은 앱과 엔진을 함께 끔. Electron 데이터 폴더의 window.json */
+type CloseAction = 'quit' | 'tray';
+const closeFile = () => path.join(app.getPath('userData'), 'window.json');
+let closeSetting: CloseAction | null = null;
+function closeAction(): CloseAction {
+  if (closeSetting) return closeSetting;
+  try {
+    const v = (JSON.parse(readFileSync(closeFile(), 'utf8')) as { closeAction?: unknown }).closeAction;
+    closeSetting = v === 'quit' ? 'quit' : 'tray';
+  } catch {
+    closeSetting = 'tray';
+  }
+  return closeSetting;
+}
+function setCloseAction(v: CloseAction): void {
+  writeFileSync(closeFile(), `${JSON.stringify({ closeAction: v })}\n`);
+  closeSetting = v;
+}
+
+/** 자식 엔진일 때만 (떼어 돈 엔진이면 트레이는 엔진의 것) */
 function createTray(): void {
-  if (QUIET) return;
+  if (QUIET || tray) return;
   try {
     tray = new Tray(nativeImage.createFromPath(ICON));
   } catch {
     return;
   }
-  tray.setToolTip('Headquarters — 길드 본부');
+  tray.setToolTip(trayTooltip(lastWaiting));
   refreshTray();
   tray.on('click', () => (win?.show(), win?.focus()));
 }
 
-/** 트레이 메뉴: 떼어 돈 엔진에 붙었으면 화면만 끄기와 엔진까지 끄기를 나눈다 (설계 결정 59) */
+/** 트레이 메뉴 (자식 엔진일 때) */
 function refreshTray(): void {
   if (!tray) return;
-  const detached = backend?.detached === true;
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '길드 본부 열기', click: () => (win?.show(), win?.focus()) },
       { type: 'separator' },
-      ...(detached
-        ? [
-            { label: '끝내기 (엔진은 진행 중인 의뢰를 마치고 스스로 끝남)', click: () => void quit() },
-            { label: '엔진까지 끄기 (진행 중인 의뢰는 다음에 이어 감)', click: () => void quit({ engine: true }) },
-          ]
-        : [{ label: '끝내기 (진행 중인 의뢰는 다음에 이어 감)', click: () => void quit() }]),
+      { label: '끝내기 (진행 중인 의뢰는 다음에 이어 감)', click: () => void quit() },
     ]),
   );
 }
 
-/** 앱을 끝낸다. 떼어 돈 엔진이면 화면만 끄고, engine이면 엔진까지 (진행 중인 의뢰는 다음 엔진이 이어 감) */
+/**
+ * 앱을 끝낸다. 떼어 돈 엔진이면 화면만 끈다 (엔진은 트레이에 남음). engine이면 엔진도 끈다(창 닫기 설정 '종료'): 엔진이 붙은 화면 모두에
+ * 끄라고 알리고 끝난다. 엔진이 답하지 않으면 화면만. 자식 엔진은 늘 함께 끝난다 (진행 중인 의뢰는 다음에 열 때 이어 감)
+ */
 async function quit(o: { engine?: boolean } = {}): Promise<void> {
   if (quitting) return;
   quitting = true;
   try {
-    await backend?.shutdown(o);
+    const b = backend;
+    // 끄기(engine.quitAll)를 모르는 옛 엔진(시제품)이면 engine.stop으로 (붙은 다른 화면에는 알리지 못함)
+    const stopEngine = (eb: Backend) => eb.callEngine('engine.quitAll', {}).catch(() => (eb.exited ? undefined : eb.callEngine('engine.stop', {}).catch(() => {})));
+    if (o.engine && b?.detached && !b.exited) await Promise.race([stopEngine(b), new Promise((r) => setTimeout(r, 5_000))]);
+    await b?.shutdown();
   } finally {
     tray?.destroy();
     app.exit(0);
@@ -347,8 +390,15 @@ app.whenReady().then(async () => {
     // 작업 표시줄 우클릭 메뉴와 알림의 앱 이름: 바로 가기 파일 이름(Electron) 대신 (shortcut-name.ts). 바로 가기를 쓴 뒤에 해야 시작 메뉴가 새 이름을 읽는다
     if (ensureShortcutName(lnk, APP_NAME) === 'failed') console.warn(`시작 메뉴 바로 가기 이름을 바꾸지 못했습니다: ${lnk}`);
   }
+  ipcMain.handle('hq:windowPrefs', () => ({ closeAction: closeAction(), detached: backend?.detached === true }));
+  ipcMain.handle('hq:setCloseAction', (_e, v: unknown) => {
+    if (v !== 'quit' && v !== 'tray') throw new Error('창을 닫을 때의 동작은 quit, tray 중 하나입니다');
+    setCloseAction(v);
+  });
   createWindow();
-  createTray();
+  // 자식 엔진으로 열면 엔진을 기다리지 않고 이 앱의 트레이를 둔다 (엔진이 늦거나 뜨지 못해도 창을 닫으면 트레이로 숨게).
+  // 떼기 값이 있으면 트레이는 엔진의 것이라 두지 않는다
+  if (!process.env.HQ_ENGINE_DETACHED) createTray();
   await connectBackend();
 });
 

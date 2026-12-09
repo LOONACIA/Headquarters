@@ -230,6 +230,23 @@ export interface EngineMethods {
    * 화면이 붙을 때마다 맡긴다
    */
   'ui.notices': { params: { appId: string; launch: string | null; templates: NoticeTemplates }; result: { ok: true } };
+  /**
+   * 엔진의 트레이 (설계 결정 60): 엔진이 띄울 트레이 도우미(Electron 실행 파일과 도우미 스크립트)와 도우미가 열 앱 폴더.
+   * 엔진은 이것으로 트레이를 자식으로 띄우고(이미 붙은 트레이가 있으면 그대로), 다음 엔진에도 넘긴다. 화면이 붙을 때마다 맡긴다
+   */
+  'ui.tray': { params: TrayHandover; result: { ok: true } };
+  /** 트레이의 끄기: 붙은 화면에 끄라고 알리고(quit) 엔진도 끝난다 (진행 중인 의뢰는 중단, 다음 엔진이 이어 감) */
+  'engine.quitAll': { params: Record<string, never>; result: { ok: true } };
+}
+
+/** 엔진이 트레이 도우미를 띄울 때 쓸 것 (ui.tray) */
+export interface TrayHandover {
+  /** 도우미를 띄울 실행 파일 (Electron) */
+  exe: string;
+  /** 도우미 스크립트 (데스크톱의 dist/tray/tray.js) */
+  script: string;
+  /** 트레이의 열기가 띄울 앱 폴더 (데스크톱 패키지) */
+  app: string;
 }
 
 export type EngineMethodName = keyof EngineMethods;

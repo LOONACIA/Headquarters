@@ -1,6 +1,7 @@
 // hq app: 데스크톱 앱(길드 본부)을 연다. 이미 열려 있으면 그 창을 앞으로 가져온다(앱의 단일 실행 잠금).
 // hq app --quit: 열린 앱을 트레이의 끝내기처럼 정상 종료한다 (요청은 같은 DB에 남기고, 엔진이 몇 초 안에 보고 화면에 알림).
-// 엔진을 화면과 떼어 돌리면(docs/engine-detach.md) 화면만 끄고 엔진은 할 일을 마치면 스스로 끝난다. --engine이면 엔진까지 (설계 결정 59).
+// 엔진을 화면과 떼어 돌리면(docs/engine-detach.md) 화면만 끄고 엔진은 트레이에 남는다(트레이가 없는 엔진은 할 일을 마치면 스스로 끝남).
+// --engine이면 엔진까지 (설계 결정 59·60).
 // hq submit으로 붙인 의뢰는 열린 앱이 진행하고 결재도 앱에서 받으므로, 스킬이 "앱을 열까요?"라고 물은 뒤 쓴다.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -18,8 +19,9 @@ export const APP_HELP = `사용법: hq app [옵션]
 hq submit으로 붙인 의뢰는 앱(엔진)이 진행하고, 결재는 앱에서 합니다. 먼저 npm run build가 되어 있어야 합니다.
 
 --quit은 열린 앱을 끕니다 (트레이의 끝내기와 같음). 진행 중인 의뢰는 멈췄다가 다음에 앱을 열면 이어 갑니다.
-엔진을 화면과 떼어 돌리면(HQ_ENGINE_DETACHED=1) 화면만 끄고, 엔진은 진행 중인 의뢰를 마치고 스스로 끝납니다.
-엔진까지 끄려면 --engine (진행 중인 의뢰는 멈췄다가 다음에 앱을 열면 이어 감).
+엔진을 화면과 떼어 돌리면(HQ_ENGINE_DETACHED=1) 화면만 끄고, 엔진은 트레이 아이콘으로 남아 의뢰를 계속 진행합니다
+(트레이가 없는 엔진은 진행 중인 의뢰를 마치고 스스로 끝남). 엔진까지 끄려면 --engine이나 트레이의 끄기
+(진행 중인 의뢰는 멈췄다가 다음에 앱을 열면 이어 감).
 
 옵션:
   --quit        앱을 끔
@@ -145,7 +147,7 @@ async function quitApp(waitSec: number, json: boolean, engine: boolean): Promise
     // 떼어 돈 엔진만 돌고 화면은 없음: 끌 화면이 없다
     if (detached && !engine && screens.length === 0) {
       if (json) console.log(JSON.stringify({ wasRunning: false, closed: true, engineRunning: true }));
-      else console.log('화면은 열려 있지 않습니다. 엔진은 진행 중인 의뢰를 마치고 스스로 끝납니다 (지금 끄려면 --engine).');
+      else console.log('화면은 열려 있지 않습니다. 엔진은 따로 돕니다 (끄려면 --engine이나 트레이 아이콘의 끄기. 트레이가 없는 엔진은 할 일을 마치면 스스로 끝남).');
       return 0;
     }
     requestDesktopQuit(ctx.store, alive.pid, Date.now(), { engine });
@@ -160,7 +162,10 @@ async function quitApp(waitSec: number, json: boolean, engine: boolean): Promise
     const engineRunning = isAlive(alive.pid);
     const held = alive.holding?.length ?? 0;
     if (json) console.log(JSON.stringify({ wasRunning: true, closed, engineRunning }));
-    else if (closed && detached && !engine) console.log(`앱 화면을 껐습니다.${held ? ` 엔진은 진행 중인 의뢰 ${held}건을 마치고 스스로 끝납니다 (지금 끄려면 hq app --quit --engine).` : ' 엔진은 할 일이 없으면 5분 뒤 스스로 끝납니다.'}`);
+    else if (closed && detached && !engine)
+      console.log(
+        `앱 화면을 껐습니다. 엔진은 따로 돕니다${held ? ` (진행 중인 의뢰 ${held}건)` : ''}. 끄려면 hq app --quit --engine이나 트레이 아이콘의 끄기 (트레이가 없는 엔진은 할 일을 마치면 스스로 끝남).`,
+      );
     else if (closed) console.log(`앱을 껐습니다.${held ? ` 진행 중이던 의뢰 ${held}건은 다음에 앱을 열면 이어 갑니다.` : ''}`);
     else console.log(waitSec === 0 ? '앱에 끄라고 요청했습니다.' : `앱에 끄라고 요청했지만 ${waitSec}초 안에 꺼지지 않았습니다. 진행 중인 일을 멈추는 중일 수 있습니다.`);
     return closed || waitSec === 0 ? 0 : 3;

@@ -15,4 +15,6 @@ contextBridge.exposeInMainWorld('hq', {
   openExternal: (url: string) => ipcRenderer.invoke('hq:openExternal', url),
   restartBackend: () => ipcRenderer.invoke('hq:restartBackend'),
   restartEngineNow: () => ipcRenderer.invoke('hq:restartEngineNow'),
+  windowPrefs: () => ipcRenderer.invoke('hq:windowPrefs'),
+  setCloseAction: (v: string) => ipcRenderer.invoke('hq:setCloseAction', v),
 });

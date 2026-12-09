@@ -15,10 +15,12 @@ export function windowTitle(waiting: number): string {
 }
 
 /** 트레이에 마우스를 올리면 보이는 글 */
-export function trayTooltip(waiting: readonly WaitingGate[]): string {
-  if (!waiting.length) return 'Headquarters — 길드 본부';
+export function trayTooltip(waiting: readonly WaitingGate[], o: { engine?: boolean } = {}): string {
+  // engine: 떼어 돈 엔진의 트레이 (설계 결정 60, tray/tray.ts)
+  const head = o.engine ? 'Headquarters 엔진' : 'Headquarters';
+  if (!waiting.length) return o.engine ? `${head} — 돌고 있음` : `${head} — 길드 본부`;
   const first = nextWaiting(waiting, null);
-  return `Headquarters — 결재 대기 ${waiting.length}건${first ? `\n먼저: ${first.title}` : ''}`.slice(0, 127);
+  return `${head} — 결재 대기 ${waiting.length}건${first ? `\n먼저: ${first.title}` : ''}`.slice(0, 127);
 }
 
 /**

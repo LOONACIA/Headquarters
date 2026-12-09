@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // 서비스 서버(엔진): 시스템 Node에서 돌며 JSON 줄로 화면 쪽(데스크톱 주 프로세스 등)과 주고받는다.
 // 기본은 stdin/stdout. 표준 출력은 프로토콜 전용이다. 다른 출력(console.log 등)은 표준 오류로 보낸다.
-// HQ_ENGINE_LISTEN=1이면 화면과 떼어 돈다(docs/engine-detach.md, 설계 결정 59): stdio 대신 앱 데이터 폴더마다 하나인 named pipe로 듣고,
-// 화면이 떨어져도 계속 돈다. 붙은 화면도 할 일도 없는 채로 5분이 지나면 스스로 끝나고, 화면이 없을 때는 Windows 알림을 직접 보낸다.
-import { spawn } from 'node:child_process';
+// HQ_ENGINE_LISTEN=1이면 화면과 떼어 돈다(docs/engine-detach.md, 설계 결정 59·60): stdio 대신 앱 데이터 폴더마다 하나인 named pipe로 듣고,
+// 화면이 떨어져도 계속 돈다. 화면이 맡기면 트레이 도우미를 띄워 트레이 아이콘으로 보이고, 트레이의 끄기를 누를 때까지 산다(engine-tray.ts).
+// 트레이가 없으면(점검·숨김 실행, 트레이가 죽음) 붙은 화면도 할 일도 없는 채로 5분이 지나면 스스로 끝난다. 화면이 없을 때는 Windows 알림을 직접 보낸다.
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { CODEX_SANDBOX_SETTING_KEY, codexSandboxSelector, createAdapters } from '@hq/adapters';
 import { appPaths, hiddenOnlyAppCapture, Store } from '@hq/core';
-import type { EngineMethods, MethodName, WireIn, WireOut } from './protocol/rpc.js';
+import type { EngineMethods, MethodName, TrayHandover, WireIn, WireOut } from './protocol/rpc.js';
 import { fillNotice, isNoticeTemplates, noticeSound, type Notice, type NoticeTemplateKey } from './protocol/attention.js';
 import { clearEngineInfo, engineBuild, type EngineInfo, enginePipeName, readEngineInfo, writeEngineInfo } from './engine-pipe.js';
+import { spawnTray, validTray } from './engine-tray.js';
 import { createFakeAgents } from './fake-agents.js';
 import { ENGINE_NOTICE_TEMPLATES, showToast } from './notify.js';
 import { type PipeHub, servePipe } from './pipe-hub.js';
@@ -50,12 +52,15 @@ const successorEnv: NodeJS.ProcessEnv = { HQ_ENGINE_LISTEN: '1', ...(process.env
 const after = Number(process.env.HQ_ENGINE_AFTER);
 /** 앞 엔진이 화면에게서 받아 넘긴 알림 (화면이 붙기 전에도 같은 글·앱 ID·누르면 열 주소로 알리게) */
 const handedNotices = process.env.HQ_ENGINE_NOTICES;
+/** 앞 엔진이 넘긴 트레이 도우미 (화면 없이 다시 켜도 트레이로 보이게) */
+const handedTray = process.env.HQ_ENGINE_TRAY;
 // 엔진이 띄우는 검사·개발 서버·에이전트로 새지 않게 (HQ로 HQ를 개발할 때 에이전트의 점검이 엔진을 떼어 남기지 않게)
 delete process.env.HQ_ENGINE_LISTEN;
 delete process.env.HQ_ENGINE_DETACHED;
 delete process.env.HQ_ENGINE_IDLE_MS;
 delete process.env.HQ_ENGINE_AFTER;
 delete process.env.HQ_ENGINE_NOTICES;
+delete process.env.HQ_ENGINE_TRAY;
 /** 점검·숨김 실행: 화면이 없어도 Windows 알림을 띄우지 않고 기록만 남긴다 */
 const quiet = process.env.HQ_HIDDEN === '1' || process.env.HQ_QUIET === '1';
 
@@ -174,6 +179,31 @@ if (handedNotices) {
   }
 }
 
+/** 화면이 맡긴 트레이 도우미 (ui.tray, 앞 엔진이 넘긴 값) */
+let tray: TrayHandover | null = null;
+if (handedTray) {
+  try {
+    tray = validTray(JSON.parse(handedTray));
+  } catch {
+    tray = null;
+  }
+}
+let trayProc: ChildProcess | null = null;
+/** 트레이 도우미가 없으면 띄운다 (이미 붙은 트레이가 있거나 띄운 도우미가 살아 있으면 그대로) */
+function ensureTray(): void {
+  if (!tray || !info || !hub || closing || draining) return;
+  if (hub.trays().length > 0 || (trayProc && trayProc.exitCode === null && trayProc.signalCode === null)) return;
+  const proc = spawnTray({ tray, pipe: info.pipe, token: info.token, version, root: paths.root, log: toErr });
+  if (!proc) return;
+  trayProc = proc;
+  toErr(`트레이를 띄웠습니다 (pid ${proc.pid})`);
+  proc.on('exit', (code) => {
+    if (trayProc === proc) trayProc = null;
+    // 트레이가 없으면 붙은 화면도 할 일도 없을 때 스스로 끝난다 (길드장이 보지도 끄지도 못하는 엔진이 남지 않게)
+    if (!closing) toErr(`트레이가 끝났습니다 (종료 코드 ${code})`);
+  });
+}
+
 /** 붙은 화면이 없을 때만 엔진이 알린다 (화면이 있으면 화면이 창을 보고 있는지 보고 띄움). 점검이거나 누르면 열 주소가 없으면 기록만 */
 function notifyWithoutScreen(n: Notice): void {
   if (!hub || hub.screens().length > 0) return;
@@ -205,6 +235,8 @@ async function restartWhenIdle(): Promise<void> {
   await shutdown(0, { handover: true });
 }
 
+/** 이 엔진이 띄운 다음 엔진 (넘기는 틈에 트레이의 끄기를 누르면 함께 끈다) */
+let successor: ChildProcess | null = null;
 /** 다음 엔진을 띄운다: 디스크의 지금 빌드로, 이 엔진이 끝난 뒤에 듣게 (같은 기록 파일, 현재 폴더는 앱 데이터 폴더) */
 function spawnSuccessor(): void {
   const entry = process.argv[1];
@@ -213,10 +245,17 @@ function spawnSuccessor(): void {
     const logs = path.join(paths.root, 'logs');
     mkdirSync(logs, { recursive: true });
     const out = openSync(path.join(logs, 'engine.log'), 'a');
-    const env = { ...process.env, ...successorEnv, HQ_ENGINE_AFTER: String(process.pid), ...(notices ? { HQ_ENGINE_NOTICES: JSON.stringify(notices) } : {}) };
+    const env = {
+      ...process.env,
+      ...successorEnv,
+      HQ_ENGINE_AFTER: String(process.pid),
+      ...(notices ? { HQ_ENGINE_NOTICES: JSON.stringify(notices) } : {}),
+      ...(tray ? { HQ_ENGINE_TRAY: JSON.stringify(tray) } : {}),
+    };
     const child = spawn(process.execPath, [entry], { cwd: paths.root, env, detached: true, stdio: ['ignore', out, out], windowsHide: true });
     child.on('error', (e) => toErr(`다음 엔진을 띄우지 못했습니다: ${e.message}`));
     child.unref();
+    successor = child;
   } catch (e) {
     toErr(`다음 엔진을 띄우지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -268,6 +307,28 @@ function onRequest(conn: Conn, msg: WireIn): void {
     void restartWhenIdle();
     return;
   }
+  // 트레이의 끄기: 붙은 화면도 끄고 엔진도 끝난다 (설계 결정 60)
+  if (msg.method === 'engine.quitAll') {
+    if (!listen) return conn.write({ id: msg.id, error: '화면과 떼어 돈 엔진이 아닙니다' });
+    ok();
+    broadcast({ push: { type: 'quit', engine: true } });
+    // 넘기는 틈(다음 엔진을 이미 띄우고 끝나는 중)이면 다음 엔진도 끈다. 다음 엔진은 이 엔진이 끝나기를 기다리며 아직 파이프도 DB도 잡지 않았다
+    if (successor && successor.exitCode === null && successor.signalCode === null) {
+      toErr(`넘기는 중에 끄라고 해 다음 엔진(pid ${successor.pid})도 끕니다`);
+      successor.kill();
+    }
+    void shutdown(0);
+    return;
+  }
+  if (msg.method === 'ui.tray') {
+    if (!listen) return conn.write({ id: msg.id, error: '화면과 떼어 돈 엔진이 아닙니다' });
+    const p = validTray(msg.params);
+    if (!p) return conn.write({ id: msg.id, error: '트레이 도우미가 없거나 모양이 맞지 않습니다' });
+    tray = p;
+    ok();
+    ensureTray();
+    return;
+  }
   if (msg.method === 'ui.notices') {
     const p = validNotices(msg.params);
     if (!p) return conn.write({ id: msg.id, error: '알림 글 틀의 모양이 맞지 않습니다' });
@@ -294,13 +355,16 @@ if (pipeServer && info) {
       if (draining) broadcast({ push: { type: 'engine', state: 'draining' } });
     },
   });
-  // 붙은 화면도 할 일(에이전트·검사·개발 서버가 도는 단계, 차례·사용 한도 재개를 기다리는 의뢰)도 없이 idleMs가 지나면 끝난다.
+  // 앞 엔진이 넘긴 트레이 (화면 없이 다시 켰을 때)
+  ensureTray();
+  // 트레이가 붙어 있으면 트레이의 끄기를 누를 때까지 산다 (설계 결정 60).
+  // 트레이가 없으면 붙은 화면도 할 일(에이전트·검사·개발 서버가 도는 단계, 차례·사용 한도 재개를 기다리는 의뢰)도 없이 idleMs가 지나면 끝난다.
   // 결재 대기만 있는 의뢰는 할 일이 아니다 (사람이 화면을 열어야 진행). 화면이 다시 붙거나 할 일이 생기면 시계를 처음부터 (설계안 3.4절)
   let idleSince: number | null = null;
   setInterval(
     () => {
       if (closing || draining) return;
-      if ((hub?.screens().length ?? 0) > 0 || service.busy()) {
+      if ((hub?.screens().length ?? 0) > 0 || (hub?.trays().length ?? 0) > 0 || service.busy()) {
         idleSince = null;
         return;
       }

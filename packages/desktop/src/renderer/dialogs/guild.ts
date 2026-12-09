@@ -1,8 +1,8 @@
-// 길드 설정(동시 진행, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, 에이전트 스킬)과 에이전트 상태 창.
+// 길드 설정(창을 닫으면, 동시 진행, 사용 한도 넘기기, 브랜치 이름, Codex 샌드박스, 에이전트 스킬)과 에이전트 상태 창.
 import type { HqSkillTarget, HqSkillTargetStatus } from '@hq/core';
 import { describeNaming } from '@hq/core/branch';
 import type { CodexSandboxSetting, CodexSandboxView } from '@hq/service/protocol';
-import { api } from '../api.js';
+import { api, type CloseAction } from '../api.js';
 import { branchNamingForm } from '../branch-form.js';
 import { errorText, h, replace } from '../dom.js';
 import { icon } from '../pixel/view.js';
@@ -65,6 +65,25 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     return;
   }
   const branch = branchNamingForm({ initial: naming });
+  // 창을 닫으면 (떼어 돈 엔진일 때만, 설계 결정 60): 주 프로세스의 설정이라 못 읽으면 칸을 빼고 연다
+  const prefs = await api.windowPrefs().catch(() => null);
+  const closeSel = h(
+    'select',
+    { class: 'input', id: 'close-action' },
+    h('option', { value: 'tray' }, '트레이로 (앱만 닫고 엔진은 트레이에 남음)'),
+    h('option', { value: 'quit' }, '종료 (앱과 엔진을 함께 끔)'),
+  ) as HTMLSelectElement;
+  closeSel.value = prefs?.closeAction ?? 'tray';
+  const closeRows = prefs?.detached
+    ? [
+        h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, '창을 닫으면'), closeSel)),
+        h(
+          'p',
+          { class: 'hint' },
+          '엔진은 트레이 아이콘으로 길드 본부와 따로 돕니다. 트레이로는 길드 본부만 닫고 엔진은 트레이에 남아 의뢰를 계속 진행합니다. 트레이 아이콘을 누르면 다시 열립니다. 종료는 길드 본부와 엔진을 함께 끄고, 진행 중이던 의뢰는 다음에 열 때 이어 갑니다. 트레이 아이콘의 메뉴에서 "끄기"를 골라도 함께 꺼집니다.',
+        ),
+      ]
+    : [];
   let handover;
   try {
     handover = await api.call('app.limitHandover', {});
@@ -158,6 +177,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     h(
       'div',
       { class: 'dialog-body' },
+      ...closeRows,
       h('div', { class: 'fields' }, h('label', { class: 'field inline' }, h('span', null, '동시에 진행할 의뢰'), limit)),
       h(
         'p',
@@ -199,6 +219,7 @@ export async function openGuildSettings(toast: Toast): Promise<void> {
     }
     save.disabled = true;
     try {
+      if (prefs?.detached && closeSel.value !== prefs.closeAction) await api.setCloseAction(closeSel.value as CloseAction);
       const r = await api.call('app.setConcurrency', { concurrency: limit.value ? Number(limit.value) : null });
       const naming = branch.changed() ? await api.call('app.setBranchNaming', { naming: branch.read() ?? { prefix: 'ai', value: '', date: false } }) : null;
       const handed = await api.call('app.setLimitHandover', { settings: { enabled: handoverOn.checked, ownerAgents: owners.filter((o) => o.box.checked).map((o) => o.agent) } });

@@ -15,11 +15,16 @@
 //      할 일을 마칠 때까지 살고, 그 뒤 스스로 끝난다
 //   9) 다시 켜는 중에 화면이 모두 꺼지면 엔진이 다음 엔진을 스스로 띄워 의뢰가 최종 결재까지 (넘기는 틈에도 표시가 의뢰를 쥠)
 //  10) 쉬는 옛 엔진(지문 없음)은 화면이 붙자 곧바로 새 엔진으로 바뀐다 (엔진이 곧바로 끝나도 화면이 새 엔진을 띄움)
+//  11) 트레이가 붙은 엔진 (설계 결정 60, 가짜 트레이 도우미를 ui.tray로 맡김. 진짜 도우미는 트레이 아이콘이 보여 점검하지 않음):
+//      화면도 할 일도 없어도 끝나지 않고, 트레이의 끄기면 붙은 화면에 끄라고 알리고 엔진과 트레이가 끝나며,
+//      화면 없이 다시 켜면 다음 엔진이 트레이를 다시 띄우고, 트레이가 죽으면 엔진은 할 일이 없을 때 스스로 끝난다.
+//      엔진이 강제로 꺼져도 트레이는 연결이 끊긴 것을 보고 스스로 끝난다 (엔진의 작업 개체 밖, 아이콘이 남지 않게).
+//      1~10단계의 숨긴 앱은 엔진에 트레이를 맡기지 않는다 (점검이 길드장 작업 표시줄에 아이콘을 띄우지 않게)
 // 사용: npm run build 뒤 node scripts/engine-detach-check.mjs [--out <폴더>] [--keep]
 // 창은 띄우지 않는다(HQ_HIDDEN). 앱 데이터·저장소는 %TEMP%\hq-detach-* 아래이고, 통과하면 지운다
 // (--out이 없으면 스크린샷만 그 아래 shots에 남김).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -104,6 +109,7 @@ async function pipeClient(pipe, token) {
   });
   socket.setEncoding('utf8');
   const pending = new Map();
+  const pushes = [];
   let next = 1;
   let ready;
   const readyP = new Promise((r) => (ready = r));
@@ -111,6 +117,7 @@ async function pipeClient(pipe, token) {
   createInterface({ input: socket }).on('line', (line) => {
     const m = JSON.parse(line);
     if (m.ready) ready(true);
+    else if (m.push) pushes.push(m.push);
     else if (m.id && pending.has(m.id)) {
       pending.get(m.id)(m);
       pending.delete(m.id);
@@ -121,6 +128,7 @@ async function pipeClient(pipe, token) {
   return {
     greeted,
     closed,
+    pushes,
     call: (method, params = {}) =>
       new Promise((resolve, reject) => {
         const id = next++;
@@ -190,9 +198,35 @@ const engineLog = () => {
 };
 const count = (text, needle) => text.split(needle).length - 1;
 
+/** 11단계의 가짜 트레이 도우미: 엔진이 넘긴 파이프·토큰으로 tray 인사를 하고, 붙음·끝남을 기록한다. <기록>.quit<pid> 파일이 생기면 끄기를 보낸다 */
+const FAKE_TRAY = `import net from 'node:net';
+import { appendFileSync, existsSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const file = process.env.FAKE_TRAY_LOG;
+const note = (o) => appendFileSync(file, JSON.stringify({ pid: process.pid, engine: Number(process.env.HQ_TRAY_ENGINE_PID), ...o }) + '\\n');
+const s = net.connect(process.env.HQ_TRAY_PIPE);
+s.setEncoding('utf8');
+s.on('error', () => {});
+s.on('connect', () => s.write(JSON.stringify({ hello: { token: process.env.HQ_TRAY_TOKEN, version: process.env.HQ_TRAY_VERSION, tray: process.pid } }) + '\\n'));
+createInterface({ input: s }).on('line', (l) => {
+  if (JSON.parse(l).ready) note({ event: 'greeted', app: process.env.HQ_TRAY_APP });
+});
+const timer = setInterval(() => {
+  if (!existsSync(file + '.quit' + process.pid)) return;
+  clearInterval(timer);
+  s.write(JSON.stringify({ id: 1, method: 'engine.quitAll', params: {} }) + '\\n');
+}, 100);
+s.on('close', () => {
+  note({ event: 'closed' });
+  process.exit(0);
+});
+`;
+
 let exitCode = 0;
 const launched = [];
 const engines = new Set();
+/** 11단계의 가짜 트레이 도우미 */
+const trays = new Set();
 let enginePid = null;
 let n = 0;
 const shot = async (page, name) => {
@@ -460,6 +494,85 @@ try {
   const qg = await hqApp(['--quit', '--engine', '--wait', '30', '--json']);
   if (!qg.out?.closed) throw new Error(`10단계 앱·엔진을 끄지 못함: ${qg.stdout}`);
 
+  check('숨긴 앱은 엔진에 트레이를 맡기지 않음 (1~10단계 엔진 기록에 트레이 없음)', count(engineLog(), '트레이를 띄웠습니다') === 0, '');
+
+  // 11) 트레이가 붙은 엔진 (설계 결정 60). 점검이 화면 대신 엔진을 직접 띄우고, 트레이 도우미로 가짜(node 스크립트)를 맡긴다
+  //     (진짜 도우미 dist/tray/tray.js는 트레이 아이콘이 보여 점검하지 않음). 가짜는 붙으면 기록하고, 신호 파일이 생기면 끄기(engine.quitAll)를 보낸다
+  const serverJs = fileURLToPath(new URL('../packages/service/dist/server.js', import.meta.url));
+  const trayLog = path.join(t.root, 'fake-tray.jsonl');
+  const fakeTray = path.join(t.root, 'fake-tray.mjs');
+  writeFileSync(fakeTray, FAKE_TRAY);
+  const trayEvents = () => (existsSync(trayLog) ? readFileSync(trayLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const trayGreeted = (enginePid) => trayEvents().find((e) => e.event === 'greeted' && e.engine === enginePid) ?? null;
+  const trayClosed = (pid) => trayEvents().some((e) => e.pid === pid && e.event === 'closed');
+  const startEngine = async (label) => {
+    mkdirSync(path.join(t.hqHome, 'logs'), { recursive: true });
+    const fd = openSync(path.join(t.hqHome, 'logs', 'engine.log'), 'a');
+    const p = spawn(process.execPath, [serverJs], {
+      env: { ...env, HQ_ENGINE_LISTEN: '1', HQ_ENGINE_IDLE_MS: '2000', FAKE_TRAY_LOG: trayLog },
+      cwd: t.hqHome,
+      stdio: ['ignore', fd, fd],
+      windowsHide: true,
+      detached: true,
+    });
+    p.unref();
+    engines.add(p.pid);
+    return until(() => {
+      const i = readInfo();
+      return i && i.pid === p.pid ? i : null;
+    }, label, 30_000);
+  };
+  const handTray = (client) => client.call('ui.tray', { exe: process.execPath, script: fakeTray, app: desktop });
+  const e11 = await startEngine('11단계 엔진');
+  const s11 = await pipeClient(e11.pipe, e11.token);
+  await handTray(s11);
+  const t11 = await until(() => trayGreeted(e11.pid), '11단계 트레이가 붙음', 30_000);
+  trays.add(t11.pid);
+  s11.end();
+  await new Promise((r) => setTimeout(r, 6_000));
+  check('트레이가 붙은 엔진은 화면도 할 일도 없어도 끝나지 않음 (트레이는 열 앱 폴더를 받음)', alive(e11.pid) && t11.app === desktop, '2초 기준으로 6초 기다림');
+  const s11b = await pipeClient(e11.pipe, e11.token);
+  writeFileSync(`${trayLog}.quit${t11.pid}`, '');
+  await until(() => !alive(e11.pid), '11단계 트레이의 끄기로 엔진이 끝남', 30_000);
+  const t11closed = await until(() => trayClosed(t11.pid), '11단계 트레이가 끝남', 10_000).catch(() => false);
+  check(
+    '트레이의 끄기면 붙은 연결에 끄라고(엔진까지) 알리고 엔진과 트레이가 끝남 (engine.json 지움)',
+    s11b.pushes.some((p) => p.type === 'quit' && p.engine === true) && t11closed && !existsSync(infoFile),
+    `알림 ${JSON.stringify(s11b.pushes.filter((p) => p.type === 'quit'))}`,
+  );
+  // 화면 없이 다시 켜면 다음 엔진이 넘겨받은 트레이를 다시 띄운다. 그 트레이가 죽으면 엔진은 할 일이 없을 때 스스로 끝난다
+  const e12 = await startEngine('11단계 둘째 엔진');
+  const s12 = await pipeClient(e12.pipe, e12.token);
+  await handTray(s12);
+  const t12 = await until(() => trayGreeted(e12.pid), '11단계 둘째 트레이가 붙음', 30_000);
+  trays.add(t12.pid);
+  await s12.call('engine.restartWhenIdle');
+  s12.end();
+  const e13 = await until(() => {
+    const i = readInfo();
+    return i && i.pid !== e12.pid && alive(i.pid) ? i : null;
+  }, '11단계 다음 엔진', 60_000);
+  engines.add(e13.pid);
+  const t13 = await until(() => trayGreeted(e13.pid), '11단계 다음 엔진의 트레이', 30_000).catch(() => null);
+  if (t13) trays.add(t13.pid);
+  check('화면 없이 다시 켜면 다음 엔진이 트레이를 다시 띄움 (앞 엔진의 트레이는 끝남)', t13 !== null && t13.pid !== t12.pid && trayClosed(t12.pid), `트레이 ${t12.pid} → ${t13?.pid}`);
+  const idleBefore = count(engineLog(), '할 일도 없이');
+  if (t13) process.kill(t13.pid);
+  await until(() => !alive(e13.pid), '11단계 트레이 없이 스스로 끝남', 30_000);
+  check('트레이가 죽으면 엔진은 할 일이 없을 때 스스로 끝남', count(engineLog(), '할 일도 없이') === idleBefore + 1 && !existsSync(infoFile), '');
+  // 엔진을 강제로 꺼도(트레이의 끄기가 멎은 엔진을 끌 때) 트레이는 연결이 끊긴 것을 본다. 엔진의 작업 개체 안이면 함께 꺼져 끊김을 못 봄(아이콘이 남음)
+  const e14 = await startEngine('11단계 넷째 엔진');
+  const s14 = await pipeClient(e14.pipe, e14.token);
+  await handTray(s14);
+  const t14 = await until(() => trayGreeted(e14.pid), '11단계 넷째 트레이가 붙음', 30_000);
+  trays.add(t14.pid);
+  s14.end();
+  spawnSync('taskkill', ['/PID', String(e14.pid), '/F'], { stdio: 'ignore', windowsHide: true });
+  await until(() => !alive(e14.pid), '11단계 넷째 엔진이 꺼짐', 15_000);
+  const t14closed = await until(() => trayClosed(t14.pid), '11단계 넷째 트레이가 끊김을 봄', 10_000).catch(() => false);
+  check('엔진이 강제로 꺼져도 트레이는 끊김을 보고 스스로 끝남 (엔진의 작업 개체 밖)', t14closed, `트레이 ${t14.pid}`);
+  rmSync(infoFile, { force: true });
+
   check('화면 오류 없음', errors.length === 0, errors.slice(0, 3).join(' | '));
 } catch (e) {
   console.error(e);
@@ -469,7 +582,7 @@ try {
   const info = readInfo();
   if (info) engines.add(info.pid);
   if (enginePid) engines.add(enginePid);
-  for (const pid of [...launched, ...engines]) {
+  for (const pid of [...launched, ...engines, ...trays]) {
     if (!pid || !alive(pid)) continue;
     log(`남은 프로세스를 끕니다 (pid ${pid})`);
     // 띄운 앱의 pid는 cmd.exe 감싸개라 나무째 끈다 (감싸개만 끄면 Electron이 디버거를 기다리며 남음)
