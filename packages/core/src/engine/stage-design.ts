@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { GateKind } from '../events.js';
-import { addWorktreeDetached, git, gitRaw, headCommit, recentHumanSubjects } from '../git.js';
+import { addWorktreeDetached, git, gitAsync, gitRaw, headCommit, recentHumanSubjects } from '../git.js';
 import { branchProblem, repoBranchPrefixes, uniqueBranch } from '../branch-git.js';
 import { composeBranch, LEGACY_BRANCH_NAMING, slugFromBranch } from '../branch-name.js';
 import { type Criterion, type DesignOutput, DesignOutputSchema } from '../schemas.js';
@@ -13,12 +13,13 @@ import type { AdvanceResult, ApprovedSpec, DesignDecision, DesignGateBranch, Des
 import { e2eTarget, errMessage, localDate, oneLine } from './util.js';
 import type { EngineCore } from './core.js';
 import { cancelReason, decidedBy } from './delegate.js';
+import { GIT_NETWORK_TIMEOUT_MS, PR_REMOTE } from './stage-complete.js';
 
 /**
  * 실패하면(저장소 폴더가 옮겨짐, 기본 브랜치가 없어짐, 작업 사본 폴더를 만들 수 없음 등) 다른 단계처럼 한 번 더 해 보고 길드장을 부른다.
  * 예전에는 오류를 던져 의뢰가 접수 상태로 남았다 (앱의 기록에만 남고, 밖에서 붙인 쪽은 알 수 없었음)
  */
-export function prepareStage(core: EngineCore, run: Run): AdvanceResult | undefined {
+export async function prepareStage(core: EngineCore, run: Run, o: { remote?: boolean; signal?: AbortSignal } = {}): Promise<AdvanceResult | undefined> {
   const stage = core.store.startStage(run.id, 'prepare', 0);
   core.emit(run.id, { type: 'stage.started', stage: 'prepare', round: 0 });
   let worktree: string;
@@ -29,7 +30,14 @@ export function prepareStage(core: EngineCore, run: Run): AdvanceResult | undefi
     if (!(existsSync(worktree) && gitRaw(worktree, ['rev-parse', 'HEAD']).code === 0)) {
       rmSync(worktree, { recursive: true, force: true });
       gitRaw(project.repoPath, ['worktree', 'prune']);
-      base = git(project.repoPath, 'rev-parse', `refs/heads/${project.defaultBranch}`);
+      const def = project.defaultBranch;
+      if (o.remote) {
+        // 앞 실행이 PR로 끝나 원격에서 머지됨 (차례 잇기, 설계 결정 62): 사용자 체크아웃의 기본 브랜치에는 아직 없으므로 원격 기본 브랜치에서 시작한다
+        const fetch = await gitAsync(project.repoPath, ['fetch', '--quiet', '--no-tags', PR_REMOTE, `+refs/heads/${def}:refs/remotes/${PR_REMOTE}/${def}`], { timeoutMs: GIT_NETWORK_TIMEOUT_MS, ...(o.signal ? { signal: o.signal } : {}) });
+        if (fetch.cancelled) return core.interrupted(run, stage);
+        if (fetch.code !== 0) return core.stageFailed(run, stage, `앞 실행의 PR이 머지된 ${PR_REMOTE}/${def}를 가져오지 못했습니다: ${oneLine(fetch.stderr, 300)}`);
+        base = git(project.repoPath, 'rev-parse', `refs/remotes/${PR_REMOTE}/${def}`);
+      } else base = git(project.repoPath, 'rev-parse', `refs/heads/${def}`);
       mkdirSync(path.dirname(worktree), { recursive: true });
       addWorktreeDetached(project.repoPath, worktree, base);
     }

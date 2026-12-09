@@ -216,6 +216,7 @@ export const ESCALATION_ACTION_TEXT: Record<EscalationAction, { label: string; h
   redesign: { label: '다시 설계', hint: '전략실에 메모와 함께 의뢰서 수정을 맡깁니다' },
   final: { label: '최종 결재로', hint: '통과하지 못한 상태 그대로 최종 결재로 보냅니다' },
   retry_stage: { label: '같은 작업 다시', hint: '오류가 난 작업(설계·구현·감정 등)을 처음부터 다시 합니다' },
+  start_now: { label: '앞 의뢰 없이 시작', hint: '앞 의뢰를 기다리지 않고 지금의 기본 브랜치에서 시작합니다' },
   cancel: { label: '의뢰 철회', hint: '의뢰를 철회합니다 (브랜치는 남김)' },
 };
 
@@ -232,11 +233,22 @@ export function tryOutNote(s: Pick<TryOutState, 'reason' | 'note'>): string | nu
   return (s.reason ? TRY_OUT_REASON_TEXT[s.reason] : undefined) ?? s.note;
 }
 
+/** 앞 의뢰가 머지되지 않고 끝난 까닭 (차례 잇기, 설계 결정 62) */
+export const AFTER_WHY_TEXT: Record<string, string> = { cancelled: '철회됨', failed: '실패함', pr_closed: '납품 요청서(PR)를 돌려보냄', missing: '기록이 없음' };
+
+/** 앞 의뢰와 그 차례를 한 줄로 */
+export function afterText(a: { state: 'waiting' | 'ready' | 'broken'; on?: 'run' | 'pr'; why?: string }): string {
+  if (a.state === 'waiting') return a.on === 'pr' ? '납품 요청서(PR)가 머지되기를 기다림' : '끝나고 머지되기를 기다림';
+  if (a.state === 'ready') return '머지됨';
+  return `머지되지 않고 끝남${a.why ? ` (${AFTER_WHY_TEXT[a.why] ?? a.why})` : ''}`;
+}
+
 export const ESCALATION_KIND_TEXT: Record<string, string> = {
   stage_error: '작업 오류가 반복됨',
   checks: '정해진 검사를 통과하지 못함',
   verify: '감정에서 불합격',
   merge: '완료 처리(머지·PR)를 하지 못함',
+  after: '앞 의뢰가 머지되지 않고 끝남',
 };
 
 /** 길드장 호출을 쉬운 말로: 무슨 일인지, 무엇을 권하는지, 에이전트 상태를 볼 만한지 */
@@ -302,6 +314,13 @@ export function escalationAdvice(kind: string, reason: string | null, options: r
     if (/스펙 결함|명세 결함/.test(r)) return { explain: '감정사가 의뢰서 자체가 모호하거나 틀렸다고 봤고, 설계 복귀를 이미 썼습니다. 무엇을 바라는지 메모로 적어 다시 설계하세요.', recommend: pick('redesign'), checkAgents: false };
     if (/판단할 수 없는/.test(r)) return { explain: '감정사가 판단하지 못한 기준이 남았습니다. 감정 불가 이유를 보고 다시 감정하거나, 직접 확인한 뒤 최종 결재로 보내세요.', recommend: pick('reverify', 'final'), checkAgents: false };
     return { explain: '구현 재시도를 다 썼는데 불합격 기준이 남았습니다. 아래 감정서를 보고, 고칠 수 있으면 다시 구현을, 기준이 무리하면 다시 설계를 고르세요.', recommend: pick('retry_implement', 'redesign'), checkAgents: false };
+  }
+  if (kind === 'after') {
+    return {
+      explain: '이 의뢰는 앞 의뢰가 머지된 뒤에 그 위에서 시작하기로 했는데, 앞 의뢰가 머지되지 않고 끝났습니다(철회·실패·PR 닫힘). 앞 의뢰의 변경 없이 지금의 기본 브랜치에서 시작해도 되는지 보고 고르세요. 앞 의뢰의 변경이 있어야 하는 일이면 철회하고, 앞 의뢰를 다시 붙인 뒤 그 뒤에 다시 붙이세요.',
+      recommend: null,
+      checkAgents: false,
+    };
   }
   if (kind === 'merge') {
     return { explain: '머지나 PR을 하지 못했습니다. 이유를 보고 저장소를 정리한 뒤(기본 브랜치로 돌아가기, 남은 변경 커밋하기 등) 같은 작업을 다시 하세요.', recommend: pick('retry_stage'), checkAgents: false };

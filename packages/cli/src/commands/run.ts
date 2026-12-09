@@ -179,6 +179,12 @@ export async function drive(ctx: Pick<Context, 'store'>, engine: Engine, runId: 
         printSummary(stop.run);
         return stop.run.status === 'done' ? 0 : 1;
       }
+      if (stop.kind === 'after') {
+        // 차례 잇기 (설계 결정 62): 이 명령은 앞 실행을 기다리며 붙들고 있지 않는다
+        console.log(`
+앞 실행 ${stop.after}이(가) 머지되기를 기다립니다. 열린 앱이 머지된 뒤에 맡고, 앱 없이 이어 가려면 머지된 뒤 hq resume ${runId}`);
+        return 3;
+      }
       const { run, gate } = stop;
       // 게이트에서 묻는 동안에는 Ctrl+C를 readline이 받는다.
       // 그사이 다른 곳에서 상태가 바뀌면(hq cancel) 묻기를 그만두고 다시 진행한다.

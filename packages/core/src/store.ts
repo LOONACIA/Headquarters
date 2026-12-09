@@ -180,6 +180,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN delegated_all INTEGER NOT NULL DEFAULT 0;
   `,
+  // 차례 잇기 (설계 결정 62): 이 실행이 기다리는 앞 실행 (머지된 뒤에 그 위에서 시작한다)
+  `
+  ALTER TABLE runs ADD COLUMN after_run_id TEXT;
+  `,
 ];
 
 /** 만든 PR의 상태 (GitHub의 OPEN·MERGED·CLOSED) */
@@ -199,8 +203,11 @@ export interface Project {
 export interface EscalationInfo {
   /** 넘기기 직전 상태 */
   from: RunStatus;
-  /** stage_error: 같은 단계 오류 반복, checks/verify: 라우팅, merge: 머지·PR 실패나 기본 브랜치 합치기 실패(합치기 한도, 남은 충돌 표시 등) */
-  kind: 'stage_error' | 'checks' | 'verify' | 'merge';
+  /**
+   * stage_error: 같은 단계 오류 반복, checks/verify: 라우팅, merge: 머지·PR 실패나 기본 브랜치 합치기 실패(합치기 한도, 남은 충돌 표시 등),
+   * after: 기다리던 앞 실행이 머지되지 않고 끝남 (취소·실패·PR 닫힘, 차례 잇기 설계 결정 62)
+   */
+  kind: 'stage_error' | 'checks' | 'verify' | 'merge' | 'after';
 }
 
 /** 구현 재시도 때 구현 담당에게 넘기는 것 (실패한 검사 출력이나 fail/implementation 항목만, 설계 6절) */
@@ -292,6 +299,11 @@ export interface Run {
   delegated: boolean;
   /** 결재 전부 맡김 (설계 결정 58): 위임한 세션이 머지·PR·취소까지 한다 (delegated일 때만). 거두면 함께 꺼진다 */
   delegatedAll: boolean;
+  /**
+   * 차례 잇기 (설계 결정 62): 이 실행이 기다리는 앞 실행 (같은 프로젝트). 앞 실행이 머지된 뒤에 준비를 시작한다.
+   * 사람이 기다리지 않고 시작하게 하거나, 앞 실행이 머지되지 않고 끝나 앞 실행 없이 시작하게 하면 지운다
+   */
+  afterRunId: string | null;
   escalation: EscalationInfo | null;
   stageInput: StageInput;
   /** blocked 재검증을 한 구현 회차 (이번 구현에 대해 한 번만) */
@@ -443,6 +455,7 @@ const RUN_COLUMNS: Record<string, string> = {
   config: 'config_json',
   limitedAgents: 'limited_agents_json',
   crew: 'crew_json',
+  afterRunId: 'after_run_id',
 };
 const JSON_COLUMNS = new Set(['setupExcludes', 'escalation', 'stageInput', 'steps', 'config', 'limitedAgents', 'crew', 'approvedSpec']);
 export type RunPatch = Partial<Pick<Run, keyof typeof RUN_COLUMNS & keyof Run>>;
@@ -481,6 +494,7 @@ function toRun(r: Row): Run {
     crew: parseCrew(parse(r.crew_json)),
     delegated: r.delegated === 1,
     delegatedAll: r.delegated === 1 && r.delegated_all === 1,
+    afterRunId: (r.after_run_id as string | null | undefined) ?? null,
     escalation: (parse(r.escalation_json) as EscalationInfo | null) ?? null,
     stageInput: (parse(r.stage_input_json) as StageInput | null) ?? {},
     reverifiedAttempt: r.reverified_attempt as number,
@@ -705,12 +719,12 @@ export class Store {
     })();
   }
 
-  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew; delegated?: boolean; delegatedAll?: boolean }): Run {
+  insertRun(r: { id: string; projectId: string; goal: string; kind?: Run['kind']; config: ProjectConfig; crew?: RunCrew; delegated?: boolean; delegatedAll?: boolean; afterRunId?: string }): Run {
     const t = nowIso();
     const delegated = r.delegated || r.delegatedAll;
     this.db
-      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, delegated, delegated_all, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), delegated ? 1 : 0, r.delegatedAll ? 1 : 0, t, t);
+      .prepare('INSERT INTO runs (id, project_id, goal, kind, status, config_json, crew_json, delegated, delegated_all, after_run_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.projectId, r.goal, r.kind ?? 'pipeline', 'queued', JSON.stringify(r.config), JSON.stringify(parseCrew(r.crew)), delegated ? 1 : 0, r.delegatedAll ? 1 : 0, r.afterRunId ?? null, t, t);
     return this.getRun(r.id) as Run;
   }
 
@@ -755,6 +769,22 @@ export class Store {
     bindings.push(options.limit ?? 50);
     const rows = this.db.prepare(`SELECT * FROM runs${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...bindings);
     return (rows as Row[]).map(toRun);
+  }
+
+  /** 이 실행을 앞 실행으로 기다리는 실행 (차례 잇기, 설계 결정 62). 끝나지 않은 접수 상태만 */
+  listWaitingAfter(runId?: string): Run[] {
+    const rows = runId === undefined
+      ? this.db.prepare("SELECT * FROM runs WHERE after_run_id IS NOT NULL AND status = 'queued' ORDER BY created_at, rowid").all()
+      : this.db.prepare("SELECT * FROM runs WHERE after_run_id = ? AND status = 'queued' ORDER BY created_at, rowid").all(runId);
+    return (rows as Row[]).map(toRun);
+  }
+
+  /**
+   * 앞 실행을 뗀다 (기다리지 않고 시작). 아직 접수 상태이고 그 앞 실행을 기다릴 때만 바꾼다: 다른 프로세스가 먼저 시작했거나
+   * 취소했으면 false. updated_at은 건드리지 않는다 (진행한 것이 아님)
+   */
+  clearAfter(id: string, expected: string): boolean {
+    return this.db.prepare("UPDATE runs SET after_run_id = NULL WHERE id = ? AND status = 'queued' AND after_run_id = ?").run(id, expected).changes === 1;
   }
 
   listRunsWithWorktree({ projectId }: { projectId?: string } = {}): Run[] {

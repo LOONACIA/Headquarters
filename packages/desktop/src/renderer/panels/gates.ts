@@ -463,7 +463,8 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
       advice.checkProject && ctx.editProject ? h('button', { class: 'btn small', type: 'button', onclick: () => ctx.editProject?.(d.run.projectId) }, icon('gear'), '거래처 설정 열기 (다음 의뢰부터 적용)') : null,
     ),
     reason ? h('details', { class: 'reason-raw' }, h('summary', null, '자세한 사유'), h('p', { class: 'mono' }, reason)) : null,
-    h('p', { class: 'hint' }, `구현 재시도 ${info.implRetries}/${info.maxImplRetries} · 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`),
+    // 앞 의뢰가 머지되지 않고 끝난 호출은 아직 아무 일도 하지 않았다
+    info.kind === 'after' ? null : h('p', { class: 'hint' }, `구현 재시도 ${info.implRetries}/${info.maxImplRetries} · 설계 복귀 ${info.designReturns}/${info.maxDesignReturns}`),
     info.checks.length
       ? h(
           'div',

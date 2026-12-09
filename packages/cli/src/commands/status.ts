@@ -1,6 +1,6 @@
 // hq status / hq list / hq log
 import { parseArgs } from 'node:util';
-import { gateOf, isTerminal, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STATUS_LABEL, type Run, type RunStatus, type Store } from '@hq/core';
+import { AFTER_BROKEN_TEXT, afterState, gateOf, isTerminal, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STATUS_LABEL, type Run, type RunStatus, type Store } from '@hq/core';
 import { CliError, openContext, resolveRun } from '../context.js';
 import { clock, formatStored, PR_STATE_TEXT } from '../format.js';
 import { displayWidth, padDisplay } from './doctor.js';
@@ -10,6 +10,14 @@ const statusLabel = (run: Run, now = Date.now()) => {
   const outcome = prOutcome(run, now);
   return outcome ? PR_OUTCOME_LABEL[outcome] : STATUS_LABEL[run.status];
 };
+
+/** 앞 실행의 차례 (차례 잇기, 설계 결정 62) */
+function afterText(store: Store, afterRunId: string): string {
+  const s = afterState(store.getRun(afterRunId));
+  if (s.kind === 'waiting') return s.on === 'pr' ? 'PR이 머지되기를 기다림' : '끝나고 머지되기를 기다림';
+  if (s.kind === 'ready') return '머지됨';
+  return `머지되지 않고 끝남 (${AFTER_BROKEN_TEXT[s.why]})`;
+}
 
 const secs = (ms: number | null | undefined) => (ms == null ? '' : `${(ms / 1000).toFixed(1)}초`);
 
@@ -53,6 +61,7 @@ const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], stri
   checks: '정해진 검사 실패',
   verify: '검증 실패',
   merge: '완료 처리(머지·PR) 실패',
+  after: '앞 실행이 머지되지 않고 끝남',
 };
 
 function printStatus(store: Store, run: Run): void {
@@ -62,6 +71,7 @@ function printStatus(store: Store, run: Run): void {
     `상태: ${statusLabel(run)}${run.stepCount > 1 ? ` · 단계 ${run.step}/${run.stepCount}` : ''}${run.statusReason ? ` — ${run.statusReason}` : ''}`,
   ];
   // 기록 폴더는 2026-12-08 전 의뢰만 있다 (그 뒤로는 의뢰서와 감정 보고서를 저장소에 커밋하지 않음)
+  if (run.afterRunId) lines.push(`앞 실행: ${run.afterRunId} — ${afterText(store, run.afterRunId)}${run.status === 'queued' ? ' (머지된 뒤에 그 위에서 시작)' : ''}`);
   if (run.branch) lines.push(`브랜치: ${run.branch}${run.runDir ? `  기록: ${run.runDir}` : ''}`);
   if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
   if (run.baseCommit) lines.push(`base: ${run.baseCommit.slice(0, 7)}  마지막 앱 커밋: ${run.lastAppCommit?.slice(0, 7) ?? '-'}`);
@@ -98,7 +108,9 @@ function printStatus(store: Store, run: Run): void {
     }
   }
   const gate = gateOf(run.status);
-  if (gate || (!isTerminal(run.status) && !run.ownerPid)) console.log(`\n이어 가기: hq resume ${run.id}`);
+  const waitsAfter = run.status === 'queued' && run.afterRunId !== null && afterState(store.getRun(run.afterRunId)).kind === 'waiting';
+  if (waitsAfter) console.log('\n앞 실행이 머지되면 열린 앱이 시작합니다');
+  else if (gate || (!isTerminal(run.status) && !run.ownerPid)) console.log(`\n이어 가기: hq resume ${run.id}`);
 }
 
 const POSSIBLE_STATUSES = `가능한 상태: ${RUN_STATUSES.join(', ')}`;
@@ -157,7 +169,9 @@ export async function listCommand(argv: string[]): Promise<number> {
       const t = new Date(r.updatedAt);
       const when = `${t.getMonth() + 1}/${t.getDate()} ${clock(t.getTime()).slice(0, 5)}`;
       // 단계로 나눈 의뢰는 진행 중일 때 "단계 2/3" (설계 3.3절)
-      const tag = r.kind === 'solo' ? '[단독] ' : r.stepCount > 1 && !isTerminal(r.status) ? `[${r.step}/${r.stepCount}] ` : '';
+      // 앞 실행을 기다리는 접수 실행은 "[뒤: 앞 실행 ID]" (차례 잇기, 설계 결정 62)
+      const waiting = r.status === 'queued' && r.afterRunId !== null && afterState(store.getRun(r.afterRunId)).kind === 'waiting';
+      const tag = r.kind === 'solo' ? '[단독] ' : waiting ? `[${r.afterRunId} 뒤] ` : r.stepCount > 1 && !isTerminal(r.status) ? `[${r.step}/${r.stepCount}] ` : '';
       console.log(`${r.id}  ${padDisplay(r.projectId, projectWidth)}  ${padDisplay(statusLabel(r, now), statusWidth)}  ${when.padStart(11)}  ${tag}${truncate(r.goal, 50 - tag.length)}`);
     }
     return 0;

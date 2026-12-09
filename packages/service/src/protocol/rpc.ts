@@ -1,5 +1,6 @@
 // 화면 ↔ 주 프로세스 ↔ 백엔드가 주고받는 형식 (JSON으로 직렬화할 수 있는 값만).
 import type {
+  AfterBroken,
   Attempt,
   BranchNaming,
   DesignGateBranch,
@@ -44,6 +45,20 @@ export interface RunSummary {
   driving: Driving;
   /** 결재는 했지만 아직 반영되지 않음 (차례를 기다리는 동안). 이때 gate는 null */
   decided?: { gate: GateKind; action: string };
+  /** 앞 실행 (차례 잇기, 설계 결정 62). 접수 상태에서 기다리는 동안과 그 뒤에도 남는다. 앞 실행이 없으면 없음 */
+  after?: AfterView;
+}
+
+/**
+ * 앞 실행과 그 차례. state: 기다림(waiting, on: 앞 실행이 진행 중이면 run, PR 머지를 기다리면 pr), 머지되어 시작할 차례(ready),
+ * 머지되지 않고 끝남(broken, why: 까닭). title: 앞 실행 목표의 첫 줄 (기록이 없으면 null)
+ */
+export interface AfterView {
+  runId: string;
+  title: string | null;
+  state: 'waiting' | 'ready' | 'broken';
+  on?: 'run' | 'pr';
+  why?: AfterBroken;
 }
 
 export type Driving = 'running' | 'queued' | null;
@@ -156,13 +171,17 @@ export interface Methods {
   'runs.events': { params: { runId: string; afterId?: number }; result: StoredEvent[] };
   /**
    * crew: 길드장이 고른 길드원 (고르지 않은 직무는 의뢰가 홀에 나올 때 화면이 채운다).
-   * roles: 이 의뢰만 거래처 설정과 다르게 맡길 역할 (빠진 역할은 거래처 설정대로)
+   * roles: 이 의뢰만 거래처 설정과 다르게 맡길 역할 (빠진 역할은 거래처 설정대로).
+   * after: 앞 실행 (차례 잇기, 설계 결정 62: 그 실행이 머지된 뒤에 시작)
    */
-  'runs.create': { params: { projectId: string; goal: string; crew?: RunCrew; roles?: RoleOverride }; result: Run };
+  'runs.create': { params: { projectId: string; goal: string; crew?: RunCrew; roles?: RoleOverride; after?: string }; result: Run };
   /** 의뢰를 맡은 길드원을 남긴다 (화면의 꾸밈 값) */
   'runs.setCrew': { params: { runId: string; crew: RunCrew }; result: Run };
-  /** 의뢰 여러 건을 순서대로 붙인다. 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름) */
-  'runs.createMany': { params: { projectId: string; goals: string[]; roles?: RoleOverride }; result: Run[] };
+  /**
+   * 의뢰 여러 건을 순서대로 붙인다. 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름).
+   * after: 첫 의뢰의 앞 실행. chain: 둘째부터 바로 앞 의뢰를 앞 실행으로 (차례 잇기, 설계 결정 62: 하나씩 머지된 뒤에 다음이 시작)
+   */
+  'runs.createMany': { params: { projectId: string; goals: string[]; roles?: RoleOverride; after?: string; chain?: boolean }; result: Run[] };
   'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
   /** 결재를 기다리는 의뢰 (모든 거래처, 오래 기다린 것부터) */
   'runs.attention': { params: Record<string, never>; result: WaitingGate[] };
@@ -170,6 +189,8 @@ export interface Methods {
   /** 결재 위임을 거둔다 (설계 결정 56). 그 뒤 결재는 사람만 한다. 이미 거뒀으면 그대로 */
   'runs.revokeDelegation': { params: { runId: string }; result: Run };
   'runs.resume': { params: { runId: string }; result: { ok: true } };
+  /** 앞 실행을 기다리는 실행을 기다리지 않고 지금의 기본 브랜치에서 시작한다 (앞 실행을 뗌, 차례 잇기 설계 결정 62) */
+  'runs.startNow': { params: { runId: string }; result: Run };
   /** diff가 너무 크면 앞부분만 싣고(truncated) 전체 파일 목록(listing)을 함께 준다 */
   'runs.artifact': { params: { runId: string; kind: ArtifactKind; round?: number }; result: { text: string; name: string; truncated?: boolean; listing?: ListedFile[] } | null };
   'runs.screenshot': { params: { runId: string; file: string }; result: { dataUrl: string } | null };

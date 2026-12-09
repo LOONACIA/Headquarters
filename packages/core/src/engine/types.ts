@@ -111,7 +111,7 @@ export interface CommitHookFailure {
 }
 
 /** 사람에게 넘긴 실행에서 고를 수 있는 행동 (설계 3.2절 끝) */
-export const ESCALATION_ACTIONS = ['retry_implement', 'restart_step', 'reverify', 'redesign', 'final', 'retry_stage', 'cancel'] as const;
+export const ESCALATION_ACTIONS = ['retry_implement', 'restart_step', 'reverify', 'redesign', 'final', 'retry_stage', 'start_now', 'cancel'] as const;
 export type EscalationAction = (typeof ESCALATION_ACTIONS)[number];
 export type EscalationDecision =
   | { action: 'retry_implement' }
@@ -125,6 +125,8 @@ export type EscalationDecision =
   | { action: 'redesign'; feedback?: string }
   | { action: 'final' }
   | { action: 'retry_stage' }
+  /** 앞 실행이 머지되지 않고 끝났을 때: 앞 실행을 떼고 지금의 기본 브랜치에서 시작한다 (차례 잇기, 설계 결정 62) */
+  | { action: 'start_now' }
   | { action: 'cancel' };
 export type GateDecision = DesignDecision | FinalDecision | EscalationDecision;
 
@@ -135,6 +137,8 @@ export interface AdvanceResult {
   gate?: GateKind;
   /** 중단 신호로 멈춤 (상태는 그대로, resume으로 이어 감) */
   interrupted?: boolean;
+  /** 앞 실행을 기다린다 (차례 잇기, 설계 결정 62): 접수 상태 그대로, 앞 실행이 머지되면 다시 부른다. 값은 앞 실행 ID */
+  after?: string;
   reason?: string;
 }
 

@@ -37,6 +37,7 @@ export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions
 export { DETECT_DEV_PORT, detectProjectConfig, type ProjectDetection } from './project-detect.js';
 export { GhCli, githubRepoOf, parsePrView, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver, type PrView } from './engine/pr.js';
 export { Engine, CANCEL_REASON, LEASE_STALE_MS, LeaseError } from './engine/engine.js';
+export { AFTER_BROKEN_TEXT, afterState, type AfterBroken, type AfterState } from './engine/after.js';
 export { type PrFollowResult } from './engine/pr-follow.js';
 export * from './pr-outcome.js';
 export {

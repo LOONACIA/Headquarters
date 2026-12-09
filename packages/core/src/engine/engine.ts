@@ -25,7 +25,8 @@ import { completionBlockers, delegableActions, type DelegatedCompletion, delegat
 import type { AdvanceResult, CancelResult, DesignGateBranch, DesignGateLock, EngineDeps, EscalationAction, EscalationGateInfo, FinalGateInfo, GateDecision, ResumeWait } from './types.js';
 import { localDate } from './util.js';
 import { EngineCore } from './core.js';
-import { applyDesignDecision, checkBranch, designForGate, designStage, prepareStage } from './stage-design.js';
+import { applyDesignDecision, checkBranch, designForGate, designStage } from './stage-design.js';
+import { checkAfter, queuedStage } from './after.js';
 import { implementStage } from './stage-implement.js';
 import { checksStage } from './stage-checks.js';
 import { verifyStage } from './stage-verify.js';
@@ -147,21 +148,23 @@ export class Engine {
    * crew: 길드장이 고른 길드원 (화면의 꾸밈 값, 엔진은 읽지 않음).
    * roles: 이 실행만 프로젝트 설정과 다르게 맡길 역할 (예: 웹 화면 일이라 검증을 Antigravity에게). 실행의 설정 사본에 들어가 끝까지 쓴다.
    * delegated: 결재 위임 (설계 결정 56). 붙인 세션이 사람에게 확인받은 뒤에만 켠다 (hq submit --delegate).
-   * delegatedAll: 머지·PR·취소까지 맡김 (결정 58, hq submit --delegate-all). delegated를 함께 켠다
+   * delegatedAll: 머지·PR·취소까지 맡김 (결정 58, hq submit --delegate-all). delegated를 함께 켠다.
+   * after: 앞 실행 (차례 잇기, 결정 62). 같은 프로젝트의 실행이고 머지되지 않고 끝난 것이 아니어야 한다 (짧게 줄인 ID도 받음)
    */
-  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride; delegated?: boolean; delegatedAll?: boolean } = {}): Run {
+  createRun(projectId: string, goal: string, o: { crew?: RunCrew; roles?: RoleOverride; delegated?: boolean; delegatedAll?: boolean; after?: string } = {}): Run {
     const project = this.store.getProject(projectId);
     if (!project) throw new Error(`프로젝트 없음: ${projectId}`);
     if (!goal.trim()) throw new Error('목표가 비어 있습니다');
     const roles = withRoleOverride(project.config.roles, o.roles);
+    const after = o.after?.trim() ? checkAfter(this.store, projectId, o.after) : undefined;
     const id = this.#newRunId();
     // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
     const config = { ...project.config, roles, branch: project.config.branch ?? this.guildBranchNaming() };
     const delegated = o.delegated === true || o.delegatedAll === true;
-    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}), ...(delegated ? { delegated: true } : {}), ...(o.delegatedAll ? { delegatedAll: true } : {}) });
+    const run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}), ...(delegated ? { delegated: true } : {}), ...(o.delegatedAll ? { delegatedAll: true } : {}), ...(after ? { afterRunId: after } : {}) });
     // 설정 사본에는 세 역할이 다 들어가 고른 것과 그때의 기본값을 가를 수 없으므로, 프로젝트 설정과 다른 역할만 접수 이벤트에 남긴다
     const changed = roleDiff(roles, project.config.roles);
-    this.emit(id, { type: 'run.status', status: 'queued', ...(Object.keys(changed).length ? { roles: changed } : {}) });
+    this.emit(id, { type: 'run.status', status: 'queued', ...(Object.keys(changed).length ? { roles: changed } : {}), ...(after ? { after } : {}) });
     if (delegated) this.emit(id, { type: 'run.delegate', delegated: true, ...(o.delegatedAll ? { all: true as const } : {}) });
     return run;
   }
@@ -339,6 +342,19 @@ export class Engine {
       if (c?.blockers.length) return `지금은 세션이 ${action}할 수 없습니다: ${c.blockers.join('; ')}. 사람이 결재합니다`;
     }
     return '';
+  }
+
+  /**
+   * 앞 실행을 기다리는 실행을 기다리지 않고 시작하게 한다 (차례 잇기, 설계 결정 62): 앞 실행을 떼고, 다음 advance()가 지금의 기본 브랜치에서 준비한다.
+   * 앞 실행의 PR을 확인하지 못해 오래 기다릴 때도 쓴다. 이미 시작했거나 끝났거나 앞 실행이 없으면 던진다
+   */
+  startNow(runId: string): Run {
+    const run = this.#core.mustRun(runId);
+    const after = run.afterRunId;
+    if (run.status !== 'queued' || !after) throw new Error(`앞 실행을 기다리는 실행이 아닙니다 (상태: ${run.status})`);
+    if (!this.store.clearAfter(run.id, after)) throw new Error('그사이 실행이 시작했거나 바뀌었습니다. 다시 읽어 주세요');
+    this.#core.log(run.id, 'info', `앞 실행 ${after}을(를) 기다리지 않고 시작합니다`);
+    return this.#core.mustRun(run.id);
   }
 
   /**
@@ -637,7 +653,7 @@ export class Engine {
     if (run.kind === 'solo' && !isTerminal(run.status)) return this.#core.cancel(run, '단독 실행(비교 실험)은 더 이상 지원하지 않습니다');
     switch (run.status) {
       case 'queued':
-        return prepareStage(this.#core, run);
+        return queuedStage(this.#core, run, signal);
       case 'designing':
         return designStage(this.#core, run, signal);
       case 'awaiting_design_approval':

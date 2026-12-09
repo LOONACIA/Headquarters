@@ -4,6 +4,7 @@
 // - 사용 한도로 멈추면 재개 시각(+여유)까지 기다렸다가 다시 advance()한다.
 //   재개 시각을 모르면 기다리지 않고 돌려준다 (사람이 다시 부르면 재개).
 // - 중단 신호가 오면 진행 중이든 기다리는 중이든 돌려준다. 상태는 그대로라 다시 부르면 이어 간다.
+// - 앞 실행을 기다리면(차례 잇기, 설계 결정 62) 기다리지 않고 돌려준다. 앞 실행이 머지되면 다시 부른다 (앱의 진행기가 함).
 // - 끝났거나(완료·실패·취소) 그 밖의 상태로 멈추면 돌려준다.
 // 다른 프로세스가 진행 중이면 advance()의 LeaseError를 그대로 던진다.
 import type { GateKind } from '../events.js';
@@ -18,6 +19,8 @@ export type DriveStop =
   | { kind: 'interrupted'; run: Run; waiting: boolean }
   /** 사용 한도로 멈췄는데 재개 시각을 몰라 자동으로 이어 가지 않는다 */
   | { kind: 'paused'; run: Run }
+  /** 앞 실행(after)이 머지되기를 기다린다 (접수 상태 그대로). 앞 실행이 머지되거나 머지되지 않고 끝나면 다시 부른다 */
+  | { kind: 'after'; run: Run; after: string }
   /** 끝났거나(완료·실패·취소) 그 밖의 상태로 멈췄다 */
   | { kind: 'ended'; run: Run };
 
@@ -49,6 +52,7 @@ export async function driveRun(engine: Engine, runId: string, o: DriveRunOptions
     const r = await engine.advance(runId, { ...signal, ...(o.pause ? { pause: o.pause } : {}) });
     const run = current();
     if (r.interrupted) return { kind: 'interrupted', run, waiting: false };
+    if (r.after) return { kind: 'after', run, after: r.after };
     if (r.gate) return { kind: 'gate', gate: r.gate, run };
     if (run.status !== 'paused_usage_limit') return { kind: 'ended', run };
     if (!run.pausedUntil) return { kind: 'paused', run };

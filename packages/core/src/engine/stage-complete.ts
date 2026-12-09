@@ -13,7 +13,7 @@ import type { EngineCore } from './core.js';
 import { cancelReason, decidedBy } from './delegate.js';
 
 /** PR 완료에서 원격 git(fetch, push)과 gh 호출의 시간 제한 */
-const GIT_NETWORK_TIMEOUT_MS = 300_000;
+export const GIT_NETWORK_TIMEOUT_MS = 300_000;
 const GH_TIMEOUT_MS = 120_000;
 /** PR을 만들 원격 */
 export const PR_REMOTE = 'origin';

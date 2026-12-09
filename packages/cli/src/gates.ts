@@ -271,6 +271,7 @@ const ESCALATION_MENU: Record<EscalationAction, { key: string; label: string }> 
   reverify: { key: 'v', label: '재검증' },
   redesign: { key: 'd', label: '재설계 (메모)' },
   final: { key: 'f', label: '최종 결재로' },
+  start_now: { key: 'n', label: '앞 실행 없이 지금 시작' },
   cancel: { key: 'c', label: '취소' },
 };
 
@@ -279,6 +280,7 @@ const ESCALATION_KIND: Record<EscalationGateInfo['kind'], string> = {
   checks: '정해진 검사를 통과하지 못함',
   verify: '검증을 통과하지 못함',
   merge: '완료 처리(머지·PR)를 하지 못함',
+  after: '앞 실행이 머지되지 않고 끝남',
 };
 
 async function escalationGate(engine: Engine, run: Run, rl: Interface, say: Say): Promise<GateAnswer> {

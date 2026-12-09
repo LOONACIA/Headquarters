@@ -21,7 +21,8 @@ export interface DelegatedCompletion {
  * 위임받은 세션이 이 결재에서 고를 수 있는 행동 (횟수 한도는 따로 본다).
  * - 설계: 승인(브랜치 이름은 규칙대로), 수정 요청. 전부 맡김이면 취소도
  * - 최종: 고쳐 오게 하기. 전부 맡김이면 취소와, 막는 까닭이 없을 때 거래처의 완료 방식(머지나 PR 하나)
- * - 호출: 취소를 뺀 것(전부 맡김이면 취소도). 완료 처리(머지·PR)에서 온 호출은 최종 결재로 돌려보내기만(전부 맡김이면 취소도)
+ * - 호출: 취소를 뺀 것(전부 맡김이면 취소도). 완료 처리(머지·PR)에서 온 호출은 최종 결재로 돌려보내기만(전부 맡김이면 취소도).
+ *   앞 실행이 머지되지 않고 끝난 호출(차례 잇기)은 앞 실행 없이 지금 시작 (전부 맡김이면 취소도)
  *   (같은 작업 다시는 머지·PR을 조건 확인 없이 다시 하고, 재설계·다시 구현은 머지하기로 한 결재를 뒤집는다)
  */
 export function delegableActions(
@@ -106,11 +107,14 @@ export function completionBlockers(f: CompletionFacts): string[] {
   return out;
 }
 
-/** 일을 되돌려 다시 하게 하는 결정인지 (횟수를 센다). 설계 승인과 최종 결재로 보내기는 앞으로 나아가는 결정이라 세지 않는다 */
+/**
+ * 일을 되돌려 다시 하게 하는 결정인지 (횟수를 센다). 설계 승인과 최종 결재로 보내기는 앞으로 나아가는 결정이라 세지 않는다.
+ * 앞 실행 없이 지금 시작(start_now, 차례 잇기 설계 결정 62)도 아직 한 일이 없어 되돌리는 것이 아니다
+ */
 export function isReturnAction(gate: GateKind, action: string): boolean {
   if (gate === 'design') return action === 'revise';
   if (gate === 'final') return action === 'rework';
-  return action !== 'final' && action !== 'cancel';
+  return action !== 'final' && action !== 'cancel' && action !== 'start_now';
 }
 
 /**

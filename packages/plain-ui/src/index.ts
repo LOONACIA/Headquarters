@@ -110,10 +110,18 @@ export class PlainUi {
     return p?.id ?? null;
   }
 
-  async start(projectId: string, goal: string): Promise<string | null> {
-    const run = await this.#do('runs.create', { projectId, goal });
-    if (run) this.#say(`작업 시작: ${run.id} ${goalHeadline(run.goal)}`);
+  /** after: 이 작업이 끝나 반영된 뒤에 시작 */
+  async start(projectId: string, goal: string, after?: string): Promise<string | null> {
+    const run = await this.#do('runs.create', { projectId, goal, ...(after ? { after } : {}) });
+    if (run) this.#say(`작업 시작: ${run.id} ${goalHeadline(run.goal)}${run.afterRunId ? ` (${run.afterRunId} 다음)` : ''}`);
     return run?.id ?? null;
+  }
+
+  /** 앞 작업을 기다리지 않고 지금 시작 */
+  async startNow(runId: string): Promise<boolean> {
+    const run = await this.#do('runs.startNow', { runId });
+    if (run) this.#say(`기다리지 않고 시작: ${run.id}`);
+    return run !== null;
   }
 
   async todo(): Promise<string[]> {

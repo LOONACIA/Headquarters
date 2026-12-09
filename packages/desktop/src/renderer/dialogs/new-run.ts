@@ -1,4 +1,4 @@
-// 새 의뢰 창: 거래처 고르기, 여러 건 나눠 붙이기, 쓰다가 닫은 초안 되살리기.
+// 새 의뢰 창: 거래처 고르기, 여러 건 나눠 붙이기, 앞 의뢰 뒤에 잇기, 쓰다가 닫은 초안 되살리기.
 import type { Project, Run } from '@hq/core';
 import { api } from '../api.js';
 import { errorText, h, replace } from '../dom.js';
@@ -8,13 +8,22 @@ import { characterOf, ROSTER, type CrewPick } from '../../shared/crowd.js';
 import { DUTIES, type Duty } from '../../shared/scene.js';
 import type { BusyMembers } from '../hall.js';
 import { skinOf } from '../skin.js';
-import { AGENT_DUTY_TEXT } from '../../shared/labels.js';
+import { AGENT_DUTY_TEXT, runLook } from '../../shared/labels.js';
 import { AGENTS, roleDiff, rolesProblem, RUN_ROLES, type RoleOverride, type Roles } from '../../shared/agents.js';
 import { rolePicker } from './role-picker.js';
 import { goalHeadline, MAX_GOALS, splitGoals } from '@hq/service/protocol';
 import { type Toast, modal } from './modal.js';
 
 const DRAFT_KEY = 'hq.newRunDraft';
+
+/**
+ * 앞 의뢰로 고를 수 있는 의뢰 (차례 잇기, 설계 결정 62): 아직 끝나지 않았거나, 납품 요청서(PR)를 내고 머지를 기다리는 의뢰.
+ * 이미 머지된 의뢰는 뒤에 붙일 까닭이 없고, 머지되지 않고 끝난 의뢰는 엔진이 받지 않는다
+ */
+function afterPickable(r: Run): boolean {
+  if (r.status !== 'done' && r.status !== 'cancelled' && r.status !== 'failed') return true;
+  return r.status === 'done' && r.prUrl !== null && r.prState !== 'merged' && r.prState !== 'closed';
+}
 
 function readDraft(): { projectId: string; goal: string; roles: RoleOverride } | null {
   try {
@@ -146,11 +155,34 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   // 역할 배정: 거래처 설정의 배정으로 채우고, 이 의뢰만 바꿀 수 있다 (예: 웹 화면 일이면 감정을 Antigravity에게)
   const roles = rolePicker({ base: () => project()?.config.roles ?? null, onChange: () => saveDraft() });
   const info = h('p', { class: 'hint' });
+  // 앞 의뢰 (차례 잇기): 이 거래처의 아직 머지되지 않은 의뢰를 고르면 그 의뢰가 머지된 뒤에 그 위에서 시작한다. 고를 것이 없으면 칸을 숨긴다
+  const NO_AFTER = '없음 · 바로 시작';
+  const after = h('select', { class: 'input', id: 'new-run-after' }, h('option', { value: '' }, NO_AFTER)) as HTMLSelectElement;
+  const afterField = h(
+    'label',
+    { class: 'field', id: 'after-field', hidden: true },
+    h('span', null, '앞 의뢰'),
+    after,
+    h('small', { class: 'hint' }, '고르면 그 의뢰가 머지된 뒤에(납품 요청서면 의뢰인이 머지한 뒤에) 그 위에서 시작합니다. 그때까지 게시판에서 기다립니다.'),
+  );
+  let afterLoads = 0;
+  const loadAfter = async () => {
+    const n = ++afterLoads;
+    const projectId = select.value;
+    const list = await api.call('runs.list', { projectId, limit: 100 }).catch(() => []);
+    if (n !== afterLoads) return;
+    const pickable = list.filter((x) => afterPickable(x.run));
+    const keep = after.value;
+    replace(after, [h('option', { value: '' }, NO_AFTER), ...pickable.map((x) => h('option', { value: x.run.id }, `${goalHeadline(x.run.goal)} · ${runLook(x.run).text} (${x.run.id})`))]);
+    after.value = pickable.some((x) => x.run.id === keep) ? keep : '';
+    afterField.hidden = pickable.length === 0;
+  };
   const showProject = () => {
     const p = project();
     if (!p) return;
     roles.fill(p.config.roles);
     replace(info, `검사 ${p.config.checks.map((c) => c.name).join(', ') || '없음'}${p.config.devServer ? ' · 개발 서버 있음 (E2E)' : ''}${p.config.desktopApp ? ' · 데스크톱 앱 있음' : ''}`);
+    void loadAfter();
   };
   select.onchange = () => (showProject(), saveDraft());
   showProject();
@@ -161,21 +193,29 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   const submit = h('button', { class: 'btn primary', type: 'button', title: 'Ctrl+Enter' }, icon('pin'), '게시판에 붙이기') as HTMLButtonElement;
   const label = submit.lastChild as Text;
   const goals = () => splitGoals(goal.value);
+  // 여러 건을 차례로 잇기: 둘째부터 바로 앞 의뢰가 머지된 뒤에 시작 (앞 의뢰의 결과가 필요한 일)
+  const chain = h('input', { type: 'checkbox', id: 'new-run-chain' }) as HTMLInputElement;
+  const chainRow = h('div', { class: 'field inline check-field', hidden: true }, h('label', null, chain, ' 차례로 잇기: 앞 의뢰가 머지되면 다음 의뢰를 시작'));
   const showMany = () => {
     const list = goals();
     label.textContent = list.length > 1 ? `게시판에 ${list.length}건 붙이기` : '게시판에 붙이기';
+    const how = chain.checked
+      ? '위에서부터 차례로 접수하고, 앞 의뢰가 머지되면 그 위에서 다음 의뢰를 시작합니다.'
+      : '위에서부터 차례로 접수해 함께 진행합니다. 앞 의뢰의 결과가 필요하면 차례로 잇기를 켜세요.';
     replace(
       many,
       list.length > 1
         ? [
-            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: 위에서부터 차례로 접수해 함께 진행합니다. 앞 의뢰의 결과가 필요한 의뢰는 앞 의뢰가 머지된 뒤에 붙이세요. 파티는 쉬는 길드원이 명단 앞 순서대로 맡습니다.`),
+            h('p', { class: list.length > MAX_GOALS ? 'hint bad' : 'hint' }, `의뢰 ${list.length}건${list.length > MAX_GOALS ? ` (한 번에 ${MAX_GOALS}건까지)` : ''}: ${how} 파티는 쉬는 길드원이 명단 앞 순서대로 맡습니다.`),
             h('ol', { class: 'goal-list' }, list.map((g) => h('li', null, goalHeadline(g)))),
           ]
         : h('p', { class: 'hint' }, '여러 의뢰를 한 번에 붙이려면 의뢰 사이에 --- 만 있는 줄을 넣으세요. Ctrl+Enter로 바로 붙입니다.'),
     );
+    chainRow.hidden = list.length < 2;
     // 여러 건을 붙일 때는 파티를 고르지 않는다 (한 길드원은 한 의뢰만)
     if (crew) crew.el.hidden = list.length > 1;
   };
+  chain.onchange = () => showMany();
   goal.oninput = () => (showMany(), saveDraft());
   // 글을 다 쓰고 손을 떼지 않고 붙이기 (Enter만으로는 줄바꿈)
   goal.onkeydown = (e) => {
@@ -196,6 +236,8 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal),
       restored,
       many,
+      chainRow,
+      afterField,
       h('div', { class: 'run-roles', dataset: { runRoles: '' } }, h('div', { class: 'role-grid' }, roles.fields), roles.note),
       crew?.el ?? null,
     ),
@@ -217,15 +259,17 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     try {
       const picked = crew?.picks() ?? {};
       // 보이는 세 칸을 그대로 보낸다: 화면의 거래처 설정이 낡았어도(hq project edit 등 앱 밖에서 바꿈) 본 대로 맡긴다
-      const withRoles = { roles: roles.read() };
+      const withRoles = { roles: roles.read(), ...(after.value ? { after: after.value } : {}) };
+      const chained = list.length > 1 && chain.checked;
       const runs =
         list.length === 1
           ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string, ...(Object.keys(picked).length ? { crew: picked } : {}), ...withRoles })]
-          : await api.call('runs.createMany', { projectId: select.value, goals: list, ...withRoles });
+          : await api.call('runs.createMany', { projectId: select.value, goals: list, ...withRoles, ...(chained ? { chain: true } : {}) });
       const first = runs[0] as Run;
       if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
       dlg.close();
-      toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터` : `의뢰를 접수했습니다: ${first.id}`);
+      const waits = first.afterRunId ? ' · 앞 의뢰가 머지되면 시작합니다' : '';
+      toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터${chained ? ' · 하나씩 머지되면 다음을 시작합니다' : waits}` : `의뢰를 접수했습니다: ${first.id}${waits}`);
       onCreated(first);
     } catch (e) {
       toast('error', errorText(e));

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_SANDBOX_SETTING_KEY, isWindowsSandboxSetting, secretPaths, type WindowsSandboxSelector, type WindowsSandboxStatus } from '@hq/adapters';
 import {
+  afterState,
   currentHqSkill,
   DESKTOP_ALIVE_KEY,
   hqSkillDirs,
@@ -16,6 +17,7 @@ import {
   NewerSchemaError,
   runsToAdopt,
   takeDesktopQuit,
+  waitsAfter,
   type DesktopQuitRequest,
   detectUserName,
   Engine,
@@ -39,7 +41,7 @@ import {
   type Store,
   type StoredEvent,
 } from '@hq/core';
-import type { CodexSandboxView, Decision, GateView, MethodName, Params, Push, Result, RunSummary } from './protocol/rpc.js';
+import type { AfterView, CodexSandboxView, Decision, GateView, MethodName, Params, Push, Result, RunSummary } from './protocol/rpc.js';
 import { sameWaiting, type Notice, type WaitingGate } from './protocol/attention.js';
 import { goalHeadline, MAX_GOALS } from './protocol/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from './protocol/ledger.js';
@@ -113,6 +115,12 @@ export class HqService {
       o.push({ type: 'event', event });
       const e = event.event;
       this.#onAttentionEvent(event.runId, e);
+      // 차례 잇기 (설계 결정 62): 앞 실행이 끝나거나 PR 상태가 바뀌면 그 실행을 기다리던 실행을 다시 본다.
+      // 이벤트는 엔진의 쓰기 트랜잭션 안에서 오기도 하므로 그것이 끝난 뒤에 (진행기가 곧바로 다음 실행을 잡아 쓰기 시작한다)
+      if ((e.type === 'run.status' && isTerminal(e.status)) || e.type === 'pr.state') {
+        const runId = event.runId;
+        setImmediate(() => this.#wakeAfter(runId));
+      }
       if (e.type !== 'stage.started' && e.type !== 'stage.ended') return;
       const key = `${event.runId}|${e.stage}|${e.round}`;
       if (e.type === 'stage.started') {
@@ -210,18 +218,24 @@ export class HqService {
         return { ...this.#summary(run), stages: o.store.listStages(run.id), attempts: o.store.listAttempts(run.id), gateView: this.#gateView(run), tryOut: this.engine.tryOut(run.id), delegate };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
-      'runs.create': ({ projectId, goal, crew, roles }) => {
-        const run = this.engine.createRun(projectId, goal, { crew: parseCrew(crew), ...(roles ? { roles } : {}) });
-        this.driver.ensure(run.id);
+      'runs.create': ({ projectId, goal, crew, roles, after }) => {
+        const run = this.engine.createRun(projectId, goal, { crew: parseCrew(crew), ...(roles ? { roles } : {}), ...(after ? { after } : {}) });
+        this.#start(run);
         return run;
       },
-      'runs.createMany': ({ projectId, goals, roles }) => {
+      'runs.createMany': ({ projectId, goals, roles, after, chain }) => {
         const list = (goals ?? []).map((g) => g.trim()).filter(Boolean);
         if (list.length === 0) throw new Error('만들 목표가 없습니다');
         if (list.length > MAX_GOALS) throw new Error(`한 번에 ${MAX_GOALS}건까지 만들 수 있습니다 (${list.length}건)`);
         if (!o.store.getProject(projectId)) throw new Error(`없는 프로젝트입니다: ${projectId}`);
-        const runs = list.map((goal) => this.engine.createRun(projectId, goal, roles ? { roles } : {}));
-        for (const run of runs) this.driver.ensure(run.id);
+        // chain: 둘째부터 바로 앞 의뢰 뒤에 (하나씩 머지된 뒤에 다음이 시작). 아니면 모두 같은 앞 실행(있으면)을 기다린다
+        const runs: Run[] = [];
+        for (const goal of list) {
+          const prev = chain ? runs.at(-1)?.id : undefined;
+          const first = prev ?? after;
+          runs.push(this.engine.createRun(projectId, goal, { ...(roles ? { roles } : {}), ...(first ? { after: first } : {}) }));
+        }
+        for (const run of runs) this.#start(run);
         return runs;
       },
       // 본부 화면이 고르지 않은 직무를 쉬는 길드원으로 채울 때 (의뢰가 홀에 나올 때 한 번)
@@ -261,6 +275,11 @@ export class HqService {
         if (isTerminal(run.status)) throw new Error(`이미 끝난 실행입니다: ${run.id}`);
         this.driver.ensure(run.id);
         return { ok: true };
+      },
+      'runs.startNow': ({ runId }) => {
+        const run = this.engine.startNow(this.#run(runId).id);
+        this.driver.ensure(run.id);
+        return run;
       },
       'runs.artifact': ({ runId, kind, round }) => this.#artifact(this.#run(runId), kind, round),
       'projects.ledger': ({ projectId }) => {
@@ -350,6 +369,8 @@ export class HqService {
     for (const run of this.#o.store.listRuns({ limit: 500 })) {
       if (isTerminal(run.status) || (gateOf(run.status) && !this.engine.decidedGate(run.id))) continue;
       if (run.status === 'paused_usage_limit' && !run.pausedUntil && !inherited.has(run.id)) continue;
+      // 앞 실행을 기다리는 실행은 진행할 것이 없다 (앞 실행이 머지되면 깨운다, #wakeAfter)
+      if (waitsAfter(this.#o.store, run)) continue;
       this.driver.ensure(run.id);
       out.push(run.id);
     }
@@ -418,6 +439,8 @@ export class HqService {
           this.#publishAttention();
           for (const runId of fresh) this.#o.push({ type: 'decided', runId });
         }
+        // 앞 실행이 다른 프로세스(hq cancel, hq run)에서 끝났거나 앱이 꺼진 사이에 끝난 실행을 기다리던 실행 (이벤트가 오지 않음)
+        this.#wakeAfter();
       } catch {
         // 저장소가 잠깐 잠김 등: 다음 차례에 다시
       }
@@ -513,6 +536,27 @@ export class HqService {
     await this.driver.stopAll();
   }
 
+  /** 막 만든 실행을 진행기에 넣는다. 앞 실행을 기다리면 넣지 않는다 (앞 실행이 머지되면 깨운다) */
+  #start(run: Run): void {
+    if (!waitsAfter(this.#o.store, run)) this.driver.ensure(run.id);
+  }
+
+  /**
+   * 차례 잇기 (설계 결정 62): 앞 실행이 머지됐거나 머지되지 않고 끝나 더 기다리지 않는 접수 실행을 진행기에 넣는다.
+   * 진행기가 준비를 시작하거나 사람에게 넘긴다. runId를 주면 그 실행을 기다리던 것만
+   */
+  #wakeAfter(runId?: string): void {
+    if (this.#outdated || this.#closing || this.#quitAsked) return;
+    try {
+      for (const run of this.#o.store.listWaitingAfter(runId)) {
+        if (this.driver.state(run.id) || waitsAfter(this.#o.store, run)) continue;
+        this.driver.ensure(run.id);
+      }
+    } catch {
+      // 저장소가 잠깐 잠김: 밖의 의뢰 맡기 차례(3초)에 다시
+    }
+  }
+
   /** 동시 진행 제한 (null이면 제한 없음): 앱 설정, 없으면 제한 없음 */
   #concurrency(): number | null {
     if (this.#concurrencyOverride !== undefined) return this.#concurrencyOverride;
@@ -587,7 +631,22 @@ export class HqService {
 
   #summary(run: Run): RunSummary {
     const decided = this.engine.decidedGate(run.id);
-    return { run, gate: decided ? null : (gateOf(run.status) ?? null), driving: this.driver.state(run.id), ...(decided ? { decided } : {}) };
+    const after = this.#afterView(run);
+    return { run, gate: decided ? null : (gateOf(run.status) ?? null), driving: this.driver.state(run.id), ...(decided ? { decided } : {}), ...(after ? { after } : {}) };
+  }
+
+  /** 앞 실행과 그 차례 (차례 잇기, 설계 결정 62) */
+  #afterView(run: Run): AfterView | undefined {
+    if (!run.afterRunId) return undefined;
+    const pred = this.#o.store.getRun(run.afterRunId);
+    const s = afterState(pred);
+    return {
+      runId: run.afterRunId,
+      title: pred ? goalHeadline(pred.goal) : null,
+      state: s.kind,
+      ...(s.kind === 'waiting' ? { on: s.on } : {}),
+      ...(s.kind === 'broken' ? { why: s.why } : {}),
+    };
   }
 
 

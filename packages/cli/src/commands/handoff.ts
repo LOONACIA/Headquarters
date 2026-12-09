@@ -22,7 +22,10 @@ export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
                       사용자에게 확인받았을 때만. 머지·PR·취소는 여전히 사람이 앱에서 하고, 앱에서 거둘 수 있다
   --delegate-all      결재 전부 맡김: --delegate에 더해 취소와, 조건이 맞을 때 거래처의 완료 방식(머지나 PR)까지
                       세션이 한다. 조건(모든 기준 합격, 주의할 파일·충돌 없음 등)은 앱이 확인한다. 사용자가 그렇게 허락했을 때만
-  --json              {"id", "projectId", "status", "appRunning", "screenOpen", "roles", "delegated", "delegatedAll"}를 출력`;
+  --after <실행 ID>   차례 잇기: 같은 거래처의 이 의뢰가 머지된 뒤에 그 위에서 시작한다 (PR로 끝나면 PR이 머지된 뒤).
+                      그때까지 접수 상태로 기다리고, 앞 의뢰가 머지되지 않고 끝나면 길드장을 부른다(앞 의뢰 없이 시작·철회).
+                      앞 의뢰가 이미 철회·실패했으면 거절. 짧게 줄인 ID도 됨
+  --json              {"id", "projectId", "status", "appRunning", "screenOpen", "roles", "delegated", "delegatedAll", "after"}를 출력`;
 
 export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 
@@ -56,7 +59,16 @@ export async function submitCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { project: { type: 'string' }, 'goal-file': { type: 'string' }, roles: { type: 'string' }, delegate: { type: 'boolean' }, 'delegate-all': { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: {
+      project: { type: 'string' },
+      'goal-file': { type: 'string' },
+      roles: { type: 'string' },
+      delegate: { type: 'boolean' },
+      'delegate-all': { type: 'boolean' },
+      after: { type: 'string' },
+      json: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
   });
   if (values.help) {
     console.log(SUBMIT_HELP);
@@ -74,21 +86,33 @@ export async function submitCommand(argv: string[]): Promise<number> {
     const project = resolveProject(ctx.store, values.project, process.cwd(), { strict: true });
     const delegatedAll = values['delegate-all'] === true;
     const delegated = values.delegate === true || delegatedAll;
-    const run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated, delegatedAll });
+    if (values.after !== undefined && !values.after.trim()) throw new CliError('--after에 앞 의뢰의 실행 ID를 주세요');
+    let run: Run;
+    try {
+      run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated, delegatedAll, ...(values.after ? { after: values.after } : {}) });
+    } catch (e) {
+      // 앞 의뢰를 받지 않음 (없음, 다른 거래처, 이미 머지되지 않고 끝남): 잘못된 인자
+      if (values.after && e instanceof Error && e.message.startsWith('앞 실행')) throw new CliError(e.message);
+      throw e;
+    }
+    const after = run.afterRunId ? runBrief(ctx.store, run).after : null;
     const alive = desktopAlive(ctx.store);
     const appRunning = alive !== null;
     // 엔진을 화면과 떼어 돌리면 엔진만 돌고 화면은 닫혀 있을 수 있다: 진행은 하지만 결재하려면 화면을 연다
     const screen = screenOpen(alive);
     if (values.json) {
-      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, screenOpen: screen, roles: run.config.roles, delegated, delegatedAll }));
+      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, screenOpen: screen, roles: run.config.roles, delegated, delegatedAll, after: run.afterRunId }));
       return 0;
     }
     console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}${roles ? ` · ${rolesLine(run)}` : ''}`);
     if (delegatedAll) console.log(`결재를 이 세션에 전부 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (취소와, 조건이 맞으면 ${run.config.completion === 'pr' ? 'PR' : '머지'}까지).`);
     else if (delegated) console.log('결재를 이 세션에 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (머지·PR·취소는 앱에서).');
+    if (after?.state === 'waiting') console.log(`앞 의뢰 ${after.id}${after.on === 'pr' ? '의 PR' : ''}이(가) 머지되면 그 위에서 시작합니다. 그때까지 접수 상태로 기다립니다.`);
     console.log(
       !appRunning
         ? '앱이 열려 있지 않습니다. 앱을 열면 맡아 진행합니다 (npm run desktop). 결재는 앱에서 합니다.'
+        : after?.state === 'waiting'
+          ? '열려 있는 앱이 앞 의뢰가 머지되는 대로 맡아 진행합니다. 결재는 앱에서 합니다.'
         : screen
           ? '열려 있는 앱이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다.'
           : '앱의 엔진이 몇 초 안에 맡아 진행합니다. 결재는 앱에서 합니다 (화면은 닫혀 있음: hq app으로 엶).',
@@ -158,8 +182,12 @@ function printBrief(b: RunBrief): void {
   // PR로 납품했으면 "완료" 대신 hq status·list와 같은 PR 결과 (의뢰인이 머지하기 전에는 검수 중)
   const lines = [`의뢰 ${b.id} · ${b.prOutcome ? PR_OUTCOME_LABEL[b.prOutcome] : STATUS_LABEL[b.status]}${b.reason ? ` — ${b.reason}` : ''}`];
   if (b.gate) lines.push(b.decided ? '결재함 · 반영 중' : GATE_TEXT[b.gate]);
+  const stopped = b.stop !== null && b.stop.kind !== 'gate';
   if (b.stop && b.stop.kind !== 'gate') lines.push(STOP_TEXT[b.stop.kind]);
-  else if (b.waitingForApp) lines.push('앱이 맡기를 기다림');
+  // 앞 의뢰를 기다림 (차례 잇기, 설계 결정 62): 앱이 맡기를 기다리는 것이 아니다
+  if (b.status === 'queued' && b.after?.state === 'waiting') lines.push(`앞 의뢰 ${b.after.id}${b.after.on === 'pr' ? '의 PR' : ''}이(가) 머지되기를 기다림`);
+  else if (!stopped && b.waitingForApp) lines.push('앱이 맡기를 기다림');
+  if (b.after && b.status !== 'queued') lines.push(`앞 의뢰: ${b.after.id}`);
   if (b.pausedUntil) lines.push(`사용 한도로 쉬는 중 · ${new Date(b.pausedUntil).toLocaleString()}쯤 스스로 재개`);
   if (b.stop) lines.push(`멈춤 표시: ${b.stop.key} (계속 기다리려면 --after에 넘김)`);
   if (b.delegate) lines.push(`결재 위임: 붙인 세션이 hq gate로 읽고 hq decide로 정할 수 있음 · 되돌려 보내기 ${b.delegate.returnsLeft}번 남음 (머지·PR·취소는 앱에서)`);

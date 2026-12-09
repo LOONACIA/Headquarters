@@ -21,7 +21,8 @@ export const TABS: [TabId, string][] = [
 
 export async function specTab(runId: string): Promise<HTMLElement> {
   const [spec, acc] = await Promise.all([api.call('runs.artifact', { runId, kind: 'spec' }), api.call('runs.artifact', { runId, kind: 'acceptance' })]);
-  if (!spec) return h('p', { class: 'empty' }, '아직 의뢰서가 없습니다. 전략실에서 쓰는 중입니다.');
+  // 앞 의뢰를 기다리는 의뢰(차례 잇기)는 아직 설계를 시작하지 않았다
+  if (!spec) return h('p', { class: 'empty' }, '아직 의뢰서가 없습니다. 전략실에서 설계를 마치면 여기에 보입니다.');
   let criteria: { id: string; desc: string; verify: string }[] = [];
   try {
     criteria = JSON.parse(acc?.text ?? '[]') as typeof criteria;

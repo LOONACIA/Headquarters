@@ -25,6 +25,11 @@ export function applyEscalationDecision(core: EngineCore, run: Run): AdvanceResu
   const lastChecks = core.store.lastStage(run.id, 'checks');
   const report = core.lastReport(run);
   switch (d.action) {
+    case 'start_now': {
+      // 앞 실행이 머지되지 않고 끝남 (차례 잇기, 설계 결정 62): 앞 실행을 떼고 지금의 기본 브랜치에서 준비부터
+      core.move(run, 'queued', { afterRunId: null, stageFloor: floor }, `${who} 앞 실행${run.afterRunId ? ` ${run.afterRunId}` : ''} 없이 시작시킴`);
+      return undefined;
+    }
     case 'retry_stage': {
       // 게이트에서 넘어왔으면(승인할 설계가 없음) 그 앞 단계부터
       const from = run.escalation?.from ?? 'implementing';
@@ -136,6 +141,8 @@ export function escalationOptions(core: EngineCore, runId: string): EscalationAc
   const kind = run.escalation?.kind ?? 'stage_error';
   const out: EscalationAction[] = [];
   const routed = kind === 'checks' || kind === 'verify';
+  // 앞 실행이 머지되지 않고 끝남: 앞 실행 없이 지금 시작하거나 취소만 (아직 아무 단계도 하지 않았다)
+  if (kind === 'after') return ['start_now', 'cancel'];
   if (kind === 'stage_error' || kind === 'merge') out.push('retry_stage');
   if (routed) out.push('retry_implement');
   if (routed && canRestartStep(core, run)) out.push('restart_step');

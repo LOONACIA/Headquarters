@@ -4,6 +4,7 @@
 // 전부 맡겼으면(--delegate-all) 취소와, 조건이 맞을 때 머지·PR까지 한다 (결정 58).
 import { existsSync } from 'node:fs';
 import type { GateKind } from './events.js';
+import { afterState } from './engine/after.js';
 import { delegatedReturnsLeft } from './engine/delegate.js';
 import { gateOf, isTerminal } from './engine/machine.js';
 import { syncedBase } from './git.js';
@@ -94,10 +95,18 @@ export function takeDesktopQuit(store: Store, pid: number, accept?: (request: De
 
 /**
  * 열린 앱이 맡을 의뢰: 접수만 된 채(queued) 아무 프로세스도 잡지 않았고, 붙인 지 조금 지난 것.
- * 이미 시작한 의뢰나 다른 프로세스(hq run)가 잡은 의뢰는 건드리지 않는다
+ * 이미 시작한 의뢰나 다른 프로세스(hq run)가 잡은 의뢰는 건드리지 않는다.
+ * 앞 실행을 기다리는 의뢰(차례 잇기, 설계 결정 62)는 맡을 것이 아니다: 앞 실행이 머지되거나 머지되지 않고 끝나면 앱이 깨운다
  */
 export function runsToAdopt(store: Store, now = Date.now()): Run[] {
-  return store.listRuns({ statuses: ['queued'], limit: 200 }).filter((r) => r.ownerPid === null && now - Date.parse(r.createdAt) >= ADOPT_MIN_AGE_MS);
+  return store
+    .listRuns({ statuses: ['queued'], limit: 200 })
+    .filter((r) => r.ownerPid === null && now - Date.parse(r.createdAt) >= ADOPT_MIN_AGE_MS && !waitsAfter(store, r));
+}
+
+/** 앞 실행을 기다리는 접수 실행인지 (앞 실행이 아직 머지되지도, 머지되지 않고 끝나지도 않음) */
+export function waitsAfter(store: Store, run: Run): boolean {
+  return run.status === 'queued' && run.afterRunId !== null && afterState(store.getRun(run.afterRunId)).kind === 'waiting';
 }
 
 /** 결재 회차: 설계는 설계 회차, 최종은 감정 회차, 호출은 구현 회차 (같은 결재에 결정이 이미 들어왔는지 볼 때) */
@@ -155,6 +164,11 @@ export interface RunBrief {
   screenOpen: boolean;
   /** 아무 프로세스도 잡지 않은 채 접수만 됨 (앱이 꺼져 있으면 여기서 멈춤) */
   waitingForApp: boolean;
+  /**
+   * 앞 실행 (차례 잇기, 설계 결정 62). state: 아직 기다림(waiting: on이 run이면 앞 실행이 진행 중, pr이면 PR 머지를 기다림),
+   * 머지되어 시작할 차례(ready), 머지되지 않고 끝남(broken: 사람에게 넘어감). 앞 실행이 없으면 null
+   */
+  after: { id: string; state: 'waiting' | 'ready' | 'broken'; on?: 'run' | 'pr' } | null;
   /** 사용 한도로 쉬는 중이면 재개 시각 (ms, 모르면 null) */
   pausedUntil: number | null;
   branch: string | null;
@@ -171,6 +185,12 @@ export interface RunBrief {
   escalation: Run['escalation'];
   /** 마지막 감정 */
   report: { round: number; verdict: string; pass: number; fail: number; blocked: number } | null;
+}
+
+/** 앞 실행의 차례를 요약으로 */
+function afterView(store: Store, id: string): { state: 'waiting' | 'ready' | 'broken'; on?: 'run' | 'pr' } {
+  const s = afterState(store.getRun(id));
+  return s.kind === 'waiting' ? { state: 'waiting', on: s.on } : { state: s.kind };
 }
 
 function diffBaseOf(store: Store, run: Run): string | null {
@@ -200,12 +220,15 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
   const alive = desktopAlive(store, now);
   const ownerFresh = run.ownerPid !== null && run.heartbeatAt !== null && now - run.heartbeatAt < OWNER_FRESH_MS;
   const quietFor = now - Math.max(Date.parse(run.updatedAt), run.heartbeatAt ?? 0);
+  const after = run.afterRunId ? { id: run.afterRunId, ...afterView(store, run.afterRunId) } : null;
+  // 앞 실행을 기다리는 접수 상태는 멈춘 것이 아니다 (앞 실행이 머지되면 앱이 시작한다)
+  const waitingAfter = run.status === 'queued' && after?.state === 'waiting';
   let stop: RunStop | null = null;
   if (finished) stop = null;
   else if (gate && !decided) stop = { kind: 'gate', key: gateKeyOf(run, gate, lastWait?.id) };
   else if (run.status === 'paused_usage_limit' && !run.pausedUntil) stop = { kind: 'paused', key: `paused:${run.updatedAt}` };
   else if (!alive && !ownerFresh) stop = { kind: 'app_closed', key: 'app_closed' };
-  else if (alive && !ownerFresh && !(alive.holding ?? []).includes(run.id) && quietFor >= STALL_AFTER_MS) stop = { kind: 'stalled', key: `stalled:${run.status}:${run.updatedAt}` };
+  else if (alive && !ownerFresh && !waitingAfter && !(alive.holding ?? []).includes(run.id) && quietFor >= STALL_AFTER_MS) stop = { kind: 'stalled', key: `stalled:${run.status}:${run.updatedAt}` };
 
   return {
     id: run.id,
@@ -221,6 +244,7 @@ export function runBrief(store: Store, run: Run, now = Date.now()): RunBrief {
     appRunning: alive !== null,
     screenOpen: screenOpen(alive),
     waitingForApp: run.status === 'queued' && run.ownerPid === null,
+    after,
     pausedUntil: run.status === 'paused_usage_limit' ? run.pausedUntil : null,
     branch: run.branch,
     baseCommit: run.baseCommit,

@@ -1,6 +1,6 @@
 // 의뢰 상세의 머리: 상태 칩, 제목, 사유, 단계·회차 요약, 철회·이어 가기·다시 붙이기.
 import type { PrState, Project } from '@hq/core';
-import { PR_STATE_TEXT, decisionText, josa, retryText, roundsOf, runLook } from '../../shared/labels.js';
+import { PR_STATE_TEXT, afterText, decisionText, josa, retryText, roundsOf, runLook } from '../../shared/labels.js';
 import type { RunDetail, RunSummary } from '@hq/service/protocol';
 import { api } from '../api.js';
 import { ask } from '../dialogs.js';
@@ -15,11 +15,21 @@ export function goalTitle(goal: string): string {
 }
 const goalRest = (goal: string) => goal.trim().includes('\n');
 
-/** 순서 대기, 결재함 표시 (진행 중은 따로) */
-export function drivingChip(s: Pick<RunSummary, 'driving' | 'decided'>): HTMLElement | null {
+/** 순서 대기, 결재함, 앞 의뢰 기다림 표시 (진행 중은 따로) */
+export function drivingChip(s: Pick<RunSummary, 'driving' | 'decided' | 'after' | 'run'>): HTMLElement | null {
   if (s.decided) return h('span', { class: 'chip decided', title: decidedText(s.decided) }, `${decisionText(s.decided.action)} · 차례 기다림`);
   if (s.driving === 'queued') return h('span', { class: 'chip', title: '동시에 진행할 수 있는 의뢰 수가 차 있습니다. 진행 중인 의뢰가 결재나 끝에 닿으면 시작합니다' }, '순서 대기');
+  if (waitsAfter(s)) return h('span', { class: 'chip after', title: afterTitle(s.after!) }, '앞 의뢰 기다림');
   return null;
+}
+
+/** 앞 의뢰가 머지되기를 기다리는 접수 의뢰 (차례 잇기, 설계 결정 62) */
+export function waitsAfter(s: Pick<RunSummary, 'after' | 'run'>): boolean {
+  return s.run.status === 'queued' && s.after?.state === 'waiting';
+}
+
+function afterTitle(a: NonNullable<RunSummary['after']>): string {
+  return `앞 의뢰 ${a.title ? `「${a.title}」` : a.runId}${a.on === 'pr' ? '의 납품 요청서(PR)' : ''}${a.on === 'pr' ? '가' : '이(가)'} 머지되면 그 위에서 시작합니다`;
 }
 
 function decidedText(d: NonNullable<RunSummary['decided']>): string {
@@ -49,6 +59,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   // 셋째 값: 시각 줄 (작은 창에서 결재를 기다리는 동안은 숨겨 결재 칸에 자리를 준다. 날짜는 실행 ID와 기록 탭에도 있음)
   const meta: [string, string | null, 'when'?][] = [
     ['거래처', project ? project.name : r.projectId],
+    ['앞 의뢰', d.after ? `${d.after.title ?? d.after.runId} · ${afterText(d.after)}` : null],
     ['브랜치', r.branch],
     ...progressMeta(d, terminal),
     ['접수', new Date(r.createdAt).toLocaleString(), 'when'],
@@ -61,7 +72,14 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
   };
   const resume = h('button', { class: 'btn small' }, '이어 가기') as HTMLButtonElement;
   resume.onclick = () => void act(resume, ctx, () => api.call('runs.resume', { runId: r.id }), '이어 갑니다');
-  const canResume = !terminal && !d.gate && d.driving === null;
+  // 앞 의뢰를 기다리는 의뢰는 이어 갈 것이 없다: 대신 기다리지 않고 시작
+  const waiting = waitsAfter(d);
+  const canResume = !terminal && !d.gate && d.driving === null && !waiting;
+  const startNow = h('button', { class: 'btn small', id: 'start-now', title: '앞 의뢰를 기다리지 않고 지금의 기본 브랜치에서 시작합니다' }, '기다리지 않고 시작') as HTMLButtonElement;
+  startNow.onclick = async () => {
+    if (!(await ask('앞 의뢰를 기다리지 않고 지금 시작할까요? 앞 의뢰의 변경 없이 지금의 기본 브랜치에서 시작합니다.', { ok: '지금 시작' }))) return;
+    void act(startNow, ctx, () => api.call('runs.startNow', { runId: r.id }), '기다리지 않고 시작합니다');
+  };
   return h(
     'div',
     // 결재 대기(아직 결재하지 않음): 작은 창에서 머리를 줄인다 (detail.css)
@@ -82,7 +100,7 @@ export function detailHead(d: RunDetail, project: Project | undefined, ctx: Pane
       ? r.status !== 'done' && r.kind === 'pipeline' && ctx.repost
         ? h('div', { class: 'detail-actions' }, h('button', { class: 'btn small', id: 'repost', title: '같은 내용으로 새 의뢰 창을 엽니다. 고쳐서 붙일 수 있습니다', onclick: () => ctx.repost?.(r) }, icon('pin'), '다시 붙이기'))
         : null
-      : h('div', { class: 'detail-actions' }, canResume ? resume : null, r.delegated && !d.gate ? revokeDelegationButton(d, ctx) : null, d.gate ? null : cancel),
+      : h('div', { class: 'detail-actions' }, canResume ? resume : null, waiting ? startNow : null, r.delegated && !d.gate ? revokeDelegationButton(d, ctx) : null, d.gate ? null : cancel),
   );
 }
 

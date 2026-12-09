@@ -21,7 +21,7 @@
 |---|---|
 | `packages/core/src/handoff.ts` | 앱이 살아 있다는 표시(`desktop.alive` 설정, 45초 지나면 꺼진 것으로. 앱이 쥔 의뢰 목록도 함께), 앱이 맡을 의뢰 고르기(접수 상태·아무도 잡지 않음·붙인 지 2초 넘음), 붙인 쪽에 줄 요약 `runBrief`(멈춤 `stop` 포함), 에이전트 표시 이름 `HQ_GUILD_AGENT`, 결재 회차 계산 |
 | `packages/adapters/src/runner.ts` | HQ가 띄우는 모든 에이전트 프로세스에 `HQ_GUILD_AGENT=<역할>` |
-| `packages/cli/src/commands/handoff.ts` | `hq submit`(`--delegate`), `hq wait` |
+| `packages/cli/src/commands/handoff.ts` | `hq submit`(`--delegate`, `--after`: 차례 잇기, 설계 결정 62), `hq wait` |
 | `packages/core/src/engine/delegate.ts`, `engine.ts`의 `decideAsDelegate`·`revokeDelegation` | 결재 위임의 규칙: 고를 수 있는 행동, 되돌려 보내기 3번, 세션이 읽은 결재인지(`gateStopKey`), 근거. 결정은 `decisions.decided_by`·`note`에, 반영할 때 `gate.decided`의 `by`·`note`로 |
 | `packages/cli/src/commands/delegate.ts` | `hq gate`(지금 결재의 내용·`key`·위임 상태, 읽기만), `hq decide`(결정 파일 JSON, 모르는 칸 거절) |
 | `packages/cli/src/commands/skill.ts`, `packages/cli/skill/SKILL.md` | `hq skill install`: 스킬 글의 `{{HQ}}` 자리에 이 컴퓨터의 hq 명령(절대 경로)을 넣어 설치. `--agent`로 곳을 고름(기본 전부) |

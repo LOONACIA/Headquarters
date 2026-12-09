@@ -134,4 +134,42 @@ describe('세계관 없는 최소 화면으로 끝까지', { timeout: 90_000 }, 
     expect(leaks(handed.map((x) => JSON.stringify(x)))).toEqual([]);
     expect(leaks(ui.lines)).toEqual([]);
   });
+
+  it('앞 작업 뒤에 잇기: 기다림 → 앞 작업을 그만두면 도움 요청 → 지금 시작, 기다리지 않고 시작', async () => {
+    const { t, ui, handed, idle, status, service } = setup();
+    const projectId = (await ui.addProject(t.repo))!;
+
+    const first = (await ui.start(projectId, '첫 작업'))!;
+    const next = (await ui.start(projectId, '이어지는 작업', first))!;
+    await idle();
+    // 앞 작업이 계획 확인에서 멈춰 있는 동안 뒤 작업은 접수 상태 그대로 기다린다
+    expect(await status(first)).toBe('awaiting_design_approval');
+    expect(await status(next)).toBe('queued');
+    expect((await service.call('runs.get', { runId: next })).after).toMatchObject({ runId: first, state: 'waiting', on: 'run' });
+    // 그만둔(반영되지 않은) 작업 뒤에는 붙일 수 없다
+    await ui.stop(first);
+    expect(await ui.start(projectId, '그만둔 작업 뒤', first)).toBeNull();
+    // 앞 작업이 끝난 이벤트 뒤에 깨운다 (엔진의 쓰기가 끝난 다음 틱)
+    await new Promise((r) => setImmediate(r));
+    await idle();
+    expect(await status(next)).toBe('escalated');
+    expect((await ui.show(next))?.gateView).toMatchObject({ gate: 'escalation', info: { kind: 'after', options: ['start_now', 'cancel'] } });
+    expect(await ui.help(next, 'start_now')).toBe(true);
+    await idle();
+    expect(await status(next)).toBe('awaiting_design_approval');
+    await ui.stop(next);
+
+    // 앞 작업을 기다리지 않고 시작
+    const lead = (await ui.start(projectId, '또 다른 앞 작업'))!;
+    const tail = (await ui.start(projectId, '또 다른 뒤 작업', lead))!;
+    await idle();
+    expect(await status(tail)).toBe('queued');
+    expect(await ui.startNow(tail)).toBe(true);
+    await idle();
+    expect(await status(tail)).toBe('awaiting_design_approval');
+    expect(await ui.startNow(tail)).toBe(false);
+
+    expect(leaks(handed.map((x) => JSON.stringify(x)))).toEqual([]);
+    expect(leaks(ui.lines)).toEqual([]);
+  });
 });

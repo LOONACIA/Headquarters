@@ -45,6 +45,7 @@ function noteOf(o: ProgressInput): { text: string; title?: string; slow?: boolea
   if (syncingAfterApproval(r.status, o.events)) return { text: '완료 처리 중 · 기본 브랜치의 새 커밋을 합쳐 시험을 다시 돌립니다 (통과하면 결재 없이 머지)' };
   switch (r.status) {
     case 'queued':
+      if (o.detail.after?.state === 'waiting') return { text: `접수 · 앞 의뢰${o.detail.after.on === 'pr' ? '의 납품 요청서(PR)가' : '가'} 머지되면 그 위에서 시작합니다` };
       return { text: o.detail.driving === 'queued' ? '접수 · 동시에 진행할 의뢰 수가 차서 차례를 기다립니다' : '접수 · 곧 설계를 시작합니다' };
     case 'awaiting_design_approval':
       return { text: `길드장 차례: 설계 결재${waited()}` };
