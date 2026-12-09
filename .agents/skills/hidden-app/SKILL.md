@@ -122,6 +122,10 @@ Playwright가 붙은 채 숨은 데스크톱에 띄우면 앱의 `ready-to-show`
 - `HQ_HOME=<임시 폴더>`: 데이터, 화면 저장소, 단일 실행 잠금을 사용자의 앱과 나눈다. 이것이 없으면 사용자의 앱이 열려 있을 때 잠금에 막혀 바로 끝난다.
 - `HQ_FAKE_AGENTS=1`: 진짜 에이전트를 부르지 않는다 (사용 한도를 쓰지 않음).
 
+엔진을 화면과 떼어 돌리는 모드(`HQ_ENGINE_DETACHED`, docs/engine-detach.md)는 숨김 실행에서 `=1`로는 켜지지 않는다. 그 모드의 화면을 보려면 `=force`를 준다.
+- 엔진은 앱을 끝내도 남는다. 숨김 실행은 트레이를 띄우지 않으므로, 할 일이 없으면 5분 뒤 스스로 끝난다.
+- 임시 폴더를 바로 지우려면 먼저 같은 `HQ_HOME`으로 `hq app --quit --engine`을 부른다.
+
 폴더 선택 창은 숨긴 앱에서도 진짜 창으로 뜬다. `desktop-smoke.mjs`처럼 주 프로세스의 `dialog.showOpenDialog`를 바꿔 끼운다. 다운로드(장부 CSV)도 저장 위치를 정해 주지 않으면 저장 대화 상자가 뜬다. `look.mjs`처럼 `will-download`에서 `setSavePath`를 준다.
 
 ## 볼 때 점검할 것
@@ -134,7 +138,7 @@ Playwright가 붙은 채 숨은 데스크톱에 띄우면 앱의 `ready-to-show`
 
 ## 이 스킬로 볼 수 없는 것
 
-- 트레이, Windows 알림, 작업 표시줄: 사용자에게 창을 띄워도 되는지 먼저 묻는다. 창 틀과 창 단추는 `--window`로 본다.
+- 트레이, Windows 알림, 작업 표시줄: 사용자에게 창을 띄워도 되는지 먼저 묻는다. 창 틀과 창 단추는 `--window`로 본다. 떼기 모드의 트레이는 엔진이 띄운 도우미다. 엔진 쪽의 수명과 끄기는 `npm run check:engine-detach`가 가짜 도우미로 본다.
 - 진짜 에이전트의 타이밍과 긴 말: `npm run check:desktop-live` (사용 한도를 씀, 동시 진행 1건).
 - 중요한 흐름 전체(등록 → 의뢰 → 승인 → 머지, 사용 한도 휴식, 사용자 호출)가 깨지지 않았는지: `npm run check:desktop` (약 3분).
 - 화면 성능: 숨긴 앱의 CPU·rAF 숫자로 판단하지 않는다. `HQ_HIDDEN`이면 프레임 제한을 푼다(`desktop/src/main/main.ts`의 `disable-frame-rate-limit`). 그래서 승인을 기다리는 의뢰가 있으면 무한 CSS 애니메이션 넷(`card-pulse`, `ring-step` 둘, `nudge-step`)이 초당 수천 프레임을 그린다. 보이는 창(60Hz)으로 환산해서 본다.
