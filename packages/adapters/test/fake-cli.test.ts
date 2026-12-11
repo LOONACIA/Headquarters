@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createAgyAdapter, createClaudeAdapter, createCodexAdapter } from '@hq/adapters';
+import { AGY_READ_ONLY_NOTE, createAgyAdapter, createClaudeAdapter, createCodexAdapter } from '@hq/adapters';
 import type { AgentEvent, AgentRunHandle } from '@hq/core';
 import { FAKE_CLI, fixedSandbox, fixture, request } from './helpers.js';
 
@@ -116,7 +116,8 @@ describe('가짜 CLI로 어댑터 실행', () => {
     expect(rec.env.USERPROFILE).toBe(appHome);
     expect(rec.env.HOME).toBe(appHome);
     expect(existsSync(appHome)).toBe(true);
-    expect(JSON.parse(rec.stdin)).toEqual({ event: 'user', message: { content: '테스트 작성' } });
+    // 읽기 전용이면 명령이 막혀 있다는 안내가 앞에 붙는다
+    expect(JSON.parse(rec.stdin)).toEqual({ event: 'user', message: { content: `${AGY_READ_ONLY_NOTE}\n\n테스트 작성` } });
   });
 
   it('시간 제한: 출력 뒤 끝나지 않으면 timeout, 이벤트 스트림은 닫힌다', async () => {

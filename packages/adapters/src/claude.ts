@@ -1,5 +1,6 @@
 // Claude Code 어댑터 (설계 4.2절 설계 단계, 기술 검증 S2·S9).
 import { writeFileSync } from 'node:fs';
+import os from 'node:os';
 import type { AgentAdapter, AgentEvent, AgentRunHandle, AgentRunRequest, Launch, ReadyStatus } from '@hq/core';
 import { claudeToolActivity, claudeToolDetail } from './activity.js';
 import { detectLimitText } from './limits.js';
@@ -38,6 +39,9 @@ export function claudeArgs(req: AgentRunRequest): string[] {
   // 가변 인자 옵션은 뒤 인자를 삼키므로 맨 끝에 둔다 (S2).
   // 작업 폴더 밖 읽기: 읽기 전용(감정)에만. 쓰기 모드에서는 acceptEdits가 그 폴더의 편집까지 자동 승인한다
   if (!write && req.readDirs?.length) args.push('--add-dir', ...req.readDirs);
+  // 쓰기 모드는 시스템 임시 폴더를 연다. 프롬프트가 임시 파일을 거기 두라고 하는데 Read가 막혀, 명령으로 만든 미리보기 그림을
+  // 열지 못했다(2026-12-11, 의뢰 세 건에서 10번). Bash·PowerShell은 이미 전체 허용이라 새로 열리는 것은 없다 (결정 41)
+  if (write) args.push('--add-dir', os.tmpdir());
   args.push('--tools', write ? WRITE_TOOLS : READ_ONLY_TOOLS);
   return args;
 }

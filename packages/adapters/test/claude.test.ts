@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { claudeArgs, claudeState, decideClaude, parseClaude } from '@hq/adapters';
 import type { ProcExit } from '@hq/core';
@@ -36,15 +37,17 @@ describe('claudeArgs', () => {
 
   it('쓰기 모드(Claude가 구현을 맡을 때): 편집 자동 승인, 명령 전체 허용, 바깥으로 나가는 도구는 뺌 (S10)', () => {
     const args = claudeArgs(request({ role: 'implement', access: 'workspace-write' }));
-    expect(args.slice(-6)).toEqual(['--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,PowerShell', '--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell']);
+    expect(args.slice(-8)).toEqual(['--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,PowerShell', '--add-dir', os.tmpdir(), '--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell']);
     expect(args).toContain('--strict-mcp-config');
     expect(args).not.toContain('--dangerously-skip-permissions');
   });
 
-  it('작업 폴더 밖 읽기는 읽기 전용에만 --add-dir로 열고, 쓰기 모드에서는 열지 않는다', () => {
+  it('작업 폴더 밖 읽기는 읽기 전용에만 --add-dir로 열고, 쓰기 모드에서는 임시 폴더만 연다 (증거 폴더 편집이 자동 승인되지 않게)', () => {
     const dirs = ['C:\\hq\\runs\\r1\\artifacts\\checks-s3', 'C:\\hq\\runs\\r1\\e2e\\round-1'];
     expect(claudeArgs(request({ role: 'verify', readDirs: dirs })).slice(-5)).toEqual(['--add-dir', ...dirs, '--tools', 'Read,Grep,Glob']);
-    expect(claudeArgs(request({ role: 'implement', access: 'workspace-write', readDirs: dirs }))).not.toContain('--add-dir');
+    const write = claudeArgs(request({ role: 'implement', access: 'workspace-write', readDirs: dirs }));
+    expect(write.filter((_, i) => write[i - 1] === '--add-dir')).toEqual([os.tmpdir()]);
+    for (const d of dirs) expect(write).not.toContain(d);
   });
 });
 

@@ -15,6 +15,14 @@ export const AGY_ID = 'antigravity';
 export const DEFAULT_AGY_MODEL = DEFAULT_AGENT_MODELS.antigravity as string;
 /** `--mode plan`은 읽기 전용이 아니므로 deny 규칙으로만 막는다 (S5). */
 export const AGY_READ_ONLY_SETTINGS = { permissions: { deny: ['write_file(*)', 'command(*)'] } } as const;
+/**
+ * 읽기 전용(설계·감정) 프롬프트 앞에 붙이는 안내. 명령이 모두 거부되는 것을 모르고 감정 담당이
+ * git log·git status·Get-ChildItem을 거듭 시도했다(2026-12-08~09, 의뢰 다섯 건). 프롬프트는 에이전트를 모르므로 어댑터가 붙인다
+ * (Codex 감정은 읽기 전용 샌드박스에서 명령이 돈다).
+ */
+export const AGY_READ_ONLY_NOTE =
+  '실행 환경 안내 (Headquarters): 이 실행에서는 명령(run_command)이 모두 거부됩니다. git log·git diff 같은 명령도 마찬가지입니다. ' +
+  '파일은 view_file, grep_search, list_dir, find_by_name 같은 읽기 도구로 보고, 변경 내용과 커밋 메시지는 아래 글에 있으면 그것을 보세요.';
 
 /**
  * 구현(작업 사본 쓰기)의 명령 권한 방식 (S11). 명령은 터미널 샌드박스 안에서만 승인 없이 돈다.
@@ -332,7 +340,8 @@ export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter 
       const args = agyArgs(req, write ? { gitDir: worktreeGitDir(req.cwd), grants } : {});
       const env = { ...agyEnv(req, appHome), ...grants.env };
       if (env.USERPROFILE) mkdirSync(appHome, { recursive: true });
-      const prompt = grants.notes.length ? `${grants.notes.join('\n')}\n\n${req.prompt}` : req.prompt;
+      const notes = write ? grants.notes : [AGY_READ_ONLY_NOTE];
+      const prompt = notes.length ? `${notes.join('\n')}\n\n${req.prompt}` : req.prompt;
       const files = runFiles(req, AGY_ID);
       const handle = runProcess({
         agent: AGY_ID,
