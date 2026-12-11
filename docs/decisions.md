@@ -250,6 +250,8 @@ Codex의 명령 실행기와 그 아래 테스트 서버가 Codex가 끝난 뒤�
 
 길드장 요청. 파일 도구는 작업 폴더 안만(`accept-edits`), 명령은 터미널 샌드박스 안만(`proceed-in-sandbox`), 거래처 `.git` 읽기는 권한 규칙으로(`.headquarters` 쓰기 막기는 2026-12-08에 뺌, 52번). 샌드박스 안은 네트워크가 없어 새 패키지를 설치하지 못한다(설치 명령은 앱이 미리 돌림). 밖을 건드리려 하면 실행이 끝나 단계 오류가 된다. 모델은 감정과 같은 Gemini 지정. 자세한 것은 설계 4.2절
 
+2026-12-11: 샌드박스는 그대로 두고 툴체인이 쓰는 것만 권한 규칙으로 연다(설계 4.2절). 의뢰 `20261211-a058`에서 agy 구현이 Rust 검사를 한 번도 돌리지 못하고 같은 실패를 세 번 되풀이해 취소했다. 원인은 둘: 격리로 바꾼 홈에 rustup이 `.rustup`을 만들려다 막힘, 샌드박스가 프로필과 `C:\ProgramData`(Visual Studio 설치 정보) 읽기를 막음. 시험 폴더에서 agy를 여섯 번 돌려 빌드·새 크레이트 받기까지 확인했다. 버린 길: `--dangerously-skip-permissions`(파일 도구가 밖에 씀, 아래), 설정 키 `allowUnrestrictedNetwork`(모르는 설정), Rust에 들어 있는 rust-lld로 링커 바꾸기(Windows SDK 라이브러리 경로를 못 찾음), 앱이 VS 개발 환경 변수를 넘기기(설치 정보 읽기만 열면 필요 없음).
+
 버린 조합 (S11, agy 1.5.25): `--mode auto`는 이 계정에서 쓸 수 없다며 기본 모드로 돈다. `--dangerously-skip-permissions`는 파일 도구와 명령이 모두 밖에 쓰고, `--sandbox`를 더해도 파일 도구는 밖에 쓴다. `accept-edits`만 주거나 `--sandbox`만 더하면 명령이 승인을 요구해 모두 거부된다. 여기에 `permissions.allow: command(*)`를 더해도 되지만 init의 권한 방식이 `request-review`로 남아 확인할 수 없어서 `proceed-in-sandbox`를 골랐다.
 
 ## 51. 사용 한도 넘기기

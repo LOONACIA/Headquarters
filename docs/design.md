@@ -262,14 +262,18 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
 | 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
 | 감정을 Claude에게 맡길 때 | 설계 명령과 같고 `--tools` 앞에 `--add-dir <검사 산출물 폴더> <runs/<id>/e2e/round-N>`(있는 폴더만). 프롬프트가 주는 그림이 작업 폴더 밖에 있는데, Claude 파일 도구는 작업 폴더 밖 읽기를 거부한다(2026-12-09 의뢰 `20261209-0126`, `--add-dir`이 있으면 읽힘을 진짜 Claude로 확인). 쓰기 모드에는 주지 않는다(`acceptEdits`가 그 폴더의 편집까지 승인함) |
-| 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)"]}}'` (결정 50, S11). 이어 가기는 `--conversation`에 같은 옵션 |
+| 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)", <툴체인 폴더·도메인>],"deny":[<인증 정보>]}}'` (결정 50, S11). 툴체인은 아래 목록. 이어 가기는 `--conversation`에 같은 옵션 |
 | 설계를 Codex·Antigravity에게 맡길 때 | Codex는 구현 명령과 같고 권한 프로필만 읽기 전용, `--output-schema`는 설계 스키마. agy는 검증 명령과 같은 읽기 전용(deny 규칙)에 설계 스키마. 둘 다 진짜 에이전트로 머지까지 지나갔다([validation.md](validation.md) 4절) |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
 - agy는 **`--model`로 Gemini 모델을 반드시 지정한다.** 지정하지 않으면 어떤 모델이 쓰이는지 알 수 없고, agy에서는 Claude 모델도 고를 수 있어서 모델 다양성이 깨질 수 있다.
 - agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다.
-- agy에게 구현을 맡기면(결정 50, S11) 파일 도구는 `accept-edits`라 작업 폴더 안 편집만 자동 승인되고, 명령은 터미널 샌드박스 안에서만 돈다(작업 폴더와 TEMP에만 쓰고 **네트워크 없음**). 작업 폴더 밖을 읽거나 쓰려 하면 headless라 승인이 거부되고 **실행이 그 자리에서 끝난다**(구조화 출력 없음 → 단계 오류). 거래처 저장소의 `.git`은 작업 사본의 git 명령이 쓰도록 읽기만 연다. 어댑터는 init의 `permission_mode`가 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 처리한다. 옵션 없이 띄우면(`request-review`) 파일 도구가 작업 폴더 밖과 거래처 저장소 원본까지 고쳤다. 버린 조합은 결정 50에 있다.
+- agy에게 구현을 맡기면(결정 50, S11) 파일 도구는 `accept-edits`라 작업 폴더 안 편집만 자동 승인되고, 명령은 터미널 샌드박스 안에서만 돈다(작업 폴더와 TEMP에만 쓰고 **네트워크는 아래에서 연 도메인만**). 작업 폴더 밖을 읽거나 쓰려 하면 headless라 승인이 거부되고 **실행이 그 자리에서 끝난다**(구조화 출력 없음 → 단계 오류). 거래처 저장소의 `.git`은 작업 사본의 git 명령이 쓰도록 읽기만 연다. 어댑터는 init의 `permission_mode`가 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 처리한다. 옵션 없이 띄우면(`request-review`) 파일 도구가 작업 폴더 밖과 거래처 저장소 원본까지 고쳤다. 버린 조합은 결정 50에 있다.
+- agy 터미널 샌드박스는 사용자 프로필(`~/.rustup` 등)과 `C:\ProgramData` 읽기도 막고, 네트워크는 `read_url(<도메인>)`으로 연 도메인만 샌드박스의 프록시로 보낸다. 폴더는 `read_file`·`write_file` 권한 규칙이 샌드박스 규칙으로도 쓰인다(설정 키로는 열 수 없다. `allowUnrestrictedNetwork`는 모르는 설정이라며 시작하지 않는다). 그래서 구현 때 있는 툴체인만 연다(`agySandboxGrants`, 2026-12-11 agy 1.5.29 실측):
+  - Rust: `RUSTUP_HOME`·`CARGO_HOME`을 실제 위치로 고정해 넘기고(격리로 홈을 바꾸면 rustup이 앱 전용 홈에 `.rustup`을 만들려다 막혀 cargo가 돌지 않았다, 의뢰 `20261211-a058`) 두 폴더 읽기를 연다. 새 크레이트는 `CARGO_HOME`의 `registry`·`git` 쓰기와 crates.io 도메인으로 받는다. `credentials`·`credentials.toml`은 막는다. cargo는 프록시 인증서를 모르는데 agy는 인증서 경로를 `SSL_CERT_FILE` 등에만 주고 경로가 실행마다 달라, 프롬프트 앞에 "받는 cargo 명령 앞에 `$env:CARGO_HTTP_CAINFO=$env:SSL_CERT_FILE;`" 안내를 붙이고 `CARGO_HTTP_CHECK_REVOKE=false`를 넘긴다.
+  - Visual Studio 찾기: `C:\ProgramData\Microsoft\VisualStudio` 읽기를 연다. 막히면 rustc(그리고 cc·node-gyp)가 설치 정보를 읽지 못해 "linker `link.exe` not found"로 끝난다.
+  - 다른 툴체인(Go의 `~/go`, .NET의 `~/.dotnet`·`~/.nuget`, Gradle 등)은 아직 열지 않았다. 홈을 바꾸는 격리와 프로필 읽기 막기에 함께 걸린다.
   - deny 규칙에 걸린 도구는 거부만 되고 실행은 이어진다. 실행을 끝내는 것은 승인이 필요한 동작뿐이다.
   - 네트워크를 열지 않은 이유: `read_url` 규칙만으로는 닿지 않는다. `execute_url`·`download_url`·`read_url(registry.npmjs.org)`를 함께 넣으면 샌드박스가 `HTTPS_PROXY`를 붙여 npm은 되지만 Node `fetch`와 `curl`은 여전히 실패한다. 와일드카드로는 프록시가 붙지 않아 도메인을 하나씩 적어야 한다.
   - `--settings`의 키는 모델을 부르기 전에 검사된다("unknown setting"). `toolPermission` 값은 `always-proceed`, `request-review`, `strict`, `proceed-in-sandbox`다. 터미널 샌드박스는 Windows 11 24H2 이상에서만 시험했다.

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { agyArgs, agyEnv, agyState, agyStdin, decideAgy, parseAgy, worktreeGitDir } from '@hq/adapters';
+import { agyArgs, agyEnv, agySandboxGrants, agyState, agyStdin, agyWriteSettings, decideAgy, parseAgy, worktreeGitDir } from '@hq/adapters';
 import type { ProcExit } from '@hq/core';
 import { replay, request } from './helpers.js';
 
@@ -65,6 +65,39 @@ describe('agyArgs', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('구현 샌드박스는 있는 툴체인 폴더만 열고, 연 CARGO_HOME 안의 인증 정보와 bin·설정 쓰기는 막는다 (2026-12-11 실측)', () => {
+    const home = 'C:\\Users\\u';
+    const has = new Set([`${home}\\.rustup`, 'L:\\Cargo', 'C:\\ProgramData\\Microsoft\\VisualStudio']);
+    const grants = agySandboxGrants({ env: { CARGO_HOME: 'L:\\Cargo', ProgramData: 'C:\\ProgramData' }, home, exists: (p) => has.has(p) });
+    const impl = request({ role: 'implement', access: 'workspace-write', model: 'gemini-4-neon-medium', cwd: 'C:\\hq\\wt', outputSchema: { type: 'object' } });
+    const args = agyArgs(impl, { gitDir: 'L:\\repo\\.git', grants });
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1]!);
+    expect(settings).toEqual({
+      toolPermission: 'proceed-in-sandbox',
+      permissions: {
+        allow: [
+          'read_file(L:/repo/.git)',
+          'read_file(C:/Users/u/.rustup)',
+          'read_file(L:/Cargo)',
+          'read_file(C:/ProgramData/Microsoft/VisualStudio)',
+          'write_file(L:/Cargo/registry)',
+          'write_file(L:/Cargo/git)',
+          'read_url(index.crates.io)',
+          'read_url(static.crates.io)',
+          'read_url(crates.io)',
+        ],
+        deny: ['read_file(L:/Cargo/credentials)', 'read_file(L:/Cargo/credentials.toml)'],
+      },
+    });
+    // 홈을 앱 전용 홈으로 바꿔도 툴체인은 실제 위치를 본다
+    expect(grants.env).toEqual({ RUSTUP_HOME: `${home}\\.rustup`, CARGO_HOME: 'L:\\Cargo', CARGO_HTTP_CHECK_REVOKE: 'false' });
+    expect(grants.notes.join(' ')).toContain('$env:CARGO_HTTP_CAINFO=$env:SSL_CERT_FILE;');
+    // 툴체인이 없으면 예전과 같다: .git 읽기만
+    const none = agySandboxGrants({ env: {}, home, exists: () => false });
+    expect(none).toEqual({ read: [], write: [], deny: [], urls: [], env: {}, notes: [] });
+    expect(agyWriteSettings('L:\\repo\\.git', none)).toEqual({ toolPermission: 'proceed-in-sandbox', permissions: { allow: ['read_file(L:/repo/.git)'] } });
   });
 
   it('stdin은 stream-json user 이벤트 한 줄', () => {

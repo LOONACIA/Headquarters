@@ -1,6 +1,7 @@
 // Antigravity CLI(agy) 어댑터 (설계 4.2절, 기술 검증 S1·S4-P·S5·S9-B·S11).
 // stream-json 이벤트의 키는 `type`이 아니라 `event`다.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { appPaths, DEFAULT_AGENT_MODELS, type AgentAdapter, type AgentEvent, type AgentRunHandle, type AgentRunRequest, type Launch, type ProcExit, type ReadyStatus } from '@hq/core';
 import { agyToolActivity, agyToolDetail } from './activity.js';
@@ -23,15 +24,81 @@ export const AGY_WRITE_TOOL_PERMISSION = 'proceed-in-sandbox';
 
 const slash = (p: string) => p.replaceAll('\\', '/');
 
+/** 구현 샌드박스에 더 여는 것 ({@link agySandboxGrants}) */
+export interface AgySandboxGrants {
+  /** 읽기를 여는 폴더 */
+  read: string[];
+  /** 쓰기를 여는 폴더 */
+  write: string[];
+  /** 연 폴더 안에서도 읽기를 막는 파일 (인증 정보) */
+  deny: string[];
+  /** 네트워크를 여는 도메인 (샌드박스의 프록시를 거친다) */
+  urls: string[];
+  /** 자식 프로세스에 넘길 환경 변수 */
+  env: Record<string, string>;
+  /** 프롬프트 앞에 붙일 실행 환경 안내 */
+  notes: string[];
+}
+
+export const NO_GRANTS: AgySandboxGrants = { read: [], write: [], deny: [], urls: [], env: {}, notes: [] };
+
+const CRATES_IO = ['index.crates.io', 'static.crates.io', 'crates.io'];
+
+/**
+ * 구현 샌드박스에서 툴체인이 쓰는 폴더와 네트워크 (있는 도구만). 2026-12-11 agy 1.5.29로 실측 (의뢰 20261211-a058).
+ * agy 터미널 샌드박스는 사용자 프로필(~/.rustup 등)과 C:\ProgramData 읽기를 막고, 네트워크는 read_url로 연 도메인만 프록시로 보낸다.
+ * 폴더는 `read_file`·`write_file` 권한 규칙이 샌드박스 규칙으로도 쓰인다. 설정 키(allowUnrestrictedNetwork 등)로는 열 수 없다.
+ * - Rust: 격리로 홈을 바꾸면 rustup이 앱 전용 홈에 .rustup을 만들려다 막혀(os error 5) cargo가 아예 돌지 않았다.
+ *   RUSTUP_HOME·CARGO_HOME을 실제 위치로 고정하고 읽기를 연다. 새 크레이트는 CARGO_HOME의 registry·git 쓰기와 crates.io 도메인으로 받는다.
+ *   cargo는 프록시의 인증서를 모른다. agy가 인증서 경로를 SSL_CERT_FILE 등에는 주지만 cargo의 CARGO_HTTP_CAINFO에는 주지 않고,
+ *   경로가 실행마다 달라 앱이 미리 넣을 수 없어 안내로 붙이게 한다. 인증 정보(credentials)는 막는다.
+ * - Visual Studio 찾기: rustc(그리고 cc·node-gyp)는 C:\ProgramData\Microsoft\VisualStudio의 설치 정보로 link.exe를 찾는다. 막히면 "linker link.exe not found".
+ */
+export function agySandboxGrants(o: { env?: NodeJS.ProcessEnv; home?: string; exists?: (p: string) => boolean } = {}): AgySandboxGrants {
+  const env = o.env ?? process.env;
+  const home = o.home ?? os.homedir();
+  const exists = o.exists ?? existsSync;
+  const g: AgySandboxGrants = { read: [], write: [], deny: [], urls: [], env: {}, notes: [] };
+  const rustupHome = env.RUSTUP_HOME || path.join(home, '.rustup');
+  if (exists(rustupHome)) {
+    g.read.push(rustupHome);
+    g.env.RUSTUP_HOME = rustupHome;
+  }
+  const cargoHome = env.CARGO_HOME || path.join(home, '.cargo');
+  if (exists(cargoHome)) {
+    g.read.push(cargoHome);
+    g.write.push(path.join(cargoHome, 'registry'), path.join(cargoHome, 'git'));
+    g.deny.push(path.join(cargoHome, 'credentials'), path.join(cargoHome, 'credentials.toml'));
+    g.urls.push(...CRATES_IO);
+    g.env.CARGO_HOME = cargoHome;
+    g.env.CARGO_HTTP_CHECK_REVOKE = 'false';
+    g.notes.push(
+      '실행 환경 안내 (Headquarters): 명령은 Antigravity 터미널 샌드박스에서 돕니다. 네트워크는 crates.io만 열려 있고 샌드박스의 프록시를 거칩니다. ' +
+        'cargo는 그 프록시의 인증서를 모르므로, 크레이트를 내려받을 수 있는 cargo 명령(cargo add, cargo fetch, 새 의존성이 든 cargo build·test)은 ' +
+        '앞에 `$env:CARGO_HTTP_CAINFO=$env:SSL_CERT_FILE;`를 붙여 같은 명령줄에서 실행하세요.',
+    );
+  }
+  const vs = path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'VisualStudio');
+  if (exists(vs)) g.read.push(vs);
+  return g;
+}
+
 /**
  * 구현할 때의 `--settings` (S11).
  * - 거래처 저장소의 .git 읽기를 연다. 작업 사본(git worktree)의 git 폴더가 그 안에 있어, 열지 않으면 샌드박스 안의 git 명령이 "not a git repository"로 실패한다.
+ * - 툴체인 폴더와 도메인을 연다 ({@link agySandboxGrants}).
  */
-export function agyWriteSettings(gitDir: string | undefined) {
+export function agyWriteSettings(gitDir: string | undefined, grants: AgySandboxGrants = NO_GRANTS) {
+  const allow = [
+    ...(gitDir ? [gitDir] : []).concat(grants.read).map((p) => `read_file(${slash(p)})`),
+    ...grants.write.map((p) => `write_file(${slash(p)})`),
+    ...grants.urls.map((u) => `read_url(${u})`),
+  ];
   return {
     toolPermission: AGY_WRITE_TOOL_PERMISSION,
     permissions: {
-      allow: gitDir ? [`read_file(${slash(gitDir)})`] : [],
+      allow,
+      ...(grants.deny.length ? { deny: grants.deny.map((p) => `read_file(${slash(p)})`) } : {}),
     },
   };
 }
@@ -67,13 +134,13 @@ export function defaultAgyLaunch(env: NodeJS.ProcessEnv = process.env): Launch {
  *   headless라 거부되고 실행이 그 자리에서 끝난다. 명령은 `--sandbox`와 proceed-in-sandbox로 샌드박스 안에서만 돈다 (S11).
  *   기본 모드(request-review)는 headless에서 파일 도구가 작업 폴더 밖, 거래처 저장소 원본까지 고쳤다.
  */
-export function agyArgs(req: AgentRunRequest, opts: { gitDir?: string } = {}): string[] {
+export function agyArgs(req: AgentRunRequest, opts: { gitDir?: string; grants?: AgySandboxGrants } = {}): string[] {
   if (!req.model) throw new Error('agy는 모델을 반드시 지정해야 합니다 (예: gemini-4-neon-medium)');
   if (!/gemini/i.test(req.model)) throw new Error(`agy 모델은 Gemini여야 합니다 (모델 다양성): ${req.model}`);
   const write = req.access === 'workspace-write';
   const args = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--model', req.model];
   if (write) args.push('--mode', 'accept-edits', '--sandbox');
-  args.push('--settings', JSON.stringify(write ? agyWriteSettings(opts.gitDir) : AGY_READ_ONLY_SETTINGS));
+  args.push('--settings', JSON.stringify(write ? agyWriteSettings(opts.gitDir, opts.grants) : AGY_READ_ONLY_SETTINGS));
   if (req.outputSchema) args.push('--json-schema', JSON.stringify(req.outputSchema));
   if (req.resumeSessionId) args.push('--conversation', req.resumeSessionId);
   args.push('-p', '');
@@ -247,6 +314,8 @@ export interface AgyAdapterOptions {
   /** 앱 전용 홈. 기본: `<앱 데이터>\agent-home\agy` */
   appHome?: string;
   baseEnv?: NodeJS.ProcessEnv;
+  /** 구현 샌드박스에 더 여는 것. 기본: agySandboxGrants() (테스트·가짜 에이전트용) */
+  sandboxGrants?: () => AgySandboxGrants;
 }
 
 export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter {
@@ -258,9 +327,12 @@ export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter 
     checkReady: (): Promise<ReadyStatus> => probeVersion(launch),
     readUsage: () => readAgyUsage(launch, appHome),
     run(req: AgentRunRequest): AgentRunHandle {
-      const args = agyArgs(req, req.access === 'workspace-write' ? { gitDir: worktreeGitDir(req.cwd) } : {});
-      const env = agyEnv(req, appHome);
+      const write = req.access === 'workspace-write';
+      const grants = write ? (options.sandboxGrants ?? agySandboxGrants)() : NO_GRANTS;
+      const args = agyArgs(req, write ? { gitDir: worktreeGitDir(req.cwd), grants } : {});
+      const env = { ...agyEnv(req, appHome), ...grants.env };
       if (env.USERPROFILE) mkdirSync(appHome, { recursive: true });
+      const prompt = grants.notes.length ? `${grants.notes.join('\n')}\n\n${req.prompt}` : req.prompt;
       const files = runFiles(req, AGY_ID);
       const handle = runProcess({
         agent: AGY_ID,
@@ -269,7 +341,7 @@ export function createAgyAdapter(options: AgyAdapterOptions = {}): AgentAdapter 
         args,
         envOverrides: env,
         ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}),
-        stdin: agyStdin(req.prompt),
+        stdin: agyStdin(prompt),
         files,
         state: agyState(),
         parse: parseAgy,
