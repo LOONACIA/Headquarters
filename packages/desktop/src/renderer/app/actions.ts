@@ -73,6 +73,12 @@ export function checkSkill(): void {
   );
 }
 
+/** 다시 붙일 때 그 의뢰에 붙였던 참고 자료: 그 의뢰의 첨부 폴더에서 다시 복사한다 (결정 65) */
+function repostAttachments(runId: string): string[] {
+  const a = state.detail?.run.id === runId ? state.detail.attachments : null;
+  return a ? a.entries.map((e) => `${a.dir}\\${e.name}`) : [];
+}
+
 export const ctx: PanelCtx = {
   toast,
   refresh: () => scheduleDetail(0),
@@ -82,6 +88,8 @@ export const ctx: PanelCtx = {
     openNewRun(state.projects, run.projectId, (r) => void afterCreate(r), toast, {
       goal: run.goal,
       roles: pickedRoles(run.id === state.detail?.run.id ? state.logEvents : []),
+      // 붙였던 참고 자료는 그 의뢰의 첨부 폴더에서 다시 복사한다
+      attachments: repostAttachments(run.id),
       busy: () => hall.busy(),
     }),
   openAgents: () => void openAgentsCheck(toast),

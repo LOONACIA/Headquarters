@@ -96,9 +96,9 @@ export function agySandboxGrants(o: { env?: NodeJS.ProcessEnv; home?: string; ex
  * - 거래처 저장소의 .git 읽기를 연다. 작업 사본(git worktree)의 git 폴더가 그 안에 있어, 열지 않으면 샌드박스 안의 git 명령이 "not a git repository"로 실패한다.
  * - 툴체인 폴더와 도메인을 연다 ({@link agySandboxGrants}).
  */
-export function agyWriteSettings(gitDir: string | undefined, grants: AgySandboxGrants = NO_GRANTS) {
+export function agyWriteSettings(gitDir: string | undefined, grants: AgySandboxGrants = NO_GRANTS, readDirs: readonly string[] = []) {
   const allow = [
-    ...(gitDir ? [gitDir] : []).concat(grants.read).map((p) => `read_file(${slash(p)})`),
+    ...(gitDir ? [gitDir] : []).concat(grants.read, readDirs).map((p) => `read_file(${slash(p)})`),
     ...grants.write.map((p) => `write_file(${slash(p)})`),
     ...grants.urls.map((u) => `read_url(${u})`),
   ];
@@ -148,7 +148,14 @@ export function agyArgs(req: AgentRunRequest, opts: { gitDir?: string; grants?: 
   const write = req.access === 'workspace-write';
   const args = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--model', req.model];
   if (write) args.push('--mode', 'accept-edits', '--sandbox');
-  args.push('--settings', JSON.stringify(write ? agyWriteSettings(opts.gitDir, opts.grants) : AGY_READ_ONLY_SETTINGS));
+  // 작업 폴더 밖 읽기(readDirs: 감정의 검사 산출물, 첨부 자료)는 read_file 허용 규칙으로 연다
+  const readDirs = req.readDirs ?? [];
+  const settings = write
+    ? agyWriteSettings(opts.gitDir, opts.grants, readDirs)
+    : readDirs.length
+      ? { permissions: { allow: readDirs.map((p) => `read_file(${slash(p)})`), deny: AGY_READ_ONLY_SETTINGS.permissions.deny } }
+      : AGY_READ_ONLY_SETTINGS;
+  args.push('--settings', JSON.stringify(settings));
   if (req.outputSchema) args.push('--json-schema', JSON.stringify(req.outputSchema));
   if (req.resumeSessionId) args.push('--conversation', req.resumeSessionId);
   args.push('-p', '');

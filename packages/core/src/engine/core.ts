@@ -13,6 +13,7 @@ import { type DesktopE2eDriver, UiaE2e } from '../e2e/desktop.js';
 import { ChromeE2e, type E2eDriver } from '../e2e/driver.js';
 import { type AppWindowDriver, windowsAppCapture } from '../e2e/window.js';
 import type { AppPaths } from '../paths.js';
+import { attachmentsSection, listAttachments } from '../attachments.js';
 import { agentJsonSchema, type Criterion, formatZodError, type VerifyResult } from '../schemas.js';
 import type { EscalationInfo, Run, RunPatch, Stage, StepProgress, Store } from '../store.js';
 import type { StageOutputs } from '../stage-output.js';
@@ -518,6 +519,10 @@ export class EngineCore {
     const runPaths = this.paths.run(run.id);
     // 한 단계에서 여러 번 부를 때(E2E 작성·판정) 파일 이름이 겹치지 않게
     const logName = `${stage.kind}-r${stage.round}-s${stage.id}${part ? `-${part}` : ''}`;
+    // 첨부 자료(결정 65): 모든 담당에게 읽기를 열고, 새 대화면 프롬프트 끝에 목록을 붙인다 (이어 가는 대화는 이미 받았음)
+    const attached = listAttachments(runPaths.attachments);
+    if (attached.length && !resumeSessionId) prompt = `${prompt.trimEnd()}\n\n${attachmentsSection(runPaths.attachments, attached)}`;
+    const dirs = [...(readDirs ?? []), ...(attached.length ? [runPaths.attachments] : [])];
     mkdirSync(runPaths.prompts, { recursive: true });
     const promptFile = path.join(runPaths.prompts, `${logName}.md`);
     writeFileSync(promptFile, prompt);
@@ -537,7 +542,7 @@ export class EngineCore {
         logName,
         timeoutMs: roleTimeoutSec(run, role) * 1000,
         ...(resumeSessionId ? { resumeSessionId } : {}),
-        ...(readDirs?.length ? { readDirs } : {}),
+        ...(dirs.length ? { readDirs: dirs } : {}),
         ...(model ? { model } : {}),
         ...(signal ? { signal } : {}),
       });

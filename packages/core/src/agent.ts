@@ -122,8 +122,8 @@ export interface AgentRunRequest {
   outputSchema?: object;
   access: AgentAccess;
   /**
-   * 작업 폴더 밖에서 읽게 할 폴더 (감정에게 보이는 검사 산출물·앱 그림, 설계 7.3절). 있는 폴더만 준다.
-   * Claude는 작업 폴더 밖 읽기를 거부해 `--add-dir`로 연다. Codex 읽기 전용 샌드박스는 원래 어디든 읽는다. agy는 확인하지 않아 쓰지 않는다
+   * 작업 폴더 밖에서 읽게 할 폴더 (감정에게 보이는 검사 산출물·앱 그림(설계 7.3절), 모든 담당에게 보이는 첨부 자료(결정 65)). 있는 폴더만 준다.
+   * Claude는 작업 폴더 밖 읽기를 거부해 `--add-dir`로 연다. Codex 샌드박스는 원래 어디든 읽는다(MXC에서 확인). agy는 `read_file(<폴더>)` 허용 규칙으로 연다
    */
   readDirs?: readonly string[];
   /** Codex 스레드 이어 가기, agy 대화 이어 가기, Claude 세션 이어 가기 */

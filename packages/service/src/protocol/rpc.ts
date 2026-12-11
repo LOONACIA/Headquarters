@@ -1,6 +1,7 @@
 // 화면 ↔ 주 프로세스 ↔ 백엔드가 주고받는 형식 (JSON으로 직렬화할 수 있는 값만).
 import type {
   AfterBroken,
+  AttachmentEntry,
   Attempt,
   BranchNaming,
   DesignGateBranch,
@@ -97,6 +98,8 @@ export interface RunDetail extends RunSummary {
   delegate: { handles: boolean; all: boolean; completion: DelegatedCompletion | null } | null;
   /** 사용 한도로 쉬는 동안: 다른 에이전트로 재개할 때 고를 수 있는 것 (설계 결정 64, runs.resume의 agent). 그 밖에는 null */
   resumeChoices: ResumeChoices | null;
+  /** 붙일 때 복사해 둔 참고 자료 (결정 65): 첨부 폴더와 그 바로 아래 항목. 없으면 null */
+  attachments: { dir: string; entries: AttachmentEntry[] } | null;
 }
 
 /** 직접 써 보기 상태 (엔진의 것 그대로) */
@@ -176,15 +179,17 @@ export interface Methods {
    * crew: 길드장이 고른 길드원 (고르지 않은 직무는 의뢰가 홀에 나올 때 화면이 채운다).
    * roles: 이 의뢰만 거래처 설정과 다르게 맡길 역할 (빠진 역할은 거래처 설정대로).
    * after: 앞 실행 (차례 잇기, 설계 결정 62: 그 실행이 머지된 뒤에 시작)
+   * attachments: 붙일 참고 자료의 절대 경로 (파일·폴더, 결정 65). 붙일 때 복사해 둔다
    */
-  'runs.create': { params: { projectId: string; goal: string; crew?: RunCrew; roles?: RoleOverride; after?: string }; result: Run };
+  'runs.create': { params: { projectId: string; goal: string; crew?: RunCrew; roles?: RoleOverride; after?: string; attachments?: string[] }; result: Run };
   /** 의뢰를 맡은 길드원을 남긴다 (화면의 꾸밈 값) */
   'runs.setCrew': { params: { runId: string; crew: RunCrew }; result: Run };
   /**
    * 의뢰 여러 건을 순서대로 붙인다. chain이 아니면 모두 한꺼번에 진행기에 넣어 서로 기다리지 않는다 (동시 진행 제한만 따름).
    * after: 첫 의뢰의 앞 실행. chain: 둘째부터 바로 앞 의뢰를 앞 실행으로 (차례 잇기, 설계 결정 62: 하나씩 머지된 뒤에 다음이 시작)
+   * attachments: 모든 의뢰에 같은 자료를 붙인다 (의뢰마다 복사)
    */
-  'runs.createMany': { params: { projectId: string; goals: string[]; roles?: RoleOverride; after?: string; chain?: boolean }; result: Run[] };
+  'runs.createMany': { params: { projectId: string; goals: string[]; roles?: RoleOverride; after?: string; chain?: boolean; attachments?: string[] }; result: Run[] };
   'runs.decide': { params: { runId: string } & Decision; result: { ok: true } };
   /** 결재를 기다리는 의뢰 (모든 거래처, 오래 기다린 것부터) */
   'runs.attention': { params: Record<string, never>; result: WaitingGate[] };

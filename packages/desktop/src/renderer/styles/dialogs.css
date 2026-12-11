@@ -280,3 +280,61 @@
   line-height: 1.4;
 }
 
+/* 새 의뢰 창과 의뢰서 탭의 참고 자료 (결정 65) */
+.attach-field.drop {
+  outline: 2px dashed var(--gold);
+  outline-offset: 4px;
+}
+.attach-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 132px;
+  overflow: auto;
+}
+.attach-list:empty {
+  display: none;
+}
+.attach-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  min-width: 0;
+}
+.attach-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach-list .attach-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.attach-box {
+  margin: 0 0 12px;
+  padding: 6px 10px 8px;
+  border: 2px solid rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.15);
+}
+.attach-box h4 {
+  margin: 0 0 4px;
+}
+.attach-box .attach-list {
+  max-height: none;
+}
+.attach-box small.hint {
+  display: block;
+  overflow-wrap: anywhere;
+}

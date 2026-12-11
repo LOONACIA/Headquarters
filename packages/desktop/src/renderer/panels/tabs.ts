@@ -19,17 +19,36 @@ export const TABS: [TabId, string][] = [
   ['stages', '작업'],
 ];
 
-export async function specTab(runId: string): Promise<HTMLElement> {
+const sizeText = (n: number) => (n < 1024 ? `${n}B` : n < 1024 ** 2 ? `${Math.round(n / 1024)}KB` : `${(n / 1024 ** 2).toFixed(1)}MB`);
+
+/** 의뢰에 붙인 참고 자료 (결정 65): 이름과 크기, 담당들이 읽는 폴더 */
+function attachmentsBox(a: NonNullable<RunDetail['attachments']>): HTMLElement {
+  return h(
+    'section',
+    { class: 'attach-box' },
+    h('h4', null, `참고 자료 ${a.entries.length}개`),
+    h(
+      'ul',
+      { class: 'attach-list' },
+      a.entries.map((e) => h('li', null, h('span', { class: 'attach-name' }, e.kind === 'dir' ? `${e.name}/` : e.name), h('span', { class: 'hint' }, e.kind === 'dir' ? `파일 ${e.files}개 · ${sizeText(e.bytes)}` : sizeText(e.bytes)))),
+    ),
+    h('small', { class: 'hint' }, '담당들은 이 복사본을 읽기만 합니다: ', h('span', { class: 'mono' }, a.dir)),
+  );
+}
+
+export async function specTab(d: RunDetail): Promise<HTMLElement> {
+  const runId = d.run.id;
   const [spec, acc] = await Promise.all([api.call('runs.artifact', { runId, kind: 'spec' }), api.call('runs.artifact', { runId, kind: 'acceptance' })]);
+  const attached = d.attachments ? attachmentsBox(d.attachments) : null;
   // 앞 의뢰를 기다리는 의뢰(차례 잇기)는 아직 설계를 시작하지 않았다
-  if (!spec) return h('p', { class: 'empty' }, '아직 의뢰서가 없습니다. 전략실에서 설계를 마치면 여기에 보입니다.');
+  if (!spec) return h('div', null, h('p', { class: 'empty' }, '아직 의뢰서가 없습니다. 전략실에서 설계를 마치면 여기에 보입니다.'), attached);
   let criteria: { id: string; desc: string; verify: string }[] = [];
   try {
     criteria = JSON.parse(acc?.text ?? '[]') as typeof criteria;
   } catch {
     /* 무시 */
   }
-  return h('div', null, markdown(spec.text), criteria.length ? [h('h4', null, `완료 기준 ${criteria.length}개`), criteriaList(criteria)] : null);
+  return h('div', null, attached, markdown(spec.text), criteria.length ? [h('h4', null, `완료 기준 ${criteria.length}개`), criteriaList(criteria)] : null);
 }
 
 export async function reportTab(d: RunDetail): Promise<HTMLElement> {

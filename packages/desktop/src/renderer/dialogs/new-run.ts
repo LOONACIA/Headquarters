@@ -27,10 +27,12 @@ function afterPickable(r: Run): boolean {
   return r.status === 'done' && r.prUrl !== null && r.prState !== 'merged' && r.prState !== 'closed';
 }
 
-function readDraft(): { projectId: string; goal: string; roles: RoleOverride } | null {
+function readDraft(): { projectId: string; goal: string; roles: RoleOverride; attachments: string[] } | null {
   try {
-    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as { projectId?: unknown; goal?: unknown; roles?: unknown } | null;
-    return d && typeof d.goal === 'string' && d.goal.trim() && typeof d.projectId === 'string' ? { projectId: d.projectId, goal: d.goal, roles: draftRoles(d.roles) } : null;
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as { projectId?: unknown; goal?: unknown; roles?: unknown; attachments?: unknown } | null;
+    // 첨부는 첨부 칸 전에 저장한 초안이면 없음
+    const attachments = Array.isArray(d?.attachments) ? d.attachments.filter((a): a is string => typeof a === 'string') : [];
+    return d && typeof d.goal === 'string' && d.goal.trim() && typeof d.projectId === 'string' ? { projectId: d.projectId, goal: d.goal, roles: draftRoles(d.roles), attachments } : null;
   } catch {
     return null;
   }
@@ -98,12 +100,99 @@ function crewPicker(busy: BusyMembers): { el: HTMLDetailsElement; picks: () => C
   return { el, picks: () => ({ ...picks }) };
 }
 
+const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+
+/**
+ * 참고 자료 붙이기 (결정 65): 파일·폴더 단추와 끌어다 놓기. 경로만 모으고, 복사와 확인(크기, 없는 경로)은 엔진이 접수할 때 한다.
+ * dropZone: 끌어다 놓기를 받을 칸 (창 전체, 글을 끌어 옮기는 것은 그대로 둔다)
+ */
+function attachPicker(initial: readonly string[], onChange: () => void): { el: HTMLElement; read: () => string[]; clear: () => void; acceptDrops: (zone: HTMLElement) => void } {
+  const paths: string[] = [...initial];
+  const list = h('ul', { class: 'attach-list' });
+  const add = (more: readonly string[]) => {
+    for (const p of more) if (p && !paths.includes(p)) paths.push(p);
+    show();
+    onChange();
+  };
+  const show = () =>
+    replace(
+      list,
+      paths.map((p) =>
+        h(
+          'li',
+          { title: p },
+          h('span', { class: 'attach-name' }, baseName(p)),
+          h('span', { class: 'attach-path hint' }, p),
+          h(
+            'button',
+            {
+              class: 'btn small ghost',
+              type: 'button',
+              'aria-label': `${baseName(p)} 빼기`,
+              onclick: () => {
+                paths.splice(paths.indexOf(p), 1);
+                show();
+                onChange();
+              },
+            },
+            '빼기',
+          ),
+        ),
+      ),
+    );
+  show();
+  const pick = (kind: 'file' | 'dir') => async () => add(await api.pickAttachments(kind));
+  const el = h(
+    'div',
+    { class: 'field attach-field' },
+    h('span', null, '참고 자료'),
+    list,
+    h(
+      'div',
+      { class: 'attach-buttons' },
+      h('button', { class: 'btn small', type: 'button', onclick: pick('file') }, '파일 붙이기'),
+      h('button', { class: 'btn small', type: 'button', onclick: pick('dir') }, '폴더 붙이기'),
+      h('small', { class: 'hint' }, '또는 이 창에 끌어다 놓기'),
+    ),
+    h('small', { class: 'hint' }, '저장소에 없는 문서·그림·원본 자료를 줄 때. 붙일 때 복사해 두고, 설계·구현·감정 담당 모두 읽기만 합니다.'),
+  );
+  const acceptDrops = (zone: HTMLElement) => {
+    const files = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    zone.addEventListener('dragover', (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      el.classList.add('drop');
+    });
+    zone.addEventListener('dragleave', (e) => {
+      if (!zone.contains(e.relatedTarget as Node | null)) el.classList.remove('drop');
+    });
+    zone.addEventListener('drop', (e) => {
+      el.classList.remove('drop');
+      if (!files(e)) return;
+      e.preventDefault();
+      add([...(e.dataTransfer?.files ?? [])].map((f) => api.pathForFile(f)));
+    });
+  };
+  const clear = () => {
+    paths.length = 0;
+    show();
+  };
+  return { el, read: () => [...paths], clear, acceptDrops };
+}
+
 /**
  * 새 의뢰. "---" 줄로 나누면 여러 건을 한 번에 붙인다 (onCreated는 첫 의뢰로). o.goal: 처음 채울 내용 (다시 붙이기).
  * o.roles: 그 의뢰가 거래처 설정과 다르게 고른 역할 (다시 붙이기, 거래처 배정 위에 덮음).
+ * o.attachments: 그 의뢰에 붙였던 자료 (다시 붙이기, 그 의뢰의 첨부 폴더에서 다시 복사).
  * o.busy: 지금 고를 수 없는 길드원 (있으면 파티를 고르는 칸을 보인다)
  */
-export function openNewRun(projects: Project[], current: string | null, onCreated: (run: Run) => void, toast: Toast, o: { goal?: string; roles?: RoleOverride; busy?: () => BusyMembers } = {}): void {
+export function openNewRun(
+  projects: Project[],
+  current: string | null,
+  onCreated: (run: Run) => void,
+  toast: Toast,
+  o: { goal?: string; roles?: RoleOverride; attachments?: string[]; busy?: () => BusyMembers } = {},
+): void {
   if (!projects.length) {
     toast('warn', '먼저 거래처(대상 저장소)를 등록하세요');
     return;
@@ -123,7 +212,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     if (!ownsDraft) return;
     // 역할은 거래처 설정과 다르게 고른 것만 (건드리지 않은 칸의 그때 기본값을 남기면, 그 뒤 거래처 설정을 바꿔도 옛 값이 되살아난다)
     const base = project()?.config.roles;
-    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value, roles: base ? roleDiff(roles.read(), base) : {} }));
+    if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value, roles: base ? roleDiff(roles.read(), base) : {}, attachments: attach.read() }));
     else localStorage.removeItem(DRAFT_KEY);
   };
   const restored = draft
@@ -139,6 +228,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
             // 글과 함께 초안의 역할도 비우고 거래처 설정으로
             onclick: () => {
               goal.value = '';
+              attach.clear();
               const p = project();
               if (p) roles.fill(p.config.roles);
               saveDraft();
@@ -152,6 +242,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       )
     : null;
   const many = h('div', { class: 'many-goals' });
+  const attach = attachPicker(o.attachments ?? draft?.attachments ?? [], () => saveDraft());
   const crew = o.busy ? crewPicker(o.busy()) : null;
   const project = () => projects.find((x) => x.id === select.value) ?? null;
   // 역할 배정: 거래처 설정의 배정으로 채우고, 이 의뢰만 바꿀 수 있다 (예: 웹 화면 일이면 감정을 Antigravity에게)
@@ -228,23 +319,22 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
   };
   showMany();
   const close = h('button', { class: 'btn', type: 'button' }, '닫기') as HTMLButtonElement;
-  const dlg = modal(
-    '새 의뢰',
-    h(
-      'div',
-      { class: 'dialog-body' },
-      h('label', { class: 'field' }, h('span', null, '거래처'), select),
-      info,
-      h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal),
-      restored,
-      many,
-      chainRow,
-      afterField,
-      h('div', { class: 'run-roles', dataset: { runRoles: '' } }, h('div', { class: 'role-grid' }, roles.fields), roles.note),
-      crew?.el ?? null,
-    ),
-    h('div', { class: 'buttons' }, submit, close),
+  const body = h(
+    'div',
+    { class: 'dialog-body' },
+    h('label', { class: 'field' }, h('span', null, '거래처'), select),
+    info,
+    h('label', { class: 'field' }, h('span', null, '의뢰 내용 (목표)'), goal),
+    restored,
+    many,
+    attach.el,
+    chainRow,
+    afterField,
+    h('div', { class: 'run-roles', dataset: { runRoles: '' } }, h('div', { class: 'role-grid' }, roles.fields), roles.note),
+    crew?.el ?? null,
   );
+  attach.acceptDrops(body);
+  const dlg = modal('새 의뢰', body, h('div', { class: 'buttons' }, submit, close));
   close.onclick = () => dlg.close();
   submit.onclick = async () => {
     const list = goals();
@@ -261,7 +351,8 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
     try {
       const picked = crew?.picks() ?? {};
       // 보이는 세 칸을 그대로 보낸다: 화면의 거래처 설정이 낡았어도(hq project edit 등 앱 밖에서 바꿈) 본 대로 맡긴다
-      const withRoles = { roles: roles.read(), ...(after.value ? { after: after.value } : {}) };
+      const files = attach.read();
+      const withRoles = { roles: roles.read(), ...(after.value ? { after: after.value } : {}), ...(files.length ? { attachments: files } : {}) };
       const chained = list.length > 1 && chain.checked;
       const runs =
         list.length === 1
@@ -275,7 +366,7 @@ export function openNewRun(projects: Project[], current: string | null, onCreate
       const lost = runs.some((r, i) => r.afterRunId !== asked(i));
       const waits = first.afterRunId ? ' · 앞 의뢰가 머지되면 시작합니다' : '';
       if (lost) toast('warn', `의뢰를 접수했지만 앞 의뢰에 잇지 못했습니다 (엔진이 이전 판입니다). 바로 시작하니, 기다려야 하는 의뢰면 철회하고 엔진이 바뀐 뒤 다시 붙이세요: ${first.id}`);
-      else toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터${chained ? ' · 하나씩 머지되면 다음을 시작합니다' : waits}` : `의뢰를 접수했습니다: ${first.id}${waits}`);
+      else toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터${chained ? ' · 하나씩 머지되면 다음을 시작합니다' : waits}${files.length ? ` · 참고 자료 ${files.length}개는 의뢰마다 복사` : ''}` : `의뢰를 접수했습니다: ${first.id}${waits}`);
       onCreated(first);
     } catch (e) {
       toast('error', errorText(e));

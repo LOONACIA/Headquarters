@@ -1,8 +1,9 @@
 // hq submit / hq wait: 다른 에이전트(길드장의 Claude Code 세션 등)가 HQ에 의뢰를 넘기고 결과를 기다리는 길.
 // submit은 접수만 한다. 진행은 열려 있는 데스크톱 앱이 맡고, 결재는 길드장이 앱에서 한다(이 명령은 결재하지 않는다).
 // --delegate로 붙이면 그 세션이 hq gate·hq decide로 결재를 대신한다 (설계 결정 56, commands/delegate.ts).
+import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { desktopAlive, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, screenOpen, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
+import { AttachmentError, desktopAlive, listAttachments, GUILD_AGENT_ENV, PR_OUTCOME_LABEL, runBrief, screenOpen, STATUS_LABEL, type Run, type RunBrief } from '@hq/core';
 import { CliError, openContext, openEngine, resolveProject, resolveRun } from '../context.js';
 import { parseRolesOption, readGoal, rolesLine } from './run.js';
 
@@ -25,7 +26,9 @@ export const SUBMIT_HELP = `사용법: hq submit [옵션] "<의뢰>"
   --after <실행 ID>   차례 잇기: 같은 거래처의 이 의뢰가 머지된 뒤에 그 위에서 시작한다 (PR로 끝나면 PR이 머지된 뒤).
                       그때까지 접수 상태로 기다리고, 앞 의뢰가 머지되지 않고 끝나면 길드장을 부른다(앞 의뢰 없이 시작·철회).
                       앞 의뢰가 이미 철회·실패했으면 거절. 짧게 줄인 ID도 됨
-  --json              {"id", "projectId", "status", "appRunning", "screenOpen", "roles", "delegated", "delegatedAll", "after"}를 출력`;
+  --attach <경로>     참고 자료(파일·폴더)를 붙인다. 여러 번 줄 수 있다. 붙일 때 앱 데이터로 복사해 두고
+                      설계·구현·검증 담당 모두 읽기만 한다 (저장소 밖 자료, 의뢰 글에 넣기 어려운 큰 원본·그림 등)
+  --json              {"id", "projectId", "status", "appRunning", "screenOpen", "roles", "delegated", "delegatedAll", "after", "attachments"}를 출력`;
 
 export const WAIT_HELP = `사용법: hq wait [실행 ID] [옵션]
 
@@ -66,6 +69,7 @@ export async function submitCommand(argv: string[]): Promise<number> {
       delegate: { type: 'boolean' },
       'delegate-all': { type: 'boolean' },
       after: { type: 'string' },
+      attach: { type: 'string', multiple: true },
       json: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -87,24 +91,30 @@ export async function submitCommand(argv: string[]): Promise<number> {
     const delegatedAll = values['delegate-all'] === true;
     const delegated = values.delegate === true || delegatedAll;
     if (values.after !== undefined && !values.after.trim()) throw new CliError('--after에 앞 의뢰의 실행 ID를 주세요');
+    // 상대 경로는 명령을 부른 폴더 기준
+    const attachments = (values.attach ?? []).map((a) => path.resolve(a));
     let run: Run;
     try {
-      run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated, delegatedAll, ...(values.after ? { after: values.after } : {}) });
+      run = openEngine(ctx).createRun(project.id, goal, { ...(roles ? { roles } : {}), delegated, delegatedAll, ...(values.after ? { after: values.after } : {}), ...(attachments.length ? { attachments } : {}) });
     } catch (e) {
       // 앞 의뢰를 받지 않음 (없음, 다른 거래처, 이미 머지되지 않고 끝남): 잘못된 인자
       if (values.after && e instanceof Error && e.message.startsWith('앞 실행')) throw new CliError(e.message);
+      // 붙일 자료가 없거나 너무 큼: 잘못된 인자
+      if (e instanceof AttachmentError) throw new CliError(e.message);
       throw e;
     }
+    const attached = listAttachments(ctx.paths.run(run.id).attachments).map((a) => (a.kind === 'dir' ? `${a.name}/` : a.name));
     const after = run.afterRunId ? runBrief(ctx.store, run).after : null;
     const alive = desktopAlive(ctx.store);
     const appRunning = alive !== null;
     // 엔진을 화면과 떼어 돌리면 엔진만 돌고 화면은 닫혀 있을 수 있다: 진행은 하지만 결재하려면 화면을 연다
     const screen = screenOpen(alive);
     if (values.json) {
-      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, screenOpen: screen, roles: run.config.roles, delegated, delegatedAll, after: run.afterRunId }));
+      console.log(JSON.stringify({ id: run.id, projectId: project.id, status: run.status, appRunning, screenOpen: screen, roles: run.config.roles, delegated, delegatedAll, after: run.afterRunId, attachments: attached }));
       return 0;
     }
     console.log(`의뢰 ${run.id}를 붙였습니다 · 거래처 ${project.id}${roles ? ` · ${rolesLine(run)}` : ''}`);
+    if (attached.length) console.log(`첨부 자료 ${attached.length}개: ${attached.join(', ')}`);
     if (delegatedAll) console.log(`결재를 이 세션에 전부 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (취소와, 조건이 맞으면 ${run.config.completion === 'pr' ? 'PR' : '머지'}까지).`);
     else if (delegated) console.log('결재를 이 세션에 맡겼습니다: hq gate로 읽고 hq decide로 정합니다 (머지·PR·취소는 앱에서).');
     if (after?.state === 'waiting') console.log(`앞 의뢰 ${after.id}${after.on === 'pr' ? '의 PR' : ''}이(가) 머지되면 그 위에서 시작합니다. 그때까지 접수 상태로 기다립니다.`);

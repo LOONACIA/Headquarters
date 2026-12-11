@@ -25,7 +25,9 @@ import {
   gateOf,
   inspectRepo,
   isTerminal,
+  listAttachments,
   parseCrew,
+  planAttachments,
   prOutcome,
   approvedSpecOf,
   registerProject,
@@ -41,7 +43,7 @@ import {
   type Store,
   type StoredEvent,
 } from '@hq/core';
-import type { AfterView, CodexSandboxView, Decision, GateView, MethodName, Params, Push, Result, RunSummary } from './protocol/rpc.js';
+import type { AfterView, CodexSandboxView, Decision, GateView, MethodName, Params, Push, Result, RunDetail, RunSummary } from './protocol/rpc.js';
 import { sameWaiting, type Notice, type WaitingGate } from './protocol/attention.js';
 import { goalHeadline, MAX_GOALS } from './protocol/goals.js';
 import { LEDGER_EVENT_TYPES, mainMergeCounts, waitTimes, type LedgerRow } from './protocol/ledger.js';
@@ -226,25 +228,28 @@ export class HqService {
           tryOut: this.engine.tryOut(run.id),
           delegate,
           resumeChoices,
+          attachments: this.#attachments(run.id),
         };
       },
       'runs.events': ({ runId, afterId }) => o.store.eventsAfter(runId, afterId ?? 0, 20_000),
-      'runs.create': ({ projectId, goal, crew, roles, after }) => {
-        const run = this.engine.createRun(projectId, goal, { crew: parseCrew(crew), ...(roles ? { roles } : {}), ...(after ? { after } : {}) });
+      'runs.create': ({ projectId, goal, crew, roles, after, attachments }) => {
+        const run = this.engine.createRun(projectId, goal, { crew: parseCrew(crew), ...(roles ? { roles } : {}), ...(after ? { after } : {}), ...(attachments?.length ? { attachments } : {}) });
         this.#start(run);
         return run;
       },
-      'runs.createMany': ({ projectId, goals, roles, after, chain }) => {
+      'runs.createMany': ({ projectId, goals, roles, after, chain, attachments }) => {
         const list = (goals ?? []).map((g) => g.trim()).filter(Boolean);
         if (list.length === 0) throw new Error('만들 목표가 없습니다');
         if (list.length > MAX_GOALS) throw new Error(`한 번에 ${MAX_GOALS}건까지 만들 수 있습니다 (${list.length}건)`);
         if (!o.store.getProject(projectId)) throw new Error(`없는 프로젝트입니다: ${projectId}`);
+        // 자료는 먼저 확인한다: 둘째 의뢰에서 거절되어 앞 의뢰만 붙는 일이 없게
+        if (attachments?.length) planAttachments(attachments, this.engine.paths.run('_').attachments);
         // chain: 둘째부터 바로 앞 의뢰 뒤에 (하나씩 머지된 뒤에 다음이 시작). 아니면 모두 같은 앞 실행(있으면)을 기다린다
         const runs: Run[] = [];
         for (const goal of list) {
           const prev = chain ? runs.at(-1)?.id : undefined;
           const first = prev ?? after;
-          runs.push(this.engine.createRun(projectId, goal, { ...(roles ? { roles } : {}), ...(first ? { after: first } : {}) }));
+          runs.push(this.engine.createRun(projectId, goal, { ...(roles ? { roles } : {}), ...(first ? { after: first } : {}), ...(attachments?.length ? { attachments } : {}) }));
         }
         for (const run of runs) this.#start(run);
         return runs;
@@ -680,6 +685,12 @@ export class HqService {
     };
   }
 
+  /** 붙일 때 복사해 둔 참고 자료 (결정 65) */
+  #attachments(runId: string): RunDetail['attachments'] {
+    const dir = this.engine.paths.run(runId).attachments;
+    const entries = listAttachments(dir);
+    return entries.length ? { dir, entries } : null;
+  }
 
   #gateView(run: Run): GateView | null {
     if (this.engine.decidedGate(run.id)) return null;

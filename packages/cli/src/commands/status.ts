@@ -1,6 +1,6 @@
 // hq status / hq list / hq log
 import { parseArgs } from 'node:util';
-import { AFTER_BROKEN_TEXT, afterState, gateOf, isTerminal, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STAGE_LABEL, STATUS_LABEL, type ResumeChoices, type Run, type RunStatus, type Store } from '@hq/core';
+import { AFTER_BROKEN_TEXT, afterState, gateOf, isTerminal, listAttachments, prOutcome, PR_OUTCOME_LABEL, RUN_STATUSES, STAGE_LABEL, STATUS_LABEL, type ResumeChoices, type Run, type RunStatus, type Store } from '@hq/core';
 import { CliError, openContext, openEngine, resolveRun } from '../context.js';
 import { clock, formatStored, PR_STATE_TEXT } from '../format.js';
 import { displayWidth, padDisplay } from './doctor.js';
@@ -52,7 +52,7 @@ export async function statusCommand(argv: string[]): Promise<number> {
       console.log(JSON.stringify({ run, stages: store.listStages(run.id), attempts: store.listAttempts(run.id), ...(choices ? { resumeChoices: choices } : {}) }, null, 2));
       return 0;
     }
-    printStatus(store, run, choices);
+    printStatus(store, run, choices, ctx.paths.run(run.id).attachments);
     return 0;
   } finally {
     store.close();
@@ -67,7 +67,7 @@ const ESCALATION_KIND_LABEL: Record<NonNullable<Run['escalation']>['kind'], stri
   after: '앞 실행이 머지되지 않고 끝남',
 };
 
-function printStatus(store: Store, run: Run, choices: ResumeChoices | null): void {
+function printStatus(store: Store, run: Run, choices: ResumeChoices | null, attachDir: string): void {
   const lines: string[] = [
     `실행 ${run.id} · 프로젝트 ${run.projectId}${run.kind === 'solo' ? ' · 단독 실행 (걷어낸 비교 실험의 기록)' : ''}`,
     `의뢰: ${run.goal}`,
@@ -75,6 +75,8 @@ function printStatus(store: Store, run: Run, choices: ResumeChoices | null): voi
   ];
   // 기록 폴더는 2026-12-08 전 의뢰만 있다 (그 뒤로는 의뢰서와 감정 보고서를 저장소에 커밋하지 않음)
   if (run.afterRunId) lines.push(`앞 실행: ${run.afterRunId} — ${afterText(store, run.afterRunId)}${run.status === 'queued' ? ' (머지된 뒤에 그 위에서 시작)' : ''}`);
+  const attached = listAttachments(attachDir);
+  if (attached.length) lines.push(`첨부 자료: ${attached.map((a) => (a.kind === 'dir' ? `${a.name}/` : a.name)).join(', ')}  (${attachDir})`);
   if (run.branch) lines.push(`브랜치: ${run.branch}${run.runDir ? `  기록: ${run.runDir}` : ''}`);
   if (run.worktreePath && !isTerminal(run.status)) lines.push(`worktree: ${run.worktreePath}`);
   if (run.baseCommit) lines.push(`base: ${run.baseCommit.slice(0, 7)}  마지막 앱 커밋: ${run.lastAppCommit?.slice(0, 7) ?? '-'}`);

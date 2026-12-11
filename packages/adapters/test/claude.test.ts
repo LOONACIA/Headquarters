@@ -42,12 +42,11 @@ describe('claudeArgs', () => {
     expect(args).not.toContain('--dangerously-skip-permissions');
   });
 
-  it('작업 폴더 밖 읽기는 읽기 전용에만 --add-dir로 열고, 쓰기 모드에서는 임시 폴더만 연다 (증거 폴더 편집이 자동 승인되지 않게)', () => {
+  it('작업 폴더 밖 읽기(readDirs)는 --add-dir로 열고, 쓰기 모드는 임시 폴더를 더 연다', () => {
     const dirs = ['C:\\hq\\runs\\r1\\artifacts\\checks-s3', 'C:\\hq\\runs\\r1\\e2e\\round-1'];
     expect(claudeArgs(request({ role: 'verify', readDirs: dirs })).slice(-5)).toEqual(['--add-dir', ...dirs, '--tools', 'Read,Grep,Glob']);
-    const write = claudeArgs(request({ role: 'implement', access: 'workspace-write', readDirs: dirs }));
-    expect(write.filter((_, i) => write[i - 1] === '--add-dir')).toEqual([os.tmpdir()]);
-    for (const d of dirs) expect(write).not.toContain(d);
+    const attach = 'C:\\hq\\runs\\r1\\attachments';
+    expect(claudeArgs(request({ role: 'implement', access: 'workspace-write', readDirs: [attach] })).slice(-5)).toEqual(['--add-dir', os.tmpdir(), attach, '--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell']);
   });
 });
 

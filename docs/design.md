@@ -260,15 +260,15 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 구현 재시도 | `node <codex.js> exec resume <THREAD_ID> --json <권한 프로필> -c windows.sandbox="<모드>" <격리> --output-schema <file> -o <file> -`. **`resume`는 샌드박스 설정을 이어받지 않으므로 권한 프로필과 `windows.sandbox`를 매번 다시 넘긴다.** |
 | 검증: 테스트 작성 | `agy.exe --output-format stream-json --input-format stream-json --model <Gemini 모델> --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' --json-schema '<tests schema>' -p ''` (cwd = worktree, 환경 변수 `USERPROFILE`과 `HOME`은 앱 전용 홈, 프롬프트는 stdin에 `{"event":"user","message":{"content":…}}` 한 줄) |
 | 검증: 판정 | 위와 같은 옵션 + `--conversation <conversation_id>` + `--json-schema '<report schema>'`. stdin으로 테스트 실행 결과를 넘긴다. |
-| 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용) |
-| 감정을 Claude에게 맡길 때 | 설계 명령과 같고 `--tools` 앞에 `--add-dir <검사 산출물 폴더> <runs/<id>/e2e/round-N>`(있는 폴더만). 프롬프트가 주는 그림이 작업 폴더 밖에 있는데, Claude 파일 도구는 작업 폴더 밖 읽기를 거부한다(2026-12-09 의뢰 `20261209-0126`, `--add-dir`이 있으면 읽힘을 진짜 Claude로 확인). 쓰기 모드에는 주지 않는다(`acceptEdits`가 그 폴더의 편집까지 승인함) |
-| 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)", <툴체인 폴더·도메인>],"deny":[<인증 정보>]}}'` (결정 50, S11). 툴체인은 아래 목록. 이어 가기는 `--conversation`에 같은 옵션 |
+| 구현을 Claude에게 맡길 때 | 설계 명령과 같고 끝부분만 `--permission-mode acceptEdits --allowedTools Bash,PowerShell --add-dir <시스템 임시 폴더> [<첨부 폴더>] --tools Read,Grep,Glob,Edit,Write,Bash,PowerShell` (결정 41, 원래 비교 실험의 단독 실행용). 임시 폴더는 명령으로 만든 미리보기 그림을 열게(2026-12-11), 첨부 폴더는 결정 65 |
+| 감정을 Claude에게 맡길 때 | 설계 명령과 같고 `--tools` 앞에 `--add-dir <검사 산출물 폴더> <runs/<id>/e2e/round-N>`(있는 폴더만). 프롬프트가 주는 그림이 작업 폴더 밖에 있는데, Claude 파일 도구는 작업 폴더 밖 읽기를 거부한다(2026-12-09 의뢰 `20261209-0126`, `--add-dir`이 있으면 읽힘을 진짜 Claude로 확인). 쓰기 모드(구현)에는 검사 산출물·증거 폴더를 주지 않는다(`acceptEdits`가 그 폴더의 편집까지 승인함). 첨부 폴더(결정 65)는 모든 역할에 준다 |
+| 구현을 Antigravity에게 맡길 때 | 검증 명령의 앞부분 + `--mode accept-edits --sandbox --settings '{"toolPermission":"proceed-in-sandbox","permissions":{"allow":["read_file(<거래처>/.git)", <툴체인 폴더·도메인>, "read_file(<첨부 폴더>)"],"deny":[<인증 정보>]}}'` (결정 50, S11). 툴체인은 아래 목록. 이어 가기는 `--conversation`에 같은 옵션 |
 | 설계를 Codex·Antigravity에게 맡길 때 | Codex는 구현 명령과 같고 권한 프로필만 읽기 전용, `--output-schema`는 설계 스키마. agy는 검증 명령과 같은 읽기 전용(deny 규칙)에 설계 스키마. 둘 다 진짜 에이전트로 머지까지 지나갔다([validation.md](validation.md) 4절) |
 
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
 - agy는 **`--model`로 Gemini 모델을 반드시 지정한다.** 지정하지 않으면 어떤 모델이 쓰이는지 알 수 없고, agy에서는 Claude 모델도 고를 수 있어서 모델 다양성이 깨질 수 있다.
-- agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다.
+- agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다. 첨부 자료(결정 65)가 있으면 읽기 전용 설정에도 `"allow":["read_file(<첨부 폴더>)"]`를 더한다. 읽기 전용 agy가 이 규칙으로 작업 폴더 밖을 읽는지는 아직 진짜 agy로 확인하지 않았다(open.md).
 - agy에게 구현을 맡기면(결정 50, S11) 파일 도구는 `accept-edits`라 작업 폴더 안 편집만 자동 승인되고, 명령은 터미널 샌드박스 안에서만 돈다(작업 폴더와 TEMP에만 쓰고 **네트워크는 아래에서 연 도메인만**). 작업 폴더 밖을 읽거나 쓰려 하면 headless라 승인이 거부되고 **실행이 그 자리에서 끝난다**(구조화 출력 없음 → 단계 오류). 거래처 저장소의 `.git`은 작업 사본의 git 명령이 쓰도록 읽기만 연다. 어댑터는 init의 `permission_mode`가 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 처리한다. 옵션 없이 띄우면(`request-review`) 파일 도구가 작업 폴더 밖과 거래처 저장소 원본까지 고쳤다. 버린 조합은 결정 50에 있다.
 - agy 터미널 샌드박스는 사용자 프로필(`~/.rustup` 등)과 `C:\ProgramData` 읽기도 막고, 네트워크는 `read_url(<도메인>)`으로 연 도메인만 샌드박스의 프록시로 보낸다. 폴더는 `read_file`·`write_file` 권한 규칙이 샌드박스 규칙으로도 쓰인다(설정 키로는 열 수 없다. `allowUnrestrictedNetwork`는 모르는 설정이라며 시작하지 않는다). 그래서 구현 때 있는 툴체인만 연다(`agySandboxGrants`, 2026-12-11 agy 1.5.29 실측):
   - Rust: `RUSTUP_HOME`·`CARGO_HOME`을 실제 위치로 고정해 넘기고(격리로 홈을 바꾸면 rustup이 앱 전용 홈에 `.rustup`을 만들려다 막혀 cargo가 돌지 않았다, 의뢰 `20261211-a058`) 두 폴더 읽기를 연다. 새 크레이트는 `CARGO_HOME`의 `registry`·`git` 쓰기와 crates.io 도메인으로 받는다. `credentials`·`credentials.toml`은 막는다. cargo는 프록시 인증서를 모르는데 agy는 인증서 경로를 `SSL_CERT_FILE` 등에만 주고 경로가 실행마다 달라, 프롬프트 앞에 "받는 cargo 명령 앞에 `$env:CARGO_HTTP_CAINFO=$env:SSL_CERT_FILE;`" 안내를 붙이고 `CARGO_HTTP_CHECK_REVOKE=false`를 넘긴다.
@@ -374,6 +374,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
   - 승인한 의뢰서는 `runs.approved_spec_json`(설계 결재에서 승인할 때, 다시 설계해 승인하면 바뀜), 감정서는 verify 단계의 `stages.output_json`(회차마다)이다.
 - `runs/<run-id>/`: 에이전트 원본 로그, 정해진 검사 출력, 스크린샷과 녹화, 보낸 프롬프트 사본
   - `gate/`: 설계 회차마다 결재에 올린 명세(`spec-r<N>.md`)와 설계 출력(`design-r<N>.json`). PR 본문 사본(`pr-body.md`)은 run 폴더 바로 아래
+  - `attachments/`: 의뢰에 붙인 참고 자료의 복사본 (결정 65). 붙일 때 복사하고 파일은 읽기 전용으로 둔다. 링크(심볼릭 링크·정션)는 따라가지 않는다. 한 의뢰에 500MB·5000개까지 (`ATTACHMENT_LIMITS`)
 - `worktrees/<project>/<run-id>/`: 실행별 worktree
 - `agent-home/agy/`: agy 전용 홈 폴더 (4.4절). agy 대화 기록과 녹화가 여기 쌓인다.
 
@@ -465,6 +466,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 | 검증 (Antigravity) | 승인한 명세와 완료 기준, base..HEAD diff와 같은 범위의 커밋 메시지, 정해진 검사 결과(기준선 실패만 남은 검사는 그렇게 표시). blocked 재검증 때는 직전 회차의 blocked 기준과 이유. 커밋 메시지는 2026-12-09에 넣었다: 읽기 전용 감정 담당은 git 명령을 못 쓰거나(Claude·agy) 작업 사본의 git 폴더(거래처 `.git/worktrees/…`)를 읽지 못해, 커밋 본문을 보는 기준을 판단하지 못했다(의뢰 `20261209-0126`). | Codex의 대화와 추론, 이전 회차의 감정서 전체 |
 
 - 목표 글은 설계만 받는다. 그래서 설계 프롬프트는 목표 글에만 있는 자료(코드, 원본 파일 내용, 기준값, 경로)를 "목표의 ○○"라고 가리키지 말고 의뢰서에 옮기라고 한다(2026-12-11. 의뢰 `20261208-04ed`의 의뢰서가 원본을 가리키기만 해 구현 담당이 찾지 못하고 감정이 막혔다). 구현·감정에 목표 글을 함께 주지는 않는다(승인본이 기준이고, 의뢰서가 목표 글을 바로잡기도 한다).
+- 첨부 자료(결정 65)는 세 담당 모두 받는다: 엔진이 새 대화의 프롬프트 끝에 "첨부 자료" 절(첨부 폴더의 절대 경로와 파일 목록, 60줄까지)을 붙이고, 첨부 폴더를 작업 폴더 밖 읽기(`readDirs`)로 연다. Claude는 `--add-dir`, agy는 `read_file(<폴더>)` 허용 규칙(읽기 전용 담당도), Codex는 샌드박스가 원래 읽는다. 구현 담당에게 여는 바깥 폴더는 첨부뿐이다: 쓰기 모드의 Claude는 연 폴더의 편집을 자동 승인하는데, 첨부 파일은 읽기 전용이라 편집 도구가 고치지 못한다. 이어 가는 대화(재시도·이어 가기)는 처음에 받았으므로 다시 붙이지 않는다.
 - 에이전트마다 다른 실행 환경 안내는 프롬프트가 아니라 어댑터가 붙인다: Codex는 MXC 샌드박스 안내(`developer_instructions`), agy는 프롬프트 앞에 읽기 전용이면 "명령이 모두 거부된다", 구현이면 툴체인 안내(4.2절).
 - 구현을 재시도할 때 Codex는 **자기** 이전 세션을 이어서(resume) 진행한다. 설계 복귀 뒤에는 새 스레드로 시작하고, 이전 구현은 worktree에 남아 있다고 알려 준다.
 - 검증 에이전트는 매 회차 새 세션으로 시작한다.

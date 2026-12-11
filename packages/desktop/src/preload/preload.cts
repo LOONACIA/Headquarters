@@ -2,7 +2,7 @@
 import electron = require('electron');
 import type { IpcRendererEvent } from 'electron';
 
-const { contextBridge, ipcRenderer } = electron;
+const { contextBridge, ipcRenderer, webUtils } = electron;
 
 contextBridge.exposeInMainWorld('hq', {
   call: (method: string, params: unknown) => ipcRenderer.invoke('hq:call', method, params),
@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('hq', {
     return () => ipcRenderer.off('hq:push', listener);
   },
   pickFolder: () => ipcRenderer.invoke('hq:pickFolder') as Promise<string | null>,
+  pickAttachments: (kind: 'file' | 'dir') => ipcRenderer.invoke('hq:pickAttachments', kind) as Promise<string[]>,
+  // 끌어다 놓은 파일·폴더의 경로 (샌드박스 화면에서는 File.path가 없다)
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
   openExternal: (url: string) => ipcRenderer.invoke('hq:openExternal', url),
   restartBackend: () => ipcRenderer.invoke('hq:restartBackend'),
   restartEngineNow: () => ipcRenderer.invoke('hq:restartEngineNow'),

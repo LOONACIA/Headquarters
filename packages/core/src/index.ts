@@ -1,4 +1,5 @@
 export { appDataRoot, appPaths, type AppPaths, type RunPaths } from './paths.js';
+export { ATTACHMENT_LIMITS, AttachmentError, attachmentsSection, copyAttachments, listAttachments, planAttachments, type AttachmentEntry } from './attachments.js';
 export { AsyncQueue } from './async-queue.js';
 export {
   appEnv,

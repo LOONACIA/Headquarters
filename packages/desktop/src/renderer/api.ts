@@ -5,6 +5,8 @@ interface HqBridge {
   call(method: string, params: unknown): Promise<unknown>;
   onPush(fn: (p: unknown) => void): () => void;
   pickFolder(): Promise<string | null>;
+  pickAttachments(kind: 'file' | 'dir'): Promise<string[]>;
+  pathForFile(file: File): string;
   openExternal(url: string): Promise<void>;
   restartBackend(): Promise<void>;
   restartEngineNow(): Promise<void>;
@@ -34,6 +36,10 @@ export const api = {
     return window.hq.onPush((p) => fn(p as Push));
   },
   pickFolder: (): Promise<string | null> => window.hq.pickFolder(),
+  /** 의뢰에 붙일 파일이나 폴더 (여러 개, 취소하면 빈 목록) */
+  pickAttachments: (kind: 'file' | 'dir'): Promise<string[]> => window.hq.pickAttachments(kind),
+  /** 끌어다 놓은 파일의 경로 (파일이 아니면 빈 글) */
+  pathForFile: (file: File): string => window.hq.pathForFile(file),
   openExternal: (url: string): Promise<void> => window.hq.openExternal(url),
   restartBackend: (): Promise<void> => window.hq.restartBackend(),
   /** 떼어 돈 엔진을 쉬는 틈을 기다리지 않고 지금 바꾼다 (도는 단계는 중단되고 새 엔진이 다시 함) */

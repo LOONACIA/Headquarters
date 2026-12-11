@@ -39,7 +39,7 @@ export type HqEvent =
    * roles: 접수(queued)할 때 프로젝트 설정과 다르게 맡긴 역할만 (없으면 프로젝트 설정대로. 다시 붙일 때 이것만 되살린다).
    * after: 접수할 때 고른 앞 실행 (차례 잇기, 설계 결정 62. 그 실행이 머지된 뒤에 시작)
    */
-  | { type: 'run.status'; status: RunStatus; from?: RunStatus; reason?: string; roles?: RoleOverride; after?: string }
+  | { type: 'run.status'; status: RunStatus; from?: RunStatus; reason?: string; roles?: RoleOverride; after?: string; attachments?: string[] }
   | { type: 'stage.started'; stage: StageKind; round: number; role?: AgentRole; agent?: string }
   | { type: 'stage.ended'; stage: StageKind; round: number; outcome: string; role?: AgentRole; agent?: string; detail?: string }
   | { type: 'agent.activity'; agent: string; activity: AgentActivity; detail?: string }

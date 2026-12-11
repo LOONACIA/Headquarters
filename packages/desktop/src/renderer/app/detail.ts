@@ -175,7 +175,7 @@ export async function renderTabBody(): Promise<void> {
   }
   replace(els.tabBody, h('p', { class: 'hint' }, '읽는 중…'));
   try {
-    const body = tab === 'spec' ? await specTab(runId) : tab === 'report' ? await reportTab(d) : tab === 'diff' ? await diffTab(runId) : stagesTab(d);
+    const body = tab === 'spec' ? await specTab(d) : tab === 'report' ? await reportTab(d) : tab === 'diff' ? await diffTab(runId) : stagesTab(d);
     if (state.selected === runId && state.tab === tab) replace(els.tabBody, body);
   } catch (e) {
     replace(els.tabBody, h('p', { class: 'empty' }, errorText(e)));

@@ -36,7 +36,7 @@ export function clock(ts: number): string {
 export function describeEvent(e: HqEvent): string | undefined {
   switch (e.type) {
     case 'run.status':
-      return `● 상태: ${STATUS_LABEL[e.status]}${e.reason ? ` — ${e.reason}` : ''}${e.roles && Object.keys(e.roles).length ? ` · 이 실행만 ${Object.entries(e.roles).map(([r, a]) => `${r}=${a}`).join(', ')}` : ''}${e.after ? ` · 앞 실행 ${e.after} 뒤에` : ''}`;
+      return `● 상태: ${STATUS_LABEL[e.status]}${e.reason ? ` — ${e.reason}` : ''}${e.roles && Object.keys(e.roles).length ? ` · 이 실행만 ${Object.entries(e.roles).map(([r, a]) => `${r}=${a}`).join(', ')}` : ''}${e.after ? ` · 앞 실행 ${e.after} 뒤에` : ''}${e.attachments?.length ? ` · 첨부 ${e.attachments.join(', ')}` : ''}`;
     case 'stage.started':
       return `▶ ${STAGE_LABEL[e.stage]} 시작${e.round ? ` (${e.round}번째)` : ''}${e.agent ? ` — ${e.agent}` : ''}`;
     case 'stage.ended': {

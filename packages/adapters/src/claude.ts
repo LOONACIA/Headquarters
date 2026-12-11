@@ -37,11 +37,12 @@ export function claudeArgs(req: AgentRunRequest): string[] {
   // 쓰기 모드: 파일 편집은 자동 승인(작업 폴더 안만), 명령은 전체 허용. 그 밖의 권한 요청은 자동 거부
   if (write) args.push('--permission-mode', 'acceptEdits', '--allowedTools', WRITE_ALLOWED);
   // 가변 인자 옵션은 뒤 인자를 삼키므로 맨 끝에 둔다 (S2).
-  // 작업 폴더 밖 읽기: 읽기 전용(감정)에만. 쓰기 모드에서는 acceptEdits가 그 폴더의 편집까지 자동 승인한다
-  if (!write && req.readDirs?.length) args.push('--add-dir', ...req.readDirs);
-  // 쓰기 모드는 시스템 임시 폴더를 연다. 프롬프트가 임시 파일을 거기 두라고 하는데 Read가 막혀, 명령으로 만든 미리보기 그림을
+  // 작업 폴더 밖 읽기(readDirs). 쓰기 모드에서는 acceptEdits가 그 폴더의 편집까지 자동 승인하므로, 엔진은 구현에 검사 산출물·증거 폴더를
+  // 주지 않고 첨부 자료(파일이 읽기 전용이라 편집 도구가 고치지 못함)만 준다.
+  // 쓰기 모드는 시스템 임시 폴더도 연다. 프롬프트가 임시 파일을 거기 두라고 하는데 Read가 막혀, 명령으로 만든 미리보기 그림을
   // 열지 못했다(2026-12-11, 의뢰 세 건에서 10번). Bash·PowerShell은 이미 전체 허용이라 새로 열리는 것은 없다 (결정 41)
-  if (write) args.push('--add-dir', os.tmpdir());
+  const dirs = [...(write ? [os.tmpdir()] : []), ...(req.readDirs ?? [])];
+  if (dirs.length) args.push('--add-dir', ...dirs);
   args.push('--tools', write ? WRITE_TOOLS : READ_ONLY_TOOLS);
   return args;
 }

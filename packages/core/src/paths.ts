@@ -28,6 +28,8 @@ export interface RunPaths {
   evidence: (round: number) => string;
   /** 정해진 검사(단계 하나)가 남긴 산출물 (설계 7.3절) */
   artifacts: (stageId: number) => string;
+  /** 붙일 때 복사해 둔 참고 자료 (결정 65). 모든 담당이 읽기만 한다 */
+  attachments: string;
 }
 
 export interface AppPaths {
@@ -65,6 +67,7 @@ export function appPaths(root: string = appDataRoot(), options: { worktreeRoot?:
         e2e: (round) => path.join(r, 'e2e', `round-${round}`),
         evidence: (round) => path.join(r, 'evidence', `round-${round}`),
         artifacts: (stageId) => path.join(r, 'artifacts', `checks-s${stageId}`),
+        attachments: path.join(r, 'attachments'),
       };
     },
   };

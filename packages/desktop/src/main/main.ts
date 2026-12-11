@@ -376,6 +376,14 @@ app.whenReady().then(async () => {
     const r = await dialog.showOpenDialog(win as BrowserWindow, { title: '대상 저장소 폴더', properties: ['openDirectory'] });
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
+  // 의뢰에 붙일 참고 자료 (결정 65). Windows 대화 상자는 파일과 폴더를 한 번에 고르지 못해 따로 부른다
+  ipcMain.handle('hq:pickAttachments', async (_e, kind: 'file' | 'dir') => {
+    const r = await dialog.showOpenDialog(win as BrowserWindow, {
+      title: kind === 'dir' ? '붙일 폴더' : '붙일 파일',
+      properties: [kind === 'dir' ? 'openDirectory' : 'openFile', 'multiSelections'],
+    });
+    return r.canceled ? [] : r.filePaths;
+  });
   ipcMain.handle('hq:openExternal', async (_e, url: string) => {
     if (!/^https?:\/\//.test(url)) return;
     await openExternal(url);
