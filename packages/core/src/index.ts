@@ -33,7 +33,7 @@ export { uiaHelper, type UiaHelper } from './e2e/uia-helper.js';
 export { jobLauncher, type JobLauncher } from './win-job.js';
 export { AppWindowError, captureAppWindow, hiddenOnlyAppCapture, retryOnVisible, windowsAppCapture, type AppWindowDriver, type AppWindowShot, type CaptureAppWindowOptions } from './e2e/window.js';
 export { acquireDevServerPort, DevServerError, portInUse, startDevServer, type DevServerHandle, type StartDevServerOptions } from './e2e/devserver.js';
-export { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
+export { DescendantWatch, descendantsOf, killProcesses, listProcesses, type ProcInfo } from './orphans.js';
 export { suggestProjectConfig, type ProjectSuggestionResult, type SuggestOptions, type SuggestOutcome } from './project-suggest.js';
 export { DETECT_DEV_PORT, detectProjectConfig, type ProjectDetection } from './project-detect.js';
 export { GhCli, githubRepoOf, parsePrView, PrError, prBody, prTitle, type PrBodyInput, type PrCallOptions, type PrCreateRequest, type PrDriver, type PrView } from './engine/pr.js';

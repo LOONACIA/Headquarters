@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { acquireDevServerPort, appPaths, Engine, portInUse, Store, TryOuts } from '@hq/core';
+import { acquireDevServerPort, appPaths, Engine, killProcesses, listProcesses, portInUse, Store, TryOuts } from '@hq/core';
 import { makeTempRepo } from '@hq/core/testing';
 import { createFakeAgents } from '../src/fake-agents.js';
 import { HqService } from '../src/service.js';
@@ -276,7 +276,12 @@ describe('백엔드가 비정상으로 끝난 뒤', { timeout: 60_000 }, () => {
       const child = new Promise<number>((r) => p.stdout.once('data', (d: Buffer) => r(Number(String(d).trim()))));
       return { p, child };
     };
+    // 기록보다 먼저 시작한 자식: 그 pid를 먼저 쓰던 남의 프로세스가 남긴 것으로 본다
+    const early = withChild();
+    const earlyChild = await early.child;
+    await sleep(300);
     const since = Date.now();
+    early.p.kill();
     // 남은 써 보기: 띄운 프로세스가 아직 살아 있음
     const leftover = keep(60_000);
     const other = keep(60_000);
@@ -290,8 +295,16 @@ describe('백엔드가 비정상으로 끝난 뒤', { timeout: 60_000 }, () => {
     // aliveBy 뒤에 시작한 프로세스와 그 자식: 끝난 프로세스의 pid를 다시 받은 남의 것으로 본다
     const reuser = withChild();
     const reuserChild = await reuser.child;
-    cleanups.push(() => {
-      for (const pid of [server, reuserChild]) if (alive(pid)) process.kill(pid);
+    // 분리된 자식은 핸들이 없어 그 pid를 남이 받았을 수 있다: pid와 시작 시각이 맞을 때만 끈다
+    const parentOf = new Map([
+      [server, dead.p.pid],
+      [reuserChild, reuser.p.pid],
+      [earlyChild, early.p.pid],
+    ]);
+    const detached = (await listProcesses()).filter((p) => parentOf.get(p.pid) === p.ppid);
+    expect(detached).toHaveLength(3);
+    cleanups.push(async () => {
+      await killProcesses(detached);
       leftover.kill();
       other.kill();
       reuser.p.kill();
@@ -302,19 +315,21 @@ describe('백엔드가 비정상으로 끝난 뒤', { timeout: 60_000 }, () => {
       ['r2', { pid: other.pid, since: Date.now() + 60_000 }],
       ['r3', { pid: dead.p.pid, since, aliveBy }],
       ['r4', { pid: reuser.p.pid, since, aliveBy }],
+      ['r5', { pid: early.p.pid, since, aliveBy }],
     ] as const) {
       mkdirSync(dir(id), { recursive: true });
       writeFileSync(path.join(dir(id), 'pid.json'), JSON.stringify(rec));
     }
     await sleep(500);
     const tryOuts = new TryOuts({ logDir: dir, onChange: () => {} });
-    expect(await tryOuts.recover(['r1', 'r2', 'r3', 'r4', 'r5'])).toBe(2);
+    expect(await tryOuts.recover(['r1', 'r2', 'r3', 'r4', 'r5', 'r6'])).toBe(2);
     await sleep(500);
     expect(alive(leftover.pid!)).toBe(false);
     expect(alive(server)).toBe(false);
     expect(alive(other.pid!)).toBe(true);
     expect(alive(reuser.p.pid!)).toBe(true);
     expect(alive(reuserChild)).toBe(true);
-    for (const id of ['r1', 'r2', 'r3', 'r4']) expect(existsSync(path.join(dir(id), 'pid.json'))).toBe(false);
+    expect(alive(earlyChild)).toBe(true);
+    for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) expect(existsSync(path.join(dir(id), 'pid.json'))).toBe(false);
   });
 });

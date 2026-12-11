@@ -111,6 +111,15 @@ export function descendantsOf(list: readonly ProcInfo[], roots: Iterable<Pick<Pr
 }
 
 /**
+ * 끝난 프로세스가 남긴 것: 그 pid를 부모로 두고 since~until에 시작한 프로세스와 그 아래.
+ * until은 그 프로세스가 아직 그 pid를 쥐고 있던 때(우리 핸들이 열려 있던 때)여야 한다. 그 뒤에 시작한 것은 그 PID를 받은 남의 프로세스의 자식일 수 있다
+ */
+export function leftoversOf(list: readonly ProcInfo[], ended: { pid: number; since: number; until: number }): ProcInfo[] {
+  const tops = list.filter((p) => p.ppid === ended.pid && p.pid !== ended.pid && p.pid !== process.pid && p.created >= ended.since && p.created <= ended.until);
+  return [...tops, ...descendantsOf(list, tops)];
+}
+
+/**
  * 한 루트 프로세스의 자손을 프로세스 목록으로 가려낸다 (입출력 없음. DescendantWatch가 목록을 넣는다).
  * - 새 자손은 살아 있는 자손 아래에서만 찾는다. 끝난 자손의 PID는 쓰지 않는다: 그 PID를 받은 남의 프로세스의 자식과 가릴 수 없다.
  *   끝난 자손의 자식은 그 부모가 살아 있을 때 목록에서 본 것만 자손이다 (본 것은 pid와 시작 시각으로 기억한다).

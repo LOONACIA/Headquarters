@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { cleanEnv, killTree } from '../proc.js';
+import { describeProcess, killProcesses, leftoversOf, listProcesses } from '../orphans.js';
+import { cleanEnv, killChildTree } from '../proc.js';
 
 export class DevServerError extends Error {
   override name = 'DevServerError';
@@ -135,16 +136,27 @@ export async function startDevServer(o: StartDevServerOptions): Promise<DevServe
   child.stderr?.on('data', onData);
   child.stdin?.end();
   let exited: { code: number | null; error?: string } | undefined;
+  /** 명령(cmd)이 끝난 때. 그때까지는 우리 핸들이 그 pid를 쥐고 있었다 */
+  let exitedAt: number | undefined;
   const ended = new Promise<{ code: number | null; error?: string }>((resolve) => {
     child.on('error', (e) => resolve((exited = { code: null, error: e.message })));
-    child.on('exit', (code) => resolve((exited ??= { code })));
+    child.on('exit', (code) => {
+      exitedAt = Date.now();
+      resolve((exited ??= { code }));
+    });
   });
 
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
-    if (!exited && child.pid !== undefined) await killTree(child.pid);
+    if (!exited) await killChildTree(child);
+    else if (process.platform === 'win32' && child.pid !== undefined && exitedAt !== undefined) {
+      // 명령이 서버를 떼어 띄우고 먼저 끝났으면(start /b 등) 그것이 끝나기 전에 띄운 것을 찾아 끈다
+      const list = await listProcesses();
+      const left = await killProcesses(leftoversOf(list, { pid: child.pid, since: t0, until: exitedAt }));
+      if (left.length) log.write(`\n[명령이 끝난 뒤 남은 하위 프로세스 ${left.length}개를 종료함: ${left.map(describeProcess).join(', ')}]\n`);
+    }
     // 다음 회차가 같은 포트로 띄울 수 있게 포트가 닫힐 때까지 기다린다
     for (let i = 0; i < 50 && (await portInUse(o.url)); i++) await sleep(200);
     await new Promise<void>((r) => log.end(`\n[개발 서버 종료]\n`, () => r()));

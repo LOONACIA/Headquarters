@@ -6,11 +6,11 @@
 //   그래서 오래 잊고 두지 않게 정해진 시간이 지나면 저절로 끄고, 서버가 스스로 끝나도 바로 차례를 돌려준다.
 // - 띄운 프로세스의 pid를 실행 폴더에 적어 두고 끄면 지운다. 앱이 비정상으로 끝나 남은 것은 다음에 시작할 때 정리한다.
 // - 데스크톱 앱 명령은 Windows 작업 개체 안에서 띄운다(win-job.ts). 실행기가 앱을 띄우고 곧바로 끝나도 그 앱이 모두 닫혀야 꺼진 것으로 보고, 끌 때 함께 끈다.
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { acquireDevServerPort, startDevServer } from './e2e/devserver.js';
 import { gateOf } from './engine/machine.js';
-import { DescendantWatch, descendantsOf, killProcesses, listProcesses } from './orphans.js';
+import { DescendantWatch, descendantsOf, killProcesses, leftoversOf, listProcesses } from './orphans.js';
 import { appEnv } from './proc.js';
 import type { Run } from './store.js';
 import { jobLauncher, spawnAppCommand } from './win-job.js';
@@ -86,6 +86,13 @@ interface PidRecord {
   aliveBy?: number;
 }
 const PID_BEAT_MS = 5_000;
+const mtime = (file: string) => {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
+};
 
 /** 이 실행을 무엇으로 써 볼 수 있는지 (프로젝트 설정의 개발 서버, 없으면 데스크톱 앱) */
 export function tryOutKind(run: Run): TryOutState['kind'] | null {
@@ -177,13 +184,15 @@ export class TryOuts {
     }
     if (!records.length) return 0;
     const list = await listProcesses();
+    // 목록을 읽지 못했으면(시간 초과) 기록을 두고 다음에 다시 한다
+    if (!list.length) return 0;
     let n = 0;
     for (const { file, rec } of records) {
-      // aliveBy가 없는 옛 기록: 띄운 프로세스가 살아 있을 때만 (띄운 직후에 시작한 것으로 알아봄)
-      const until = rec.aliveBy ?? rec.since + 10_000;
+      // aliveBy가 없는 옛 기록은 띄운 프로세스가 살아 있을 때 한 번만 썼으므로 파일을 쓴 때가 aliveBy다
+      const until = rec.aliveBy ?? mtime(file);
+      if (until === undefined) continue;
       const root = list.find((p) => p.pid === rec.pid && p.created >= rec.since - 1000 && p.created <= until);
-      const tops = root ? [root] : rec.aliveBy === undefined ? [] : list.filter((p) => p.ppid === rec.pid && p.pid !== rec.pid && p.created >= rec.since && p.created <= until);
-      const targets = [...tops, ...descendantsOf(list, tops)].filter((p) => p.pid !== process.pid);
+      const targets = (root ? [root, ...descendantsOf(list, [root])] : leftoversOf(list, { pid: rec.pid, since: rec.since, until })).filter((p) => p.pid !== process.pid);
       await killProcesses(targets);
       n += targets.length;
       rmSync(file, { force: true });
