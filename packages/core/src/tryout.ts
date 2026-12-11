@@ -10,8 +10,8 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFi
 import path from 'node:path';
 import { acquireDevServerPort, startDevServer } from './e2e/devserver.js';
 import { gateOf } from './engine/machine.js';
-import { DescendantWatch, descendantsOf, listProcesses, type ProcInfo } from './orphans.js';
-import { appEnv, killTree } from './proc.js';
+import { DescendantWatch, descendantsOf, killProcesses, listProcesses } from './orphans.js';
+import { appEnv } from './proc.js';
 import type { Run } from './store.js';
 import { jobLauncher, spawnAppCommand } from './win-job.js';
 
@@ -150,7 +150,7 @@ export class TryOuts {
 
   /**
    * 앱이 비정상으로 끝나 남은 써 보기 프로세스를 정리한다 (pid 기록이 남은 실행).
-   * 띄운 시각보다 먼저 시작한 프로세스는 같은 pid를 다시 받은 남의 프로세스로 보고 건드리지 않는다. 정리한 수를 돌려준다
+   * 띄운 프로세스(pid와 띄운 시각으로 알아봄)가 아직 살아 있을 때 그것과 그 아래만 끈다. 정리한 수를 돌려준다
    */
   async recover(runIds: Iterable<string>): Promise<number> {
     const records: { file: string; rec: PidRecord }[] = [];
@@ -169,10 +169,10 @@ export class TryOuts {
     const list = await listProcesses();
     let n = 0;
     for (const { file, rec } of records) {
-      const targets: ProcInfo[] = descendantsOf(list, [rec.pid], rec.since);
+      // 띄운 프로세스가 아직 살아 있을 때만 그 아래를 찾는다. 끝났으면 그 PID를 받은 남의 프로세스의 자식과 가릴 수 없다 (orphans.ts)
       const root = list.find((p) => p.pid === rec.pid && p.created >= rec.since - 1000 && p.created <= rec.since + 10_000);
-      if (root) targets.unshift(root);
-      for (const p of targets) if (p.pid !== process.pid) await killTree(p.pid);
+      const targets = root ? [root, ...descendantsOf(list, [root])].filter((p) => p.pid !== process.pid) : [];
+      await killProcesses(targets);
       n += targets.length;
       rmSync(file, { force: true });
     }
@@ -289,6 +289,7 @@ export class TryOuts {
     let poll: ReturnType<typeof setTimeout> | undefined;
     const openApps = async () => ((await watch?.alive()) ?? []).filter((p) => !CONSOLE_HOST.test(p.name));
     const ended = app.exited.then((x) => {
+      watch?.rootExited();
       if (e.stopping) return;
       if (x.error) return void this.#finish(e, { status: 'failed', reason: 'failed', note: x.error });
       const closed = x.code ? `앱이 끝났습니다 (종료 코드 ${x.code})` : '앱을 닫았습니다';

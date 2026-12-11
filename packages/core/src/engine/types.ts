@@ -164,8 +164,8 @@ export interface EngineDeps {
   now?: () => number;
   pid?: number;
   isAlive?: (pid: number) => boolean;
-  /** 남은 에이전트 프로세스의 실행 파일 이름 (recover에서 PID 재사용 오판을 막는다) */
-  processImage?: (pid: number) => string | undefined;
+  /** 남은 에이전트 프로세스의 실행 파일 이름과 시작 시각 (recover에서 PID 재사용 오판을 막는다) */
+  processInfo?: (pid: number) => { name: string; created: number } | undefined;
   /** E2E 러너 (기본: 자식 프로세스 + 설치된 Chrome) */
   e2e?: E2eDriver;
   /** 데스크톱 앱 E2E (기본: 숨은 데스크톱 + UI Automation) */

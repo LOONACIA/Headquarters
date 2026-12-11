@@ -16,6 +16,7 @@ import type { AppPaths } from '../paths.js';
 import { BranchNamingSchema, type DesignOutput, formatZodError } from '../schemas.js';
 import type { Run, RunCrew, Store } from '../store.js';
 import { removeRunWorktree } from '../prune.js';
+import { processInfoSync, type ProcInfo } from '../orphans.js';
 import { gitRaw } from '../git.js';
 import { type TryOutReason, TryOuts, type TryOutState } from '../tryout.js';
 import { gateOf, isTerminal } from './machine.js';
@@ -78,12 +79,8 @@ function defaultIsAlive(pid: number): boolean {
   }
 }
 
-function defaultProcessImage(pid: number): string | undefined {
-  if (process.platform !== 'win32') return undefined;
-  const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-  const m = /^"([^"]+)"/.exec(r.stdout?.trim() ?? '');
-  return m?.[1];
-}
+/** 남은 에이전트 프로세스의 시작 시각이 시도를 기록한 때에서 이만큼 안이어야 그 에이전트로 본다 (Codex는 띄우기 직전에 샌드박스를 동기로 확인해 늦을 수 있다) */
+const AGENT_SPAWN_WINDOW_MS = 5 * 60_000;
 
 export class Engine {
   readonly store: Store;
@@ -92,7 +89,7 @@ export class Engine {
   readonly #core: EngineCore;
   readonly #pid: number;
   readonly #isAlive: (pid: number) => boolean;
-  readonly #processImage: (pid: number) => string | undefined;
+  readonly #processInfo: (pid: number) => Pick<ProcInfo, 'name' | 'created'> | undefined;
   /** 이 인스턴스에서 진행 중인 실행 (같은 프로세스에서 취소를 바로 전하려고) */
   readonly #active = new Map<string, AbortController>();
   /** 직접 써 보기 (최종 결재 동안 작업 폴더에서 띄운 개발 서버·앱). 엔진이 결재·취소를 반영하기 전에 끈다 */
@@ -110,7 +107,7 @@ export class Engine {
     this.paths = deps.paths;
     this.#pid = deps.pid ?? process.pid;
     this.#isAlive = deps.isAlive ?? defaultIsAlive;
-    this.#processImage = deps.processImage ?? defaultProcessImage;
+    this.#processInfo = deps.processInfo ?? processInfoSync;
     const t = deps.tryOut ?? {};
     this.#tryOutWatchMs = t.watchMs ?? 3_000;
     this.tryOuts = new TryOuts({
@@ -655,9 +652,12 @@ export class Engine {
     const killed: number[] = [];
     for (const a of this.store.openAttempts(runId)) {
       if (a.pid && this.#isAlive(a.pid)) {
-        const image = this.#processImage(a.pid)?.toLowerCase();
+        // pid만으로는 그 에이전트인지 모른다. Windows는 PID를 금방 다시 쓰고, hq가 죽으면 에이전트도 libuv의 작업 개체로 함께 끝나므로
+        // 남은 것은 대개 그 PID를 받은 남의 프로세스다 (사용자가 연 claude.exe일 수도 있다). 실행 파일 이름과 시작 시각이 맞을 때만 끈다
+        const info = this.#processInfo(a.pid);
         const expected = AGENT_IMAGES[a.agent];
-        if (image && expected && image === expected) {
+        const started = Date.parse(a.startedAt);
+        if (info && expected && info.name.toLowerCase() === expected && info.created >= started - 1000 && info.created <= started + AGENT_SPAWN_WINDOW_MS) {
           spawnSync('taskkill', ['/PID', String(a.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
           killed.push(a.pid);
         }

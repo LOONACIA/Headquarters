@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { DescendantWatch } from './orphans.js';
+import { DescendantWatch, describeProcess } from './orphans.js';
 import { cleanEnv, killTree } from './proc.js';
 import { LineDecoder } from './text.js';
 
@@ -56,7 +56,8 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
   child.stdout.on('data', (d: Buffer) => write(out.push(d)));
   child.stderr.on('data', (d: Buffer) => write(err.push(d)));
   child.stdin.end();
-  const kill = () => (child.pid !== undefined ? killTree(child.pid) : Promise.resolve());
+  // 자식이 끝난 뒤('exit')에는 그 PID를 남이 받았을 수 있어 끄지 않는다. 남은 자손은 끝날 때 watch가 정리한다
+  const kill = () => (child.pid !== undefined && child.exitCode === null && child.signalCode === null ? killTree(child.pid) : Promise.resolve());
   const timer = setTimeout(() => {
     timedOut = true;
     void kill();
@@ -78,7 +79,7 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
       write(out.end());
       write(err.end());
       void (watch ? watch.reap() : Promise.resolve([])).then((list) => {
-        const reaped = list.map((p) => `${p.name} ${p.pid}`);
+        const reaped = list.map(describeProcess);
         const note = reaped.length ? `\n[끝난 뒤 남은 하위 프로세스 ${reaped.length}개를 종료함: ${reaped.join(', ')}]` : '';
         log.end(`\n[종료 코드 ${exitCode}${timedOut ? ', 시간 초과' : ''}${cancelled ? ', 취소' : ''}]${note}\n`, () =>
           resolve({ exitCode, timedOut, cancelled, durationMs: Date.now() - t0, tail, logFile: o.logFile, ...(spawnError ? { spawnError } : {}), ...(reaped.length ? { reaped } : {}) }),
@@ -86,6 +87,7 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
       });
     };
     child.on('error', (e) => finish(null, e.message));
+    child.on('exit', () => watch?.rootExited());
     child.on('close', (code) => finish(code));
   });
 }

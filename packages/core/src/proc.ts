@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
-import { DescendantWatch } from './orphans.js';
+import { DescendantWatch, describeProcess } from './orphans.js';
 
 /** 구독 로그인을 강제하려고 자식 환경에서 지우는 API 키 (설계 4.3절). */
 export const SCRUBBED_ENV_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY'] as const;
@@ -86,7 +86,7 @@ export interface ProcExit {
   stderrTail: string;
   /** onLine 예외, 파이프 정리 같은 내부 경고 */
   warnings: string[];
-  /** 끝난 뒤 남아 있어 종료한 자손 프로세스 (이름 pid) */
+  /** 끝난 뒤 남아 있어 종료한 자손 프로세스 (describeProcess: 이름 pid (부모, 시작 시각)) */
   reaped?: string[];
 }
 
@@ -151,7 +151,8 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
   child.stdin.end(o.stdin ?? '');
 
   let killing: Promise<void> | undefined;
-  const kill = () => (killing ??= child.pid !== undefined ? killTree(child.pid) : Promise.resolve());
+  // 자식이 끝난 뒤('exit')에는 그 PID를 남이 받았을 수 있어 끄지 않는다. 남은 자손은 끝날 때 watch가 정리한다
+  const kill = () => (killing ??= child.pid !== undefined && child.exitCode === null && child.signalCode === null ? killTree(child.pid) : Promise.resolve());
   const timer = o.timeoutMs
     ? setTimeout(() => {
         timedOut = true;
@@ -179,7 +180,7 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
       if (buf.trim()) emit(buf);
       buf = '';
       await Promise.all([closeStream(out), closeStream(err)]);
-      const reaped = watch ? (await watch.reap()).map((p) => `${p.name} ${p.pid}`) : [];
+      const reaped = watch ? (await watch.reap()).map(describeProcess) : [];
       if (reaped.length) warnings.push(`끝난 뒤 남은 하위 프로세스 ${reaped.length}개를 종료했습니다: ${reaped.join(', ')}`);
       resolve({ code, signal: sig, durationMs: Date.now() - t0, timedOut, cancelled, spawnError, stderrTail, warnings, ...(reaped.length ? { reaped } : {}) });
     };
@@ -189,6 +190,7 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
     });
     // 'close'는 stdio가 모두 닫혀야 온다. 손자 프로세스가 파이프를 물려받아 붙잡고 있으면 오지 않으므로 잠시 뒤 파이프를 끊는다.
     child.on('exit', () => {
+      watch?.rootExited();
       graceTimer = setTimeout(() => {
         warnings.push('프로세스가 끝난 뒤에도 출력 파이프가 열려 있어 닫았습니다 (남은 손자 프로세스가 있을 수 있음)');
         child.stdout.destroy();
