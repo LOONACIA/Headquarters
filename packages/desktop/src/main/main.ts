@@ -244,6 +244,12 @@ function createWindow(): void {
   if (process.platform === 'win32')
     win.setAppDetails({ appId: APP_ID, appIconPath: ICON_ICO, relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: APP_NAME });
   win.on('focus', () => win?.flashFrame(false));
+  // 없어진 창은 놓는다: 끝내는 중에 창 닫기를 한 번 더 누르면 창이 먼저 없어지고, 그 뒤에 온 엔진 알림이
+  // 없어진 창을 건드리면(send, isFocused, setOverlayIcon) 'Object has been destroyed'로 주 프로세스가 오류 창을 띄운다
+  const own = win;
+  win.on('closed', () => {
+    if (win === own) win = null;
+  });
   // 엔진을 다시 켜는 중이라는 알림이 화면이 읽히기 전에 왔으면 다시 보낸다 (이미 도는 엔진에 붙으면 화면보다 빠름)
   win.webContents.on('did-finish-load', () => {
     if (restarting) send({ type: 'engine', state: 'draining' });
@@ -324,6 +330,8 @@ function refreshTray(): void {
 async function quit(o: { engine?: boolean } = {}): Promise<void> {
   if (quitting) return;
   quitting = true;
+  // 엔진 연결을 닫는 동안(엔진이 바쁘면 몇 초) 창이 남아 닫기를 다시 누르게 되지 않게 먼저 숨긴다
+  win?.hide();
   try {
     const b = backend;
     // 끄기(engine.quitAll)를 모르는 옛 엔진(시제품)이면 engine.stop으로 (붙은 다른 화면에는 알리지 못함)
@@ -343,7 +351,8 @@ async function openExternal(url: string): Promise<void> {
 }
 
 app.on('second-instance', (_e, argv, _cwd, data) => {
-  if (HIDDEN || (data as { hidden?: boolean } | null)?.hidden) return;
+  // 끝내는 중이면 숨긴 창을 다시 보이지 않는다 (곧 없어질 창)
+  if (HIDDEN || quitting || (data as { hidden?: boolean } | null)?.hidden) return;
   win?.show();
   win?.focus();
   // 엔진의 알림을 눌러 열었으면 그 의뢰를 고른다
