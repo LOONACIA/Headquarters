@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DescendantWatch, describeProcess } from './orphans.js';
-import { cleanEnv, killTree } from './proc.js';
+import { cleanEnv, killChildTree, PIPE_GRACE_MS } from './proc.js';
 import { LineDecoder } from './text.js';
 
 export interface ShellResult {
@@ -56,8 +56,7 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
   child.stdout.on('data', (d: Buffer) => write(out.push(d)));
   child.stderr.on('data', (d: Buffer) => write(err.push(d)));
   child.stdin.end();
-  // 자식이 끝난 뒤('exit')에는 그 PID를 남이 받았을 수 있어 끄지 않는다. 남은 자손은 끝날 때 watch가 정리한다
-  const kill = () => (child.pid !== undefined && child.exitCode === null && child.signalCode === null ? killTree(child.pid) : Promise.resolve());
+  const kill = () => killChildTree(child);
   const timer = setTimeout(() => {
     timedOut = true;
     void kill();
@@ -71,10 +70,12 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
 
   return new Promise((resolve) => {
     let done = false;
+    let graceTimer: NodeJS.Timeout | undefined;
     const finish = (exitCode: number | null, spawnError?: string) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       o.signal?.removeEventListener('abort', onAbort);
       write(out.end());
       write(err.end());
@@ -87,7 +88,18 @@ export function runShellCommand(o: { command: string; cwd: string; logFile: stri
       });
     };
     child.on('error', (e) => finish(null, e.message));
-    child.on('exit', () => watch?.rootExited());
+    // 'close'는 stdio가 모두 닫혀야 온다. 명령이 남긴 프로세스가 출력 파이프를 물려받아 쥐고 있으면 오지 않고,
+    // 명령은 이미 끝나 시간 초과·취소로도 끌 수 없으므로 잠시 뒤 파이프를 끊는다. 남은 프로세스는 finish에서 정리한다
+    child.on('exit', () => {
+      // 끝났으면 시간 초과가 아니다 (파이프를 기다리는 동안 시간이 다 되어도)
+      clearTimeout(timer);
+      watch?.rootExited();
+      graceTimer = setTimeout(() => {
+        write('\n[명령이 끝난 뒤에도 출력 파이프가 열려 있어 닫았습니다 (남은 하위 프로세스가 있을 수 있음)]\n');
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, PIPE_GRACE_MS);
+    });
     child.on('close', (code) => finish(code));
   });
 }

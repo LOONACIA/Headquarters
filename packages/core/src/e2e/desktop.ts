@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv, killTree } from '../proc.js';
+import { cleanEnv, killChildTree } from '../proc.js';
 import { LineDecoder } from '../text.js';
 import { type AppExit, type AppProcess, jobLauncher, spawnAppCommand } from '../win-job.js';
 import { E2eRunnerError } from './driver.js';
@@ -201,7 +201,7 @@ export class UiaE2e implements DesktopE2eDriver {
     let setupError = '';
     const kill = (w: typeof why) => {
       why ??= w;
-      if (child.pid !== undefined) void killTree(child.pid);
+      void killChildTree(child);
     };
     const timer = setTimeout(() => kill('timeout'), timeoutMs);
     const onAbort = () => kill('abort');

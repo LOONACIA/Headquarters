@@ -49,6 +49,8 @@ interface Entry {
   launching: Promise<void>;
   /** 띄운 것을 끄고 남은 자손까지 정리 */
   teardown?: () => Promise<void>;
+  /** pid 기록의 aliveBy를 늘리는 타이머 (#keepPid) */
+  beat?: ReturnType<typeof setInterval>;
   /** 끄는 일 (한 번만 시작). 풀리면 작업 폴더를 붙잡은 프로세스가 없다 */
   stopping?: Promise<void>;
   settled: boolean;
@@ -76,7 +78,14 @@ interface PidRecord {
   pid: number;
   /** 띄운 시각 (ms). 이보다 먼저 시작한 프로세스는 pid 재사용으로 보고 건드리지 않는다 */
   since: number;
+  /**
+   * 띄운 프로세스가 이 시각까지는 이 pid를 쥐고 있었다 (살아 있는 동안 PID_BEAT_MS마다, 끝나면 끝난 때 적는다.
+   * 그동안 libuv가 핸들을 쥐어 PID가 남에게 가지 않는다). 엔진이 죽으면 띄운 프로세스(cmd, 작업 개체 도우미)는 libuv의 작업 개체로
+   * 함께 끝나고 그 아래(개발 서버, 실행기가 띄운 앱)는 남는다. 그 pid를 부모로 가진 프로세스 가운데 since~aliveBy에 시작한 것은 그것의 자식이다
+   */
+  aliveBy?: number;
 }
+const PID_BEAT_MS = 5_000;
 
 /** 이 실행을 무엇으로 써 볼 수 있는지 (프로젝트 설정의 개발 서버, 없으면 데스크톱 앱) */
 export function tryOutKind(run: Run): TryOutState['kind'] | null {
@@ -149,8 +158,9 @@ export class TryOuts {
   }
 
   /**
-   * 앱이 비정상으로 끝나 남은 써 보기 프로세스를 정리한다 (pid 기록이 남은 실행).
-   * 띄운 프로세스(pid와 띄운 시각으로 알아봄)가 아직 살아 있을 때 그것과 그 아래만 끈다. 정리한 수를 돌려준다
+   * 앱이 비정상으로 끝나 남은 써 보기 프로세스를 정리한다 (pid 기록이 남은 실행). 정리한 수를 돌려준다.
+   * 띄운 프로세스가 살아 있으면 그것과 그 아래, 끝났으면 그것이 pid를 쥐고 있던 동안(since~aliveBy) 띄운 자식과 그 아래를 끈다.
+   * 그 뒤에 시작한 것은 그 PID를 받은 남의 프로세스의 자식일 수 있어 건드리지 않는다 (orphans.ts)
    */
   async recover(runIds: Iterable<string>): Promise<number> {
     const records: { file: string; rec: PidRecord }[] = [];
@@ -159,7 +169,7 @@ export class TryOuts {
       if (!existsSync(file)) continue;
       try {
         const rec = JSON.parse(readFileSync(file, 'utf8')) as PidRecord;
-        if (Number.isInteger(rec.pid) && Number.isFinite(rec.since)) records.push({ file, rec });
+        if (Number.isInteger(rec.pid) && Number.isFinite(rec.since) && (rec.aliveBy === undefined || Number.isFinite(rec.aliveBy))) records.push({ file, rec });
         else rmSync(file, { force: true });
       } catch {
         rmSync(file, { force: true });
@@ -169,9 +179,11 @@ export class TryOuts {
     const list = await listProcesses();
     let n = 0;
     for (const { file, rec } of records) {
-      // 띄운 프로세스가 아직 살아 있을 때만 그 아래를 찾는다. 끝났으면 그 PID를 받은 남의 프로세스의 자식과 가릴 수 없다 (orphans.ts)
-      const root = list.find((p) => p.pid === rec.pid && p.created >= rec.since - 1000 && p.created <= rec.since + 10_000);
-      const targets = root ? [root, ...descendantsOf(list, [root])].filter((p) => p.pid !== process.pid) : [];
+      // aliveBy가 없는 옛 기록: 띄운 프로세스가 살아 있을 때만 (띄운 직후에 시작한 것으로 알아봄)
+      const until = rec.aliveBy ?? rec.since + 10_000;
+      const root = list.find((p) => p.pid === rec.pid && p.created >= rec.since - 1000 && p.created <= until);
+      const tops = root ? [root] : rec.aliveBy === undefined ? [] : list.filter((p) => p.ppid === rec.pid && p.pid !== rec.pid && p.created >= rec.since && p.created <= until);
+      const targets = [...tops, ...descendantsOf(list, tops)].filter((p) => p.pid !== process.pid);
       await killProcesses(targets);
       n += targets.length;
       rmSync(file, { force: true });
@@ -182,6 +194,7 @@ export class TryOuts {
   #finish(e: Entry, patch: Partial<TryOutState>): Promise<void> {
     if (e.stopping) return e.stopping;
     clearTimeout(e.timer);
+    clearInterval(e.beat);
     e.abort.abort();
     // 이미 실패로 끝났으면 그 이유를 남긴다
     if (live(e.state)) this.#set(e, patch);
@@ -204,13 +217,31 @@ export class TryOuts {
     return path.join(this.#o.logDir(runId), 'pid.json');
   }
 
-  #rememberPid(runId: string, pid: number | undefined, since: number): void {
+  /**
+   * pid 기록을 남기고, 띄운 프로세스가 살아 있는 동안 aliveBy를 늘린다. 그것이 끝나면(exited) 끝난 때를 적고 멈춘다.
+   * 끄기 시작하면(#finish) 기록을 지우므로 더 쓰지 않는다
+   */
+  #keepPid(e: Entry, runId: string, pid: number | undefined, since: number, exited: Promise<unknown>): void {
     if (pid === undefined) return;
-    try {
-      writeFileSync(this.#pidFile(runId), JSON.stringify({ pid, since } satisfies PidRecord));
-    } catch {
-      // 기록하지 못해도 써 보기는 된다 (비정상 종료 뒤 정리만 못 함)
-    }
+    const write = () => {
+      if (e.stopping) return;
+      try {
+        writeFileSync(this.#pidFile(runId), JSON.stringify({ pid, since, aliveBy: Date.now() } satisfies PidRecord));
+      } catch {
+        // 기록하지 못해도 써 보기는 된다 (비정상 종료 뒤 정리만 못 함)
+      }
+    };
+    write();
+    const beat = setInterval(write, PID_BEAT_MS);
+    beat.unref?.();
+    e.beat = beat;
+    const last = () => {
+      if (e.beat !== beat) return;
+      clearInterval(beat);
+      e.beat = undefined;
+      write();
+    };
+    void exited.then(last, last);
   }
 
   async #web(run: Run, e: Entry): Promise<void> {
@@ -236,7 +267,7 @@ export class TryOuts {
         await server.stop();
         r();
       };
-      this.#rememberPid(run.id, server.pid, since);
+      this.#keepPid(e, run.id, server.pid, since, server.exited);
       if (signal.aborted) return;
       this.#set(e, { status: 'running', reason: null, note: null });
       // 서버가 스스로 끝나면 (오류, 사람이 콘솔을 닫음) 켜진 것으로 두지 않고 포트 차례를 바로 돌려준다
@@ -284,7 +315,7 @@ export class TryOuts {
     // 작업 개체 없이 띄웠으면 (도우미를 준비하지 못함) 자손을 기록해 둔다: cmd가 띄우고 바로 끝나는 명령(start "")이 남긴 앱도 끌 때 찾는다.
     // 중간 실행기가 첫 기록 전에 끝나면 찾지 못한다
     const watch = !app.job && process.platform === 'win32' && app.pid !== undefined ? new DescendantWatch(app.pid, since, { firstMs: 1_000, everyMs: 3_000 }) : undefined;
-    this.#rememberPid(run.id, app.pid, since);
+    this.#keepPid(e, run.id, app.pid, since, app.exited);
     const pollMs = this.#o.pollMs ?? 3_000;
     let poll: ReturnType<typeof setTimeout> | undefined;
     const openApps = async () => ((await watch?.alive()) ?? []).filter((p) => !CONSOLE_HOST.test(p.name));

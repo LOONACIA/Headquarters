@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { killTree } from './proc.js';
+import { killChildTree } from './proc.js';
 import { decodeOutput } from './text.js';
 
 /** 도우미가 명령을 띄우기 전에 실패했을 때의 종료 코드 (명령의 종료 코드와 겹치지 않게 고른 값) */
@@ -297,7 +297,7 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: nu
   return new Promise((resolve) => {
     const bufs: Buffer[] = [];
     const p = spawn(file, args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => p.pid !== undefined && void killTree(p.pid), timeoutMs);
+    const timer = setTimeout(() => void killChildTree(p), timeoutMs);
     p.stdout.on('data', (d: Buffer) => bufs.push(d));
     p.stderr.on('data', (d: Buffer) => bufs.push(d));
     p.stdin.on('error', () => {});
@@ -417,7 +417,7 @@ export function spawnAppCommand(command: string, o: { cwd: string; env: Record<s
         if (await within(10_000)) return;
       }
       // 도우미가 죽으면 작업 개체 핸들이 닫혀 안의 프로세스도 모두 끝난다
-      await killTree(child.pid);
+      await killChildTree(child);
       if (job) await within(5_000);
     },
   };

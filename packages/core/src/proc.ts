@@ -2,7 +2,7 @@
 // - 프롬프트는 stdin으로 넘긴다.
 // - stdout은 줄 단위로 넘기고 원본을 파일에 그대로 저장한다. 한글이 청크 경계에서 잘려도 깨지지 않게 utf8 디코더를 쓴다.
 // - 시간 제한과 취소는 프로세스 트리 전체를 종료한다 (Codex는 손자 프로세스까지 띄움, S8).
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import { DescendantWatch, describeProcess } from './orphans.js';
@@ -99,7 +99,7 @@ export interface LineProcess {
 
 const STDERR_TAIL = 16_384;
 /** 자식이 끝났는데 손자가 파이프를 붙잡고 있을 때 기다리는 시간 */
-const PIPE_GRACE_MS = 5_000;
+export const PIPE_GRACE_MS = 5_000;
 
 export function spawnLines(o: SpawnLinesOptions): LineProcess {
   const t0 = Date.now();
@@ -151,8 +151,7 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
   child.stdin.end(o.stdin ?? '');
 
   let killing: Promise<void> | undefined;
-  // 자식이 끝난 뒤('exit')에는 그 PID를 남이 받았을 수 있어 끄지 않는다. 남은 자손은 끝날 때 watch가 정리한다
-  const kill = () => (killing ??= child.pid !== undefined && child.exitCode === null && child.signalCode === null ? killTree(child.pid) : Promise.resolve());
+  const kill = () => (killing ??= killChildTree(child));
   const timer = o.timeoutMs
     ? setTimeout(() => {
         timedOut = true;
@@ -190,6 +189,8 @@ export function spawnLines(o: SpawnLinesOptions): LineProcess {
     });
     // 'close'는 stdio가 모두 닫혀야 온다. 손자 프로세스가 파이프를 물려받아 붙잡고 있으면 오지 않으므로 잠시 뒤 파이프를 끊는다.
     child.on('exit', () => {
+      // 끝났으면 시간 초과가 아니다 (파이프를 기다리는 동안 시간이 다 되어도)
+      clearTimeout(timer);
       watch?.rootExited();
       graceTimer = setTimeout(() => {
         warnings.push('프로세스가 끝난 뒤에도 출력 파이프가 열려 있어 닫았습니다 (남은 손자 프로세스가 있을 수 있음)');
@@ -215,7 +216,15 @@ function closeStream(s: WriteStream | undefined): Promise<void> {
   return s ? new Promise((resolve) => s.end(() => resolve())) : Promise.resolve();
 }
 
-/** 프로세스 트리 전체를 강제 종료한다. Windows는 `taskkill /T /F`. */
+/**
+ * 띄운 자식의 프로세스 트리를 강제 종료한다. 자식이 이미 끝났으면('exit') 아무것도 하지 않는다:
+ * 그 뒤에는 libuv가 핸들을 놓아 그 PID를 남의 프로세스가 받았을 수 있다 (orphans.ts의 2026-12-11 사고). 남은 자손은 DescendantWatch가 정리한다
+ */
+export function killChildTree(child: ChildProcess): Promise<void> {
+  return child.pid !== undefined && child.exitCode === null && child.signalCode === null ? killTree(child.pid) : Promise.resolve();
+}
+
+/** 프로세스 트리 전체를 강제 종료한다. Windows는 `taskkill /T /F`. pid가 아직 그 프로세스의 것인지는 부르는 쪽이 안다 (띄운 자식이면 killChildTree) */
 export function killTree(pid: number): Promise<void> {
   return new Promise((resolve) => {
     if (process.platform === 'win32') {

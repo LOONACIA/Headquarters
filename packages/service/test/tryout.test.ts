@@ -265,31 +265,56 @@ describe('직접 써 보기', { timeout: 60_000 }, () => {
 });
 
 describe('백엔드가 비정상으로 끝난 뒤', { timeout: 60_000 }, () => {
-  it.runIf(process.platform === 'win32')('pid 기록이 남은 써 보기 프로세스를 정리한다 (pid를 다시 받은 남의 프로세스는 건드리지 않는다)', async () => {
+  it.runIf(process.platform === 'win32')('pid 기록이 남은 써 보기 프로세스를 정리한다 (띄운 프로세스가 끝났어도 그 동안 띄운 자식은 끄고, pid를 다시 받은 남의 프로세스는 건드리지 않는다)', async () => {
     const t = makeTempRepo({ 'README.md': '# 샘플\n' });
     cleanups.push(() => t.cleanup());
     const dir = (id: string) => path.join(t.hqHome, 'runs', id, 'try-out');
     const keep = (ms: number) => spawn(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`], { stdio: 'ignore' });
-    // 남은 써 보기: cmd 아래의 손자 (부모가 먼저 끝나도 찾는다)
+    // 분리된 자식(pid를 출력)을 띄우고 계속 도는 프로세스
+    const withChild = () => {
+      const p = spawn(process.execPath, ['-e', "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' }); console.log(c.pid); setTimeout(() => {}, 60000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
+      const child = new Promise<number>((r) => p.stdout.once('data', (d: Buffer) => r(Number(String(d).trim()))));
+      return { p, child };
+    };
     const since = Date.now();
+    // 남은 써 보기: 띄운 프로세스가 아직 살아 있음
     const leftover = keep(60_000);
     const other = keep(60_000);
-    cleanups.push(() => void (leftover.kill(), other.kill()));
+    // 엔진과 함께 끝난 cmd 아래의 개발 서버: 띄운 프로세스는 끝났고 그 자식이 남음
+    const dead = withChild();
+    const server = await dead.child;
+    await sleep(300);
+    const aliveBy = Date.now();
+    dead.p.kill();
+    await sleep(300);
+    // aliveBy 뒤에 시작한 프로세스와 그 자식: 끝난 프로세스의 pid를 다시 받은 남의 것으로 본다
+    const reuser = withChild();
+    const reuserChild = await reuser.child;
+    cleanups.push(() => {
+      for (const pid of [server, reuserChild]) if (alive(pid)) process.kill(pid);
+      leftover.kill();
+      other.kill();
+      reuser.p.kill();
+    });
     for (const [id, rec] of [
       ['r1', { pid: leftover.pid, since }],
       // 기록보다 먼저 시작한 프로세스: 같은 pid를 다시 받은 남의 프로세스로 본다
       ['r2', { pid: other.pid, since: Date.now() + 60_000 }],
+      ['r3', { pid: dead.p.pid, since, aliveBy }],
+      ['r4', { pid: reuser.p.pid, since, aliveBy }],
     ] as const) {
       mkdirSync(dir(id), { recursive: true });
       writeFileSync(path.join(dir(id), 'pid.json'), JSON.stringify(rec));
     }
     await sleep(500);
     const tryOuts = new TryOuts({ logDir: dir, onChange: () => {} });
-    expect(await tryOuts.recover(['r1', 'r2', 'r3'])).toBe(1);
+    expect(await tryOuts.recover(['r1', 'r2', 'r3', 'r4', 'r5'])).toBe(2);
     await sleep(500);
     expect(alive(leftover.pid!)).toBe(false);
+    expect(alive(server)).toBe(false);
     expect(alive(other.pid!)).toBe(true);
-    expect(existsSync(path.join(dir('r1'), 'pid.json'))).toBe(false);
-    expect(existsSync(path.join(dir('r2'), 'pid.json'))).toBe(false);
+    expect(alive(reuser.p.pid!)).toBe(true);
+    expect(alive(reuserChild)).toBe(true);
+    for (const id of ['r1', 'r2', 'r3', 'r4']) expect(existsSync(path.join(dir(id), 'pid.json'))).toBe(false);
   });
 });

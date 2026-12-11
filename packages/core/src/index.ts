@@ -3,6 +3,7 @@ export { AsyncQueue } from './async-queue.js';
 export {
   appEnv,
   cleanEnv,
+  killChildTree,
   killTree,
   spawnLines,
   SCRUBBED_ENV_KEYS,

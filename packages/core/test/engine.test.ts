@@ -300,6 +300,30 @@ describe('중단과 재개', () => {
     expect(h.store.getStage(stage.id)?.status).toBe('interrupted');
   }, 60_000);
 
+  it('남은 에이전트 프로세스는 실행 파일 이름과 시작 시각이 맞을 때만 끈다 (pid를 다시 받은 남의 프로세스는 둔다)', async () => {
+    const h = harness();
+    const run = h.engine.createRun('sample', 'x');
+    await h.engine.advance(run.id);
+    h.engine.submitDecision(run.id, 'design', { action: 'approve' });
+    h.store.updateRun(run.id, { status: 'implementing', ownerPid: 999_999, heartbeatAt: Date.now() });
+    const stage = h.store.startStage(run.id, 'implement', 1);
+    // 어떤 프로세스도 가질 수 없는 pid (Windows의 pid는 4의 배수): 끈다고 골라도 taskkill이 아무것도 끄지 않는다
+    const [mine, reused, other] = [999_997, 999_995, 999_993];
+    for (const pid of [mine, reused, other]) {
+      const id = h.store.startAttempt({ stageId: stage.id, runId: run.id, agent: 'codex', role: 'implement', isolation: {}, logDir: 'x', promptFile: 'x', resumedSession: false });
+      h.store.setAttemptProcess(id, { pid });
+    }
+    const now = Date.now();
+    const info: Record<number, { name: string; created: number }> = {
+      [mine]: { name: 'node.exe', created: now },
+      // 시도보다 한 시간 뒤에 시작: 그 pid를 다시 받은 남의 프로세스
+      [reused]: { name: 'node.exe', created: now + 60 * 60_000 },
+      [other]: { name: 'claude.exe', created: now },
+    };
+    const engine = new Engine({ store: h.store, adapters: {}, paths: appPaths(h.t.hqHome), isAlive: (pid) => pid in info || pid === process.pid, processInfo: (pid) => info[pid] });
+    expect(engine.recover(run.id).killed).toEqual([mine]);
+  }, 60_000);
+
   it('살아 있는 다른 프로세스가 진행 중이면 임대를 얻지 못한다', async () => {
     const h = harness();
     const run = h.engine.createRun('sample', 'x');

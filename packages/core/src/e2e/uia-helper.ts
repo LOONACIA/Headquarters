@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { killTree } from '../proc.js';
+import { killChildTree } from '../proc.js';
 import { decodeOutput } from '../text.js';
 
 const SOURCE = String.raw`// hq-uia: 작업 개체 안의 앱 창을 UI Automation(COM, UIA3)으로 읽고 조작한다 (packages/core/src/e2e/uia-helper.ts).
@@ -823,7 +823,7 @@ function run(file: string, args: string[], input: string, timeoutMs: number): Pr
   return new Promise((resolve) => {
     const bufs: Buffer[] = [];
     const p = spawn(file, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => p.pid !== undefined && void killTree(p.pid), timeoutMs);
+    const timer = setTimeout(() => void killChildTree(p), timeoutMs);
     p.stdout.on('data', (d: Buffer) => bufs.push(d));
     p.stderr.on('data', (d: Buffer) => bufs.push(d));
     p.stdin.on('error', () => {});

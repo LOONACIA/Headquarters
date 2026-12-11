@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decodeOutput, killTree, type Launch } from '@hq/core';
+import { decodeOutput, killChildTree, type Launch } from '@hq/core';
 
 export type WindowsSandbox = 'mxc' | 'elevated' | 'unelevated';
 export type WindowsSandboxSetting = 'auto' | WindowsSandbox;
@@ -172,7 +172,7 @@ export function probeSandbox(launch: Launch, mode: WindowsSandbox): Promise<Prob
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      if (child.pid !== undefined) void killTree(child.pid);
+      void killChildTree(child);
     }, PROBE_TIMEOUT_MS);
     child.on('error', (e) => {
       clearTimeout(timer);

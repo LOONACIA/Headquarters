@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv, killTree } from '../proc.js';
+import { cleanEnv, killChildTree } from '../proc.js';
 import { RESULT_MARKER, type RunnerInput, type RunnerTestResult, type SnapshotOutput } from './protocol.js';
 
 export type { RunnerTestResult, SnapshotOutput } from './protocol.js';
@@ -63,7 +63,7 @@ export class ChromeE2e implements E2eDriver {
     child.stderr.setEncoding('utf8').on('data', (d: string) => (err = (err + d).slice(-4_000)));
     let timedOut = false;
     let cancelled = false;
-    const kill = () => (child.pid !== undefined ? killTree(child.pid) : Promise.resolve());
+    const kill = () => killChildTree(child);
     const timer = setTimeout(() => {
       timedOut = true;
       void kill();

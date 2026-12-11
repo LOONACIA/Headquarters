@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import os from 'node:os';
-import { cleanEnv, killTree, type SubscriptionUsage, type Launch, type UsageWindow } from '@hq/core';
+import { cleanEnv, killChildTree, type SubscriptionUsage, type Launch, type UsageWindow } from '@hq/core';
 import { runCommand } from './ready.js';
 
 const PROBE_TIMEOUT_MS = 30_000;
@@ -149,7 +149,7 @@ export function codexAppServerRequest(launch: Launch, method: string, timeoutMs 
       settled = true;
       clearTimeout(timer);
       child.stdin.end();
-      if (child.pid !== undefined && child.exitCode === null) void killTree(child.pid);
+      void killChildTree(child);
       resolve(r);
     };
     const send = (o: unknown) => child.stdin.write(`${JSON.stringify(o)}\n`);

@@ -19,7 +19,7 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { cleanEnv, killTree } from '../proc.js';
+import { cleanEnv, killChildTree } from '../proc.js';
 import { decodeOutput, LineDecoder } from '../text.js';
 import { type AppExit, type JobLauncher, jobLauncher, spawnAppCommand } from '../win-job.js';
 
@@ -384,7 +384,7 @@ async function captureOnce(o: CaptureAppWindowOptions, launcher: JobLauncher, hi
   ps.stdout.on('data', (d: Buffer) => outBufs.push(d));
   ps.stderr.on('data', (d: Buffer) => errBufs.push(d));
   const onAbort = () => {
-    if (ps.pid !== undefined) void killTree(ps.pid);
+    void killChildTree(ps);
   };
   o.signal?.addEventListener('abort', onAbort, { once: true });
   // 스크립트가 멈추면 시간 제한에 여유를 더해 끊는다
