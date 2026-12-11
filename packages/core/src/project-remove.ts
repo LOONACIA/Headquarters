@@ -1,5 +1,6 @@
 // 거래처 지우기: 앱이 가진 그 거래처의 기록만 지운다. 저장소 폴더와 브랜치는 건드리지 않는다.
-import { existsSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmdirSync } from 'node:fs';
+import { removeTree } from './attachments.js';
 import path from 'node:path';
 import { isTerminal } from './engine/machine.js';
 import type { AppPaths } from './paths.js';
@@ -43,8 +44,9 @@ export function removeProject(store: Store, paths: AppPaths, projectId: string):
   for (const id of runIds) {
     const dir = paths.run(id).root;
     try {
-      // 의뢰 폴더(프롬프트, 에이전트 기록, 감정 증거)에는 링크가 없다. rmSync는 링크를 따라가지 않는다
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      // 의뢰 폴더(프롬프트, 에이전트 기록, 감정 증거)에는 링크가 없다. 지울 때 링크를 따라가지 않는다.
+      // 첨부 사본(결정 65)은 읽기 전용이라 removeTree로 (Node 24의 rmSync는 지우지 못함)
+      removeTree(dir);
     } catch (e) {
       warnings.push(`실행 폴더를 지우지 못함 ${dir}: ${e instanceof Error ? e.message : String(e)}`);
     }

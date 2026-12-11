@@ -91,7 +91,8 @@ export async function submitCommand(argv: string[]): Promise<number> {
     const delegatedAll = values['delegate-all'] === true;
     const delegated = values.delegate === true || delegatedAll;
     if (values.after !== undefined && !values.after.trim()) throw new CliError('--after에 앞 의뢰의 실행 ID를 주세요');
-    // 상대 경로는 명령을 부른 폴더 기준
+    // 상대 경로는 명령을 부른 폴더 기준. 빈 값은 거절한다 (path.resolve('')는 지금 폴더라, 빈 변수가 저장소 전체를 붙이게 됨)
+    if ((values.attach ?? []).some((a) => !a.trim())) throw new CliError('--attach에 붙일 파일이나 폴더의 경로를 주세요 (빈 값)');
     const attachments = (values.attach ?? []).map((a) => path.resolve(a));
     let run: Run;
     try {

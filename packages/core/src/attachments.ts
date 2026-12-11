@@ -1,7 +1,9 @@
 // 의뢰에 붙인 참고 자료 (결정 65).
 // 붙일 때 앱 데이터의 의뢰 폴더(runs/<id>/attachments)로 복사해 둔다. 원본이 나중에 바뀌어도 의뢰는 붙인 때의 것을 본다.
 // 작업 사본 밖에 두어 커밋·빌드·린트에 섞이지 않고, 모든 담당(설계·구현·검증)에게 읽기만 연다(어댑터가 에이전트마다 연다).
-// 복사한 파일은 읽기 전용으로 둔다: 구현 담당이 기준 자료를 고쳐 검증을 속이지 못하게 (Claude의 편집 도구는 막힌다).
+// 복사한 파일은 읽기 전용으로 둔다: 구현 담당이 붙인 기준 자료를 편집 도구로 고쳐 검증을 속이지 못하게 (Claude의 Edit·Write가 막힌다).
+// 폴더에 새 파일을 만드는 것까지 막지는 않는다(Windows는 폴더의 읽기 전용 속성을 보지 않고, 명령은 원래 무엇이든 한다, 결정 41).
+// 읽기 전용 파일은 Node 24의 rmSync가 지우지 못하므로, 첨부가 든 폴더는 removeTree로 지운다.
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -26,6 +28,31 @@ interface Planned {
   files: number;
   /** 따라가지 않고 뺀 링크(심볼릭 링크·정션) 수 */
   skippedLinks: number;
+}
+
+/**
+ * 폴더를 지운다. 읽기 전용 파일(첨부 사본)이 있어 지우지 못하면 쓰기를 풀고 다시 지운다 (Node 24의 rmSync는 EPERM으로 멈춘다).
+ * 링크는 따라가지 않는다
+ */
+export function removeTree(dir: string): void {
+  const rm = () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  try {
+    rm();
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'EPERM' && code !== 'EACCES') throw e;
+    const writable = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        const st = lstatSync(p);
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) writable(p);
+        else chmodSync(p, 0o666);
+      }
+    };
+    writable(dir);
+    rm();
+  }
 }
 
 /** 폴더를 훑는다. 링크(정션 포함)는 따라가지 않고 센다 (밖으로 새거나 끝없이 돌지 않게) */
@@ -64,6 +91,15 @@ function fmtBytes(n: number): string {
 export function planAttachments(sources: readonly string[], dest: string, limits: { maxBytes: number; maxFiles: number } = ATTACHMENT_LIMITS): Planned[] {
   const taken = new Set<string>();
   const planned: Planned[] = [];
+  // 모든 자료를 합쳐 센다. 넘는 순간 거절한다: node_modules 같은 큰 폴더를 끝까지 세느라 엔진을 오래 멈추지 않게
+  let totalBytes = 0;
+  let totalFiles = 0;
+  const count = (bytes: number) => {
+    totalBytes += bytes;
+    totalFiles++;
+    if (totalFiles > limits.maxFiles) throw new AttachmentError(`첨부 파일이 너무 많습니다: ${limits.maxFiles}개를 넘습니다. 필요한 것만 골라 붙이세요`);
+    if (totalBytes > limits.maxBytes) throw new AttachmentError(`첨부가 너무 큽니다: ${fmtBytes(limits.maxBytes)}를 넘습니다. 필요한 것만 골라 붙이세요`);
+  };
   for (const raw of sources) {
     const source = raw.trim();
     if (!source) continue;
@@ -74,25 +110,29 @@ export function planAttachments(sources: readonly string[], dest: string, limits
     if (!base) throw new AttachmentError(`드라이브 전체는 첨부할 수 없습니다: ${source}`);
     const rel = path.relative(resolved, path.resolve(dest));
     if (!rel.startsWith('..') && !path.isAbsolute(rel)) throw new AttachmentError(`앱 데이터 폴더를 품은 폴더는 첨부할 수 없습니다: ${source}`);
-    const st = statSync(resolved);
     const name = uniqueName(base, taken);
     taken.add(name.toLowerCase());
-    if (st.isDirectory()) {
-      let bytes = 0;
-      let files = 0;
-      const skippedLinks = walk(resolved, (_f, b) => {
-        bytes += b;
-        files++;
-      });
-      planned.push({ source: resolved, name, kind: 'dir', bytes, files, skippedLinks });
-    } else {
-      planned.push({ source: resolved, name, kind: 'file', bytes: st.size, files: 1, skippedLinks: 0 });
+    try {
+      const st = statSync(resolved);
+      if (st.isDirectory()) {
+        let bytes = 0;
+        let files = 0;
+        const skippedLinks = walk(resolved, (_f, b) => {
+          count(b);
+          bytes += b;
+          files++;
+        });
+        planned.push({ source: resolved, name, kind: 'dir', bytes, files, skippedLinks });
+      } else {
+        count(st.size);
+        planned.push({ source: resolved, name, kind: 'file', bytes: st.size, files: 1, skippedLinks: 0 });
+      }
+    } catch (e) {
+      // 읽을 수 없는 하위 폴더 등: 무엇을 못 읽었는지 알린다 (잘못된 인자와 같은 갈래)
+      if (e instanceof AttachmentError) throw e;
+      throw new AttachmentError(`첨부할 자료를 읽지 못했습니다: ${source} (${e instanceof Error ? e.message : String(e)})`);
     }
   }
-  const bytes = planned.reduce((s, p) => s + p.bytes, 0);
-  const files = planned.reduce((s, p) => s + p.files, 0);
-  if (files > limits.maxFiles) throw new AttachmentError(`첨부 파일이 너무 많습니다: ${files}개 (한도 ${limits.maxFiles}개). 필요한 것만 골라 붙이세요`);
-  if (bytes > limits.maxBytes) throw new AttachmentError(`첨부가 너무 큽니다: ${fmtBytes(bytes)} (한도 ${fmtBytes(limits.maxBytes)}). 필요한 것만 골라 붙이세요`);
   return planned;
 }
 
@@ -124,7 +164,7 @@ export function copyAttachments(
       }
     }
   } catch (e) {
-    rmSync(dest, { recursive: true, force: true });
+    removeTree(dest);
     throw e instanceof AttachmentError ? e : new AttachmentError(`첨부를 복사하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
   }
   return {

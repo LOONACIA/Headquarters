@@ -20,6 +20,19 @@ describe('agyArgs', () => {
     ]);
   });
 
+  it('작업 폴더 밖 읽기(readDirs)는 읽기만 열고, 읽기 전용의 쓰기·명령 막기는 그대로 둔다 (결정 65)', () => {
+    const dirs = ['C:\\hq\\runs\\r1\\attachments', 'C:\\hq\\runs\\r1\\artifacts\\checks-s3'];
+    const settings = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1]!);
+    expect(settings(agyArgs(verify({ readDirs: dirs })))).toEqual({
+      permissions: { allow: ['read_file(C:/hq/runs/r1/attachments)', 'read_file(C:/hq/runs/r1/artifacts/checks-s3)'], deny: ['write_file(*)', 'command(*)'] },
+    });
+    const impl = request({ role: 'implement', access: 'workspace-write', model: 'gemini-4-neon-medium', readDirs: [dirs[0]!] });
+    expect(settings(agyArgs(impl, { gitDir: 'L:\\repo\\.git' }))).toEqual({
+      toolPermission: 'proceed-in-sandbox',
+      permissions: { allow: ['read_file(L:/repo/.git)', 'read_file(C:/hq/runs/r1/attachments)'] },
+    });
+  });
+
   it('모델이 없거나 Gemini가 아니면 거부한다', () => {
     expect(() => agyArgs(request({ role: 'verify' }))).toThrow(/모델/);
     expect(() => agyArgs(verify({ model: 'claude-sonnet' }))).toThrow(/Gemini/);

@@ -7,13 +7,13 @@
 // 이 파일은 바깥 면이다: 진행(advance)과 취소, 결재 받기, 직접 써 보기, PR 따라가기, 결재 화면용 조회.
 // 단계 실행은 stage-*.ts·apply-route.ts·verify-agent.ts·escalation.ts·step-commits.ts, 단계들이 함께 쓰는 도우미는 core.ts.
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmdirSync } from 'node:fs';
 import path from 'node:path';
 import type { GateKind, HqEvent, StoredEvent } from '../events.js';
 import { BRANCH_NAMING_SETTING_KEY, type BranchNaming, DEFAULT_BRANCH_NAMING } from '../branch-name.js';
 import { roleDiff, type RoleOverride, withRoleOverride } from '../agent.js';
 import type { AppPaths } from '../paths.js';
-import { copyAttachments } from '../attachments.js';
+import { copyAttachments, removeTree } from '../attachments.js';
 import { BranchNamingSchema, type DesignOutput, formatZodError } from '../schemas.js';
 import type { Run, RunCrew, Store } from '../store.js';
 import { removeRunWorktree } from '../prune.js';
@@ -159,9 +159,26 @@ export class Engine {
     const roles = withRoleOverride(project.config.roles, o.roles);
     const after = o.after?.trim() ? checkAfter(this.store, projectId, o.after) : undefined;
     const id = this.#newRunId();
-    // 자료는 실행을 만들기 전에 복사한다: 없거나 너무 크면 실행 없이 거절 (복사가 실패하면 copyAttachments가 폴더를 지움)
-    const attachDir = this.paths.run(id).attachments;
-    const attached = o.attachments?.length ? copyAttachments(o.attachments, attachDir) : { entries: [], skippedLinks: 0 };
+    // 자료는 실행을 만들기 전에 복사한다: 없거나 너무 크면 실행 없이 거절.
+    // 실행을 만들지 못하면 복사한 자료와 그때 생긴 실행 폴더를 지운다 (실행 폴더에는 아직 다른 것이 없어, 비었을 때만 지움)
+    const runDir = this.paths.run(id);
+    const discard = () => {
+      removeTree(runDir.attachments);
+      try {
+        rmdirSync(runDir.root);
+      } catch {
+        /* 비어 있지 않거나 없음 */
+      }
+    };
+    let attached: ReturnType<typeof copyAttachments> = { entries: [], skippedLinks: 0 };
+    if (o.attachments?.length) {
+      try {
+        attached = copyAttachments(o.attachments, runDir.attachments);
+      } catch (e) {
+        discard();
+        throw e;
+      }
+    }
     // 브랜치 이름 규칙은 의뢰를 붙일 때의 것을 쓴다 (거래처 설정, 없으면 길드 설정)
     const config = { ...project.config, roles, branch: project.config.branch ?? this.guildBranchNaming() };
     const delegated = o.delegated === true || o.delegatedAll === true;
@@ -169,7 +186,7 @@ export class Engine {
     try {
       run = this.store.insertRun({ id, projectId, goal: goal.trim(), config, ...(o.crew ? { crew: o.crew } : {}), ...(delegated ? { delegated: true } : {}), ...(o.delegatedAll ? { delegatedAll: true } : {}), ...(after ? { afterRunId: after } : {}) });
     } catch (e) {
-      rmSync(attachDir, { recursive: true, force: true });
+      discard();
       throw e;
     }
     // 설정 사본에는 세 역할이 다 들어가 고른 것과 그때의 기본값을 가를 수 없으므로, 프로젝트 설정과 다른 역할만 접수 이벤트에 남긴다

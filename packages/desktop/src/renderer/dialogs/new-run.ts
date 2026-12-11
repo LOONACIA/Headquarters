@@ -104,7 +104,7 @@ const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ||
 
 /**
  * 참고 자료 붙이기 (결정 65): 파일·폴더 단추와 끌어다 놓기. 경로만 모으고, 복사와 확인(크기, 없는 경로)은 엔진이 접수할 때 한다.
- * dropZone: 끌어다 놓기를 받을 칸 (창 전체, 글을 끌어 옮기는 것은 그대로 둔다)
+ * acceptDrops: 끌어다 놓기를 받을 칸 (창 전체. 글을 끌어 옮기는 것은 그대로 둔다)
  */
 function attachPicker(initial: readonly string[], onChange: () => void): { el: HTMLElement; read: () => string[]; clear: () => void; acceptDrops: (zone: HTMLElement) => void } {
   const paths: string[] = [...initial];
@@ -130,9 +130,13 @@ function attachPicker(initial: readonly string[], onChange: () => void): { el: H
               type: 'button',
               'aria-label': `${baseName(p)} 빼기`,
               onclick: () => {
-                paths.splice(paths.indexOf(p), 1);
+                const at = paths.indexOf(p);
+                paths.splice(at, 1);
                 show();
                 onChange();
+                // 목록을 다시 그려 누른 단추가 사라진다: 키보드 포커스를 같은 자리의 다음 항목(없으면 파일 붙이기)으로
+                const next = list.querySelectorAll<HTMLButtonElement>('button')[Math.min(at, paths.length - 1)];
+                (next ?? pickFile).focus();
               },
             },
             '빼기',
@@ -142,6 +146,7 @@ function attachPicker(initial: readonly string[], onChange: () => void): { el: H
     );
   show();
   const pick = (kind: 'file' | 'dir') => async () => add(await api.pickAttachments(kind));
+  const pickFile = h('button', { class: 'btn small', type: 'button', onclick: pick('file') }, '파일 붙이기') as HTMLButtonElement;
   const el = h(
     'div',
     { class: 'field attach-field' },
@@ -150,7 +155,7 @@ function attachPicker(initial: readonly string[], onChange: () => void): { el: H
     h(
       'div',
       { class: 'attach-buttons' },
-      h('button', { class: 'btn small', type: 'button', onclick: pick('file') }, '파일 붙이기'),
+      pickFile,
       h('button', { class: 'btn small', type: 'button', onclick: pick('dir') }, '폴더 붙이기'),
       h('small', { class: 'hint' }, '또는 이 창에 끌어다 놓기'),
     ),
@@ -208,8 +213,10 @@ export function openNewRun(
   }
   // "다시 붙이기" 창은 철회한 의뢰의 내용으로 열리므로 써 두던 초안을 건드리지 않는다
   const ownsDraft = !o.goal;
+  // 보내는 동안(큰 자료는 복사에 몇 초)에는 초안을 남기지 않는다: 닫았다 다시 열어 같은 의뢰를 또 붙이지 않게
+  let sending = false;
   const saveDraft = () => {
-    if (!ownsDraft) return;
+    if (!ownsDraft || sending) return;
     // 역할은 거래처 설정과 다르게 고른 것만 (건드리지 않은 칸의 그때 기본값을 남기면, 그 뒤 거래처 설정을 바꿔도 옛 값이 되살아난다)
     const base = project()?.config.roles;
     if (goal.value.trim()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectId: select.value, goal: goal.value, roles: base ? roleDiff(roles.read(), base) : {}, attachments: attach.read() }));
@@ -333,8 +340,8 @@ export function openNewRun(
     h('div', { class: 'run-roles', dataset: { runRoles: '' } }, h('div', { class: 'role-grid' }, roles.fields), roles.note),
     crew?.el ?? null,
   );
-  attach.acceptDrops(body);
   const dlg = modal('새 의뢰', body, h('div', { class: 'buttons' }, submit, close));
+  attach.acceptDrops(dlg);
   close.onclick = () => dlg.close();
   submit.onclick = async () => {
     const list = goals();
@@ -348,10 +355,14 @@ export function openNewRun(
       return;
     }
     submit.disabled = true;
+    const files = attach.read();
+    sending = true;
+    if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
+    goal.readOnly = true;
+    if (files.length) label.textContent = '참고 자료를 복사하는 중…';
     try {
       const picked = crew?.picks() ?? {};
       // 보이는 세 칸을 그대로 보낸다: 화면의 거래처 설정이 낡았어도(hq project edit 등 앱 밖에서 바꿈) 본 대로 맡긴다
-      const files = attach.read();
       const withRoles = { roles: roles.read(), ...(after.value ? { after: after.value } : {}), ...(files.length ? { attachments: files } : {}) };
       const chained = list.length > 1 && chain.checked;
       const runs =
@@ -359,17 +370,23 @@ export function openNewRun(
           ? [await api.call('runs.create', { projectId: select.value, goal: list[0] as string, ...(Object.keys(picked).length ? { crew: picked } : {}), ...withRoles })]
           : await api.call('runs.createMany', { projectId: select.value, goals: list, ...withRoles, ...(chained ? { chain: true } : {}) });
       const first = runs[0] as Run;
-      if (ownsDraft) localStorage.removeItem(DRAFT_KEY);
       dlg.close();
       // 엔진이 아직 이전 판이면(새로 빌드한 앱을 열고 엔진이 바뀌기 전) 앞 의뢰를 모르고 그냥 접수한다: 돌려받은 의뢰로 확인한다
       const asked = (i: number) => (chained && i > 0 ? (runs[i - 1] as Run).id : after.value || null);
       const lost = runs.some((r, i) => r.afterRunId !== asked(i));
       const waits = first.afterRunId ? ' · 앞 의뢰가 머지되면 시작합니다' : '';
+      // 첨부도 이전 판 엔진은 모르고 버린다: 붙인 의뢰의 상세로 확인한다
+      const attachLost = files.length > 0 && !(await api.call('runs.get', { runId: first.id }).catch(() => null))?.attachments;
       if (lost) toast('warn', `의뢰를 접수했지만 앞 의뢰에 잇지 못했습니다 (엔진이 이전 판입니다). 바로 시작하니, 기다려야 하는 의뢰면 철회하고 엔진이 바뀐 뒤 다시 붙이세요: ${first.id}`);
+      else if (attachLost) toast('warn', `의뢰를 접수했지만 참고 자료를 붙이지 못했습니다 (엔진이 이전 판입니다). 자료가 있어야 하는 의뢰면 철회하고 엔진이 바뀐 뒤 다시 붙이세요: ${first.id}`);
       else toast('info', runs.length > 1 ? `의뢰 ${runs.length}건을 접수했습니다: ${first.id}부터${chained ? ' · 하나씩 머지되면 다음을 시작합니다' : waits}${files.length ? ` · 참고 자료 ${files.length}개는 의뢰마다 복사` : ''}` : `의뢰를 접수했습니다: ${first.id}${waits}`);
       onCreated(first);
     } catch (e) {
       toast('error', errorText(e));
+      sending = false;
+      goal.readOnly = false;
+      saveDraft();
+      showMany();
       submit.disabled = false;
       // 그사이 앞 의뢰가 철회되었을 수 있다
       if (after.value) void loadAfter();

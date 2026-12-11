@@ -1,9 +1,10 @@
 // 의뢰에 붙인 참고 자료 (결정 65): 복사가 원본을 잃거나 밖으로 새지 않는지, 모든 담당이 읽되 구현이 고치지 못하는지
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { appPaths, AttachmentError, copyAttachments, listAttachments } from '@hq/core';
+import { appPaths, AttachmentError, copyAttachments, listAttachments, removeTree } from '@hq/core';
 import { harness } from './harness.js';
 
 const temps: string[] = [];
@@ -56,8 +57,8 @@ describe('첨부 복사', () => {
     // 원본은 그대로 고칠 수 있다 (원본을 읽기 전용으로 만들지 않음)
     writeFileSync(s.spec, '# 기획\n쿠폰 규칙\n');
     expect(listAttachments(dest).map((e) => e.name).sort()).toEqual(r.entries.map((e) => e.name).sort());
-    // 거래처를 지울 때처럼 지우면 읽기 전용 복사본도 남지 않는다
-    rmSync(path.join(s.root, 'runs'), { recursive: true, force: true });
+    // 거래처를 지울 때처럼 지우면 읽기 전용 복사본도 남지 않는다 (Node 24의 rmSync는 읽기 전용 파일에서 EPERM)
+    removeTree(path.join(s.root, 'runs'));
     expect(existsSync(dest)).toBe(false);
   });
 
@@ -101,10 +102,21 @@ describe('첨부를 담당에게 건넴', { timeout: 60_000 }, () => {
     for (const r of requests.filter((x) => x.role === 'implement')) expect(r.readDirs).toEqual([dir]);
   });
 
-  it('첨부를 붙이지 못하면 의뢰를 만들지 않는다', () => {
+  it('첨부를 붙이지 못하면 의뢰를 만들지 않고, 복사하다 실패하면 반쯤 복사한 자료와 실행 폴더를 남기지 않는다', () => {
     const h = harness();
     const s = sources();
+    const runs = path.join(h.t.hqHome, 'runs');
     expect(() => h.engine.createRun('sample', '기획서대로 해 줘', { attachments: [path.join(s.root, '없음.md')] })).toThrow(AttachmentError);
+    // 둘째 파일을 읽지 못하게 막아, 첫 파일을 (읽기 전용으로) 복사한 뒤 실패하게 한다
+    const locked = path.join(s.dir, '화면.png');
+    const user = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`;
+    execFileSync('icacls', [locked, '/deny', `${user}:(R)`], { stdio: 'ignore' });
+    try {
+      expect(() => h.engine.createRun('sample', '기획서대로 해 줘', { attachments: [s.spec, s.dir] })).toThrow(AttachmentError);
+    } finally {
+      execFileSync('icacls', [locked, '/remove:d', user], { stdio: 'ignore' });
+    }
     expect(h.store.listRuns({ projectId: 'sample' })).toEqual([]);
+    expect(existsSync(runs) ? readdirSync(runs) : []).toEqual([]);
   });
 });

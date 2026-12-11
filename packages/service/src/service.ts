@@ -249,7 +249,14 @@ export class HqService {
         for (const goal of list) {
           const prev = chain ? runs.at(-1)?.id : undefined;
           const first = prev ?? after;
-          runs.push(this.engine.createRun(projectId, goal, { ...(roles ? { roles } : {}), ...(first ? { after: first } : {}), ...(attachments?.length ? { attachments } : {}) }));
+          try {
+            runs.push(this.engine.createRun(projectId, goal, { ...(roles ? { roles } : {}), ...(first ? { after: first } : {}), ...(attachments?.length ? { attachments } : {}) }));
+          } catch (e) {
+            // 중간에 실패하면(자료 복사 중 디스크가 참 등) 이미 만든 실행은 시작하고, 몇 건이 만들어졌는지 알린다: 다시 붙여 겹치지 않게
+            if (!runs.length) throw e;
+            for (const run of runs) this.#start(run);
+            throw new Error(`실행 ${runs.length}건(${runs.map((r) => r.id).join(', ')})은 만들었고 나머지 ${list.length - runs.length}건은 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
+          }
         }
         for (const run of runs) this.#start(run);
         return runs;

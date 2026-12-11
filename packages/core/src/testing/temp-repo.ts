@@ -1,5 +1,6 @@
 // 테스트용 임시 저장소. 한글 경로에 진짜 git 저장소를 만든다.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { removeTree } from '../attachments.js';
 import os from 'node:os';
 import path from 'node:path';
 import { git } from '../git.js';
@@ -33,6 +34,7 @@ export function makeTempRepo(files: Record<string, string>, options: { prefix?: 
     root,
     repo,
     hqHome,
-    cleanup: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }),
+    // 앱 데이터에 읽기 전용 첨부 사본이 있을 수 있다 (Node 24의 rmSync는 지우지 못함)
+    cleanup: () => removeTree(root),
   };
 }
