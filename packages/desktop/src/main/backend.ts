@@ -79,6 +79,8 @@ export class Backend {
   #next = 1;
   readonly ready: Promise<void>;
   #exited = false;
+  /** shutdown을 불렀음: 연결을 닫는 중이라 새 요청을 보내지 않는다 (끝낸 소켓에 쓰면 write after end) */
+  #closing = false;
   /** 한 줄을 엔진에 보낸다 (붙기 전에는 붙을 때까지 쌓음) */
   #send: (line: string) => void;
   #queued: string[] = [];
@@ -129,7 +131,9 @@ export class Backend {
   #spawnChild(node: string, entry: string, env: NodeJS.ProcessEnv): void {
     const proc = spawn(node, [entry], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.#wire(proc.stdout);
-    createInterface({ input: proc.stderr }).on('line', (line) => this.#o.onStderr?.(line));
+    createInterface({ input: proc.stderr }).on('line', (line) => this.#o.onStderr?.(line)).on('error', () => {});
+    // 엔진이 먼저 끝나 닫힌 stdin에 쓰면 EPIPE: 듣는 쪽이 없으면 앱이 죽는다 (끝난 것은 exit로 안다)
+    proc.stdin.on('error', (e) => this.#o.onStderr?.(`엔진 입력 오류: ${e.message}`));
     this.#setSender((line) => proc.stdin.write(line));
     proc.on('error', (e) => this.#markFailed(e));
     proc.on('exit', (code) => this.#ended(code));
@@ -204,7 +208,11 @@ export class Backend {
   }
 
   #wire(input: Readable): void {
-    createInterface({ input }).on('line', (line) => {
+    const rl = createInterface({ input });
+    // readline은 입력(소켓·stdout)의 오류를 자기 'error'로 다시 낸다. 듣는 쪽이 없으면 앱의 처리되지 않은 예외가 된다.
+    // 오류는 입력 쪽 리스너가 이미 알리고(#attachTo), 연결이 끝난 것은 close·exit로 안다
+    rl.on('error', () => {});
+    rl.on('line', (line) => {
       let m: WireOut;
       try {
         m = JSON.parse(line) as WireOut;
@@ -247,7 +255,7 @@ export class Backend {
   }
 
   #call(method: string, params: unknown): Promise<unknown> {
-    if (this.#exited) return Promise.reject(new Error('백엔드가 실행 중이 아닙니다'));
+    if (this.#exited || this.#closing) return Promise.reject(new Error('백엔드가 실행 중이 아닙니다'));
     const id = this.#next++;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
@@ -261,6 +269,8 @@ export class Backend {
    */
   async shutdown(o: { timeoutMs?: number } = {}): Promise<void> {
     if (this.#exited) return;
+    // 앱을 끝내는 동안(숨긴 창) 화면이 부르는 hq:call은 보내지 않고 거절한다
+    this.#closing = true;
     await this.#close(o.timeoutMs ?? 15_000);
   }
 }
