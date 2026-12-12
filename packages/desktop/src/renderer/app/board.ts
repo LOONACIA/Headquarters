@@ -132,17 +132,25 @@ export function folded(el: HTMLElement): boolean {
 /** 포커스가 '끝난 의뢰' 제목에 있었다는 표시 (의뢰 id와 겹치지 않는 값) */
 export const FOLD_FOCUS = '#fold';
 
-/** 게시판 카드 가운데 Tab 순서에 둘 하나: 고른 카드, 없거나 접혀 있으면 맨 위 카드 */
+/** ↑↓나 마우스로 옮겨 간 카드 (그때 고른 의뢰가 그대로인 동안만 Tab 자리로 쓴다. 다른 의뢰를 고르면 고른 카드로) */
+let roved: { run: string; selected: string | null } | null = null;
+
+/**
+ * 게시판 카드 가운데 Tab 순서에 둘 하나: 포커스가 있는 카드, ↑↓로 옮겨 간 카드, 고른 카드, 맨 위 카드 순 (접힌 칸 안은 빼고).
+ * 목록을 다시 그릴 때와 "끝난 의뢰"를 펼치고 접을 때 (펼친 칸을 새로 만들면 toggle이 포커스를 되돌린 뒤에 늦게 온다)
+ */
 function rovingTab(): void {
   const all = [...els.list.querySelectorAll<HTMLElement>('.run-card')];
   const shown = all.filter((c) => !folded(c));
-  const stop = shown.find((c) => c.dataset.run === state.selected) ?? shown[0];
+  const keep = roved && roved.selected === state.selected ? roved.run : null;
+  const stop = shown.find((c) => c === document.activeElement) ?? shown.find((c) => c.dataset.run === keep) ?? shown.find((c) => c.dataset.run === state.selected) ?? shown[0];
   for (const c of all) c.tabIndex = c === stop ? 0 : -1;
 }
 
 /** ↑↓나 마우스로 옮겨 온 카드가 Tab 순서의 그 하나가 된다 (Shift+Tab으로 나갔다 돌아와도 그 카드로) */
 function rove(e: FocusEvent): void {
   const el = e.currentTarget as HTMLElement;
+  roved = { run: el.dataset.run ?? '', selected: state.selected };
   for (const c of els.list.querySelectorAll<HTMLElement>('.run-card')) c.tabIndex = c === el ? 0 : -1;
 }
 
