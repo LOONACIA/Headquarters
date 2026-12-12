@@ -1,12 +1,13 @@
 // 길드원 그림과 고른 의뢰의 길드원 카드
 import { dutyOfLook } from '../../shared/crowd.js';
 import { AGENT_DUTY_TEXT, agentText, tokenText } from '../../shared/labels.js';
-import { DUTIES, isWorking, MESSAGE_KEEP_MS, messageShown, ROOM_LABEL, type Pose } from '../../shared/scene.js';
+import { DUTIES, homeRoom, isWorking, MESSAGE_KEEP_MS, messageShown, ROOM_LABEL, type MemberScene, type Pose } from '../../shared/scene.js';
 import { h, morph, replace } from '../dom.js';
 import { icon } from '../pixel/view.js';
 import { memberOf, pickedMember, POSE_ICON, POSE_TEXT, skinOf } from '../skin.js';
 import { usageSlot } from '../usage-view.js';
 import { Portrait } from '../voxel/portrait.js';
+import { hall } from './scene-view.js';
 import { els, state } from './state.js';
 
 /**
@@ -31,6 +32,17 @@ export const rosterSprite = (look: string) => sprite(`roster|${look}`, look, 'id
 /** 길드원 카드의 말이 사라질 때 다시 그린다 (일이 끝난 길드원의 말은 MESSAGE_KEEP_MS 뒤에 숨김) */
 let crewMsgTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** 끝나고 홀을 떠난 의뢰: 파티가 제자리에서 쉬는 것으로 보인다 (주점 축하는 끝난 직후 홀에 있는 동안만) */
+const leftHall = (d: NonNullable<typeof state.detail>) => (d.run.status === 'done' || d.run.status === 'cancelled' || d.run.status === 'failed') && !hall.has(d.run.id);
+/** 마지막으로 그린 카드가 홀을 떠난 모습이었나 (의뢰 id) */
+let drawnLeft: string | null = null;
+
+/** 홀이 바뀔 때: 고른 의뢰가 축하를 마치고 홀을 떠났으면 카드를 다시 그린다 (다음 이벤트까지 "축하!"로 남지 않게) */
+export function crewOnHallChange(): void {
+  const d = state.detail;
+  if (d && leftHall(d) !== (drawnLeft === d.run.id)) renderCrew();
+}
+
 export function renderCrew(): void {
   const d = state.detail;
   const sc = state.scene;
@@ -40,6 +52,8 @@ export function renderCrew(): void {
     return;
   }
   const now = Date.now();
+  const left = leftHall(d);
+  drawnLeft = left ? d.run.id : null;
   const fading = DUTIES.flatMap((duty) => {
     const m = sc.members[duty];
     return m.message && !isWorking(m.pose) && messageShown(m, now) ? [m.message.ts + MESSAGE_KEEP_MS - now] : [];
@@ -65,14 +79,14 @@ export function renderCrew(): void {
     els.crew,
     h('h4', { class: 'crew-title' }, '길드원'),
     DUTIES.map((duty) => {
-      // 이 의뢰를 맡은 파티의 그 직무 길드원 (길드장이 고르거나 쉬는 길드원이 맡음). 호출은 그 직무의 것, 구독 사용량은 일하는 에이전트의 것
-      const a = sc.members[duty];
       const look = memberOf(duty, d.run.id);
       // 정해진 길드원이 없는 직무를 엘린·도른·미라(다른 의뢰에서 일하는 중일 수 있음)로 보이지 않게.
       // 순서를 기다리는 의뢰는 홀에 나올 때 쉬는 길드원이 맡는다. 끝난 의뢰는 그 직무의 호출이 없으면 아무도 맡지 않았다
       // (호출이 있으면 파티를 남기기 전의 의뢰라 첫 파티였다)
       const picked = pickedMember(duty, d.run.id);
       const finished = d.run.status === 'done' || d.run.status === 'cancelled' || d.run.status === 'failed';
+      // 이 의뢰를 맡은 파티의 그 직무 길드원 (길드장이 고르거나 쉬는 길드원이 맡음). 호출은 그 직무의 것, 구독 사용량은 일하는 에이전트의 것
+      const a: MemberScene = left ? { ...sc.members[duty], room: homeRoom(duty), pose: 'idle', detail: null } : sc.members[duty];
       const undecided = !picked && d.run.status === 'queued';
       const nobody = !picked && finished && !d.attempts.some((x) => x.role === duty);
       const skin = undecided

@@ -61,8 +61,9 @@ export function renderList(): void {
         onmouseenter: () => hall.setHover(r.id),
         onmouseleave: () => hall.setHover(null),
         // 의뢰 글은 툴팁으로 띄우지 않는다: 긴 의뢰는 툴팁이 화면을 덮는다 (고르면 오른쪽에 다 보임, 2026-12-09 길드장)
-        // 키보드로도: Tab으로 오고 Enter·스페이스로 고르고 ↑↓로 옮긴다
-        tabindex: 0,
+        // 키보드로도: Tab으로 오고 Enter·스페이스로 고르고 ↑↓로 옮긴다. Tab 순서에는 카드 하나만 둔다(rovingTab, 카드 수만큼 Tab을 누르지 않게)
+        tabindex: -1,
+        onfocus: rove,
         role: 'button',
         'aria-current': r.id === state.selected ? 'true' : null,
       },
@@ -93,7 +94,10 @@ export function renderList(): void {
   const finished = state.runs.filter((s) => FINISHED.has(s.run.status) && !reviewing(s) && hit(s));
   const reviewBox = review.length ? h('section', { class: 'run-review' }, h('p', { class: 'run-group', title: '납품 요청서(PR)를 냈고 의뢰인이 아직 머지하지 않았습니다. 머지되면 끝난 의뢰로 갑니다' }, `의뢰인 검수 중 ${review.length}건`), review.map(card)) : null;
   const fold = h('details', { class: 'run-finished', open: localStorage.getItem('hq.finishedFolded') !== '1' }, h('summary', null, `끝난 의뢰 ${finished.length}건`), finished.map(card)) as HTMLDetailsElement;
-  fold.ontoggle = () => localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
+  fold.ontoggle = () => {
+    localStorage.setItem('hq.finishedFolded', fold.open ? '0' : '1');
+    rovingTab();
+  };
   // 목록을 다시 그려도 머물던 카드(또는 "끝난 의뢰" 제목)에 그대로 머문다
   const act = document.activeElement as HTMLElement | null;
   const focused = act?.closest<HTMLElement>('.run-card')?.dataset.run ?? (act?.matches('.run-finished > summary') ? FOLD_FOCUS : undefined);
@@ -102,6 +106,7 @@ export function renderList(): void {
     const n = open.length + review.length + finished.length;
     replace(els.list, h('p', { class: 'search-note' }, n ? `찾은 의뢰 ${n}건` : `"${state.query.trim()}"에 맞는 의뢰가 없습니다`), open.map(card), review.map(card), finished.map(card));
   } else replace(els.list, open.map(card), reviewBox, finished.length ? fold : null);
+  rovingTab();
   if (focused) {
     // 스크롤은 그대로 (마우스로 누른 카드도 포커스를 가져서, 굴려 둔 게시판이 튀어 오르면 안 됨).
     // 그 카드가 접힌 "끝난 의뢰"로 들어갔으면 접힌 칸 제목으로
@@ -126,6 +131,20 @@ export function folded(el: HTMLElement): boolean {
 
 /** 포커스가 '끝난 의뢰' 제목에 있었다는 표시 (의뢰 id와 겹치지 않는 값) */
 export const FOLD_FOCUS = '#fold';
+
+/** 게시판 카드 가운데 Tab 순서에 둘 하나: 고른 카드, 없거나 접혀 있으면 맨 위 카드 */
+function rovingTab(): void {
+  const all = [...els.list.querySelectorAll<HTMLElement>('.run-card')];
+  const shown = all.filter((c) => !folded(c));
+  const stop = shown.find((c) => c.dataset.run === state.selected) ?? shown[0];
+  for (const c of all) c.tabIndex = c === stop ? 0 : -1;
+}
+
+/** ↑↓나 마우스로 옮겨 온 카드가 Tab 순서의 그 하나가 된다 (Shift+Tab으로 나갔다 돌아와도 그 카드로) */
+function rove(e: FocusEvent): void {
+  const el = e.currentTarget as HTMLElement;
+  for (const c of els.list.querySelectorAll<HTMLElement>('.run-card')) c.tabIndex = c === el ? 0 : -1;
+}
 
 export function cardKey(e: KeyboardEvent): void {
   const el = e.currentTarget as HTMLElement;

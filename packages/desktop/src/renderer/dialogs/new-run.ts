@@ -122,7 +122,7 @@ function attachPicker(initial: readonly string[], onChange: () => void): { el: H
           'li',
           { title: p },
           h('span', { class: 'attach-name' }, baseName(p)),
-          h('span', { class: 'attach-path hint' }, p),
+          h('span', { class: 'attach-path hint mono' }, p),
           h(
             'button',
             {

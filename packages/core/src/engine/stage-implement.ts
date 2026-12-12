@@ -131,10 +131,11 @@ async function afterImplement(
       mkdirSync(path.dirname(logFile), { recursive: true });
       writeFileSync(logFile, `${c.hookFailed.output}\n`);
       hook = { ...c.hookFailed, output: trimTail(c.hookFailed.output, RETRY_TAIL_CHARS), logFile };
-      core.log(run.id, 'warn', `커밋 훅(${c.hookFailed.hooks.join(', ')})이 구현 ${stage.round}회차의 커밋을 막았습니다${c.hookFailed.timedOut ? ' (시간 초과)' : ''}. 정해진 검사 실패처럼 구현 담당에게 돌려 고치게 합니다`);
+      core.log(run.id, 'warn', `커밋 훅(${c.hookFailed.hooks.join(', ')})이 이번 구현의 커밋을 막았습니다${c.hookFailed.timedOut ? ' (시간 초과)' : ''}. 정해진 검사 실패처럼 구현 담당에게 돌려 고치게 합니다`);
     } else commit = c.commit;
   }
-  if (!commit && !hook) core.log(run.id, 'warn', `구현 ${stage.round}회차에서 바뀐 파일이 없습니다`);
+  // 회차는 넣지 않는다: 엔진 회차는 단계를 건너 이어 세어, 단계 2의 첫 구현도 "2회차"가 된다 (기록에서 바로 앞의 구현 시작 줄에 단계·회차가 있음)
+  if (!commit && !hook) core.log(run.id, 'warn', '이번 구현에서 바뀐 파일이 없습니다');
   core.store.tx(() => {
     const { implement: _done, ...rest } = run.stageInput;
     const next = core.store.updateRun(run.id, { lastAppCommit: commit ?? run.lastAppCommit, stageInput: rest, ...(sessionId ? { implSessionId: sessionId } : {}) });

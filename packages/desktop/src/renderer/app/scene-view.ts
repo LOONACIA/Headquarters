@@ -1,6 +1,7 @@
 // 본부 화면(HqView)과 홀(Hall): 모든 거래처의 진행 중인 의뢰를 한 홀에 그린다
 import { Hall } from '../hall.js';
 import { HqView } from '../hq-view.js';
+import { crewOnHallChange } from './crew.js';
 import { placeOf } from './log.js';
 import { select } from './selection.js';
 import { els, state } from './state.js';
@@ -41,5 +42,8 @@ export const hall = new Hall(
     selectedScene: state.detail ? state.scene : null,
     waiting: state.waiting.length,
   }),
-  () => renderBoard(),
+  () => {
+    renderBoard();
+    crewOnHallChange();
+  },
 );

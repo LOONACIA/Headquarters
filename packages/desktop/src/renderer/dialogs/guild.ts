@@ -274,7 +274,8 @@ export async function openAgentsCheck(toast: Toast): Promise<void> {
       h('div', { class: 'usage-head' }, h('h4', null, '구독 사용량'), refresh),
       usageBox,
       h('p', { class: 'hint' }, '직접 쓰는 Claude Code·Codex와 함께 쓰는 구독의 사용량입니다. 보여 주기만 하고 진행을 막지는 않습니다. 한도에 걸리면 다른 에이전트가 이어받습니다(길드 설정). 이어받을 에이전트가 없으면 길드원이 여관에서 쉬었다가 이어 갑니다.'),
-      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 ${info.home} · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 에이전트 모드' : ''}`),
+      // 경로는 mono로: 맑은 고딕은 역슬래시를 ₩로 그린다
+      h('p', { class: 'hint' }, `앱 ${info.version} · 데이터 `, h('span', { class: 'mono' }, info.home), ` · 동시 진행 ${concurrencyText(info.concurrency)}${info.fakeAgents ? ' · 가짜 에이전트 모드' : ''}`),
     );
   } catch (e) {
     toast('error', errorText(e));

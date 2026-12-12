@@ -72,8 +72,10 @@ h3 {
 h4 {
   font-size: 12px;
 }
+/* 한글은 고정폭 글꼴에 없어, 맑은 고딕으로 (generic monospace는 굴림체 등 넓은 글꼴로 떨어져 글자 사이가 벌어졌다).
+   경로는 이 글꼴로: 맑은 고딕은 역슬래시를 ₩로 그린다 */
 .mono {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
   font-size: 12px;
 }
 .hint {

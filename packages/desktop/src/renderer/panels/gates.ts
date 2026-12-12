@@ -436,7 +436,11 @@ function syncedBox(info: FinalInfo, implementer: string): HTMLElement | null {
 
 function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateView']>, { gate: 'escalation' }>['info'], reason: string | null, ctx: PanelCtx): HTMLElement {
   const runId = d.run.id;
-  const feedback = h('textarea', { class: 'input', rows: 3, placeholder: '다시 설계하거나 처음부터 다시 맡길 때 넘길 메모 (선택)' }) as HTMLTextAreaElement;
+  // 메모를 넘기는 선택지만 안내에 적는다 (처음부터 다시가 없는 호출에 그 말을 보이지 않게)
+  const redesign = info.options.includes('redesign');
+  const restart = info.options.includes('restart_step');
+  const placeholder = `${redesign && restart ? '다시 설계하거나 처음부터 다시 맡길 때' : restart ? '처음부터 다시 맡길 때' : '다시 설계할 때'} 넘길 메모 (선택)`;
+  const feedback = h('textarea', { class: 'input', rows: 3, placeholder }) as HTMLTextAreaElement;
   const advice = escalationAdvice(info.kind, reason, info.options);
   const buttons = info.options.map((action: EscalationAction) => {
     const t = ESCALATION_ACTION_TEXT[action];
@@ -477,7 +481,7 @@ function escalationGate(d: RunDetail, info: Extract<NonNullable<RunDetail['gateV
       : null,
     info.report ? h('details', { open: true }, h('summary', null, `마지막 감정서${verifyPlace(d, info.report, true) ? ` (${verifyPlace(d, info.report, true)})` : ''}`), resultsList(info.report.results, true)) : null,
     info.options.includes('redesign') || info.options.includes('restart_step')
-      ? h('label', { class: 'field' }, h('span', null, info.options.includes('restart_step') ? '메모 (다시 설계·처음부터 다시)' : '재설계 메모'), feedback)
+      ? h('label', { class: 'field' }, h('span', null, redesign && restart ? '메모 (다시 설계·처음부터 다시)' : restart ? '메모 (처음부터 다시)' : '재설계 메모'), feedback)
       : null,
     h('div', { class: 'options' }, buttons),
   );

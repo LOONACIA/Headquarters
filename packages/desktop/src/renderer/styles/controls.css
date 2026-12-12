@@ -72,6 +72,10 @@
   box-shadow: none;
   border-color: var(--line);
 }
+/* 위의 테두리가 .btn:focus-visible을 덮어 키보드 포커스가 안 보이던 것 */
+.btn.ghost:focus-visible {
+  border-color: var(--gold);
+}
 .btn.busy::after {
   content: '…';
 }

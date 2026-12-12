@@ -65,8 +65,9 @@
   flex: 1;
   min-width: 0;
 }
+/* 긴 경로는 넘칠 때 아무 데서나 끊고, 한국어 낱말은 끊지 않는다 (break-all은 "브/랜치"처럼 끊었다) */
 .path {
-  word-break: break-all;
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
 .toasts {
