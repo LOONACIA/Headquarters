@@ -268,7 +268,7 @@ type AgentEvent =                              // 구현: packages/core/src/agen
 - `<codex.js>` = `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`. npm 셈(`codex.cmd`)은 Node 20 이상에서 셸 없이 실행할 수 없다.
 - `agy.exe` = `%LOCALAPPDATA%\agy\bin\agy.exe`. 설치 직후에는 이미 떠 있던 프로세스의 PATH에 없으므로 알려진 경로도 찾는다.
 - agy는 **`--model`로 Gemini 모델을 반드시 지정한다.** 지정하지 않으면 어떤 모델이 쓰이는지 알 수 없고, agy에서는 Claude 모델도 고를 수 있어서 모델 다양성이 깨질 수 있다.
-- agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다. 첨부 자료(결정 65)가 있으면 읽기 전용 설정에도 `"allow":["read_file(<첨부 폴더>)"]`를 더한다. 읽기 전용 agy가 이 규칙으로 작업 폴더 밖을 읽는지는 아직 진짜 agy로 확인하지 않았다(open.md).
+- agy의 `--mode plan`은 읽기 전용이 아니다(파일 쓰기 도구가 동작함, S5). 읽기 전용은 deny 규칙으로만 강제한다. 첨부 자료(결정 65)가 있으면 읽기 전용 설정에도 `"allow":["read_file(<첨부 폴더>)"]`를 더한다. 2026-12-12 진짜 agy(1.5.29)로 보니 읽기 전용 agy의 `read_file`은 규칙이 없어도 작업 폴더 밖 파일을 읽었다(열지 않은 대조 파일도 읽힘). 규칙은 받아들여지고 해가 없어, agy가 기본으로 막게 바뀌는 경우를 대비해 둔다. 거꾸로, 읽기 전용 agy는 deny 규칙에 없는 바깥 파일을 무엇이든 읽을 수 있다.
 - agy에게 구현을 맡기면(결정 50, S11) 파일 도구는 `accept-edits`라 작업 폴더 안 편집만 자동 승인되고, 명령은 터미널 샌드박스 안에서만 돈다(작업 폴더와 TEMP에만 쓰고 **네트워크는 아래에서 연 도메인만**). 작업 폴더 밖을 읽거나 쓰려 하면 headless라 승인이 거부되고 **실행이 그 자리에서 끝난다**(구조화 출력 없음 → 단계 오류). 거래처 저장소의 `.git`은 작업 사본의 git 명령이 쓰도록 읽기만 연다. 어댑터는 init의 `permission_mode`가 `proceed-in-sandbox`가 아니면 `sandbox_mismatch`로 처리한다. 옵션 없이 띄우면(`request-review`) 파일 도구가 작업 폴더 밖과 거래처 저장소 원본까지 고쳤다. 버린 조합은 결정 50에 있다.
 - agy 터미널 샌드박스는 사용자 프로필(`~/.rustup` 등)과 `C:\ProgramData` 읽기도 막고, 네트워크는 `read_url(<도메인>)`으로 연 도메인만 샌드박스의 프록시로 보낸다. 폴더는 `read_file`·`write_file` 권한 규칙이 샌드박스 규칙으로도 쓰인다(설정 키로는 열 수 없다. `allowUnrestrictedNetwork`는 모르는 설정이라며 시작하지 않는다). 그래서 구현 때 있는 툴체인만 연다(`agySandboxGrants`, 2026-12-11 agy 1.5.29 실측):
   - Rust: `RUSTUP_HOME`·`CARGO_HOME`을 실제 위치로 고정해 넘기고(격리로 홈을 바꾸면 rustup이 앱 전용 홈에 `.rustup`을 만들려다 막혀 cargo가 돌지 않았다, 의뢰 `20261211-a058`) 두 폴더 읽기를 연다. 새 크레이트는 `CARGO_HOME`의 `registry`·`git` 쓰기와 crates.io 도메인으로 받는다. `credentials`·`credentials.toml`은 막는다. cargo는 프록시 인증서를 모르는데 agy는 인증서 경로를 `SSL_CERT_FILE` 등에만 주고 경로가 실행마다 달라, 프롬프트 앞에 "받는 cargo 명령 앞에 `$env:CARGO_HTTP_CAINFO=$env:SSL_CERT_FILE;`" 안내를 붙이고 `CARGO_HTTP_CHECK_REVOKE=false`를 넘긴다.
@@ -530,7 +530,7 @@ CLI처럼 화면이 없는 거래처는 결과가 그림(렌더, 차트, 이미�
 
 - 앱이 구현 회차의 정해진 검사를 돌릴 때 환경 변수 `HQ_ARTIFACTS_DIR`로 빈 폴더(`runs/<run-id>/artifacts/checks-s<단계 ID>/`, 작업 사본 밖)를 준다. 기준선 검사와 구현 담당의 샌드박스에는 주지 않으므로 테스트는 변수가 있을 때만 파일을 남긴다.
 - 설계 담당은 그림으로 확인할 결과면 테스트가 남길 파일 이름을 명세에 적고, 그 기준을 `review`로 쓴다(기준에 파일 이름과 볼 것). 검증 종류는 늘리지 않는다.
-- 감정 프롬프트에는 그 폴더의 그림 경로(PNG·JPEG, 이름순 최대 24개, 하나에 8MB 이하)와 그 밖의 파일 이름을 넣는다. 감정은 그림 기준을 그림을 열어 판정하고, 기준이 말하는 그림이 없으면 `fail(implementation)`이다. 명세가 `HQ_ARTIFACTS_DIR`를 말하는데 폴더가 비었으면 그것도 알린다. Claude 감정에는 이 폴더와 그 회차의 `e2e/round-N`(앱 첫 화면 그림)을 `--add-dir`로 읽게 연다(4.2절 표). Codex 읽기 전용 샌드박스는 원래 작업 폴더 밖도 읽는다. agy 감정에는 같은 폴더를 `read_file(<폴더>)` 허용 규칙으로 준다(2026-12-11부터, 4.2절). 그 규칙으로 읽기 전용 agy가 작업 폴더 밖을 읽는지는 아직 진짜 agy로 확인하지 않았다.
+- 감정 프롬프트에는 그 폴더의 그림 경로(PNG·JPEG, 이름순 최대 24개, 하나에 8MB 이하)와 그 밖의 파일 이름을 넣는다. 감정은 그림 기준을 그림을 열어 판정하고, 기준이 말하는 그림이 없으면 `fail(implementation)`이다. 명세가 `HQ_ARTIFACTS_DIR`를 말하는데 폴더가 비었으면 그것도 알린다. Claude 감정에는 이 폴더와 그 회차의 `e2e/round-N`(앱 첫 화면 그림)을 `--add-dir`로 읽게 연다(4.2절 표). Codex 읽기 전용 샌드박스는 원래 작업 폴더 밖도 읽는다. agy 감정에는 같은 폴더를 `read_file(<폴더>)` 허용 규칙으로 준다(2026-12-11부터, 4.2절). 읽기 전용 agy는 규칙이 없어도 작업 폴더 밖을 읽는다(2026-12-12 확인, 4.2절).
 - 폴더를 훑을 때 연결(심볼릭 링크·정션)은 따라가지 않는다.
 - 감정서(`artifacts`)와 결재 화면에 같은 그림을 보인다.
 
