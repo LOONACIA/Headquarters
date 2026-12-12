@@ -31,8 +31,8 @@ const NOW = new Date(2026, 11, 6, 15, 0);
 const CLAUDE_TEXT = [
   'You are currently using your subscription to power your Claude Code usage',
   '',
-  'Current session: 18% used · resets Dec 6, 6:20pm (Asia/Seoul)',
-  'Current week (all models): 46% used · resets Dec 7, 10am (Asia/Seoul)',
+  'Current session: 18% used · 17m of 5h · resets Dec 6, 6:20pm (Asia/Seoul)',
+  'Current week (all models): 46% used · day 7 of 7 · resets Dec 7, 10am (Asia/Seoul)',
   'Current week (Fable): 0% used · resets Dec 7, 10am (Asia/Seoul)',
   '',
   "What's contributing to your usage?",

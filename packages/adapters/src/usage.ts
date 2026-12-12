@@ -65,13 +65,17 @@ export function parseClaudeReset(text: string, now: Date): number | null {
   return at.getTime() < now.getTime() - 60_000 ? at.getTime() + 86_400_000 : at.getTime();
 }
 
-/** `/usage` 글에서 "Current session: 18% used · resets …" 줄들을 읽는다 */
+/**
+ * `/usage` 글에서 "Current session: 18% used · resets …" 줄들을 읽는다.
+ * 비율과 리셋 사이에 다른 토막이 끼기도 한다 ("9% used · 17m of 5h · resets …", "45% used · day 7 of 7 · resets …", 2026-12-12 확인)
+ */
 export function parseClaudeUsageText(text: string, now: Date): UsageWindow[] {
   const windows: UsageWindow[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*Current (session|week(?:\s*\(([^)]+)\))?)\s*:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•|-]\s*resets\s+(.+?))?\s*$/i.exec(line);
+    const m = /^\s*Current (session|week(?:\s*\(([^)]+)\))?)\s*:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i.exec(line);
     if (!m) continue;
-    const [, kind, model, pct, reset] = m;
+    const [, kind, model, pct, rest] = m;
+    const reset = /(?:^|[·•|]|\s-\s)\s*resets\s+([^·•|]+?)\s*(?=[·•|]|$)/i.exec(rest as string)?.[1];
     const label = (kind as string).toLowerCase() === 'session' ? '5시간' : !model || /^all models$/i.test(model) ? '주간' : `주간 (${model})`;
     windows.push({ label, usedPercent: clampPercent(Number(pct)), resetsAt: reset ? parseClaudeReset(reset, now) : null });
   }
